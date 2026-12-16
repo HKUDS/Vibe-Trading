@@ -14,15 +14,21 @@ import subprocess
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor, wait
+from contextlib import ExitStack, closing
 from datetime import timedelta
 from pathlib import Path
+from uuid import uuid4
 
 from src.config.accessor import get_env_config
 from src.config.paths import get_runs_dir
 from src.product.tool_policy import ToolPolicy
-from src.scheduling.inbox import Event, Request, _db, _folder, ingest
+from src.research_lab.provenance import evidence_json
+from src.scheduling.inbox import (
+    PORTFOLIO_TOPICS, Event, Request, WeightRevoked, _check_weight_ticket, _checked_effects,
+    _checked_result, _db, _folder, _investigation_files, _result_digest, _ticket_payload,
+    _weight_lineage, _weight_rule, ingest,
+)
 from src.tools.redaction import redact_tool_result
 
 log = logging.getLogger(__name__)
@@ -167,6 +173,51 @@ def _rebuild(name, spec, policy):
     return tool
 
 
+def _is_weight(event):
+    return event and event["source"] == "local" and event["topic"] in PORTFOLIO_TOPICS
+
+
+def _require_claim(db, row):
+    """Reject changes to the immutable inputs captured by a portfolio worker."""
+    current = db.execute("SELECT payload,rule,event FROM tickets WHERE id=?", (row["id"],)).fetchone()
+    if not current or any(current[k] != row[k] for k in ("payload", "rule", "event")):
+        raise WeightRevoked
+
+
+def _load_event(row, spec):
+    """Separate the private breakdown from the request without changing the shared signal."""
+    if "portfolio_consent" in spec and (not row["event"] or not row["rule"]):
+        raise WeightRevoked
+    if not row["event"] and not row["rule"]:
+        return None
+    with _db() as db:
+        db.execute("BEGIN")
+        policy = _weight_rule(db, row["rule"])
+        signal = db.execute("SELECT body FROM signals WHERE id=?", (row["event"],)).fetchone()
+        if "portfolio_consent" in spec and not policy:
+            raise WeightRevoked
+        if policy:
+            spec.pop("portfolio_consent", None)
+            _require_claim(db, row)
+            if not signal:
+                raise WeightRevoked
+    if not signal:
+        raise ValueError("missing_data")
+    try:
+        event = evidence_json(signal["body"])
+        if policy:
+            event = Event.model_validate(event).model_dump(mode="json")
+            if not _is_weight(event):
+                raise WeightRevoked
+        if _is_weight(event) and "weight_effects" in spec:
+            event["weight_effects"] = _checked_effects(spec.pop("weight_effects"), event["value"])
+    except (KeyError, TypeError, ValueError) as exc:
+        if policy:
+            raise WeightRevoked from exc
+        raise
+    return event
+
+
 def _run(row, cancel=None):
     from src.product.tool_results import _is_tool_success
     from src.product.result_artifacts import deliver_tool_result
@@ -183,7 +234,8 @@ def _run(row, cancel=None):
     generic = name not in ("get_market_data", "backtest")
     if kind != "agent" and (policy.denies(name) or name == "backtest" and policy.denies("get_market_data")):
         raise ValueError("policy")
-    spec = json.loads(row["payload"])
+    with _db() as db:
+        spec = _ticket_payload(db, row["id"], row)
     root = get_runs_dir().resolve()
     if chat:
         args = spec["args"]
@@ -193,18 +245,28 @@ def _run(row, cancel=None):
     else:
         if kind == "agent" and spec.get("parent"):
             spec.pop("parent")
+            spec.pop("parent_receipt_sha256", None)
             prior = spec.pop("prior", None)
         else:
             prior = None
-        request = Request.model_validate(spec)
+        event = _load_event(row, spec)
+        if _is_weight(event):
+            _check_weight_ticket(row["id"], event)
+        request = Request.model_validate(spec, context=event)
         folder = root / (time.strftime("%Y%m%d_%H%M%S_") + row["id"][:10])
-        folder.mkdir(parents=True, exist_ok=False)
+        try:
+            folder.mkdir(parents=True, exist_ok=False)
+        except FileExistsError:
+            # A retry can start in the same second. Never reuse the first
+            # attempt's files, even when the earlier attempt was interrupted.
+            folder = folder.with_name(f"{folder.name}_{uuid4().hex}")
+            folder.mkdir(exist_ok=False)
         args = {"run_dir": str(folder)}
         config = dict(
             codes=[request.symbol],
             start_date=str(request.start),
             end_date=str(request.end),
-            source="yfinance",
+            source=request.price_source,
             interval="1D",
         )
         if study:
@@ -214,7 +276,7 @@ def _run(row, cancel=None):
                 start_date=str(request.start - timedelta(days=150)),
                 evaluation_start_date=str(request.start),
                 initial_cash=100000,
-                slippage_us=0.0005,
+                **({"slippage_us": 0.0005} if request.symbol.endswith(".US") else {}),
                 engine="daily",
             )
             (folder / "code").mkdir()
@@ -225,10 +287,6 @@ def _run(row, cancel=None):
     if kind == "agent":
         from src.scheduling.inquiry import investigate
 
-        event = None
-        if row["event"]:
-            with _db() as db:
-                event = json.loads(db.execute("SELECT body FROM signals WHERE id=?", (row["event"],)).fetchone()[0])
         return investigate(request, folder, policy, event, ticket=row["id"], cancel=cancel, prior=prior)
     registry = ToolRegistry(policy=policy)
     if chat and spec.get("expires") and time.time() > spec["expires"]:
@@ -239,10 +297,18 @@ def _run(row, cancel=None):
         from src.tools.backtest_tool import BacktestTool
         from src.tools.market_data_tool import MarketDataTool
 
-        registry.register((MarketDataTool if study else BacktestTool)(roots=policy.file_roots))
+        reader = (MarketDataTool if study else BacktestTool)(roots=policy.file_roots)
+        if study and not chat:
+            reader.research_window = request.daily_window
+        registry.register(reader)
     if name != "read_file" and not policy.denies("read_file"):
         registry.register(ReadFileTool(roots=policy.file_roots))
+    weight_event = not chat and _is_weight(event)
+    if weight_event:
+        _check_weight_ticket(row["id"], event)
     raw = registry.execute(name, args)
+    if weight_event:
+        _check_weight_ticket(row["id"], event)
     ok = _is_tool_success(raw)
     payload = {} if generic else json.loads(raw)
     report = {}
@@ -280,44 +346,33 @@ def _run(row, cancel=None):
 
 
 def _complete(row, cancel=None):
-    try:
-        result = _run(row, cancel)
-        state, reason = "completed", row["reason"]
-    except Exception as exc:
-        log.exception("Research ticket %s failed", row["id"])
-        result = None
-        state = "failed"
-        reason = (
-            str(exc)
-            if str(exc) in {"missing_data", "policy", "workspace", "tool_failed", "expired"}
-            else "execution_error"
-        )
-    _save_receipt(row, state, reason, result)
+    checked_body = None
+    with ExitStack() as scope:
+        try:
+            result = _run(row, cancel)
+            if row["event"]:
+                event = _load_event(row, json.loads(row["payload"]))
+                if _is_weight(event):
+                    from src.portfolio.config import PortfolioSettingsStore
 
-
-def _save_receipt(row, state, reason, result):
-    with _db(True) as db:
-        if row["kind"] == "agent":
-            from src.scheduling.inbox import _continuation
-
-            if db.execute("SELECT state FROM tickets WHERE id=?", (row["id"],)).fetchone()[0] == "cancelling":
-                state, reason, result = "cancelled", "cancel", None
-            elif state == "completed":
-                # Serialize the last model response with an instruction racing it.
-                late = db.execute(
-                    "SELECT message FROM research_inputs WHERE ticket=? AND delivered=0 ORDER BY seq", (row["id"],)
-                ).fetchall()
-                if late:
-                    child = _continuation(db, row, late[0][0], result)
-                    db.execute("UPDATE research_inputs SET delivered=1 WHERE ticket=?", (row["id"],))
-                    db.executemany(
-                        "INSERT INTO research_inputs(ticket,message) VALUES(?,?)", [(child, m[0]) for m in late[1:]]
-                    )
-        db.execute(
-            "UPDATE tickets SET updated=?,state=?,reason=?,result=? WHERE id=?",
-            (time.time(), state, reason, json.dumps(result, allow_nan=False), row["id"]),
-        )
-        _notice(db, row["id"])
+                    # Same lock order as refresh: account edits, then inbox write.
+                    # Hold through the receipt AND any late follow-up, never over I/O
+                    # to a model, broker or market data provider.
+                    scope.enter_context(PortfolioSettingsStore().connection_store._locked())
+                    checked_body = _check_weight_ticket(row["id"], event)
+            state, reason = "completed", row["reason"]
+        except WeightRevoked:
+            state, reason, result = "cancelled", "weight_revoked", None
+        except Exception as exc:
+            log.exception("Research ticket %s failed", row["id"])
+            result = None
+            state = "failed"
+            reason = (
+                str(exc)
+                if str(exc) in {"missing_data", "model_truncated", "tool_call_as_text", "policy", "workspace", "tool_failed", "expired"}
+                else "execution_error"
+            )
+        _save_receipt(row, state, reason, result, checked_body)
 
 
 def _notice(db, key):
@@ -328,6 +383,53 @@ def _notice(db, key):
         record(db, "inbox", key, row["tries"], row["state"], reason=row["reason"], attempt=row["tries"])
 
 
+def _save_receipt(row, state, reason, result, checked_body=None):
+    with _db(True) as db:
+        if db.execute("SELECT state FROM tickets WHERE id=?", (row["id"],)).fetchone()[0] == "cancelling":
+            state, reason, result = "cancelled", "cancel", None
+        elif state == "completed" and row["rule"] and (
+            (policy := _weight_rule(db, row["rule"])) or "portfolio_consent" in json.loads(row["payload"])
+        ):
+            # Serialize the last ancestry check with the result and any late
+            # continuation. Do not acquire the connection lock inside this write.
+            try:
+                if not policy or not policy["enabled"]:
+                    raise WeightRevoked
+                _require_claim(db, row)
+                signal = db.execute("SELECT body FROM signals WHERE id=?", (row["event"],)).fetchone()
+                if not checked_body or not signal or signal["body"] != checked_body:
+                    raise WeightRevoked
+                _weight_lineage(db, row["id"], row)
+                if row["kind"] == "agent" and _investigation_files(row["id"], result) not in (None, "matches"):
+                    raise WeightRevoked
+            except WeightRevoked:
+                state, reason, result = "cancelled", "weight_revoked", None
+        # Persist the exact receipt before pinning it in a late follow-up.
+        # Both changes commit together, including delivery of queued input.
+        raw = json.dumps(result, allow_nan=False)
+        db.execute(
+            "UPDATE tickets SET updated=?,state=?,reason=?,result=? WHERE id=?",
+            (time.time(), state, reason, raw, row["id"]),
+        )
+        if state == "completed":
+            db.execute("INSERT INTO completed_results(ticket,digest) VALUES(?,?)",
+                       (row["id"], _result_digest(row["id"], row, raw)))
+        _notice(db, row["id"])
+        if row["kind"] == "agent" and state == "completed":
+            from src.scheduling.inbox import _continuation
+
+            # Serialize the last model response with an instruction racing it.
+            late = db.execute(
+                "SELECT message FROM research_inputs WHERE ticket=? AND delivered=0 ORDER BY seq", (row["id"],)
+            ).fetchall()
+            if late:
+                child = _continuation(db, row, late[0][0])
+                db.execute("UPDATE research_inputs SET delivered=1 WHERE ticket=?", (row["id"],))
+                db.executemany(
+                    "INSERT INTO research_inputs(ticket,message) VALUES(?,?)", [(child, m[0]) for m in late[1:]]
+                )
+
+
 def _emit():
     # Durable outbox: a crash between evaluation and acknowledgement can
     # redeliver the event, but (source, key) cannot create a second decision.
@@ -336,20 +438,27 @@ def _emit():
             "SELECT * FROM tickets WHERE state='completed' AND emitted=0 AND event IS NULL LIMIT 16"
         ).fetchall()
     for row in rows:
-        result = json.loads(row["result"])
-        if row["kind"] in ("research", "chat_get_market_data"):
-            values = [(s, "return_pct", data["return_pct"]) for s, data in result.items()]
-        else:
-            values = (
-                [(row["symbol"], "drawdown_pct", 100 * result["max_drawdown"])]
-                if result.get("max_drawdown") is not None
-                else []
-            )
+        try:
+            with _db() as db:
+                result = _checked_result(db, row["id"], row, completed_agent=row["kind"] == "agent")
+            if row["kind"] in ("research", "chat_get_market_data"):
+                values = [(s, "return_pct", data["return_pct"]) for s, data in result.items()]
+            else:
+                drawdown = result.get("max_drawdown")
+                if drawdown is not None and type(drawdown) not in (int, float):
+                    raise ValueError
+                values = [(row["symbol"], "drawdown_pct", 100 * drawdown)] if drawdown is not None else []
+        except (ValueError, TypeError, KeyError, AttributeError):
+            # Quarantine this event without starving later batches or changing the original receipt.
+            with _db(True) as db:
+                db.execute("UPDATE tickets SET emitted=-1 WHERE id=? AND emitted=0 AND result IS ?",
+                           (row["id"], row["result"]))
+            continue
         for symbol, topic, value in values:
             if not symbol.endswith(".US"):
                 continue
             try:
-                spec = json.loads(row["payload"])
+                spec = evidence_json(row["payload"])
                 as_of = spec.get("end") or spec.get("args", {}).get("end_date")
                 if not as_of or str(as_of) < "1981-01-01":
                     continue
@@ -402,13 +511,13 @@ def serve():
             for item in lost:
                 _notice(db, item["id"])
             db.execute(
-                "UPDATE tickets SET state='cancelled',reason='cancel',updated=? WHERE state='cancelling'",
+                "UPDATE tickets SET state='cancelled',reason='cancel',result=NULL,updated=? WHERE state='cancelling'",
                 (time.time(),),
             )
         active = {}
         cancellations = {}
 
-        while not stopped.is_set():
+        while True:
             version = monitor.execute("PRAGMA data_version").fetchone()[0]
             for key, future in list(active.items()):
                 if future.done():
@@ -418,14 +527,21 @@ def serve():
             _emit()
             with _db() as db:
                 if db.execute("SELECT stopping FROM control").fetchone()[0]:
-                    break
+                    stopped.set()
                 for item in db.execute("SELECT id FROM tickets WHERE state='cancelling'"):
                     signal_event = cancellations.get(item[0])
                     if signal_event:
                         signal_event.set()
-                pending = db.execute(
+                pending = [] if stopped.is_set() else db.execute(
                     "SELECT * FROM tickets WHERE state='queued' ORDER BY created LIMIT ?", (2 - len(active),)
                 ).fetchall()
+            if stopped.is_set():
+                # Drain without claiming more work. Continue forwarding cancellations
+                # even when the stop event itself is already set.
+                if not active:
+                    break
+                wait(active.values(), timeout=0.1)
+                continue
             for row in pending:
                 with _db(True) as db:
                     if stopped.is_set() or db.execute("SELECT stopping FROM control").fetchone()[0]:
@@ -444,9 +560,6 @@ def serve():
             for _ in range(2 if active else 20):
                 if stopped.wait(0.05) or monitor.execute("PRAGMA data_version").fetchone()[0] != version:
                     break
-        for future in active.values():
-            future.result()
-        _emit()
     return 0
 
 

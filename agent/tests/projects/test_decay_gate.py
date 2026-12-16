@@ -127,3 +127,47 @@ def test_a_scheduled_job_scan_reaches_the_same_states(tmp_path, script) -> None:
     for name in plan:
         assert ([s.decay_signal for s in direct.decay_history(direct_ids[name])]
                 == [s.decay_signal for s in via_job.decay_history(job_ids[name])])
+
+
+def test_decay_streak_belongs_to_the_scanned_definition(tmp_path):
+    from src.projects.sdm_models import DecaySnapshot
+    from src.projects.store import idea_definition_sha256
+    from src.tools.project_tool import ProjectTool
+
+    store = ProjectStore(tmp_path / "projects")
+    project = store.create_project("Trend", "How stable is momentum?")
+    idea = store.create_idea(project.project_id, kind="strategy", title="Trend", universe="CSI300",
+                             signal_definition="close > sma(20)")
+    iid = idea.idea_id
+    store.set_lifecycle(iid, "benching")
+    store.set_lifecycle(iid, "active")
+
+    def measure(version):
+        for day in range(3):
+            store.record_bench(BenchResult(artifact_id=iid, bench_type="periodic", sharpe=0.8,
+                                           created_at=f"2026-01-0{day + 1}T00:00:00"),
+                               launch_sha256=idea_definition_sha256(version))
+
+    measure(idea)
+    for _ in range(2):
+        assert decay_scan.scan(store)["summary"]["warning"] == 1
+    old = store.decay_history(iid)[0]
+    assert old.consecutive_warnings == 2
+    store.update_idea(iid, title="Renamed")
+    assert decay_scan.check(store, iid)["recommended_transition"] == "monitoring"
+    updated = store.update_idea(iid, signal_definition="close > sma(50)")
+    with pytest.raises(ValueError, match="definition changed"):
+        store.record_decay(old)
+    assert decay_scan.check(store, iid)["signal"] == "insufficient_data"
+    measure(updated)
+    store.record_decay(DecaySnapshot(artifact_id=iid, decay_signal=W))
+    assert decay_scan.check(store, iid)["recommended_transition"] is None
+    assert decay_scan.scan(store)["transitions_applied"] == 0
+    assert store.decay_history(iid)[0].consecutive_warnings == 1
+    history = json.loads(ProjectTool(store)._get_idea(iid))["decay_history"]
+    assert [s["definition_matches"] for s in history] == [True, None, False, False]
+    for _ in range(12):
+        store.record_decay(DecaySnapshot(artifact_id=iid, decay_signal=H))
+    assert decay_scan.scan(store)["transitions_applied"] == 0
+    assert decay_scan.scan(store)["transitions_applied"] == 1
+    assert store.get_idea(iid).lifecycle == "monitoring"

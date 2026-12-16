@@ -28,7 +28,7 @@ from src.api.run_artifacts import (
     load_backtest_metrics,
 )
 from src.reports import backtest as reports
-
+from src.reports.backtest import personal_summary as _personal_summary
 from src.tools.redaction import redact_text
 from src.ui_services import load_csv_records, load_json_file
 
@@ -709,9 +709,53 @@ def _render_run_result(
     )
 
 
+def _check_personal_report(root: Path) -> dict | None:
+    """Check standalone personal reports before exposing any result bytes."""
+    from src.personal.report import has_personal_report
+
+    if not has_personal_report(root):
+        return None
+    card, _ = reports.personal_card(root)
+    if not card:
+        raise HTTPException(409, "Personal report evidence is inconsistent. Restore the original or rerun the backtest.")
+    return card
+
+
 def _render_run_preview(run_dir: Path) -> JSONResponse:
     """Build and encode a run preview off the event loop."""
+    if _check_personal_report(run_dir):
+        rows = load_csv_records(run_dir / "artifacts/equity.csv", limit=EQUITY_CURVE_MAX_POINTS)
+        return JSONResponse(dict(metrics=None, equity_curve=equity_curve_from_rows(rows), report_worthy=True))
     return JSONResponse(build_run_preview(run_dir))
+
+
+def _personal_result(root, card, response, artifact_type):
+    """Use only the simulated ledger, never generic CSV sidecars or the private journal."""
+    from src.personal.report import FILES
+
+    response.status = "success"
+    response.run_stage = "done"
+    response.run_card = card
+    params = card["backtest"]
+    config = json.loads((root / "config.json").read_bytes())
+    response.run_context = dict(codes=config["codes"], start_date=params["start"], end_date=params["end"])
+    for relative in FILES:
+        if relative.startswith("artifacts/"):
+            path = root / relative
+            response.artifacts.append(artifact_type(
+                name=path.name, path=str(path), type=path.suffix[1:], size=path.stat().st_size, exists=True,
+            ))
+    response.artifacts_equity_csv = load_csv_records(root / "artifacts/equity.csv")
+    response.equity_curve = equity_curve_from_rows(response.artifacts_equity_csv[:EQUITY_CURVE_MAX_POINTS])
+    trades = []
+    with (root / "artifacts/fills.jsonl").open(encoding="utf-8") as stream:
+        for line in stream:
+            fill = json.loads(line)
+            trades.append(dict(timestamp=fill["session_date"], code=fill["symbol"], side=fill["side"].upper(),
+                               price=str(fill["price"]), qty=str(fill["qty"]), fee=str(fill["fee"])))
+    response.artifacts_trades_csv = trades
+    response.trade_log = trades[:500]
+    return response
 
 
 def _build_response_from_run_dir(
@@ -734,6 +778,7 @@ def _build_response_from_run_dir(
     Artifact = host.Artifact
 
     run_id = run_dir.name
+    personal_report = None if variant else _check_personal_report(run_dir)
 
     response = RunResponse(
         status="unknown",
@@ -742,6 +787,8 @@ def _build_response_from_run_dir(
         run_directory=str(run_dir),
     )
 
+    if personal_report:
+        return _personal_result(run_dir, personal_report, response, Artifact)
 
     state_data = load_json_file(run_dir / "state.json")
     response.status = reports.run_status(state_data)
@@ -913,6 +960,8 @@ def register_runs_routes(
         """
         _host_validate_path_param(run_id, "run_id")
         run_dir = (await run_in_threadpool(_result_path, run_id, variant, version, report_sha256)) / "code"
+        if report_sha256 is None and run_id.startswith("personal-"):
+            await run_in_threadpool(_check_personal_report, run_dir.parent)
         if not run_dir.exists():
             raise HTTPException(status_code=404, detail=f"Code directory for run {run_id} not found")
         result = {}
@@ -1088,8 +1137,10 @@ def register_runs_routes(
                 break
             try:
                 directory = reports.directory(runs_dir, d.name)
-                reports.verify_manifest(directory)
-                results.append(RunInfo(**reports.summary(directory)))
+                personal = _personal_summary(directory) if d.name.startswith("personal-") else None
+                if personal is None:
+                    reports.verify_manifest(directory)
+                results.append(RunInfo(**reports.summary(directory, personal)))
             except (OSError, ValueError, TypeError, AttributeError):
                 continue
         return results

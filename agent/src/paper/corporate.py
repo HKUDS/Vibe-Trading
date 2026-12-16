@@ -14,7 +14,7 @@ from .ledger import encode, timestamp
 from .prices import Bar, instrument_from_row
 
 
-def yahoo_history(symbol, market, start, end, now):
+def yahoo_history(symbol, market, start, end, now, pay_dates=None):
     """Recover native share units from the chart's split-adjusted quotes.
 
     Args:
@@ -23,6 +23,7 @@ def yahoo_history(symbol, market, start, end, now):
         start: First requested session.
         end: Last settled session.
         now: Observation time, including splits after the requested period.
+        pay_dates: Optional destination for explicitly supplied payment dates.
 
     Returns:
         Raw bars and dated split/dividend terms.
@@ -62,6 +63,10 @@ def yahoo_history(symbol, market, start, end, now):
         if event.get("currency", unit) != unit or decimal(event["amount"]) < 0:
             raise ValueError("invalid_dividend")
         cash[d] += decimal(event["amount"]) * adjustment(d)
+        if pay_dates is not None and event.get("payDate"):
+            paid = day(event["payDate"])
+            if paid < d or pay_dates.setdefault(d, paid.isoformat()) != paid.isoformat():
+                raise ValueError("invalid_dividend_payment_date")
     actions = {d: (splits[d], cash[d]) for d in set(splits) | set(cash) if start <= d <= end}
     bars = {}
     for row in rows:
@@ -74,6 +79,88 @@ def yahoo_history(symbol, market, start, end, now):
         if 0 < low <= min(o, c) <= max(o, c) <= h and volume >= 0:
             bars[d] = Bar(d, o, h, low, c, volume, "yahoo_native")
     return bars, actions
+
+
+def require_actions(db, config, through, *, since=None):
+    """Reconcile effective pinned terms before using native prices.
+
+    Args:
+        db: Paper ledger connection.
+        config: Bound strategy with known corporate actions.
+        through: Last effective session, inclusive.
+        since: Optional first session to check.
+
+    Raises:
+        ValueError: An effective split or dividend is missing or inconsistent.
+    """
+    reference = config.get("action_reference")
+    if reference:
+        # Catch extra local events even when the primary and the bound
+        # strategy both omit them. Never read past the effective cutoff.
+        start = max(reference["start"], config["start_date"][:10], since.isoformat() if since else "")
+        stop = min(reference["end"], through.isoformat())
+        expected = {(a["symbol"], a["day"]): a for a in reference["actions"] if start <= a["day"] <= stop}
+        symbols = set(reference["codes"])
+        for symbol, day, pay in db.execute(
+            "SELECT e.symbol,e.ex_date,d.pay_date FROM corporate_events e "
+            "LEFT JOIN dividend_dates d USING(symbol,ex_date) WHERE e.ex_date BETWEEN ? AND ?", (start, stop)
+        ):
+            if symbol not in symbols:
+                continue
+            row = expected.pop((symbol, day), None)
+            if row is None or (pay and row.get("pay_date") and pay != row["pay_date"]):
+                raise ValueError(f"corporate_action_mismatch: verify {symbol} on {day} against the reference")
+        if expected:
+            symbol, day = next(iter(expected))
+            raise ValueError(f"corporate_action_mismatch: missing {symbol} on {day} from independent reference")
+    for action in config.get("corporate_actions", ()):
+        day = action["day"]
+        if action["delist"] or day > through.isoformat() or (since and day < since.isoformat()):
+            continue
+        symbol = action["symbol"]
+        row = db.execute(
+            "SELECT ratio,cash_per_share FROM corporate_events WHERE symbol=? AND ex_date=?",
+            (symbol, day),
+        ).fetchone()
+        if row is None or (decimal(row[0]), decimal(row[1])) != (decimal(action["ratio"]), decimal(action["cash"])):
+            raise ValueError(
+                f"corporate_action_mismatch: {symbol} on {day}. Reload native bars and verify split and dividend terms."
+            )
+
+
+def receivables(db, aid):
+    """Sum unpaid entitlements without making them spendable.
+
+    Args:
+        db: Paper ledger connection.
+        aid: Account identifier.
+
+    Returns:
+        Amount per native currency.
+    """
+    amounts = defaultdict(Decimal)
+    for unit, amount in db.execute(
+        "SELECT currency,amount FROM dividend_receivables WHERE account_id=?", (aid,)
+    ):
+        amounts[unit] += decimal(amount)
+    return dict(amounts)
+
+
+def _pay_dividends(ledger, aid, current, market):
+    db = ledger.connection
+    rows = db.execute(
+        """SELECT r.* FROM dividend_receivables r LEFT JOIN dividend_dates d USING(symbol,ex_date)
+           WHERE r.account_id=? AND r.market=? AND COALESCE(r.pay_date,d.pay_date)<=?
+           ORDER BY r.ex_date,r.symbol""", (aid, market, current.day.isoformat())
+    ).fetchall()
+    for row in rows:
+        unit = row["currency"]
+        ledger.set_cash(aid, unit, ledger.cash(aid, unit) + decimal(row["amount"]))
+        ledger.event(aid, current.opens, "corporate", "dividend_paid",
+                     dict(symbol=row["symbol"], ex_date=row["ex_date"], amount=row["amount"], currency=unit))
+        db.execute("DELETE FROM dividend_receivables WHERE account_id=? AND symbol=? AND ex_date=?",
+                   (aid, row["symbol"], row["ex_date"]))
+    return bool(rows)
 
 
 def apply(ledger, account, current, market, data):
@@ -92,6 +179,22 @@ def apply(ledger, account, current, market, data):
     db = ledger.connection
     aid = account["id"]
     changed = False
+    config = json.loads(account["strategy_config"] or "{}") if account["mode"] == "strategy" else {}
+    require_actions(db, config, current.day, since=current.day)
+    for row in config.get("corporate_actions", ()):
+        if not row["delist"] or row["day"] != current.day.isoformat():
+            continue
+        symbol = row["symbol"]
+        held = db.execute("SELECT sum(qty) FROM positions WHERE account_id=? AND symbol=? AND market=?",
+                          (aid, symbol, market)).fetchone()[0]
+        if held:
+            proceeds = money(held * decimal(row["cash"]))
+            ccy = account["base_currency"]
+            ledger.set_cash(aid, ccy, ledger.cash(aid, ccy) + proceeds)
+            db.execute("DELETE FROM positions WHERE account_id=? AND symbol=?", (aid, symbol))
+            ledger.event(aid, current.opens, "corporate", "delist",
+                         dict(symbol=symbol, quantity=held, amount=proceeds, price=row["cash"]))
+            changed = True
     for action in db.execute(
         """SELECT e.*,s.* FROM corporate_events e JOIN symbols s USING(symbol)
                                 WHERE s.market=? AND ex_date=?""",
@@ -152,9 +255,18 @@ def apply(ledger, account, current, market, data):
                 )
             else:
                 db.execute("DELETE FROM positions WHERE account_id=? AND symbol=? AND lot_gap_date=?", where)
+        pay_date = None
         if dividend:
-            ccy = action["currency"]
-            ledger.set_cash(aid, ccy, ledger.cash(aid, ccy) + money(dividend))
+            pay_date = next((r["pay_date"] for r in config.get("corporate_actions", ())
+                             if r["symbol"] == symbol and r["day"] == action["ex_date"] and r.get("pay_date")), None)
+            supplied = db.execute("SELECT pay_date FROM dividend_dates WHERE symbol=? AND ex_date=?",
+                                  (symbol, action["ex_date"])).fetchone()
+            if supplied:
+                if pay_date and pay_date != supplied[0]:
+                    raise ValueError("corporate_terms_changed_reconcile_required")
+                pay_date = supplied[0]
+            db.execute("INSERT INTO dividend_receivables VALUES(?,?,?,?,?,?,?)",
+                       (aid, symbol, market, action["currency"], action["ex_date"], str(money(dividend)), pay_date))
         if ratio != 1:
             tick = price_tick(instrument_from_row(action)) or Decimal("0.0001")
             for order in orders:
@@ -183,10 +295,12 @@ def apply(ledger, account, current, market, data):
                         (encode(model), aid, account["binding_id"]),
                     )
         detail = {"symbol": symbol, "ratio": ratio, "dividend": money(dividend), "source": action["source"]}
+        if dividend:
+            detail.update(pay_date=pay_date, receivable=money(dividend))
         ledger.event(aid, current.opens, "corporate", "ex_date", detail)
         db.execute("INSERT INTO requests VALUES(?,?,?,?,?)", (*key, encode(detail), symbol))
         changed = True
-    return changed
+    return _pay_dividends(ledger, aid, current, market) or changed
 
 
 def pay_fractions(ledger, aid, current, market):

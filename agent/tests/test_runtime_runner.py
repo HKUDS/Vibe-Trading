@@ -30,7 +30,6 @@ from src.live.mandate.model import (
     UniverseConstraint,
     MANDATE_SCHEMA_VERSION,
 )
-from src.live.enforcement import _parse_expiry, mandate_expired
 from src.live.runtime.runner import (
     LiveRunner,
     TICK_ERROR,
@@ -41,6 +40,8 @@ from src.live.runtime.runner import (
     TICK_NO_MANDATE,
     TICK_RECONCILE_ERROR,
     TICK_RECONCILE_UNSAFE,
+    _mandate_is_expired,
+    _parse_expiry,
     _pin_mandate_prompt,
     _report_is_unsafe,
 )
@@ -70,6 +71,7 @@ def _make_mandate(*, expires_at: str) -> Mandate:
             asset_classes=(AssetClass.US_EQUITY,),
             min_market_cap_usd=1_000_000_000.0,
             min_avg_daily_volume_usd=5_000_000.0,
+            allowed_symbols=("AAPL", "MSFT"),
             exclude_symbols=("GME", "AMC"),
         ),
         consent=ConsentMeta(
@@ -184,12 +186,12 @@ def test_parse_expiry_unparseable_is_none() -> None:
 
 def test_mandate_expired_failclosed_on_bad_expiry() -> None:
     mandate = _make_mandate(expires_at="garbage")
-    assert mandate_expired(mandate, _FIXED_NOW) is True
+    assert _mandate_is_expired(mandate, _FIXED_NOW) is True
 
 
 def test_mandate_not_expired_in_future() -> None:
     mandate = _make_mandate(expires_at=_future_expiry())
-    assert mandate_expired(mandate, _FIXED_NOW) is False
+    assert _mandate_is_expired(mandate, _FIXED_NOW) is False
 
 
 def test_report_is_unsafe_defensive() -> None:
@@ -217,6 +219,7 @@ def test_pin_mandate_prompt_includes_full_mandate() -> None:
     assert "Max trades per UTC day: 5" in prompt
     assert "equity, etf" in prompt
     assert "us_equity" in prompt
+    assert "AAPL, MSFT" in prompt
     assert "GME, AMC" in prompt  # exclude list
     assert BROKER in prompt
 
@@ -683,7 +686,53 @@ def test_interval_only_runner_ignores_the_market_gate() -> None:
     assert "invoke" in tracker.calls
 
 
+def test_missing_symbol_approval_skips_agent_and_audits():
+    from dataclasses import replace
+
+    tracker = _OrderTracker()
+    original = _make_mandate(expires_at=_future_expiry())
+    legacy = replace(original, universe=replace(original.universe, allowed_symbols=()))
+    runner = _build_runner(tracker, load_mandate_fn=lambda broker: legacy)
+    result = asyncio.run(runner.run_once())
+    assert "approve order symbols" in result["reason"]
+    assert tracker.calls == ["halt", "audit"]
+
+
+def test_unknown_schema_aborts_before_reconcile():
+    from dataclasses import replace
+
+    tracker = _OrderTracker()
+    mandate = replace(_make_mandate(expires_at=_future_expiry()), schema_version=999)
+    runner = _build_runner(tracker, load_mandate_fn=lambda broker: mandate)
+    assert asyncio.run(runner.run_once())["outcome"] == TICK_NO_MANDATE
+    assert tracker.calls == ["halt", "audit"]
+
+
+def test_creation_boundary_includes_start_and_excludes_expiry():
+    from dataclasses import replace
+
+    mandate = _make_mandate(expires_at="2026-06-01T12:00:01Z")
+    consent = replace(mandate.consent, created_at="2026-06-01T20:00:00+08:00")
+    mandate = replace(mandate, consent=consent)
+    assert _mandate_is_expired(mandate, _FIXED_NOW - timedelta(microseconds=1))
+    assert not _mandate_is_expired(mandate, _FIXED_NOW)
+    assert _mandate_is_expired(mandate, _FIXED_NOW + timedelta(seconds=1))
+
+
+def test_runner_future_consent_stops_before_reconciliation():
+    from dataclasses import replace
+
+    mandate = _make_mandate(expires_at=_future_expiry())
+    consent = replace(mandate.consent, created_at=(_FIXED_NOW + timedelta(seconds=1)).isoformat())
+    tracker = _OrderTracker()
+    runner = _build_runner(tracker, load_mandate_fn=lambda broker: replace(mandate, consent=consent))
+    result = asyncio.run(runner.run_once())
+    assert result["outcome"] == TICK_EXPIRED
+    assert "check system clock" in tracker.tripped[0]["reason"]
+    assert tracker.audits[-1]["kind"] == "halt_tripped"
+    assert "reconcile" not in tracker.calls and not tracker.agent_prompts
+
 def test_expiry_boundary_and_malformed_values_fail_closed():
     for value in (None, " 2099-05-01T00:00:00Z ", "2099-05-01T00:00:00z", "2026-06-01T12:00:00"):
-        assert mandate_expired(_make_mandate(expires_at=value), _FIXED_NOW)
-    assert not mandate_expired(_make_mandate(expires_at="2026-06-01T14:00:01+02:00"), _FIXED_NOW)
+        assert _mandate_is_expired(_make_mandate(expires_at=value), _FIXED_NOW)
+    assert not _mandate_is_expired(_make_mandate(expires_at="2026-06-01T14:00:01+02:00"), _FIXED_NOW)

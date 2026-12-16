@@ -8,7 +8,7 @@ from backtest.loaders.base import source_deadline
 from backtest.loaders import yahoo_client
 
 from .fees import decimal, money
-from .ledger import timestamp, encode
+from .ledger import timestamp, encode, fx_window
 
 
 def submit(ledger, account, req, now):
@@ -95,7 +95,11 @@ def refresh(ledger, account, now, deadline):
     """
     db = ledger.connection
     aid, base = account["id"], account["base_currency"]
-    currencies = {r[0] for r in db.execute("SELECT currency FROM cash_balances WHERE account_id=?", (aid,))}
+    currencies = {r[0] for r in db.execute(
+        """SELECT currency FROM cash_balances WHERE account_id=?
+           UNION SELECT currency FROM positions WHERE account_id=?
+           UNION SELECT currency FROM dividend_receivables WHERE account_id=?""", (aid, aid, aid)
+    )}
     for row in db.execute(
         "SELECT from_ccy,to_ccy FROM fx_orders WHERE account_id=? AND status='pending'", (aid,)
     ):
@@ -117,7 +121,7 @@ def load_rates(ledger, currencies, start, now, deadline):
         deadline: Retrieval deadline.
     """
     db = ledger.connection
-    last = now.date() - timedelta(days=2)
+    _, last = fx_window(now.date())
     for ccy in sorted(set(currencies) - {"USD"}):
         existing = db.execute("SELECT min(day),max(day) FROM fx_rates WHERE currency=?", (ccy,)).fetchone()
         if (
@@ -151,8 +155,9 @@ def _rates(db, currencies, instant, after=None):
     legs = sorted(set(currencies) - {"USD"})
     if not legs:
         return None, {"USD": Decimal(1)}
-    last = instant.date() - timedelta(days=2)
-    first = after.date() if after else last - timedelta(days=7)
+    first, last = fx_window(instant.date())
+    if after:
+        first = after.date()
     by_day = {}
     for ccy, day, rate in db.execute(
         "SELECT * FROM fx_rates WHERE day BETWEEN ? AND ?", (first.isoformat(), last.isoformat())
@@ -223,13 +228,28 @@ def translation(db, aid, base, positions, instant):
         for r in db.execute("SELECT currency,amount FROM cash_balances WHERE account_id=?", (aid,))
         if Decimal(r[1])
     }
-    currencies = set(cash) | {p["currency"] for p in positions} | {base}
+    reserved = {}
+    for code, amount in db.execute(
+        """SELECT from_ccy,from_amount FROM fx_orders
+           WHERE account_id=? AND status='pending' AND trigger_instant<=?""",
+        (aid, timestamp(instant)),
+    ):
+        reserved[code] = reserved.get(code, Decimal(0)) + Decimal(amount)
+    from .corporate import receivables
+
+    unpaid = receivables(db, aid)
+    evidence = {"cash": cash, "reserved_fx": reserved}
+    if unpaid:
+        evidence.update(dividend_receivables=unpaid, dividend_receivable_base=unpaid.get(base, 0))
+    currencies = set(cash) | set(unpaid) | {p["currency"] for p in positions} | {base}
     if len(currencies) == 1:
-        return cash.get(base, Decimal(0)), {}
+        return cash.get(base, Decimal(0)), {**evidence, "rates": {base: Decimal(1)}}
     day, rates = _rates(db, currencies, instant)
     if not rates:
         return None
     factors = {c: rates[base] / rates[c] for c in currencies}
+    if unpaid:
+        evidence["dividend_receivable_base"] = money(sum(amount * factors[c] for c, amount in unpaid.items()))
     for p in positions:
         p["conversion"] = str(factors[p["currency"]])
-    return money(sum((v * factors[c] for c, v in cash.items()), Decimal(0))), {"day": day, "rates": factors}
+    return money(sum((v * factors[c] for c, v in cash.items()), Decimal(0))), {**evidence, "day": day, "rates": factors}

@@ -19,7 +19,6 @@ def test_every_builtin_portfolio_connector_has_an_explicit_compatibility_tier():
     expected = {
         "alpaca": "contract_tested",
         "binance": "native",
-        "dhan": "experimental",
         "etoro": "experimental",
         "futu": "experimental",
         "ibkr": "native",
@@ -27,16 +26,21 @@ def test_every_builtin_portfolio_connector_has_an_explicit_compatibility_tier():
         "longbridge": "native",
         "mt5": "experimental",
         "okx": "contract_tested",
-        "shoonya": "experimental",
         "tiger": "experimental",
         "trading212": "experimental",
-        "zerodha": "experimental",
         "upbit": "experimental",
         "toss": "experimental",
         "robinhood": "experimental",
     }
 
-    observed = {profile.connector: profile_compatibility(profile)["level"] for profile in eligible_profiles()}
+    observed = {}
+    for profile in eligible_profiles():
+        level = profile_compatibility(profile)["level"]
+        if profile.id == "ibkr-live-official-mcp-readonly":
+            assert level == "experimental"
+        else:
+            assert level == expected[profile.connector]
+            observed[profile.connector] = level
 
     assert observed == expected
 
@@ -80,33 +84,34 @@ def test_okx_account_details_are_adapted_to_spot_positions():
     account, positions = adapt_and_validate_payloads(
         "okx",
         {
+            "spot_mode": True,
             "account": {
                 "total_equity": "65250",
                 "details": [
                     {
                         "currency": "BTC",
-                        "equity": "1.5",
+                        "equity": "1.5", "equity_usd": "65000",
                         "available": "1.0",
                         "frozen": "0.5",
                     },
                     {
                         "currency": "USDT",
-                        "equity": "250",
+                        "equity": "250", "equity_usd": "250",
                         "available": "250",
                         "frozen": "0",
                     },
-                    {"currency": "ETH", "equity": "0"},
+                    {"currency": "ETH", "equity": "0", "equity_usd": "0"},
                 ],
             }
         },
-        {"positions": []},
+        {"positions": [], "spot_mode": True},
     )
 
     assert account["account"]["total_equity"] == "65250"
     assert positions["positions"] == [
         {
             "symbol": "BTC",
-            "quantity": "1.5",
+            "quantity": "1.5", "market_value": "65000",
             "currency": "USD",
             "quote_symbol": "BTC-USDT",
             "asset_type": "crypto",
@@ -116,7 +121,7 @@ def test_okx_account_details_are_adapted_to_spot_positions():
         },
         {
             "symbol": "USDT",
-            "quantity": "250",
+            "quantity": "250", "market_value": "250",
             "currency": "USD",
             "quote_symbol": "USDT",
             "asset_type": "stablecoin",
@@ -175,11 +180,13 @@ def test_non_iso_currency_is_rejected_before_fx_lookup() -> None:
             "mt5",
             {
                 "symbol": "EURUSD",
+                "side": "sell",
+                "ticket": 1,
                 "volume": 0.5,
                 "price_open": 1.1,
                 "price_current": 1.2,
             },
-            ("EURUSD", 0.5, 1.1, 1.2),
+            ("EURUSD", -0.5, None, None),
         ),
         (
             "etoro",
@@ -197,3 +204,29 @@ def test_generic_normalizer_accepts_builtin_connector_aliases(connector, raw, ex
         row["cost_price"],
         row["market_price"],
     ) == expected
+
+
+@pytest.mark.parametrize("connector", ["upbit", "toss"])
+@pytest.mark.parametrize("currency,holding", [
+    ("KRW", []),
+    ("USD", [{"symbol": "ABC", "quantity": 1, "currency": "KRW"}]),
+    ("USD", [{"symbol": "ABC", "quantity": 1, "currency": "USD", "price_currency": " krw "}]),
+])
+def test_krw_display_support_does_not_establish_account_equity(connector, currency, holding):
+    with pytest.raises(PortfolioContractError, match="KRW account equity"):
+        adapt_and_validate_payloads(connector, {"account": {"currency": currency}}, {"positions": holding})
+
+
+@pytest.mark.parametrize("wallet", [
+    [{"currency": "BTC", "equity": 1}],
+    [{"currency": "BTC", "equity": "NaN", "equity_usd": 100}],
+    [{"currency": "BTC", "equity": 1, "equity_usd": 50}] * 2,
+    [{"currency": "BTC", "equity": 1, "equity_usd": 99}],
+    [{"currency": "BTC", "equity": -1, "equity_usd": 100}],
+])
+def test_okx_inconsistent_spot_wallet_is_unavailable(wallet):
+    with pytest.raises(PortfolioContractError, match="OKX"):
+        adapt_and_validate_payloads(
+            "okx", {"spot_mode": True, "account": {"total_equity": 100, "details": wallet}},
+            {"spot_mode": True, "positions": []},
+        )

@@ -135,6 +135,30 @@ def _origin_target(session_id: str | None) -> tuple[str, str, str | None, str]:
     return channel, target, None, "当前会话"
 
 
+def check_review_project(project_id: str | None) -> None:
+    """Validate the explicit project before preview and again at confirmation.
+
+    Args:
+        project_id: Optional project chosen for a recurring briefing.
+
+    Raises:
+        ValueError: Invalid, missing or incompatible with the session pin.
+    """
+    if project_id is None:
+        return
+    from src.projects.session import current
+    from src.projects.shared import get_store
+    from src.scheduled_research.models import validate_project_target
+
+    validate_project_target(project_id)
+    session = current()
+    if session:
+        session.check_target(project_id)
+    project = get_store().get_project(project_id)
+    if project is None or project.project_id != project_id:
+        raise ValueError("Review project unavailable. Select an existing project and request a new proposal.")
+
+
 def build_job_from_draft(
     draft: Mapping[str, Any],
     *,
@@ -229,7 +253,10 @@ def build_job_from_draft(
     if protect_pdf and not email_pdf_password_configured():
         raise ValueError("PDF protection requested but no PDF password is configured")
 
+    project_id = draft.get("project_id")
+    check_review_project(project_id)
     return ScheduledResearchJob(
+        project_id=project_id,
         id=draft_id or f"sr-{uuid.uuid4().hex[:12]}",
         title=title,
         prompt=prompt,

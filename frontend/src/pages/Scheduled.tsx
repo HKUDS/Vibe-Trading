@@ -117,7 +117,8 @@ export function Scheduled() {
   const [channelStatus, setChannelStatus] = useState<Record<string, ChannelAdapterStatus>>({});
   const [channelLoadError, setChannelLoadError] = useState(false);
 
-  const [prompt, setPrompt] = useState("");
+  const [projectId, setProjectId] = useState(() => new URLSearchParams(location.search).get("project") ?? "");
+  const [prompt, setPrompt] = useState(() => projectId ? t("scheduled.projectReviewPrompt") : "");
   const [mode, setMode] = useState<ComposerMode>("time");
   const [time, setTime] = useState("09:00");
   const [days, setDays] = useState<DaysChoice>("weekdays");
@@ -132,8 +133,6 @@ export function Scheduled() {
   const [deliveryFormat, setDeliveryFormat] = useState<EmailDeliveryFormat>("");
   const [protectPdf, setProtectPdf] = useState(false);
   const [emailPdfPasswordConfigured, setEmailPdfPasswordConfigured] = useState(false);
-  // Optional research project every run works in (#2518); "" means none.
-  const [projectId, setProjectId] = useState("");
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [saving, setSaving] = useState(false);
   const [composerError, setComposerError] = useState<string | null>(null);
@@ -823,6 +822,7 @@ export function Scheduled() {
           <ul className="divide-y">
             {runs.map((run) => {
               const status = statusLabel(run);
+              const latest = run.run_history?.[0];
               const zone = displayZone(run);
               return (
                 <li key={run.id} ref={run === target ? linkedJob : undefined}
@@ -862,6 +862,17 @@ export function Scheduled() {
                         >
                           {projects.find((project) => project.project_id === run.project_id)?.name ?? run.project_id}
                         </Link>
+                      </p>
+                    )}
+                    {latest?.project_attachment_failed && (
+                      <p className="text-xs text-warning">{t("scheduled.filing.unattached")}</p>
+                    )}
+                    {latest?.project_filing && (
+                      <p className={cn("text-xs", latest.project_filing === "failed" ? "text-danger"
+                        : latest.project_filing === "pending" ? "text-warning" : "text-muted-foreground")}>
+                        {t(`scheduled.filing.${latest.project_filing}`)}
+                        {latest.project_filing === "pending" && !run.paused && latest.filing_retry_at != null &&
+                          <> · {t("scheduled.filing.retry", { when: formatInZone(latest.filing_retry_at, zone, locale) })}</>}
                       </p>
                     )}
                     {run.last_error && (
@@ -920,6 +931,14 @@ export function Scheduled() {
                             ) : formatInZone(entry.at, zone, locale)}
                             <span>{entry.result === "queued" ? t("automation.queued") :
                               entry.result === "completed" ? t("scheduled.statusCompleted") : t("scheduled.statusFailed")}</span>
+                            {entry.project_attachment_failed && index > 0 && <span>{t("scheduled.filing.unattached")}</span>}
+                            {entry.project_filing && index > 0 && <span>{t(`scheduled.filing.${entry.project_filing}`)}</span>}
+                            {entry.project_filing === "filed" && entry.filed_project_id && entry.project_revision && (
+                              <Link className="text-primary underline"
+                                to={`/projects/${encodeURIComponent(entry.filed_project_id)}?note=${encodeURIComponent(entry.project_revision)}`}>
+                                {t("projects.filedReview")}
+                              </Link>
+                            )}
                             {entry.tokens != null && <span>{entry.tokens.toLocaleString()} {t("agent.tokenUsage.live")}</span>}
                           </div>
                         ))}

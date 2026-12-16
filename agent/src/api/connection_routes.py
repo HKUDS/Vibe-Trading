@@ -18,7 +18,16 @@ from src.trading.connections import (
 )
 from src.trading.local_plugins import plugin_root
 from src.trading.profiles import profile_by_id
+from src.trading.verification import ConnectionChanged, check_summary
 from src.trading.service import _ibkr_config, _sdk_config, _sdk_module, check_connection
+
+
+class PublicListingRequest(BaseModel):
+    """A public lookup never accepts credentials or endpoint overrides."""
+
+    model_config = {"extra": "forbid"}
+    profile_id: str = Field(min_length=1, max_length=80)
+    symbol: str = Field(min_length=1, max_length=48)
 
 
 class ConnectionRequest(BaseModel):
@@ -63,15 +72,35 @@ def register_connection_routes(app: FastAPI) -> None:
     def store() -> ConnectionStore:
         return ConnectionStore()
 
+    @app.post("/api/connections/public-listing", dependencies=[Depends(require_auth)])
+    def lookup_listing(body: PublicListingRequest):
+        from src.trading.evidence import public_listing
+
+        try:
+            return public_listing(body.profile_id, body.symbol)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.get("/api/connections/evidence", dependencies=[Depends(require_auth)])
+    def connection_evidence():
+        """Inspect built-in profile mappings without starting a broker session."""
+        from src.trading.evidence import capability_evidence
+
+        return {"profiles": capability_evidence()}
+
     @app.get("/api/connections", dependencies=[Depends(require_auth)])
     def list_connections():
         """List connection instances, eligible profiles, and the plugin root."""
+        try:
+            rows, duplicate_ids = store().public_catalog()
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         connections = [
             {
                 **row,
                 "portfolio_compatibility": profile_compatibility(profile_by_id(row["profile_id"])),
             }
-            for row in store().public_list()
+            for row in rows
         ]
         for row in connections:
             try:
@@ -99,6 +128,7 @@ def register_connection_routes(app: FastAPI) -> None:
         return {
             "status": "ok",
             "connections": connections,
+            "duplicate_ids": duplicate_ids,
             "profiles": profiles,
             "plugin_directory": str(plugin_root()),
         }
@@ -179,9 +209,12 @@ def register_connection_routes(app: FastAPI) -> None:
         try:
             instance = store()
             connection = instance.get(connection_id)
+            binding = connection.binding_key
             if account_ref:
                 choose_account(connection_accounts(connection), account_ref)
-            updated = instance.select_account(connection.id, account_ref)
+            updated = instance.select_account(
+                connection.id, account_ref, expected_binding=binding,
+            )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except AccountListUnavailable as exc:
@@ -208,6 +241,8 @@ def register_connection_routes(app: FastAPI) -> None:
             }
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except (OSError, RuntimeError) as exc:
+            raise HTTPException(status_code=503, detail="Check the credential vault and save credentials again.") from exc
 
     @app.post(
         "/api/connections/{connection_id}/check",
@@ -216,18 +251,12 @@ def register_connection_routes(app: FastAPI) -> None:
     def check_local_connection(connection_id: str):
         """Run the connector's read-only status check for one connection."""
         try:
-            connection = store().get(connection_id)
-            report = check_connection(
-                connection.profile_id,
-                connection_id=connection.id,
-            )
-            return {
-                "status": "ok",
-                "connection_id": connection.id,
-                "report": report,
-            }
-        except (RuntimeError, ValueError) as exc:
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
+            report = check_summary(check_connection, None, registry=store(), connection_id=connection_id)
+            return {"status": "ok", "connection_id": report["connection_id"], "report": report}
+        except ConnectionChanged as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
+        except Exception:
+            raise HTTPException(status_code=503, detail="Check the connection settings and retry.") from None
 
     @app.delete(
         "/api/connections/{connection_id}",

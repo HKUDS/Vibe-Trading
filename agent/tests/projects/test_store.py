@@ -249,3 +249,23 @@ def test_a_deleted_index_rebuilds_itself_to_the_same_answers(store, project, hom
              fresh.projects_for_run(home / "runs" / "r9"))
     assert after == before
     fresh.close()
+
+
+def test_paper_pin_applies_across_ideas_and_upgrades_only_the_explicit_link(store, project):
+    pid = project.project_id
+    idea = _strategy(store, project)
+    legacy = dict(account_id="account", binding_id="binding", version="a" * 64, run_id="source")
+    pinned = dict(legacy, report_sha256="b" * 64, attachment_sha256="c" * 64)
+
+    def link(src, attrs):
+        return store.add_edge(pid, kind="paper", src=src, dst="binding", attrs=attrs)
+
+    first, _ = link(pid, legacy)
+    upgraded, added = link(pid, pinned)
+    assert not added and first.edge_id == upgraded.edge_id and upgraded.attrs == pinned
+    for field in ("attachment_sha256", "report_sha256", "version"):
+        with pytest.raises(ValueError, match="changed"):
+            link(idea.idea_id, {**pinned, field: "d" * 64})
+    assert store.edges(pid, kind="paper") == [upgraded]
+    second, added = link(idea.idea_id, pinned)
+    assert added and second.edge_id != first.edge_id

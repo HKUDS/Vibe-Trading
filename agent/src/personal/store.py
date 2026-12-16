@@ -13,10 +13,11 @@ import pandas as pd
 
 from src.config.paths import get_runs_dir, get_runtime_root
 from src.paper.calendar import session
-from src.paper.fees import decimal, money
+from src.research_lab.provenance import evidence_json
 from src.paper.ledger import encode, timestamp
 from src.paper.prices import Prices, last_completed_day, lookup, normalize
 
+from .settlement import journal_cash
 from .study import RULES, journal, reconstruct
 from .validation import learn, strategy_for
 
@@ -47,9 +48,76 @@ def store(*, readonly=False):
             records TEXT NOT NULL, daily TEXT NOT NULL, inputs TEXT NOT NULL,
             run_id TEXT, parent TEXT);
         CREATE TABLE IF NOT EXISTS histories(version TEXT PRIMARY KEY, payload BLOB NOT NULL);
+        CREATE TABLE IF NOT EXISTS study_checksums(
+            version TEXT PRIMARY KEY, journal TEXT NOT NULL, history TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS source_history ON studies(source_id,stored);
         """)
         yield db
+
+
+def _journal_digest(row):
+    columns = ("version", "source_id", "stored", "through", "market", "report",
+               "records", "daily", "inputs", "run_id", "parent")
+    return sha256(encode([row[key] for key in columns]).encode()).hexdigest()
+
+
+def verify_journal(db, row):
+    """Check an imported journal and any attached price history.
+
+    Args:
+        db: Private source database.
+        row: Full study row, optionally including the compressed payload.
+
+    Raises:
+        ValueError: The journal is ambiguous or disagrees with its import checksum.
+    """
+    # Old databases and pre-upgrade versions have no import-time checksum.
+    # Never manufacture one from whatever happens to be on disk at read time.
+    check = None
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='study_checksums'").fetchone():
+        check = db.execute("SELECT journal,history FROM study_checksums WHERE version=?", (row["version"],)).fetchone()
+    if check is None:
+        # Old imports lack the guarantee of the canonical encoder. Validate
+        # before resolving a correction parent, exposing marks or replaying.
+        try:
+            for key, expected in (("inputs", dict), ("daily", dict), ("records", list), ("report", dict)):
+                value = evidence_json(row[key])
+                if not isinstance(value, expected):
+                    raise ValueError
+                if key == "report" and value.keys() & {"version", "source_id", "through", "market", "run_id", "opening"}:
+                    raise ValueError
+        except (ValueError, TypeError, RecursionError) as exc:
+            raise ValueError("journal_evidence_unavailable") from exc
+        return
+    if check[0] != _journal_digest(row):
+        raise ValueError("journal_evidence_unavailable")
+    if "payload" in row.keys():
+        payload = row["payload"]
+        if not isinstance(payload, bytes) or sha256(payload).hexdigest() != check[1]:
+            raise ValueError("journal_evidence_unavailable")
+
+
+def study_with_history(db, version):
+    """Read a journal and its price snapshot together for replay or attribution.
+
+    Args:
+        db: Private source store.
+        version: Immutable import version.
+
+    Returns:
+        Full source row with compressed history.
+
+    Raises:
+        ValueError: The version is missing or a stored checksum disagrees.
+    """
+    row = db.execute(
+        "SELECT s.*, h.payload FROM studies s LEFT JOIN histories h USING(version) WHERE s.version=?",
+        (version,),
+    ).fetchone()
+    if row is None:
+        raise ValueError("journal_version_unavailable")
+    verify_journal(db, row)
+    return row
 
 
 def get_study(db, source_id, version=None):
@@ -65,15 +133,47 @@ def get_study(db, source_id, version=None):
 
     Raises:
         KeyError: Unknown source or version.
+        ValueError: The stored journal differs from its import checksum.
     """
+    # Versions append under BEGIN IMMEDIATE and must extend the current head.
+    # The caller's observation time can move backwards after a clock correction.
     row = db.execute(
         """SELECT * FROM studies WHERE source_id=? AND (? IS NULL OR version=?)
-                      ORDER BY stored DESC, rowid DESC LIMIT 1""",
+                      ORDER BY rowid DESC LIMIT 1""",
         (source_id, version, version),
     ).fetchone()
     if not row:
         raise KeyError("personal_source_not_found")
+    verify_journal(db, row)
     return row
+
+
+def source_origin(db, row):
+    """Follow a selected version back through journal corrections.
+
+    Args:
+        db: Private journal database in a read transaction.
+        row: Selected study with its source identity and import inputs.
+
+    Returns:
+        Original journal source ID.
+
+    Raises:
+        ValueError: Missing or circular correction lineage.
+    """
+    visited = set()
+    while row is not None:
+        source = row["source_id"]
+        if not source or source in visited:
+            break
+        visited.add(source)
+        parent = json.loads(row["inputs"]).get("reconciled_from")
+        if parent is None:
+            return source
+        row = db.execute("SELECT * FROM studies WHERE version=?", (parent,)).fetchone()
+        if row is not None:
+            verify_journal(db, row)
+    raise ValueError("invalid_source_lineage")
 
 
 def summary(row):
@@ -112,12 +212,17 @@ def fetch_frames(prices: Prices, codes, first: date, through: date, now: datetim
     market = next(iter(markets.values()))
     if through > last_completed_day(market, now) or not session(market, through):
         raise ValueError("completed_session_required")
-    from src.paper.prices import instrument_from_row
+    from src.paper.prices import _CURRENCIES, instrument_from_row
+    from backtest.engines._market_hooks import hk_counter_currency
 
     instruments = {}
     for symbol, market in markets.items():
+        if market == "hk" and hk_counter_currency(symbol) != _CURRENCIES[market]:
+            raise ValueError("journal_unsupported_quote_currency")
         row = prices.ledger.connection.execute("SELECT * FROM symbols WHERE symbol=?", (symbol,)).fetchone()
         instruments[symbol] = instrument_from_row(row) if row else lookup(symbol, market, deadline)
+        if instruments[symbol].currency != _CURRENCIES[market] or instruments[symbol].market != market:
+            raise ValueError("journal_unsupported_quote_currency")
     begin = first - timedelta(days=450)
     expected = {d.date() for d in pd.date_range(begin, through) if session(market, d.date())}
     warmup = sorted(d for d in expected if d < first)[-260:]
@@ -145,8 +250,8 @@ def fetch_frames(prices: Prices, codes, first: date, through: date, now: datetim
     return frames, instruments
 
 
-def _publish(study, report, version):
-    if not report["accepted"]:
+def _publish(study, report, run_id):
+    if run_id is None:
         return None
     cfg = strategy_for(
         report["model"],
@@ -154,7 +259,6 @@ def _publish(study, report, version):
         study.dates[-1].date().isoformat(),
         list(study.ledger.values())[-1]["nav"],
     )
-    run_id = "personal-" + version
     path = get_runs_dir() / run_id
     if path.is_symlink() or (path / "code").is_symlink():
         raise ValueError("invalid_publish_directory")
@@ -169,7 +273,6 @@ def _publish(study, report, version):
         else:
             with file.open("x", encoding="utf-8") as out:
                 out.write(value)
-    return run_id
 
 
 def save(study, inputs, now, *, instruments, previous=None):
@@ -197,15 +300,13 @@ def save(study, inputs, now, *, instruments, previous=None):
         prev_inputs = json.loads(previous["inputs"])
         prior_flows = {k: v for k, v in inputs.get("flows", {}).items() if k <= previous["through"]}
         old_inputs = {**inputs, "flows": prior_flows}
-        if "actions" in old_inputs:
-            old_inputs["actions"] = {
-                d: v for d, v in old_inputs["actions"].items() if d <= previous["through"]
-            }
-        historical_moves = {d: m for d, m in inputs.get("transfers", {}).items() if d <= previous["through"]}
-        if historical_moves:
-            old_inputs["transfers"] = historical_moves
-        else:
-            old_inputs.pop("transfers", None)
+        # The importer omits empty maps until the first event arrives.
+        for key in ("actions", "transfers"):
+            history = {d: v for d, v in inputs.get(key, {}).items() if d <= previous["through"]}
+            if history or key in prev_inputs:
+                old_inputs[key] = history
+            else:
+                old_inputs.pop(key, None)
         if old_inputs != prev_inputs:
             raise ValueError("prior_cashflows_changed_reconcile_required")
         if any(
@@ -215,6 +316,7 @@ def save(study, inputs, now, *, instruments, previous=None):
             raise ValueError("prior_marks_changed_reconcile_required")
     report = learn(study, instruments=instruments, hk_lot_sizes=inputs.get("hk_lot_sizes"))
     snapshot = {
+        "benchmark": study.benchmark,
         "metadata": {s: asdict(v) for s, v in instruments.items()},
         "prices": {
             s: {
@@ -225,36 +327,43 @@ def save(study, inputs, now, *, instruments, previous=None):
             for s, df in study.frames.items()
         },
     }
-    payload = zlib.compress(encode(snapshot).encode())
+    raw_history = encode(snapshot).encode()
+    payload = zlib.compress(raw_history)
     digest = sha256(encode([RULES, study.records, inputs, through, report, snapshot["metadata"]]).encode())
     for symbol, df in sorted(study.frames.items()):
         digest.update(symbol.encode())
         digest.update(pd.util.hash_pandas_object(df, index=True).values.tobytes())
     source_id = previous["source_id"] if previous else digest.hexdigest()[:24]
     version = sha256((source_id + digest.hexdigest()).encode()).hexdigest()
-    run_id = _publish(study, report, version)
+    run_id = "personal-" + version if report["accepted"] else None
     with store() as db, db:
         db.execute("BEGIN IMMEDIATE")
         if previous and get_study(db, source_id)["version"] not in {previous["version"], version}:
             raise ValueError("retry_later")
-        db.execute(
-            "INSERT OR IGNORE INTO studies VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-            (
-                version,
-                source_id,
-                timestamp(now),
-                through,
-                study.market,
-                encode(report),
-                encode(study.records),
-                encode(study.ledger),
-                encode(inputs),
-                run_id,
-                previous["version"] if previous else None,
-            ),
+        content = dict(source_id=source_id, through=through, market=study.market, report=encode(report),
+                       records=encode(study.records), daily=encode(study.ledger), inputs=encode(inputs), run_id=run_id)
+        inserted = db.execute(
+            """INSERT OR IGNORE INTO studies VALUES(
+               :version,:source_id,:stored,:through,:market,:report,:records,:daily,:inputs,:run_id,:parent)""",
+            dict(content, version=version, stored=timestamp(now), parent=previous["version"] if previous else None),
         )
-        db.execute("INSERT OR IGNORE INTO histories VALUES(?,?)", (version, payload))
-        return summary(get_study(db, source_id, version))
+        if inserted.rowcount:
+            db.execute("INSERT OR IGNORE INTO histories VALUES(?,?)", (version, payload))
+        row = study_with_history(db, version)
+        if inserted.rowcount:
+            if row["payload"] != payload:
+                raise ValueError("journal_evidence_unavailable")
+            db.execute("INSERT INTO study_checksums VALUES(?,?,?)",
+                       (version, _journal_digest(row), sha256(payload).hexdigest()))
+        else:
+            # The version does not hash reconstructed daily balances. Never
+            # accept a damaged legacy import merely because its key matches.
+            if any(row[k] != value for k, value in content.items()):
+                raise ValueError("journal_evidence_unavailable")
+            if row["payload"] != payload and _history_bytes(row["payload"]) != raw_history:
+                raise ValueError("journal_evidence_unavailable")
+        _publish(study, report, run_id)
+        return summary(row)
 
 
 def ingest(
@@ -291,6 +400,11 @@ def ingest(
     Returns:
         Reproducible study summary.
     """
+    inputs = {
+        "cash": str(journal_cash(cash)),
+        "flows": {d: str(journal_cash(v)) for d, v in (flows or {}).items()},
+        "initial": initial or {},
+    }
     records = journal(path)
     codes = {r["symbol"] for r in records} | set(initial or {})
     for day, moves in (transfers or {}).items():
@@ -309,11 +423,6 @@ def ingest(
     frames, instruments = fetch_frames(
         prices, codes | {benchmark}, date.fromisoformat(records[0]["when"][:10]), through, now, deadline
     )
-    inputs = {
-        "cash": str(money(decimal(cash))),
-        "flows": {d: str(money(decimal(v))) for d, v in (flows or {}).items()},
-        "initial": initial or {},
-    }
     if transfers:
         inputs["transfers"] = transfers
     actions = terms_for(prices, frames, through)
@@ -330,6 +439,49 @@ def ingest(
     return save(study, inputs, now, instruments=instruments, previous=previous)
 
 
+def _history_bytes(payload):
+    """Require one complete stream, independent of compression level."""
+    try:
+        stream = zlib.decompressobj()
+        raw = stream.decompress(payload)
+        if not stream.eof or stream.unused_data:
+            raise ValueError
+        return raw
+    except (ValueError, TypeError, zlib.error) as exc:
+        raise ValueError("journal_evidence_unavailable") from exc
+
+
+def decode_history(payload):
+    """Read one unambiguous compressed journal price snapshot.
+
+    Args:
+        payload: Compressed history from the selected journal version.
+
+    Returns:
+        Saved price frames and optional instrument metadata.
+
+    Raises:
+        ValueError: Missing, malformed or conflicting price data.
+    """
+    try:
+        saved = evidence_json(_history_bytes(payload))
+        for frame in saved["prices"].values():
+            dates = frame["dates"]
+            if not isinstance(dates, list) or len(set(dates)) != len(dates):
+                raise ValueError
+            # Legacy benchmark calendars may contain dates alone.
+            if "columns" not in frame and "rows" not in frame:
+                continue
+            columns, rows = frame["columns"], frame["rows"]
+            if (not isinstance(columns, list) or len(set(columns)) != len(columns)
+                    or not isinstance(rows, list) or len(rows) != len(dates)
+                    or any(not isinstance(row, list) or len(row) != len(columns) for row in rows)):
+                raise ValueError
+        return saved
+    except (AttributeError, KeyError, ValueError, TypeError, RecursionError, zlib.error) as exc:
+        raise ValueError("journal_evidence_unavailable") from exc
+
+
 def restore_history(row):
     """Restore exactly the data used for one historical evaluation.
 
@@ -341,11 +493,11 @@ def restore_history(row):
     """
     from src.paper.prices import instrument_from_row
 
-    with store() as db:
-        payload = db.execute("SELECT payload FROM histories WHERE version=?", (row["version"],)).fetchone()
+    with store(readonly=True) as db:
+        payload = study_with_history(db, row["version"])["payload"]
     if not payload:
         raise ValueError("missing_history_reimport")
-    saved = json.loads(zlib.decompress(payload[0]))
+    saved = decode_history(payload)
     frames = {
         s: pd.DataFrame(v["rows"], columns=v["columns"], index=pd.to_datetime(v["dates"]))
         for s, v in saved["prices"].items()

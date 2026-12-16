@@ -1,4 +1,5 @@
 import { useReportStatus } from "@/lib/runReports";
+import { LinkResearch } from "@/components/projects/LinkResearch";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate } from "react-router";
@@ -19,7 +20,7 @@ import { formatMetricVal } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
 
 const PAGE = 30;
-const sources = ["", "backtest", "desk", "portfolio", "agent"] as const;
+const sources = ["", "backtest", "research", "review", "desk", "portfolio", "agent"] as const;
 const extension: Record<ReportPart, string> = {
   metrics: "csv", trades: "csv", targets: "csv", positions: "csv", equity: "csv",
   pdf: "pdf", markdown: "md", analysis: "json",
@@ -269,7 +270,12 @@ function ReportRow({ run }: { run: PublishedReport }) {
   const params = new URLSearchParams({ version: run.version });
   if (pinned) params.set("report_sha256", pinned);
   if (run.variant) params.set("variant", run.variant);
-  const href = backtest ? `/runs/${run.run_id}?${params}` : run.source === "desk" ? `/desk/runs/${encodeURIComponent(run.run_id)}?${params}` : null;
+  const study = run.source === "research";
+  const href = run.source === "review" && run.project_id && run.project_revision
+    ? `/projects/${encodeURIComponent(run.project_id)}?${new URLSearchParams({ note: run.project_revision })}`
+    : study && pinned
+    ? `/research-lab?${new URLSearchParams({ job: run.run_id, report_sha256: pinned })}`
+    : backtest ? `/runs/${run.run_id}?${params}` : run.source === "desk" ? `/desk/runs/${encodeURIComponent(run.run_id)}?${params}` : null;
   const title = run.run_id + (run.variant ? " / " + run.variant : "");
   const success = ["success","complete","completed","done"].includes(run.status);
   async function download() {
@@ -296,11 +302,12 @@ function ReportRow({ run }: { run: PublishedReport }) {
             {success && <CheckCircle2 className="size-3" />}
             {reportStatus(run.status)}
           </span>
-          {(backtest && !pinned) && <span>{t("reports.unverified")}</span>}
+          {((backtest && !pinned) || run.report_hash_origin === "read_time" || run.source === "review") && <span>{t("reports.unverified")}</span>}
         </div>
         <div className="break-words font-medium">
-          {run.source === "portfolio" ? t("paper.snapshot")
-            : run.prompt || t(`reports.${run.source}`)}
+          {study && run.study_action ? t(`researchLab.${run.study_action}`)
+            : run.source === "portfolio" ? t("paper.snapshot")
+            : run.run_id.startsWith("personal-") ? t("paper.personal") : run.prompt || t(`reports.${run.source}`)}
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           {href ? <Link className="break-all font-mono hover:underline" to={href}>{title}</Link> : <span className="break-all font-mono">{title}</span>}
@@ -314,6 +321,7 @@ function ReportRow({ run }: { run: PublishedReport }) {
           <MetricPill label={t("reports.sharpe")} value={formatOptionalMetric("sharpe", run.sharpe)} />
         </div>}
         <div className="flex flex-wrap items-center gap-3 text-xs">
+          {backtest && !run.variant && success && <LinkResearch evidence={{run_id:run.run_id,report_sha256:pinned}} />}
           {backtest && !run.variant && <Link className="inline-flex items-center gap-1 hover:underline" to="/compare"><GitCompare className="size-3.5" />{t("reports.compare")}</Link>}
           {href && <Link className="inline-flex items-center gap-1 font-medium text-primary hover:underline" to={href}>{t("reports.fullReport")}<ArrowRight className="size-3.5" /></Link>}
           {part && <div className="flex items-center rounded-md border bg-card">

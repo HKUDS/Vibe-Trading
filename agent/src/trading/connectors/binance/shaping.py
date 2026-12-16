@@ -80,9 +80,20 @@ def order_to_dict(item: Any) -> dict[str, Any]:
     }
 
 
-def trade_to_dict(item: Any) -> dict[str, Any]:
+def trade_to_dict(item: Any, source: dict[str, Any]) -> dict[str, Any]:
+    """Preserve the exchange fee without rounding it or assuming quote currency.
+
+    Args:
+        item: CCXT trade.
+        source: Validated myTrades row with the same fill ID.
+
+    Returns:
+        Normalized execution. Unknown fees stay null, distinct from explicit zero.
+    """
     return {
         "trade_id": str(obj_get(item, "id", "")),
+        "fee": str(source["commission"]) if "commission" in source else None,
+        "fee_currency": source.get("commissionAsset"),
         "order_id": str(obj_get(item, "order", "")),
         "symbol": obj_get(item, "symbol"),
         "side": str(obj_get(item, "side", "")),

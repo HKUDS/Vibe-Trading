@@ -113,7 +113,7 @@ def _load_thread_records(
                 if not line.strip():
                     continue
                 try:
-                    items.append(ThreadItem.from_dict(json.loads(line)))
+                    items.append(ThreadItem.from_dict(json.loads(line, object_pairs_hook=_unique_fields)))
                 except (ValueError, TypeError, KeyError) as exc:
                     raise ValueError(f"thread.jsonl:{number}: invalid thread record") from exc
         starts = [item for item in items if item.type == "turn_start"]
@@ -162,17 +162,36 @@ def _require_directory(path: Path, label: str) -> Path:
 
 
 def _safe_known_path(root: Path, relative: str) -> Path:
-    path = (root / relative).resolve()
+    """Require the original location, including every intermediate directory."""
+    path = root
+    name = Path(relative)
+    if name.anchor or ".." in name.parts or "\\" in relative:
+        raise ValueError("artifact path escaped the evidence directory")
     try:
-        path.relative_to(root)
-    except ValueError as exc:
-        raise ValueError(f"artifact path escaped {root}: {relative}") from exc
+        for part in name.parts:
+            path = path / part
+            if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
+                raise ValueError("artifact path escaped its original location or was redirected")
+        if not path.resolve().is_relative_to(root):
+            raise ValueError("artifact path escaped the evidence directory")
+    except (RuntimeError, OSError) as exc:
+        raise ValueError("artifact path could not be verified") from exc
     return path
 
 
+def _unique_fields(pairs):
+    """Keep duplicate keys from silently replacing an earlier observation."""
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate JSON field in evidence")
+    return result
+
+
 def _read_json(path: Path) -> Any:
+    if not path.is_file():
+        raise ValueError("expected a regular JSON file")
     if path.stat().st_size > JSON_LIMIT_BYTES:
         raise ValueError(
             f"{path.name} exceeds the {JSON_LIMIT_BYTES}-byte safety limit"
         )
-    return json.loads(path.read_text(encoding="utf-8"))
+    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_fields)

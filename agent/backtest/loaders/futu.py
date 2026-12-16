@@ -8,6 +8,7 @@ from typing import Dict, List, Optional
 import pandas as pd
 
 from backtest.engines._market_hooks import _detect_market
+from backtest.loaders._hk_minutes import _close_labelled, _hk_minutes
 from backtest.loaders.base import (
     NoAvailableSourceError,
     label_intraday_bars,
@@ -89,10 +90,11 @@ def _to_futu_ktype(interval: str):
         ) from exc
 
 
-def _normalize_frame(df: pd.DataFrame) -> pd.DataFrame:
+def _normalize_frame(df: pd.DataFrame, *, hk_minutes=False) -> pd.DataFrame:
     """Normalise a Futu kline DataFrame to the standard OHLCV schema.
 
     Args:
+        hk_minutes: Check native HK minutes before any missing-value repair.
         df: Raw DataFrame returned by ``request_history_kline()``.
 
     Returns:
@@ -107,6 +109,8 @@ def _normalize_frame(df: pd.DataFrame) -> pd.DataFrame:
     result.index.name = "trade_date"
     result = result[_OHLCV_COLUMNS].copy()
     result = result.apply(pd.to_numeric, errors="coerce")
+    if hk_minutes:
+        return result
     result["volume"] = result["volume"].fillna(0.0)
     result = result.dropna(subset=["open", "high", "low", "close"])
     result = result.sort_index()
@@ -195,7 +199,7 @@ class FutuLoader:
                 timeframe=interval,
                 start_date=start_date,
                 end_date=end_date,
-                fields=None,
+                fields=_OHLCV_COLUMNS if _hk_minutes(code, interval) else None,
             )
             if cached is not None and not cached.empty:
                 results[code] = cached.copy()
@@ -219,6 +223,7 @@ class FutuLoader:
             for code in pending:
                 futu_code = _to_futu_symbol(code)
                 page_key = None
+                seen_pages = set()
                 pages: List[pd.DataFrame] = []
                 failed = False
                 while True:
@@ -240,15 +245,22 @@ class FutuLoader:
                         pages.append(data)
                     if not next_page_key:
                         break
+                    if next_page_key in seen_pages:
+                        raise NoAvailableSourceError(f"Repeated Futu history cursor for {futu_code}")
+                    seen_pages.add(next_page_key)
                     page_key = next_page_key
 
                 if failed or not pages:
                     continue
-                normalized = label_intraday_bars(
-                    _normalize_frame(pd.concat(pages, ignore_index=True)),
-                    source=self.name, code=code, interval=interval,
-                    start_date=start_date, end_date=end_date,
-                )
+                strict = _hk_minutes(code, interval)
+                native = _normalize_frame(pd.concat(pages, ignore_index=True), hk_minutes=strict)
+                if strict:
+                    normalized = _close_labelled(native, self.name, code, start_date, end_date)
+                else:
+                    normalized = label_intraday_bars(
+                        native, source=self.name, code=code, interval=interval,
+                        start_date=start_date, end_date=end_date,
+                    )
                 if normalized.empty:
                     continue
                 loader_cache_put(
@@ -257,7 +269,7 @@ class FutuLoader:
                     timeframe=interval,
                     start_date=start_date,
                     end_date=end_date,
-                    fields=None,
+                    fields=_OHLCV_COLUMNS if _hk_minutes(code, interval) else None,
                     frame=normalized,
                 )
                 results[code] = normalized

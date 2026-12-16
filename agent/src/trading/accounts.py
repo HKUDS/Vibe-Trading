@@ -39,6 +39,23 @@ def connection_accounts(
             its reply could not be mapped.
     """
     profile = profile_by_id(connection.profile_id)
+    if profile.connector == "ibkr" and profile.transport == "local_tws" and profile.readonly:
+        from src.trading.connectors.ibkr import local
+        from src.trading.service import _ibkr_config
+
+        try:
+            return local.account_choices(_ibkr_config(profile, {"connection_id": connection.id}))
+        except (OSError, RuntimeError, ValueError, TypeError) as exc:
+            raise AccountListUnavailable("Check TWS or IB Gateway login, port and account environment.") from exc
+    if profile.connector == "futu" and profile.transport == "broker_sdk" and profile.readonly:
+        from src.trading.connectors.futu import sdk
+        from src.trading.service import _sdk_config
+
+        try:
+            config = _sdk_config(profile, sdk, {"connection_id": connection.id})
+            return sdk.account_choices(config)
+        except (OSError, RuntimeError, ValueError, TypeError) as exc:
+            raise AccountListUnavailable("Check OpenD, the selected market and gateway, then retry.") from exc
     if not requires_account_selection(profile):
         raise ValueError(f"connection profile does not take an account: {profile.id}")
     if get_accounts is None:
@@ -52,6 +69,32 @@ def connection_accounts(
     if not isinstance(accounts, list):
         raise AccountListUnavailable(f"{profile.connector} account list read returned no accounts list")
     return accounts
+
+
+def mapped_live_read(broker: str, operation: str, reply: Any, account_ref: str) -> Any:
+    """Validate a scoped live reply before unwrapping its balance or records.
+
+    Args:
+        broker: Live connector key.
+        operation: Account, positions or orders read.
+        reply: Raw MCP reply.
+        account_ref: The exact account used for this request.
+
+    Returns:
+        Mapped read or None when the broker uses generic envelopes.
+
+    Raises:
+        ValueError: The mapped broker returned an incompatible reply.
+    """
+    from src.trading.service import runner_account_summary, runner_records
+
+    if broker == "robinhood":
+        from src.trading.connectors.robinhood.mcp import check_read_scope
+
+        check_read_scope(reply, operation, account_ref, live=True)
+    if operation == "account":
+        return runner_account_summary(broker, reply)
+    return runner_records(broker, operation, reply)
 
 
 def choose_account(

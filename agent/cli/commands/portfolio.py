@@ -1,6 +1,8 @@
 """CLI portfolio commands and their helpers."""
 from __future__ import annotations
 
+from decimal import Decimal, ROUND_HALF_UP, localcontext
+
 from cli.commands import common
 from cli.commands import connectors
 
@@ -13,31 +15,57 @@ def _portfolio_service(service: common.Any | None = None) -> common.Any:
     return PortfolioService()
 
 
+def _money(value, digits=2):
+    """Match the Web currency formatter on half-cent and negative ties."""
+    with localcontext() as context:
+        context.rounding = ROUND_HALF_UP
+        return f"{Decimal(str(value)):,.{digits}f}"
+
+
 def _print_portfolio_snapshot(snapshot: dict[str, common.Any]) -> None:
     """Render one portfolio snapshot: totals, per-source accounts, holdings, warnings."""
+    from src.portfolio.changes import unavailable_currencies
+    from src.portfolio.compatibility import partial_valuation_basis, valuation_scope
+
+    summary = valuation_scope(snapshot.get("accounts") or [])
+    environments = " + ".join(summary["environments"]) or "—"
     totals = snapshot.get("totals") or {}
     usd = float(totals.get("usd") or 0.0)
-    cny = float(totals.get("cny") or 0.0)
+    unavailable = unavailable_currencies(snapshot)
+    cny = "—" if "CNY" in unavailable or totals.get("cny") is None else _money(totals["cny"], 0)
     state = "[green]complete[/green]" if snapshot.get("complete") else "[yellow]INCOMPLETE[/yellow]"
     common.console.print(
         f"Snapshot [cyan]{common.rich_escape(str(snapshot.get('created_at') or '?'))}[/cyan] · {state} · "
-        f"total [bold]{usd:,.2f} USD[/bold] / {cny:,.0f} CNY"
+        f"{common.rich_escape(environments)} · total [bold]{_money(usd)} USD[/bold] / {cny} CNY"
     )
 
+    currency = snapshot.get("display_currency")
+    if currency and currency not in {"USD", "CNY"} and totals.get("display") is not None:
+        amount = "—" if currency in unavailable else _money(totals["display"])
+        common.console.print(f"Display total  {amount} {common.rich_escape(currency)}")
+    if unavailable:
+        common.console.print(f"[yellow]Cannot verify {', '.join(unavailable)} rates. Refresh the portfolio.[/yellow]")
+
+    if summary["includes_test_data"]:
+        common.console.print("[yellow]Includes test data. Check data sources before relying on these balances.[/yellow]")
     accounts = common.Table(title="Sources", box=common.box.SIMPLE_HEAVY, show_lines=False)
     accounts.add_column("Source")
     accounts.add_column("Connector")
+    accounts.add_column("Environment")
     accounts.add_column("Status", justify="center")
     accounts.add_column("Total USD", justify="right")
     accounts.add_column("Last success")
     for row in snapshot.get("accounts") or []:
         ok = row.get("status") == "ok"
         total = row.get("total_usd")
+        basis = partial_valuation_basis(row.get("broker", ""), row.get("include_cash", True))
+        scope = {"holdings_only": "holdings only", "cash_excluded": "excludes cash"}.get(basis)
         accounts.add_row(
             common.rich_escape(str(row.get("label") or row.get("source_id") or "?")),
             common.rich_escape(str(row.get("broker") or "")),
-            "[green]ok[/green]" if ok else f"[red]{common.rich_escape(str(row.get('status')))}[/red]",
-            f"{float(total):,.2f}" if total is not None else "[dim]excluded[/dim]",
+            common.rich_escape(str(row.get("environment") or "unknown")),
+            (f"[yellow]{scope}[/yellow]" if scope else "[green]ok[/green]") if ok else f"[red]{common.rich_escape(str(row.get('status')))}[/red]",
+            _money(total) if total is not None else "[dim]excluded[/dim]",
             common.rich_escape(str(row.get("last_success_at") or "never")),
         )
     common.console.print(accounts)
@@ -56,18 +84,43 @@ def _print_portfolio_snapshot(snapshot: dict[str, common.Any]) -> None:
     holdings.add_column("Weight", justify="right")
     holdings.add_column("Unrealized P/L USD", justify="right")
     holdings.add_column("Sources")
-    for row in (snapshot.get("combined_holdings") or [])[:common._PORTFOLIO_CLI_MAX_HOLDINGS]:
+    combined = snapshot.get("combined_holdings") or []
+    if any(row.get("priced") is False or row.get("unrealized_pnl_usd") is None
+           for row in snapshot.get("positions", [])):
+        # Older pinned snapshots could sum partial values and gains.
+        from src.portfolio.service import PortfolioService
+
+        combined = PortfolioService._combine_holdings(snapshot["positions"])
+    for row in combined[:common._PORTFOLIO_CLI_MAX_HOLDINGS]:
         value = float(row.get("market_value_usd") or 0.0)
-        pnl = row.get("unrealized_pnl_usd")
+        incomplete = row.get("valuation_incomplete") or row.get("nav_missing")
+        pnl = None if incomplete else row.get("unrealized_pnl_usd")
         holdings.add_row(
-            common.rich_escape(str(row.get("symbol") or "?")),
+            common.rich_escape(str(row.get("canonical_id") or row.get("symbol") or "?")),
             common.rich_escape(str(row.get("asset_type") or "")),
-            f"{value:,.2f}",
-            f"{(value / usd * 100):.1f}%" if usd > 0 else "—",
-            f"{float(pnl):,.2f}" if pnl is not None else "—",
+            "—" if incomplete else _money(value),
+            f"{(value / usd * 100):.1f}%" if usd > 0 and not incomplete else "—",
+            _money(pnl) if pnl is not None else "—",
             common.rich_escape(", ".join(str(item) for item in (row.get("sources") or row.get("brokers") or []))),
         )
     common.console.print(holdings)
+    contracts = [p for p in snapshot.get("positions", []) if p.get("asset_type") == "contract"]
+    if contracts:
+        table = common.Table(title="Contract exposure · excluded from asset totals", box=common.box.SIMPLE_HEAVY)
+        table.add_column("Account")
+        table.add_column("Symbol")
+        table.add_column("Signed exposure USD", justify="right")
+        for position in contracts:
+            exposure = position.get("contract_exposure_usd")
+            table.add_row(common.rich_escape(str(position.get("source_label") or position["broker"])),
+                          common.rich_escape(position["symbol"]), _money(exposure) if exposure is not None else "—")
+        common.console.print(table)
+    if any(row.get("valuation_incomplete") and row.get("asset_type") != "contract" for row in combined):
+        common.console.print("[yellow]Missing quotes. Combined values, weights and P/L are unavailable for affected holdings.[/yellow]")
+    for row in combined:
+        if "nav_as_of" in row:
+            dates = ", ".join(row["nav_as_of"]) or "unavailable"
+            common.console.print(common.rich_escape(f"{row['symbol']} · NAV as of {dates}"))
     for warning in snapshot.get("warnings") or []:
         common.console.print(f"[yellow]![/yellow] {common.rich_escape(str(warning))}")
 
@@ -139,6 +192,10 @@ def cmd_portfolio_sources(service: common.Any | None = None) -> int:
             f"[cyan]{common.rich_escape(str(row.get('connection_id') or row.get('id')))}[/cyan]"
             f"\n[dim]{common.rich_escape(str(row.get('label') or ''))}[/dim]"
         )
+        if (row.get("portfolio_compatibility") or {}).get("level") == "experimental":
+            connection_cell += "\n[yellow]experimental[/yellow]"
+        if row.get("margin_limits_only"):
+            connection_cell += "\n[yellow]disabled · margin limits only[/yellow]"
         account_ref = str(row.get("account_ref") or "")
         if account_ref:
             connection_cell += f"\n[dim]account ····{common.rich_escape(account_ref[-4:])}[/dim]"
@@ -150,7 +207,7 @@ def cmd_portfolio_sources(service: common.Any | None = None) -> int:
             common.rich_escape(str(row.get("connector") or "")),
             common.rich_escape(str(row.get("environment") or "")),
             common.rich_escape(str(row.get("transport") or "")),
-            "[green]ok[/green]" if row.get("credentials_configured") else "[dim]-[/dim]",
+            "[dim]configured[/dim]" if row.get("credentials_configured") else "[dim]-[/dim]",
         )
     common.console.print(table)
     if not rows:
@@ -196,11 +253,70 @@ def _recover_portfolio_snapshot() -> int:
 
 def _dispatch_portfolio(args: common.argparse.Namespace) -> int:
     """Route ``vibe-trading portfolio <subcommand>``; bare ``portfolio`` shows."""
+    from src.portfolio.config import InvalidPortfolioScope
+    from src.trading.connections import DuplicateConnectionId
+
+    try:
+        return _run_portfolio(args)
+    except (DuplicateConnectionId, InvalidPortfolioScope) as exc:
+        common.console.print(f"[red]{common.rich_escape(str(exc))}[/red]")
+        return common.EXIT_RUN_FAILED
+
+
+def _run_portfolio(args: common.argparse.Namespace) -> int:
     sub = getattr(args, "portfolio_command", None) or "show"
-    if sub == "show":
-        return cmd_portfolio_show(snapshot_id=getattr(args, "snapshot_id", None))
     if sub == "recover":
         return _recover_portfolio_snapshot()
+    if sub == "show":
+        return cmd_portfolio_show(snapshot_id=getattr(args, "snapshot_id", None))
+    if sub in {"attribution", "combine"}:
+        from src.portfolio.attribution import journal_attribution
+
+        from src.portfolio.statement import MAX_CHARS
+
+        uploads = {}
+        for option, field in (("statement", "statement_csv"), ("fx_csv", "fx_csv")):
+            path = getattr(args, option, None)
+            if path is not None:
+                try:
+                    with open(path, encoding="utf-8-sig") as stream:
+                        uploads[field] = stream.read(MAX_CHARS + 1)
+                except (OSError, UnicodeError):
+                    common.console.print(f"Cannot read {option}. Choose a readable UTF-8 CSV file.")
+                    return common.EXIT_RUN_FAILED
+        try:
+            if sub == "combine":
+                from src.portfolio.combined import combined_attribution
+
+                report = combined_attribution(args.versions, args.currency, anchor=args.anchor,
+                                              through=args.through, detail_date=args.detail_date, **uploads)
+            else:
+                report = journal_attribution(args.version, args.start, args.end, **uploads)
+        except ValueError as exc:
+            common.console.print(str(exc), markup=False)
+            return common.EXIT_RUN_FAILED
+        common.console.print_json(data=report)
+        if "statement_csv" in uploads and not report["statement"]["matched"]:
+            return common.EXIT_RUN_FAILED
+        return common.EXIT_SUCCESS
+    if sub == "history":
+        if not 1 <= args.limit <= 2000:
+            common.console.print("Use --limit from 1 to 2000.")
+            return common.EXIT_RUN_FAILED
+        common.console.print_json(data={"status": "ok", "history": _portfolio_service().history(args.limit)})
+        return common.EXIT_SUCCESS
+    if sub == "accounts":
+        try:
+            overview = _portfolio_service().accounts(args.snapshot_id)
+        except ValueError as exc:
+            common.console.print(str(exc))
+            return common.EXIT_RUN_FAILED
+        common.console.print_json(data=overview)
+        return common.EXIT_SUCCESS if overview["paper_status"] == "ok" else common.EXIT_RUN_FAILED
+    if sub == "changes":
+        report = _portfolio_service().changes(args.snapshot_id, args.baseline_id, currency=getattr(args, "currency", "USD"))
+        common.console.print_json(data=report)
+        return common.EXIT_SUCCESS if report["status"] == "ok" else common.EXIT_RUN_FAILED
     if sub == "refresh":
         return cmd_portfolio_refresh()
     if sub == "sources":

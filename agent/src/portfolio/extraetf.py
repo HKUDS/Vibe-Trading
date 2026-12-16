@@ -97,9 +97,10 @@ from __future__ import annotations
 
 import csv
 import io
+import os
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Literal
@@ -245,6 +246,36 @@ class ExtraEtfExport:
         if self.kind != "transactions":
             raise ExtraEtfFormatError("this is a holdings export and holds positions, not movements")
         return self._movements
+
+
+def read_export(path: str | Path) -> ExtraEtfExport:
+    """Read and parse one extraETF export file.
+
+    The file's modification time becomes ``source_mtime`` with
+    ``as_of_source="file_mtime"``, because neither export format carries a
+    snapshot-observation column.
+
+    Args:
+        path: The exported ``.csv`` file.
+
+    Returns:
+        The parsed export.
+
+    Raises:
+        ExtraEtfFormatError: If the file cannot be read, decoded, or parsed.
+    """
+    resolved = Path(path)
+    try:
+        # Stat the same descriptor the bytes came from: a separate ``stat`` call
+        # can observe a later write than the read did, which would let the import
+        # claim a fresher observation time than the content it actually holds.
+        with resolved.open("rb") as handle:
+            data = handle.read()
+            modified = os.fstat(handle.fileno()).st_mtime
+    except OSError as exc:
+        raise ExtraEtfFormatError(f"cannot read export {resolved}: {exc}") from exc
+    source_mtime = datetime.fromtimestamp(modified, tz=timezone.utc).isoformat()
+    return parse_export(data, source_path=resolved, source_mtime=source_mtime, as_of_source="file_mtime")
 
 
 def parse_export(
@@ -520,7 +551,10 @@ def _parse_holding(
         )
     name = _required(row, "Name", number)
     instrument_type = _required(row, "Typ", number)
-    currency = _required(row, "Währung", number).upper()
+    currency = _required(row, "Währung", number)
+    if currency == "GBp":
+        raise ExtraEtfFormatError(f"row {number}: convert pence amounts to pounds and label them GBP")
+    currency = currency.upper()
     if not _CURRENCY_PATTERN.fullmatch(currency):
         raise ExtraEtfFormatError(f"row {number}: Währung is not a three-letter currency code: {row['Währung']!r}")
     portfolio_id = _required(row, "Portfolio ID", number)
@@ -601,7 +635,10 @@ def _parse_movement(header: tuple[str, ...], cells: list[str], number: int) -> d
         booked_on = datetime(year, month, day).date().isoformat()
     except ValueError as exc:
         raise ExtraEtfFormatError(f"row {number}: Datum is not a real date: {transaction_date!r}") from exc
-    currency = _required(row, "Währung", number).upper()
+    currency = _required(row, "Währung", number)
+    if currency == "GBp":
+        raise ExtraEtfFormatError(f"row {number}: convert pence amounts to pounds and label them GBP")
+    currency = currency.upper()
     if not _CURRENCY_PATTERN.fullmatch(currency):
         raise ExtraEtfFormatError(f"row {number}: Währung is not a three-letter currency code: {row['Währung']!r}")
     identifier, identifier_kind, checksum_ok = _describe_identifier(_identifier_cell(row, number))
@@ -866,17 +903,17 @@ def _describe_identifier(raw: str) -> tuple[str, str, bool | None]:
         return "", "unknown", None
     if _ISIN_PATTERN.fullmatch(identifier):
         canonical = identifier.upper()
-        return canonical, "isin", _isin_checksum_ok(canonical)
+        return canonical, "isin", isin_checksum_ok(canonical)
     if _CRYPTO_PAIR_PATTERN.fullmatch(identifier):
         return identifier, "crypto_pair", None
     return identifier, "raw_symbol", None
 
 
-def _isin_checksum_ok(value: str) -> bool:
+def isin_checksum_ok(value: str) -> bool:
     """Check an ISIN's check digit.
 
     Args:
-        value: A value already matching :data:`_ISIN_PATTERN`.
+        value: A structurally validated uppercase ISIN.
 
     Returns:
         ``True`` when the Luhn-style check digit is valid.

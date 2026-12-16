@@ -60,11 +60,19 @@ A session works on at most one project at a time; a project collects work from m
 
 A run is linked to a project only in these cases:
 
-1. **Idea-tagged backtest.** `config.json` carries `idea_id` (a strategy or factor idea) and optionally `bench_type`: `"initial"` for the first evaluation, `"periodic"` for scheduled re-benches, `"manual"` (default) for anything else, which decay monitoring ignores. The backtest records a bench row in that idea's history and links the run to it; the result's `bench_record` says `recorded`, `skipped` (failed run, no trades, missing metrics, or the same measurement already stored) or `failed` (for example an unknown `idea_id`), with a `reason`. It does not attach the session.
+1. **Idea-tagged backtest.** `config.json` carries `idea_id` (a strategy or factor idea) and optionally `bench_type`: `"initial"` for the first evaluation, `"periodic"` for scheduled re-benches, `"manual"` (default) for anything else, which decay monitoring ignores. Use a fresh directory for each new result. The tool checks the run card against the launch inputs and metrics, then links the report before recording a bench row in the idea's history. Inspect `bench_record` after every run. It says `recorded`, `skipped` (failed run, no trades, missing metrics, or the same measurement already stored) or `failed` (for example an unknown `idea_id`), with a `reason`. It does not attach the session.
 2. **`project_write` action `link`** with the idea or note `id` and `runs: [{run_dir}]` (metrics are read from `run_card.json`), a `thesis_symbol` or a `goal_id`. Any finished run under the run roots can be linked, including one from an earlier session that the user names; the edge records which session produced it.
 3. A Research Lab study of an already linked run.
 
 Nothing else is linked, attached or not: a plain backtest gets no edge until a link names it.
+
+## Reviewing linked evidence
+
+Start with `project(action="get", id=project_id)` for the pinned project. If it is missing, stop. When reviewing a specific scheduled run, read its exact `project_revision` from run history with `project(action="get", id=project_revision)`. Check the returned project and session against that firing. A plain note ID returns the latest version and lists references for earlier scheduled revisions. If an exact reference fails, report the gap. Distinguish prior conclusions from newly checked observations. Skip unavailable entries in `research` and report the gaps. Load `research_lab` and `paper_account` as needed.
+
+- For each available study, call `research_lab(action="show", request={"job_id": study_id, "report_sha256": report_sha256})` with that entry’s values. Treat a mismatch as a gap. Keep validation and holdout returns separate. For factor audits, check source_check before describing the definitions as unchanged. Without audit_sha256 report that there is no historical input baseline. A synthetic audit provides no return evidence.
+- For each explicitly linked simulation, use `paper_account(action="show", account_id=account_id)`. Cite the date and currency of the latest confirmed close. Exclude hindsight, provisional and gap rows. For longer series use `paper_account(action="history", account_id=account_id)`, newest first. Follow `next_offset` when a page contains `rows`. Never bridge a pending or invalid close. Compare returns only over aligned periods.
+- Cite source IDs and dates in the briefing. Do not trade, advance a simulation or schedule another job during a read-only review. A scheduled briefing is filed by the scheduler.
 
 ## Gated search
 

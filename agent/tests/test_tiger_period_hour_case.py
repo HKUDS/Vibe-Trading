@@ -11,12 +11,12 @@ class _FakeTigerQuote:
 
     def get_bars(self, symbols, period=None, limit=None):
         self.calls.append({"period": period, "limit": limit})
-        return []
+        return [{"symbol": symbols[0], "time": 1, "open": 1, "close": 1, "high": 1, "low": 1}]
 
 
 def test_tiger_period_map_accepts_project_hour_tokens() -> None:
     assert tg._PERIOD_MAP["1H"] == "60min"
-    assert tg._PERIOD_MAP["4H"] == "60min"
+    assert tg._PERIOD_MAP["4H"] == "4hour"
     assert tg._PERIOD_MAP["1h"] == "60min"
     assert tg._PERIOD_MAP["1m"] == "1min"
     assert tg._PERIOD_MAP["1M"] == "month"

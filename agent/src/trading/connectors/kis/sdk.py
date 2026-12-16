@@ -21,7 +21,11 @@ https://apiportal.koreainvestment.com before relying on this in production.
 
 from __future__ import annotations
 
+from src.trading.connectors._shared import save_private_config
+from hashlib import sha256
 import json
+import math
+import re
 import os
 import time
 from dataclasses import asdict, dataclass
@@ -33,7 +37,8 @@ from zoneinfo import ZoneInfo
 import requests
 
 from src.config.paths import get_runtime_root
-from src.trading.connectors._shared import save_private_config
+from src.trading.order_terms import order_terms_error
+from src.trading.connectors.kis.directory import search_instruments as search_instruments
 
 #: KIS dates (order history, chart ranges) are Korea Standard Time, not the
 #: machine's local clock.
@@ -122,9 +127,7 @@ class KISConfig:
             e.g. ``"01"``.
         profile: ``paper`` or ``live-readonly``.
         timeout: Network timeout in seconds.
-        readonly: Not consulted by the order methods. Whether a profile may place or
-            cancel orders is gated first by its ``TradingProfile.readonly`` in the
-            trading service.
+        readonly: Only the explicit paper trading profile enables writes.
     """
 
     app_key: str = ""
@@ -259,6 +262,7 @@ def check_status(config: KISConfig | None = None) -> dict[str, Any]:
         return report
 
     report["account"] = {"profile": cfg.profile, "is_paper": cfg.is_paper}
+    report["connection_state"] = "account_checked"
     return report
 
 
@@ -266,18 +270,23 @@ def get_account_snapshot(config: KISConfig | None = None) -> dict[str, Any]:
     """Fetch cash/valuation summary (account.summary, ``output2``) for the account."""
     cfg = config or load_config()
     payload = _balance(cfg)
-    summary = _first_row(payload.get("output2"))
+    summaries = payload.get("output2")
+    if not isinstance(summaries, list) or len(summaries) != 1 or not isinstance(summaries[0], Mapping):
+        raise KISAPIError("KIS balance requires one output2 summary. Refresh the account.")
+    summary = summaries[0]
 
     return {
         "status": "ok",
         "profile": cfg.profile,
         "is_paper": cfg.is_paper,
         "host": cfg.base_url,
+        "account_scope": _account_scope(cfg),
         "account": {
             "currency": "KRW",
-            "cash": _as_float(summary.get("dnca_tot_amt")),
+            "cash": _number(summary, "dnca_tot_amt"),
+            "equity": _number(summary, "nass_amt"),
             "settlement_cash": _as_float(summary.get("prvs_rcdl_excc_amt")),
-            "total_evaluation": _as_float(summary.get("tot_evlu_amt")),
+            "total_evaluation": _number(summary, "tot_evlu_amt"),
             "purchase_amount": _as_float(summary.get("pchs_amt_smtl_amt")),
             "unrealized_pnl": _as_float(summary.get("evlu_pfls_smtl_amt")),
         },
@@ -289,12 +298,14 @@ def get_positions(config: KISConfig | None = None) -> dict[str, Any]:
     cfg = config or load_config()
     payload = _balance(cfg)
     rows = []
-    for item in _as_list(payload.get("output1")):
-        quantity = _as_float(item.get("hldg_qty"))
-        if quantity <= 0:
+    for item in _records(payload, "output1"):
+        quantity = _quantity(item, "hldg_qty")
+        if quantity == 0:
             continue
         rows.append({
-            "symbol": item.get("pdno", ""),
+            "symbol": _required_text(item, "pdno"),
+            "market": "KRX",
+            "currency": "KRW",
             "name": item.get("prdt_name", ""),
             "quantity": quantity,
             "average_cost": _as_float(item.get("pchs_avg_pric")),
@@ -303,7 +314,8 @@ def get_positions(config: KISConfig | None = None) -> dict[str, Any]:
             "unrealized_pnl_rate": _as_float(item.get("evlu_pfls_rt")),
         })
 
-    return {"status": "ok", "profile": cfg.profile, "is_paper": cfg.is_paper, "positions": rows}
+    return {"status": "ok", "profile": cfg.profile, "is_paper": cfg.is_paper,
+            "account_scope": _account_scope(cfg), "positions": rows}
 
 
 def get_open_orders(
@@ -320,7 +332,7 @@ def get_open_orders(
     today = _kst_today()
 
     items: list[Mapping[str, Any]] = []
-    seen: set[tuple[str, str]] = set()
+    seen: dict[tuple[str, str], dict] = {}
     venue_errors: list[str] = []
     for exchange_id in _EXCHANGE_IDS_INQUIRY:
         try:
@@ -334,6 +346,7 @@ def get_open_orders(
                     "INQR_STRT_DT": today,
                     "INQR_END_DT": today,
                     "SLL_BUY_DVSN_CD": "00",
+                    "PDNO": "",
                     "CCLD_DVSN": "00",
                     "ORD_GNO_BRNO": "",
                     "ODNO": "",
@@ -346,27 +359,32 @@ def get_open_orders(
                 },
             )
         except KISAPIError as exc:
-            # One venue rejecting the filter must not hide the others' fills.
+            # Collect every failed venue before refusing an incomplete result.
             venue_errors.append(f"{exchange_id}: {exc}")
             continue
-        for item in _as_list(payload.get("output1")):
-            # odno is unique per order per day; ord_dt guards a day rollover
-            # mid-call. A row without one is kept rather than silently dropped.
-            key = (str(item.get("ord_dt") or ""), str(item.get("odno") or ""))
-            if key[1] and key in seen:
+        venue_orders = set()
+        for item in _records(payload, "output1"):
+            key = (_required_text(item, "ord_dt"), _required_text(item, "odno"))
+            if key[0] != today:
+                raise KISAPIError("KIS returned an order outside the requested KST day. Refresh the inquiry.")
+            if key in venue_orders:
+                raise KISAPIError("Repeated KIS order within one venue. Refresh the inquiry.")
+            venue_orders.add(key)
+            row = _order_to_dict(item)
+            if key in seen:
+                if seen[key] != row:
+                    raise KISAPIError("KIS venues returned conflicting order records. Refresh the inquiry.")
                 continue
-            seen.add(key)
-            items.append(item)
+            seen[key] = row
+            items.append(row)
 
     open_orders, executions = [], []
     if venue_errors:
         raise KISAPIError("KIS order inquiry is incomplete: " + "; ".join(venue_errors))
-    for item in items:
-        row = _order_to_dict(item)
-        remaining = _as_float(item.get("rmn_qty"))
-        if remaining > 0:
+    for row in items:
+        if row["remaining_quantity"] > 0:
             open_orders.append(row)
-        elif include_executions:
+        if include_executions and row["filled_quantity"] > 0:
             executions.append(row)
 
     result: dict[str, Any] = {
@@ -376,6 +394,7 @@ def get_open_orders(
         "open_orders": open_orders,
     }
     if include_executions:
+        result["execution_scope"] = "kis_order_totals"
         result["executions"] = executions
     return result
 
@@ -395,16 +414,18 @@ def get_quote(symbol: str, *, config: KISConfig | None = None, **_: Any) -> dict
     except KISAPIError as exc:
         return {"status": "error", "error": str(exc), "symbol": ticker}
 
-    row = payload.get("output") or {}
+    row = payload.get("output")
+    if not isinstance(row, Mapping) or row.get("stck_shrn_iscd") != ticker:
+        raise KISAPIError("Missing or mismatched KIS ticker. Check the KRX code.")
     return {
         "status": "ok",
         "symbol": ticker,
         "quote": {
-            "last": _as_float(row.get("stck_prpr")),
+            "last": _positive(row, "stck_prpr"),
             "open": _as_float(row.get("stck_oprc")),
             "high": _as_float(row.get("stck_hgpr")),
             "low": _as_float(row.get("stck_lwpr")),
-            "prev_close": _as_float(row.get("stck_sdpr")),
+            "reference_price": _as_float(row.get("stck_sdpr")),
             "change_rate": _as_float(row.get("prdy_ctrt")),
             "volume": _as_float(row.get("acml_vol")),
         },
@@ -453,9 +474,35 @@ def get_historical_bars(
     except KISAPIError as exc:
         return {"status": "error", "error": str(exc), "symbol": ticker}
 
-    bars = [_bar_to_dict(item) for item in reversed(_as_list(payload.get("output2")))]
     capped = max(int(limit), 0)
-    return {"status": "ok", "symbol": ticker, "period": period, "bars": bars[-capped:] if capped else []}
+    bars = []
+    if capped:
+        instrument = payload.get("output1")
+        if not isinstance(instrument, Mapping) or instrument.get("stck_shrn_iscd") != ticker:
+            raise KISAPIError("Missing or mismatched KIS history ticker. Check the KRX code.")
+        bars = [_bar_to_dict(item) for item in reversed(_records(payload, "output2"))]
+        if not bars or any(a["time"] >= b["time"] for a, b in zip(bars, bars[1:])):
+            raise KISAPIError("Missing or unordered KIS history. Check the instrument and date range.")
+    return {"status": "ok", "symbol": ticker, "period": period, "bars": bars[-capped:]}
+
+
+def _whole(value: Any, minimum: int) -> bool:
+    return (type(value) is int or type(value) is float and value.is_integer()) and minimum <= value <= 2**53 - 1
+
+
+def _receipt(payload: Mapping[str, Any]) -> tuple[str, str] | None:
+    """Accept either documented casing, never conflicting receipt identifiers."""
+    output = payload.get("output")
+    if str(payload.get("rt_cd")) != "0" or not isinstance(output, Mapping):
+        return None
+    fields = []
+    for key in ("ODNO", "KRX_FWDG_ORD_ORGNO"):
+        value = output.get(key, output.get(key.lower()))
+        if (not isinstance(value, str) or not re.fullmatch(r"[0-9]+", value.strip())
+                or output.get(key.lower(), value) != value):
+            return None
+        fields.append(value.strip())
+    return fields[0], fields[1]
 
 
 def place_order(
@@ -487,12 +534,14 @@ def place_order(
     cfg = config or load_config()
 
     # ---- HARD GUARD: no live-trade profile wired yet (must run first) ----
-    if not cfg.is_paper:
+    if not cfg.is_paper or cfg.profile != "paper":
         return {"status": "error", "error": _LIVE_ORDER_ERROR}
+    if cfg.readonly is not False:
+        return {"status": "error", "error": "Select kis-paper-trade to submit a demo request."}
 
     ticker = str(symbol or "").strip().upper()
-    if not ticker:
-        return {"status": "error", "error": "symbol is required"}
+    if not re.fullmatch(r"[0-9]{6}", ticker):
+        return {"status": "error", "error": "Use a six-digit KRX ticker."}
 
     side_token = str(side or "").strip().lower()
     if side_token not in ("buy", "sell"):
@@ -504,16 +553,13 @@ def place_order(
 
     if notional is not None:
         return {"status": "error", "error": "KIS requires a share quantity; notional-based sizing is not supported"}
-    if quantity is None or float(quantity) < 1:
+    if not _whole(quantity, 1):
         return {"status": "error", "error": "quantity must be a positive whole number of shares"}
-    if float(quantity) != int(float(quantity)):
-        return {"status": "error", "error": "quantity must be a whole number of shares"}
     qty = int(quantity)
-
-    if type_token == "limit" and limit_price is None:
-        return {"status": "error", "error": "limit order requires limit_price"}
-    if type_token == "limit" and float(limit_price) != int(float(limit_price)):
-        return {"status": "error", "error": "limit_price must be a whole KRW amount"}
+    if error := order_terms_error("kis", "paper", type_token, limit_price, time_in_force):
+        return {"status": "error", "error": error}
+    if type_token == "limit" and not _whole(limit_price, 1):
+        return {"status": "error", "error": "limit_price must be a positive whole KRW amount"}
 
     ord_dvsn = "00" if type_token == "limit" else "01"  # 00=지정가, 01=시장가
     unit_price = str(int(limit_price)) if type_token == "limit" else "0"
@@ -534,12 +580,14 @@ def place_order(
         },
     )
 
-    output = payload.get("output") or {}
+    receipt = _receipt(payload)
+    if not receipt:
+        return {"status": "error", "error": "Order unconfirmed. Check KIS paper orders before retrying."}
     return {
-        "status": "ok" if str(payload.get("rt_cd")) == "0" else "error",
-        "error": None if str(payload.get("rt_cd")) == "0" else str(payload.get("msg1") or "order rejected"),
-        "order_id": output.get("ODNO", ""),
-        "order_branch": output.get("KRX_FWDG_ORD_ORGNO", ""),
+        "status": "ok",
+        "error": None,
+        "order_id": receipt[0],
+        "order_branch": receipt[1],
         "symbol": ticker,
         "side": side_token,
         "profile": cfg.profile,
@@ -574,19 +622,23 @@ def cancel_order(
     cfg = config or load_config()
 
     # ---- HARD GUARD: no live-trade profile wired yet (must run first) ----
-    if not cfg.is_paper:
+    if not cfg.is_paper or cfg.profile != "paper":
         return {"status": "error", "error": _LIVE_ORDER_ERROR}
+    if cfg.readonly is not False:
+        return {"status": "error", "error": "Select kis-paper-trade to submit a demo request."}
 
     clean_id = str(order_id or "").strip()
-    if not clean_id:
-        return {"status": "error", "error": "order_id is required"}
-    if quantity is not None and (float(quantity) < 0 or float(quantity) != int(float(quantity))):
+    if not re.fullmatch(r"[0-9]+", clean_id):
+        return {"status": "error", "error": "Use the numeric KIS order_id."}
+    if quantity is not None and not _whole(quantity, 0):
         return {"status": "error", "error": "quantity must be 0 (cancel all) or a whole number of shares"}
 
-    branch = str(order_branch or "").strip()
+    if not isinstance(order_branch, str):
+        return {"status": "error", "error": "Use the KIS order_branch as text."}
+    branch = order_branch.strip()
     if not branch:
-        branch = _lookup_order_branch(cfg, clean_id)
-    if not branch:
+        branch = _lookup_order_branch(cfg, clean_id, symbol)
+    if not re.fullmatch(r"[0-9]+", branch):
         return {
             "status": "error",
             "error": (
@@ -595,7 +647,7 @@ def cancel_order(
             ),
         }
 
-    qty = int(float(quantity)) if quantity else 0
+    qty = int(quantity) if quantity else 0
     payload = _post(
         cfg,
         "/uapi/domestic-stock/v1/trading/order-rvsecncl",
@@ -614,15 +666,21 @@ def cancel_order(
         },
     )
 
-    ok = str(payload.get("rt_cd")) == "0"
+    receipt = _receipt(payload)
+    if not receipt:
+        return {"status": "error", "cancel_state": "unknown",
+                "error": "Cancellation unconfirmed. Check KIS paper orders before retrying."}
     return {
-        "status": "ok" if ok else "error",
-        "error": None if ok else str(payload.get("msg1") or "cancel rejected"),
+        "status": "ok",
+        "error": None,
+        "cancel_request_id": receipt[0],
+        "cancel_request_branch": receipt[1],
         "order_id": clean_id,
         "symbol": symbol.strip().upper() if isinstance(symbol, str) and symbol.strip() else None,
         "profile": cfg.profile,
         "is_paper": cfg.is_paper,
-        "cancelled": ok,
+        "cancel_state": "requested",
+        "cancellation_confirmed": False,
     }
 
 
@@ -631,7 +689,7 @@ def cancel_order(
 # ---------------------------------------------------------------------------
 
 
-def _lookup_order_branch(cfg: KISConfig, order_id: str) -> str:
+def _lookup_order_branch(cfg: KISConfig, order_id: str, symbol: str | None) -> str:
     """Resolve ``KRX_FWDG_ORD_ORGNO`` for ``order_id`` from today's order list.
 
     ``place_order`` returns the branch code directly, but a caller that only
@@ -639,13 +697,14 @@ def _lookup_order_branch(cfg: KISConfig, order_id: str) -> str:
     it, and KIS requires it to identify which order ``cancel_order`` targets.
     """
     try:
-        orders = get_open_orders(cfg, include_executions=True)
+        orders = get_open_orders(cfg, include_executions=False)
     except (KISAPIError, KISConfigError):
         return ""
-    for row in (*orders.get("open_orders", []), *orders.get("executions", [])):
-        if str(row.get("order_id") or "") == order_id:
-            return str(row.get("order_branch") or "")
-    return ""
+    matches = [row for row in orders["open_orders"] if row.get("order_id") == order_id]
+    if len(matches) != 1 or (symbol and matches[0].get("symbol") != symbol.strip().upper()):
+        return ""
+    branch = matches[0].get("order_branch")
+    return branch.strip() if isinstance(branch, str) else ""
 
 
 def _balance(cfg: KISConfig) -> dict[str, Any]:
@@ -699,11 +758,12 @@ def _access_token(cfg: KISConfig) -> str:
             json={"grant_type": "client_credentials", "appkey": cfg.app_key, "appsecret": cfg.app_secret},
             headers={"content-type": "application/json; charset=utf-8"},
             timeout=cfg.timeout,
+            allow_redirects=False,
         )
     except requests.RequestException as exc:
-        raise KISAPIError(f"KIS token request failed: {exc}") from exc
-    if response.status_code >= 400:
-        raise KISAPIError(f"KIS token issuance returned HTTP {response.status_code}: {_error_message(response)}")
+        raise KISAPIError(f"KIS token request failed ({type(exc).__name__}). Check connectivity.") from None
+    if not 200 <= response.status_code < 300:
+        raise KISAPIError(f"KIS token issuance returned HTTP {response.status_code}. Check the configured environment.")
 
     body = response.json()
     token = str(body.get("access_token") or "")
@@ -748,7 +808,11 @@ def _get(cfg: KISConfig, path: str, *, tr_id: str, params: Mapping[str, Any]) ->
 
 
 def _post(cfg: KISConfig, path: str, *, tr_id: str, body: Mapping[str, Any]) -> dict[str, Any]:
-    payload, _headers_out = _request(cfg, "POST", path, tr_id=tr_id, body=body)
+    try:
+        payload, _headers_out = _request(cfg, "POST", path, tr_id=tr_id, body=body)
+    except KISAPIError:
+        # The original response may contain private broker text. Do not replay.
+        raise KISAPIError("KIS request unconfirmed. Check paper orders before retrying.") from None
     return payload
 
 
@@ -780,17 +844,19 @@ def _get_paginated(
     last_body: dict[str, Any] = {}
     tr_cont = ""
     page_params = dict(params)
+    cursors = set()
     for _ in range(_MAX_CONTINUATION_PAGES):
         body, headers = _request(cfg, "GET", path, tr_id=tr_id, params=page_params, tr_cont=tr_cont)
         last_body = body
-        if not isinstance(body.get(rows_key), list):
-            raise KISAPIError(f"KIS {path} returned no valid {rows_key} list; inquiry is incomplete")
-        rows.extend(_as_list(body.get(rows_key)))
+        rows.extend(_records(body, rows_key))
         if str(headers.get("tr_cont", "")) not in ("F", "M"):
             break
+        cursor = (body.get("ctx_area_fk100", ""), body.get("ctx_area_nk100", ""))
+        if not all(isinstance(part, str) for part in cursor) or not any(part.strip() for part in cursor) or cursor in cursors:
+            raise KISAPIError("Missing or repeated KIS continuation. Refusing a truncated inquiry.")
+        cursors.add(cursor)
         page_params = dict(params)
-        page_params["CTX_AREA_FK100"] = body.get("ctx_area_fk100", "")
-        page_params["CTX_AREA_NK100"] = body.get("ctx_area_nk100", "")
+        page_params["CTX_AREA_FK100"], page_params["CTX_AREA_NK100"] = cursor
         tr_cont = "N"
     else:
         raise KISAPIError(
@@ -812,6 +878,8 @@ def _request(
     body: Mapping[str, Any] | None = None,
     tr_cont: str = "",
 ) -> tuple[dict[str, Any], Mapping[str, str]]:
+    if method.upper() != "GET" and (method.upper() != "POST" or cfg.profile != "paper" or cfg.readonly is not False):
+        raise KISConfigError("KIS writes require the paper trading profile.")
     missing = _missing_fields(cfg)
     if missing:
         raise KISConfigError(f"KIS connector not configured: missing {', '.join(missing)}.")
@@ -825,9 +893,13 @@ def _request(
                 params=dict(params or {}),
                 json=dict(body) if body is not None else None,
                 timeout=cfg.timeout,
+                allow_redirects=False,
             )
         except requests.RequestException as exc:
-            raise KISAPIError(f"KIS request failed: {exc}") from exc
+            raise KISAPIError(f"KIS request failed ({type(exc).__name__}). Check connectivity.") from None
+
+        if 300 <= response.status_code < 400:
+            raise KISAPIError("KIS redirect refused. Check the configured environment.")
 
         if response.status_code >= 400:
             message = _error_message(response)
@@ -838,6 +910,8 @@ def _request(
             # until the file ages out — which would silently mute monitoring.
             if attempt == 0 and _is_expired_token(message):
                 _clear_token_cache(cfg)
+                if method.upper() != "GET":
+                    raise KISAPIError("KIS token expired. Check paper orders before retrying.")
                 continue
             if response.status_code in (401, 403):
                 raise KISAPIError("KIS API authentication failed: check app_key/app_secret.")
@@ -848,10 +922,14 @@ def _request(
             raise KISAPIError("KIS API returned invalid JSON.") from exc
         if not isinstance(payload, dict):
             raise KISAPIError("KIS API returned a non-object response.")
+        if method.upper() == "GET" and payload.get("rt_cd") is None:
+            raise KISAPIError("Missing KIS rt_cd. Refresh the inquiry.")
         if payload.get("rt_cd") is not None and str(payload["rt_cd"]) != "0":
             message = _error_message(response)
             if attempt == 0 and _is_expired_token(message):
                 _clear_token_cache(cfg)
+                if method.upper() != "GET":
+                    raise KISAPIError("KIS token expired. Check paper orders before retrying.")
                 continue
             raise KISAPIError(f"KIS API rejected the request: {message}")
         return payload, response.headers
@@ -905,37 +983,80 @@ def _public_config(cfg: KISConfig) -> dict[str, Any]:
     return data
 
 
-def _first_row(value: Any) -> dict[str, Any]:
-    rows = _as_list(value)
-    return dict(rows[0]) if rows and isinstance(rows[0], Mapping) else {}
+def _account_scope(cfg: KISConfig) -> str:
+    # Compare the account requested on each read without exposing CANO.
+    return sha256(json.dumps([cfg.environment, cfg.account_no, cfg.account_product_code]).encode()).hexdigest()
 
 
-def _as_list(value: Any) -> list[Any]:
-    if value is None:
-        return []
-    if isinstance(value, (list, tuple)):
-        return list(value)
-    return [value]
+def _records(payload, key):
+    rows = payload.get(key)
+    if not isinstance(rows, list) or not all(isinstance(row, Mapping) for row in rows):
+        raise KISAPIError(f"KIS {key} inquiry is incomplete. Refresh before using it.")
+    return rows
 
 
-def _as_float(value: Any) -> float:
+def _required_text(row, key):
+    value = row.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise KISAPIError(f"Missing KIS {key}. Refresh the inquiry.")
+    return value.strip()
+
+
+def _as_float(value: Any) -> float | None:
+    if value is None or isinstance(value, str) and not value.strip():
+        return None
     try:
-        return float(value)
-    except (TypeError, ValueError):
-        return 0.0
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        raise KISAPIError("Invalid KIS amount. Refresh the inquiry.") from None
+    if isinstance(value, bool) or not math.isfinite(number):
+        raise KISAPIError("Invalid KIS amount. Refresh the inquiry.")
+    return number
+
+
+def _number(row, key):
+    value = _as_float(row.get(key))
+    if value is None:
+        raise KISAPIError(f"Missing KIS {key}. Refresh the inquiry.")
+    return value
+
+
+def _positive(row, key):
+    value = _number(row, key)
+    if value <= 0:
+        raise KISAPIError(f"Invalid KIS {key}. Check the market session.")
+    return value
+
+
+def _quantity(row, key):
+    value = _number(row, key)
+    if value < 0 or value >= 2**53 or not value.is_integer():
+        raise KISAPIError(f"Invalid KIS {key}. Check the share quantity.")
+    return value
 
 
 def _order_to_dict(item: Any) -> dict[str, Any]:
+    side = {"01": "sell", "02": "buy"}.get(item.get("sll_buy_dvsn_cd"))
+    named = {"매수": "buy", "매도": "sell"}.get(item.get("sll_buy_dvsn_cd_name"))
+    if side and named and side != named:
+        raise KISAPIError("KIS order side fields disagree. Refresh the inquiry.")
+    filled = _quantity(item, "tot_ccld_qty")
+    remaining = _quantity(item, "rmn_qty")
+    quantity = _quantity(item, "ord_qty") if item.get("ord_qty") not in (None, "") else None
+    # Cancelled shares may account for a gap between the two sides.
+    if quantity is not None and (quantity == 0 or filled + remaining > quantity):
+        raise KISAPIError("Inconsistent KIS order quantities. Check the order in KIS and refresh.")
     return {
-        "order_id": item.get("odno", ""),
+        "order_id": _required_text(item, "odno"),
+        "order_date": _required_text(item, "ord_dt"),
         "order_branch": item.get("ord_gno_brno", ""),
-        "symbol": item.get("pdno", ""),
+        "symbol": _required_text(item, "pdno"),
         "name": item.get("prdt_name", ""),
-        "side": "buy" if str(item.get("sll_buy_dvsn_cd_name", "")).find("매수") >= 0 else "sell",
+        "side": side or named,
         "order_type": item.get("ord_dvsn_name", ""),
-        "quantity": _as_float(item.get("ord_qty")),
-        "filled_quantity": _as_float(item.get("tot_ccld_qty")),
-        "remaining_quantity": _as_float(item.get("rmn_qty")),
+        "quantity": quantity,
+        "filled_quantity": filled,
+        "remaining_quantity": remaining,
         "price": _as_float(item.get("ord_unpr")),
         "avg_fill_price": _as_float(item.get("avg_prvs")),
         "ordered_at": item.get("ord_tmd", ""),
@@ -943,11 +1064,20 @@ def _order_to_dict(item: Any) -> dict[str, Any]:
 
 
 def _bar_to_dict(item: Any) -> dict[str, Any]:
-    return {
-        "time": item.get("stck_bsop_date"),
-        "open": _as_float(item.get("stck_oprc")),
-        "high": _as_float(item.get("stck_hgpr")),
-        "low": _as_float(item.get("stck_lwpr")),
-        "close": _as_float(item.get("stck_clpr")),
-        "volume": _as_float(item.get("acml_vol")),
+    day = _required_text(item, "stck_bsop_date")
+    try:
+        if datetime.strptime(day, "%Y%m%d").strftime("%Y%m%d") != day:
+            raise ValueError
+    except ValueError:
+        raise KISAPIError("Invalid KIS bar date. Check the requested history.") from None
+    row = {
+        "time": day,
+        "open": _positive(item, "stck_oprc"),
+        "high": _positive(item, "stck_hgpr"),
+        "low": _positive(item, "stck_lwpr"),
+        "close": _positive(item, "stck_clpr"),
+        "volume": _quantity(item, "acml_vol"),
     }
+    if any(not row["low"] <= row[key] <= row["high"] for key in ("open", "close")):
+        raise KISAPIError("Inconsistent KIS price range. Check the requested history.")
+    return row

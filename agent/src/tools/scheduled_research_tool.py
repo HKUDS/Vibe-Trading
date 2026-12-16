@@ -17,7 +17,7 @@ class ScheduledResearchTool(BaseTool):
 
     name = "scheduled_research"
     description = (
-        "Use reports for published result references and setup for redacted configuration checks. Use notifications for recent delivery status without addresses. Use inbox for cross-session task decisions, worker state and research results. Use status for Paper, Shadow and thesis automation state, optionally by job_id. Inspect scheduled research and prepare create/cancel proposals. This is "
+        "Use reports for published result references and setup for redacted configuration checks. Use notifications for recent delivery status without addresses. Use inbox for cross-session task decisions, worker state and research results. Portfolio tasks expose status only. Use status for Paper, Shadow and thesis automation state, optionally by job_id. Inspect scheduled research and prepare create/cancel proposals. This is "
         "the only scheduled-research tool and is READ-ONLY: propose_create and "
         "propose_cancel never change jobs. A human must confirm the proposal in "
         "the current surface before it is committed."
@@ -41,8 +41,8 @@ class ScheduledResearchTool(BaseTool):
                 ],
             },
             "report_offset": {"type": "integer", "minimum": 0, "description": "Use next_offset to list earlier reports with the same report_source."},
-            "report_source": {"type": "string", "enum": ["backtest", "portfolio", "desk", "agent"],
-                              "description": "Filter reports by source."},
+            "report_source": {"type": "string", "enum": ["backtest", "portfolio", "desk", "agent", "research", "review"],
+                              "description": "Filter reports. For research use run_id and version as research_lab show job_id and report_sha256. For review call project get with project_revision as id."},
             "job_id": {"type": "string", "description": "Exact task ID for controls. Use paper:<id> or thesis:<symbol> for tracking. Check is tracking only."},
             "draft": {
                 "type": "object",
@@ -129,7 +129,7 @@ class ScheduledResearchTool(BaseTool):
             fields = ("source", "run_id", "variant", "version", "status", "created_at", "parts")
             payload = {"total": page["total"], "errors": page["errors"], "url": "/reports",
                        "next_offset": offset + 10 if offset + 10 < page["total"] else None,
-                       "items": [{k: row[k] for k in fields if k in row} for row in page["items"]]}
+                       "items": [{k: row[k] for k in (*fields, "study_action", "report_hash_origin", "project_revision") if k in row} for row in page["items"]]}
         elif action == "notifications":
             from src.notifications.store import snapshot as receipts
 
@@ -143,7 +143,7 @@ class ScheduledResearchTool(BaseTool):
         elif action == "inbox":
             from src.scheduling.inbox import snapshot
 
-            payload = snapshot(limit=10)
+            payload = snapshot(limit=10, for_chat=True)
         elif action == "status":
             from src.scheduling.automation import snapshot
 

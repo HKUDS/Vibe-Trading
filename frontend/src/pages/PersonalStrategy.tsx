@@ -1,3 +1,11 @@
+import { AttributionError } from "@/components/portfolio/SessionAttribution";
+import { ShadowEvidence } from "@/components/portfolio/ShadowEvidence";
+import { shadowFigure, shadowWarning } from "@/lib/shadowComparison";
+import { ExecutionComparison } from "@/components/portfolio/ExecutionComparison";
+import { LinkResearch } from "@/components/projects/LinkResearch";
+import { ReturnPeriods, ShadowPeriods } from "@/components/portfolio/ReturnPeriods";
+import { JournalImport } from "@/components/portfolio/JournalImport";
+import { JournalAttribution, JournalWarning } from "@/components/portfolio/JournalAttribution";
 import { useState, useEffect } from "react";
 import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
@@ -15,13 +23,19 @@ const pct = (v: number) =>
   v.toLocaleString(undefined, { style: "percent", maximumFractionDigits: 2 });
 export function PersonalStrategy() {
   const { t } = useTranslation();
+  const [loaded, setLoaded] = useState(false);
   const [rows, setRows] = useState<PersonalVersion[]>([]);
   const [version, select] = useState("");
   const [result, show] = useState<PersonalResult>();
+  const [test, setTest] = useState<PersonalResult>();
   const [busy, wait] = useState(false);
   const [error, fail] = useState("");
-  const current = rows.find((r) => r.version === version);
+  const usable = rows.filter(r => !r.error);
+  const current = usable.find((r) => r.version === version);
   const model = current?.model;
+  const firstReason = current?.quarters[0]?.reason;
+  const fundingError = firstReason?.startsWith("journal_nonpositive_capital:") &&
+    current?.quarters.every(q => q.reason === firstReason) ? firstReason : null;
   const latest = rows.find((r) => r.source_id === current?.source_id);
   const opening = latest?.opening;
   useEffect(() => {
@@ -31,7 +45,8 @@ export function PersonalStrategy() {
       .then((items) => {
         if (valid) {
           setRows(items);
-          select(items[0]?.version ?? "");
+          setLoaded(true);
+          select(items.find(r => !r.error)?.version ?? "");
         }
       })
       .catch((e) => {
@@ -41,18 +56,19 @@ export function PersonalStrategy() {
       valid = false;
     };
   }, []);
-  async function review() {
+  async function evaluate(action: "review" | "backtest") {
     if (!current) return;
     wait(true);
     fail("");
     try {
-      show(
-        await personalApi.execute({
-          action: "review",
-          source_id: current.source_id,
-          version,
-        }),
-      );
+      const response = await personalApi.execute({
+        action,
+        source_id: current.source_id,
+        version,
+        ...(action === "backtest" ? { robustness: true } : {}),
+      });
+      if (action === "review") show(response);
+      else setTest(response);
     } catch (e) {
       fail((e as Error).message);
     } finally {
@@ -64,7 +80,16 @@ export function PersonalStrategy() {
       disabled={busy}
       className="space-y-4 rounded-xl border border-border bg-card p-5"
     >
-      {!rows.length ? (
+      <JournalWarning rows={rows} />
+      {loaded && <JournalImport key={version} latest={latest?.error ? undefined : latest} busy={busy} onBusy={wait}
+        onSaved={(items, saved) => {
+          setRows(items);
+          select(saved);
+          setTest(undefined);
+          show(undefined);
+          fail("");
+        }} />}
+      {!usable.length ? (
         <Link
           className="text-primary"
           to="/"
@@ -81,11 +106,12 @@ export function PersonalStrategy() {
               value={version}
               onChange={(e) => {
                 select(e.target.value);
+                setTest(undefined);
                 show(undefined);
                 fail("");
               }}
             >
-              {rows.map((r) => (
+              {usable.map((r) => (
                 <option key={r.version} value={r.version}>
                   {r.market.toUpperCase()} · {r.through} ·{" "}
                   {r.source_id.slice(0, 6)} / {r.version.slice(0, 10)}{" "}
@@ -94,7 +120,12 @@ export function PersonalStrategy() {
               ))}
             </select>
           </label>
-          {current && (
+          {current && <JournalAttribution version={current.version} />}
+          {fundingError ? (
+            <p role="alert" className="text-warning">
+              <AttributionError message={fundingError} />
+            </p>
+          ) : current && (
             <div className="flex flex-wrap gap-4 text-muted-foreground">
               {current.quarters.map((q) => (
                 <span key={q.quarter}>
@@ -146,11 +177,12 @@ export function PersonalStrategy() {
               </div>
 
               <div className="flex flex-wrap gap-4 text-primary">
-                <button onClick={review}>{t("paper.review")}</button>
+                <button onClick={() => evaluate("review")}>{t("paper.review")}</button>
+                <button onClick={() => evaluate("backtest")}>{t("paper.journalBacktest")}</button>
                 {[
                   t("paper.validate"),
                   t("paper.fromRun"),
-                  t("paper.track"),
+                  ...(latest?.error ? [] : [t("paper.track")]),
                 ].map((text) => (
                   <Link
                     key={text}
@@ -170,17 +202,50 @@ export function PersonalStrategy() {
                   </Link>
                 ))}
               </div>
-              {result?.windows && (
-                <div>
-                  <p>{t("paper.overlap")}</p>
-                  {result.windows.map((w) => (
-                    <p key={w.test_end}>
-                      {w.test_start} – {w.test_end} · {t("paper.real")}{" "}
-                      {pct(w.real_return)} · {t("paper.title")}{" "}
-                      {pct(w.paper_return)}
+              {test?.version === version && test.metrics && test.run_id && test.report_sha256 && (
+                <section className="space-y-3 rounded-lg border border-border p-4" aria-live="polite">
+                  <h3 className="font-medium">
+                    {t("paper.journalBacktest")} · <bdi>{test.start} – {test.end}</bdi>
+                  </h3>
+                  <dl className="grid grid-cols-3 gap-2 tabular-nums">
+                    <div><dt>{t("compare.totalReturn")}</dt><dd>{pct(test.metrics.total_return)}</dd></div>
+                    <div><dt>{t("compare.maxDrawdown")}</dt><dd>{pct(test.metrics.max_drawdown)}</dd></div>
+                    <div><dt>{t("compare.trades")}</dt><dd>{test.metrics.total_trades}</dd></div>
+                  </dl>
+                  {test.variants?.map((v) => (
+                    <p key={v.hold} className="text-sm text-muted-foreground">
+                      {t("paper.hold")} {v.hold} · {t("compare.totalReturn")} {pct(v.metrics.total_return)}
                     </p>
                   ))}
-                </div>
+                  <div className="flex flex-wrap items-center gap-4">
+                    <Link className="text-primary" to={`/runs/${test.run_id}?report_sha256=${test.report_sha256}`}>
+                      {t("reports.fullReport")} →
+                    </Link>
+                    <LinkResearch key={test.run_id} evidence={{ run_id: test.run_id, report_sha256: test.report_sha256 }} />
+                  </div>
+                </section>
+              )}
+              {result?.version === version && result.windows && (
+                <section className="space-y-3" aria-live="polite">
+                  <p className="text-sm text-muted-foreground">{t("paper.overlap")}</p>
+                  {result.windows.map((w) => (
+                    <div key={w.test_end} className="space-y-2 border-t border-border pt-3">
+                      <h3 className="font-medium"><bdi>{w.test_start} – {w.test_end}</bdi></h3>
+                      <div className="grid gap-4 md:grid-cols-2">
+                        {(["real", "paper"] as const).map((side) => {
+                          const value = w[`${side}_return`];
+                          return <div className="min-w-0" key={side}>
+                            <h4 className="text-sm font-medium">
+                              {t(side === "real" ? "paper.real" : "paper.title")}
+                              {value != null && <bdi className="ms-2 tabular-nums">{pct(value)}</bdi>}
+                            </h4>
+                            <ReturnPeriods periods={w[`${side}_periods`]} />
+                          </div>;
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </section>
               )}
               {opening && (
                 <section className="border-t border-border pt-4">
@@ -232,8 +297,10 @@ export function PersonalStrategy() {
 }
 
 export function Curve({ data: c }: { data: Comparison }) {
-  const { t } = useTranslation();
-  const points = [{ real: 0, paper: 0 }, ...c.curve];
+  const { t, i18n } = useTranslation();
+  const points = [{ real: 0, paper: 0 }, ...c.curve.flatMap(({ real, paper }) =>
+    real == null || paper == null ? [] : [{ real, paper }],
+  )];
   const values = points.flatMap((p) => [p.real, p.paper]);
   const min = Math.min(...values),
     max = Math.max(...values);
@@ -246,9 +313,12 @@ export function Curve({ data: c }: { data: Comparison }) {
         {c.stopped && t("settings.channels.stopped")}
       </h2>
       <p>
-        {t("paper.real")} · {c.real_through} / {t("paper.shadow")} ·{" "}
+        {t("paper.real")} · {c.real_through}
+        {c.journal_version && <> · <bdi>{c.journal_version.slice(0, 10)}</bdi></>}
+        {" / "}{t("paper.shadow")} ·{" "}
         {c.paper_through ?? "—"} · {c.version.slice(0, 10)}
       </p>
+      <ShadowEvidence data={c} />
       {c.difference_pp !== null && (
         <>
           <svg
@@ -278,21 +348,19 @@ export function Curve({ data: c }: { data: Comparison }) {
           </svg>
           <p>
             <span className="text-muted-foreground">
-              {t("paper.real")} {pct(last.real)}
+              {t("paper.real")} {shadowFigure(last.real, "return", i18n.language)}
             </span>{" "}
             ·{" "}
             <span className="text-primary">
-              {t("paper.shadow")} {pct(last.paper)}
+              {t("paper.shadow")} {shadowFigure(last.paper, "return", i18n.language)}
             </span>{" "}
-            · {t("paper.gap")} {c.difference_pp.toFixed(2)}
+            · {t("paper.gap")} {shadowFigure(c.difference_pp, "pp", i18n.language)}
           </p>
-          {c.attribution && (
-            <p>
-              {t("paper.feesSaved")} {c.attribution.fees_saved.toFixed(2)} ·{" "}
-              {t("paper.residual")} {c.attribution.unexplained.toFixed(2)}{" "}
-              {c.attribution.currency}
-            </p>
-          )}
+        </>
+      )}
+      <ShadowPeriods data={c} />
+      {(c.difference_pp !== null || c.real_periods) && (
+        <>
           {c.activity && (
             <p>
               {t("paper.fills")} · {c.activity.real} / {c.activity.paper}
@@ -315,19 +383,13 @@ export function Curve({ data: c }: { data: Comparison }) {
           {c.risk && (
             <p>
               {t("runDashboard.kpiMaxDrawdown")} ·{" "}
-              {pct(c.risk.real.max_drawdown)} / {pct(c.risk.paper.max_drawdown)}
+              {shadowFigure(c.risk.real.max_drawdown, "return", i18n.language)} / {shadowFigure(c.risk.paper.max_drawdown, "return", i18n.language)}
             </p>
           )}
-          {c.deviations && (
-            <p>
-              {t("paper.entry")} · {t("paper.real")} +{c.deviations.real_only} /{" "}
-              {t("paper.shadow")} +{c.deviations.paper_only} · ∩{" "}
-              {c.deviations.same_day}
-            </p>
-          )}
+          <ExecutionComparison comparison={c} />
         </>
       )}
-      {c.reason && <p>{c.reason}</p>}
+      {c.reason && <p>{t(shadowWarning(c.reason, c.evidence_break), { date: c.evidence_break?.date ?? "" })}</p>}
       <p className="text-muted-foreground">{t("paper.independent")}</p>
     </section>
   );

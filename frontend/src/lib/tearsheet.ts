@@ -26,8 +26,11 @@ export function initialCapital(run: RunData): number | undefined {
   if (cash != null && cash > 0) return cash;
   const rows = run.artifacts_equity_csv;
   if (!rows?.length) return undefined;
-  const close = reportNumber(rows[0].equity);
-  const ret = reportNumber(rows[0].ret);
+  // The verified personal ledger has no ret column. Its total_return is
+  // checked against the final close and initial cash by verify_ledger.
+  const personal = run.run_card?.schema_version === "personal-v1";
+  const close = reportNumber(personal ? rows[rows.length - 1].equity : rows[0].equity);
+  const ret = reportNumber(personal ? run.run_card?.metrics?.total_return : rows[0].ret);
   if (close == null || ret == null || ret === -1) return undefined;
   const amount = close / (1 + ret);
   return Number.isFinite(amount) && amount > 0 ? amount : undefined;

@@ -22,21 +22,26 @@ account.
 
 from __future__ import annotations
 
+from src.trading.connectors._shared import save_private_config
 import json
+from hashlib import sha256
+import math
 import os
+import re
 import time
 from dataclasses import asdict, dataclass
+from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Mapping
 
 import requests
 
 from src.config.paths import get_runtime_root
-from src.trading.connectors._shared import READ_ONLY_GUARD as PAPER_GUARD
-from src.trading.connectors._shared import read_only_refusal, save_private_config
 
 CONFIG_FILENAME = "toss.json"
 DEFAULT_BASE_URL = "https://openapi.tossinvest.com"
+PAPER_GUARD = "read_only_no_runtime_discriminator"
 
 PROFILE_ENVIRONMENTS = {
     "paper": "paper",
@@ -91,8 +96,8 @@ class TossConfig:
         if profile not in PROFILE_ENVIRONMENTS:
             raise TossConfigError("profile must be 'paper', 'live-readonly' or 'live'")
         base_url = str(payload.get("base_url") or DEFAULT_BASE_URL).strip().rstrip("/")
-        if not base_url.startswith(("http://", "https://")):
-            raise TossConfigError("base_url must start with http:// or https://")
+        if base_url != DEFAULT_BASE_URL:
+            raise TossConfigError("Use the official Toss Open API endpoint.")
         return cls(
             client_id=str(payload.get("client_id") or "").strip(),
             client_secret=str(payload.get("client_secret") or "").strip(),
@@ -195,11 +200,25 @@ def check_status(config: TossConfig | None = None) -> dict[str, Any]:
         return report
 
     report["account"] = {"profile": cfg.profile, "account_seq": cfg.account_seq}
+    report["connection_state"] = "account_checked"
     return report
 
 
-#: Order-status tokens the Toss API is documented to use for a resting order.
-#: Anything else observed on a row is treated as closed/executed.
+def _scope(cfg):
+    """Bind local account selection without returning client or account identifiers."""
+    if not cfg.account_seq.strip() or not cfg.client_id.strip():
+        return None
+    return sha256(json.dumps([cfg.base_url, cfg.client_id, cfg.account_seq]).encode()).hexdigest()
+
+
+def _book_binding(cfg, result):
+    # Match both reads even if the service returns the same holdings in a different order.
+    rows = sorted(json.dumps(row, sort_keys=True) for row in result["items"])
+    amounts = _nested(result, "marketValue", "amount")
+    digest = sha256(json.dumps([rows, amounts], sort_keys=True).encode()).hexdigest()
+    return {"account_scope": _scope(cfg), "balance_digest": digest}
+
+
 def get_account_snapshot(config: TossConfig | None = None) -> dict[str, Any]:
     """Fetch holdings summary totals for the configured account.
 
@@ -210,12 +229,16 @@ def get_account_snapshot(config: TossConfig | None = None) -> dict[str, Any]:
     """
     cfg = config or load_config()
     payload = _get(cfg, "/api/v1/holdings", authed=True, account_scoped=True)
-    result = _unwrap(payload)
-    result = result if isinstance(result, Mapping) else {}
+    result = _holdings(payload)
+    amounts = _nested(result, "marketValue", "amount")
+    values = [amounts[k] for k in ("krw", "usd") if amounts.get(k) is not None] if isinstance(amounts, Mapping) else []
+    if not values or not all(_finite_number(value) for value in values):
+        raise TossAPIError("Toss holdings value is missing. Check account access and retry.")
     return {
         "status": "ok",
         "profile": cfg.profile,
         "paper_guard": PAPER_GUARD,
+        **_book_binding(cfg, result),
         "account": {
             "total_purchase_amount": result.get("totalPurchaseAmount"),
             "market_value": result.get("marketValue"),
@@ -225,15 +248,37 @@ def get_account_snapshot(config: TossConfig | None = None) -> dict[str, Any]:
     }
 
 
+def _finite_number(value: Any) -> bool:
+    try:
+        return not isinstance(value, bool) and math.isfinite(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def _holdings(payload: Any) -> Mapping:
+    """Reject incomplete holdings envelopes instead of reporting an empty account."""
+    result = _unwrap(payload)
+    items = result.get("items") if isinstance(result, Mapping) else None
+    if not isinstance(items, list):
+        raise TossAPIError("Missing Toss holdings list. Check the account and retry.")
+    for item in items:
+        symbol = _first(item, ("symbol", "productCode"))
+        if not isinstance(symbol, str) or not symbol.strip() or not _finite_number(_first(item, ("quantity", "qty"))):
+            raise TossAPIError("Incomplete Toss holding. Check the account and retry.")
+    return result
+
+
 def get_positions(config: TossConfig | None = None) -> dict[str, Any]:
     """Fetch current KR/US equity holdings."""
     cfg = config or load_config()
     payload = _get(cfg, "/api/v1/holdings", authed=True, account_scoped=True)
+    result = _holdings(payload)
     return {
         "status": "ok",
         "profile": cfg.profile,
         "paper_guard": PAPER_GUARD,
-        "positions": [_position_to_dict(item) for item in _extract_items(payload)],
+        **_book_binding(cfg, result),
+        "positions": [_position_to_dict(item) for item in result["items"]],
     }
 
 
@@ -246,38 +291,68 @@ _MAX_ORDER_HISTORY_PAGES = 20
 _ORDER_HISTORY_PAGE_SIZE = 100
 
 
-def _fetch_closed_orders(cfg: TossConfig) -> list[Any]:
-    """Fetch every CLOSED order, following ``cursor``/``hasNext`` to completion.
+def _amount(value: Any) -> Decimal:
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]+(?:[.][0-9]+)?", value) or len(value) > 30:
+        raise TossAPIError("Invalid Toss amount. Check the original response and refresh.")
+    return Decimal(value)
 
-    ``limit``/``cursor`` apply only to ``CLOSED`` -- ``OPEN`` returns
-    everything in one call and ignores both, so this is not shared with the
-    open-order read.
-    """
-    rows: list[Any] = []
-    cursor: str | None = None
+
+def _timestamp(value: Any) -> datetime:
+    try:
+        instant = datetime.fromisoformat(value)
+        if instant.utcoffset() is not None:
+            return instant
+    except (ValueError, TypeError):
+        pass
+    raise TossAPIError("Missing or invalid Toss timestamp. Refresh the data.")
+
+
+_ORDER_STATES = {
+    "OPEN": {"PENDING", "PARTIAL_FILLED", "PENDING_CANCEL", "PENDING_REPLACE"},
+    "CLOSED": {"FILLED", "CANCELED", "REJECTED", "REPLACED", "CANCEL_REJECTED", "REPLACE_REJECTED",
+               "PARTIAL_FILLED"},
+}
+
+
+def _orders(cfg: TossConfig, group: str, seen: set[str]) -> list[dict]:
+    """Read one entire order group without accepting an incomplete or overlapping page."""
+    rows = []
+    params = {"status": group}
+    if group == "CLOSED":
+        params["limit"] = _ORDER_HISTORY_PAGE_SIZE
+    cursors = set()
     for _ in range(_MAX_ORDER_HISTORY_PAGES):
-        params: dict[str, Any] = {"status": "CLOSED", "limit": _ORDER_HISTORY_PAGE_SIZE}
-        if cursor:
+        payload = _get(cfg, "/api/v1/orders", authed=True, account_scoped=True, params=dict(params))
+        page = payload.get("result") if isinstance(payload, Mapping) else None
+        if (not isinstance(page, Mapping) or not isinstance(page.get("orders"), list)
+                or type(page.get("hasNext")) is not bool or "nextCursor" not in page):
+            raise TossAPIError("Incomplete Toss order page. Refresh order history.")
+        cursor = page["nextCursor"]
+        if page["hasNext"]:
+            if group == "OPEN" or not isinstance(cursor, str) or not cursor.strip() or cursor in cursors:
+                raise TossAPIError("Invalid Toss nextCursor. Refresh order history.")
+            cursors.add(cursor)
             params["cursor"] = cursor
-        payload = _get(cfg, "/api/v1/orders", authed=True, account_scoped=True, params=params)
-        page = _unwrap(payload)
-        page = page if isinstance(page, Mapping) else {}
-        rows.extend(_as_iter(page.get("orders")))
-        if not page.get("hasNext"):
+        elif cursor is not None:
+            raise TossAPIError("Conflicting Toss nextCursor. Refresh order history.")
+        for item in page["orders"]:
+            if (not isinstance(item, Mapping) or any(not isinstance(item.get(k), str) or not item[k].strip()
+                    for k in ("orderId", "symbol", "side", "orderType", "timeInForce", "status", "orderedAt"))
+                    or item["status"] not in _ORDER_STATES[group] or item["side"] not in ("BUY", "SELL")
+                    or item["orderId"] in seen or item.get("currency") not in ("KRW", "USD")):
+                raise TossAPIError("Incomplete or duplicate Toss order. Refresh both order groups.")
+            _timestamp(item["orderedAt"])
+            seen.add(item["orderId"])
+            quantity = _amount(item.get("quantity"))
+            filled = _amount(_nested(item, "execution", "filledQuantity"))
+            if (quantity <= 0 or filled > quantity or (item["status"] == "FILLED" and filled != quantity)
+                    or (item["status"] == "PARTIAL_FILLED" and not 0 < filled < quantity)
+                    or (filled and _amount(_nested(item, "execution", "averageFilledPrice")) <= 0)):
+                raise TossAPIError("Inconsistent Toss execution. Compare the original broker record.")
+            rows.append(item)
+        if not page["hasNext"]:
             return rows
-        cursor = page.get("nextCursor")
-        if not cursor:
-            # The spec makes both fields required: hasNext=true with no cursor
-            # is a broken page, and returning what we have would be the same
-            # silently truncated history the cap above refuses.
-            raise TossAPIError(
-                "Toss reported hasNext=true without a nextCursor; refusing to "
-                "return a silently truncated closed-order list"
-            )
-    raise TossAPIError(
-        f"Toss closed-order history has more than {_MAX_ORDER_HISTORY_PAGES} pages "
-        f"of {_ORDER_HISTORY_PAGE_SIZE}; refusing to return a silently truncated list"
-    )
+    raise TossAPIError("Toss order history exceeds the page limit. Review the broker records.")
 
 
 def get_open_orders(
@@ -290,23 +365,36 @@ def get_open_orders(
     ``status`` is a required query parameter on ``/api/v1/orders`` -- it is
     not something to derive client-side from each row, so open and closed are
     two separate calls. ``CLOSED`` is paginated by the API; see
-    :func:`_fetch_closed_orders`.
+    :func:`_orders`. Executions are per-order summaries, including open partial fills.
     """
     cfg = config or load_config()
-    open_payload = _get(cfg, "/api/v1/orders", authed=True, account_scoped=True, params={"status": "OPEN"})
-    result: dict[str, Any] = {
-        "status": "ok",
-        "profile": cfg.profile,
-        "paper_guard": PAPER_GUARD,
-        "open_orders": [_order_to_dict(item) for item in _extract_items(open_payload)],
-    }
-    if include_executions:
-        try:
-            closed_rows = _fetch_closed_orders(cfg)
-        except TossAPIError as exc:
-            return {"status": "error", "error": str(exc), "profile": cfg.profile, "paper_guard": PAPER_GUARD}
-        result["executions"] = [_order_to_dict(item) for item in closed_rows]
-    return result
+    seen = set()
+    try:
+        opened = _orders(cfg, "OPEN", seen)
+        result = {"status": "ok", "profile": cfg.profile, "paper_guard": PAPER_GUARD,
+                  "open_orders": [_order_to_dict(item) for item in opened]}
+        if include_executions:
+            closed = _orders(cfg, "CLOSED", seen)
+            result["closed_orders"] = [_order_to_dict(item) for item in closed]
+            result["execution_scope"] = "toss_order_totals"
+            result["execution_unit"] = "cumulative_per_order"
+            result["executions"] = [
+                {"order_id": item["orderId"], "symbol": item["symbol"], "side": item["side"],
+                 "currency": item["currency"], "filled_quantity": item["execution"]["filledQuantity"],
+                 "average_filled_price": item["execution"]["averageFilledPrice"],
+                 "filled_at": item["execution"].get("filledAt"), "commission": item["execution"].get("commission"),
+                 "tax": item["execution"].get("tax"), "filled_amount": item["execution"].get("filledAmount")}
+                for item in (*opened, *closed) if _amount(item["execution"]["filledQuantity"]) > 0
+            ]
+        return result
+    except TossAPIError as exc:
+        return {"status": "error", "error": str(exc), "profile": cfg.profile, "paper_guard": PAPER_GUARD}
+
+
+def _symbol(symbol):
+    if not re.fullmatch(r"[A-Z0-9][A-Z0-9.-]*", symbol):
+        raise TossAPIError("Provide a single Toss symbol, for example 005930 or AAPL.")
+    return symbol
 
 
 def get_quote(symbol: str, *, config: TossConfig | None = None, **_: Any) -> dict[str, Any]:
@@ -314,24 +402,20 @@ def get_quote(symbol: str, *, config: TossConfig | None = None, **_: Any) -> dic
     cfg = config or load_config()
     clean = str(symbol or "").strip().upper()
     try:
-        payload = _get(cfg, "/api/v1/prices", authed=True, account_scoped=False, params={"symbols": clean})
+        payload = _get(cfg, "/api/v1/prices", authed=True, account_scoped=False, params={"symbols": _symbol(clean)})
+        rows = payload.get("result") if isinstance(payload, Mapping) else None
+        if (not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], Mapping)
+                or rows[0].get("symbol") != clean or rows[0].get("currency") not in ("KRW", "USD")
+                or _amount(rows[0].get("lastPrice")) <= 0):
+            raise TossAPIError("Cannot verify this Toss quote. Check the symbol, price and currency.")
+        row = rows[0]
+        if row.get("timestamp") is not None:
+            _timestamp(row["timestamp"])
+        return {"status": "ok", "symbol": clean, "quote": {
+            "last": row["lastPrice"], "currency": row["currency"], "timestamp": row.get("timestamp"),
+        }}
     except TossAPIError as exc:
         return {"status": "error", "error": str(exc), "symbol": clean}
-
-    row = _first_item(payload)
-    last = _first(row, ("lastPrice", "price"))
-    if last is None:
-        # An empty/unpriced result is a data problem, not a valid quote.
-        return {"status": "error", "error": f"Toss returned no price for {clean!r}", "symbol": clean}
-    return {
-        "status": "ok",
-        "symbol": clean,
-        "quote": {
-            "last": last,
-            "currency": _first(row, ("currency",)),
-            "timestamp": _first(row, ("timestamp",)),
-        },
-    }
 
 
 def get_historical_bars(
@@ -358,23 +442,33 @@ def get_historical_bars(
             "symbol": clean,
         }
 
-    capped_limit = min(int(limit), 200)  # documented cap: 200 candles per call
+    if type(limit) is not int or limit < 1:
+        return {"status": "error", "error": "Provide a positive candle count.", "symbol": clean}
+    capped_limit = min(limit, 200)
     try:
-        payload = _get(
-            cfg,
-            "/api/v1/candles",
-            authed=True,
-            account_scoped=False,
-            params={"symbol": clean, "interval": interval, "count": capped_limit},
-        )
+        payload = _get(cfg, "/api/v1/candles", authed=True, account_scoped=False,
+                       params={"symbol": _symbol(clean), "interval": interval, "count": capped_limit})
+        page = payload.get("result") if isinstance(payload, Mapping) else None
+        candles = page.get("candles") if isinstance(page, Mapping) else None
+        if not isinstance(candles, list) or not 0 < len(candles) <= capped_limit:
+            raise TossAPIError("No usable Toss candles. Check the ticker and requested interval.")
+        previous = currency = None
+        bars = []
+        for item in candles:
+            if not isinstance(item, Mapping) or item.get("currency") not in ("KRW", "USD"):
+                raise TossAPIError("Missing Toss candle currency. Refresh the series.")
+            instant = _timestamp(item.get("timestamp"))
+            opening, high, low, close = (_amount(item.get(k)) for k in
+                                         ("openPrice", "highPrice", "lowPrice", "closePrice"))
+            _amount(item.get("volume"))
+            if (not 0 < low <= min(opening, close) <= max(opening, close) <= high
+                    or previous is not None and (instant >= previous or currency != item["currency"])):
+                raise TossAPIError("Inconsistent Toss candles. Check the time order, currency and OHLC prices.")
+            previous, currency = instant, item["currency"]
+            bars.append(_bar_to_dict(item))
+        return {"status": "ok", "symbol": clean, "period": period, "currency": currency, "bars": bars}
     except TossAPIError as exc:
         return {"status": "error", "error": str(exc), "symbol": clean}
-
-    bars = [_bar_to_dict(item) for item in _extract_items(payload)]
-    # A bar with no close price is a data problem, not a gap to drop silently.
-    if any(bar.get("close") is None for bar in bars):
-        return {"status": "error", "error": f"Toss returned a candle with no close price for {clean!r}", "symbol": clean}
-    return {"status": "ok", "symbol": clean, "period": period, "bars": bars}
 
 
 _ORDER_DISABLED_ERROR = (
@@ -403,8 +497,8 @@ def place_order(
     cfg = config or load_config()
     # ---- HARD GUARD: no verified live safety boundary (must run first) ----
     if cfg.environment != "paper":
-        return read_only_refusal(cfg, _LIVE_ORDER_ERROR, symbol=symbol, side=side)
-    return read_only_refusal(
+        return _order_refused(cfg, _LIVE_ORDER_ERROR, symbol=symbol, side=side)
+    return _order_refused(
         cfg,
         _ORDER_DISABLED_ERROR,
         symbol=symbol,
@@ -427,8 +521,8 @@ def cancel_order(
     cfg = config or load_config()
     # ---- HARD GUARD: no verified live safety boundary (must run first) ----
     if cfg.environment != "paper":
-        return read_only_refusal(cfg, _LIVE_ORDER_ERROR, order_id=order_id, symbol=symbol)
-    return read_only_refusal(cfg, _ORDER_DISABLED_ERROR, order_id=order_id, symbol=symbol)
+        return _order_refused(cfg, _LIVE_ORDER_ERROR, order_id=order_id, symbol=symbol)
+    return _order_refused(cfg, _ORDER_DISABLED_ERROR, order_id=order_id, symbol=symbol)
 
 
 # ---------------------------------------------------------------------------
@@ -442,12 +536,16 @@ def _token_cache_path(cfg: TossConfig) -> Path:
 
 def _access_token(cfg: TossConfig) -> str:
     """Return a cached or freshly issued OAuth2 client-credentials token."""
+    if cfg.base_url != DEFAULT_BASE_URL:
+        raise TossConfigError("Use the official Toss Open API endpoint.")
     path = _token_cache_path(cfg)
     now = time.time()
     if path.exists():
         try:
             cached = json.loads(path.read_text(encoding="utf-8"))
-            if cached.get("client_id") == cfg.client_id and float(cached.get("expires_at", 0)) > now:
+            if (isinstance(cached, dict) and cached.get("scope") and cached["scope"] == _scope(cfg)
+                    and isinstance(cached.get("access_token"), str) and cached["access_token"].strip()
+                    and _finite_number(cached.get("expires_at")) and float(cached["expires_at"]) > now):
                 return str(cached["access_token"])
         except (OSError, ValueError, json.JSONDecodeError, KeyError):
             pass
@@ -461,26 +559,29 @@ def _access_token(cfg: TossConfig) -> str:
                 "client_secret": cfg.client_secret,
             },
             timeout=cfg.timeout,
+            allow_redirects=False,
         )
     except requests.RequestException as exc:
-        raise TossAPIError(f"Toss token request failed: {exc}") from exc
-    if response.status_code >= 400:
+        raise TossAPIError(f"Toss token request failed ({type(exc).__name__}). Check connectivity.") from exc
+    if response.status_code != 200:
         raise TossAPIError(f"Toss token issuance returned HTTP {response.status_code}: {_error_message(response)}")
 
     try:
         body = response.json()
     except ValueError as exc:
         raise TossAPIError("Toss token issuance returned invalid JSON.") from exc
-    token = str(body.get("access_token") or "")
-    if not token:
+    token = body.get("access_token") if isinstance(body, dict) else None
+    if not isinstance(token, str) or not token.strip():
         # Never echo the response body here: it is the token endpoint, and a
         # future field could be another secret rather than diagnostic text.
         raise TossAPIError("Toss token issuance returned no access_token.")
-    expires_in = float(body.get("expires_in") or 0)
+    if not _finite_number(body.get("expires_in")):
+        return token
+    expires_in = float(body["expires_in"])
 
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps({
-        "client_id": cfg.client_id,
+        "scope": _scope(cfg),
         "access_token": token,
         "expires_at": now + max(expires_in - _TOKEN_REFRESH_MARGIN_SECONDS, 0),
     })
@@ -503,6 +604,8 @@ def _get(
     account_scoped: bool,
     params: Mapping[str, Any] | None = None,
 ) -> Any:
+    if cfg.base_url != DEFAULT_BASE_URL:
+        raise TossConfigError("Use the official Toss Open API endpoint.")
     missing = _missing_fields(cfg, account_scoped=account_scoped)
     if missing:
         raise TossConfigError(f"Toss connector not configured: missing {', '.join(missing)}.")
@@ -519,13 +622,14 @@ def _get(
             headers=headers,
             params=dict(params or {}),
             timeout=cfg.timeout,
+            allow_redirects=False,
         )
     except requests.RequestException as exc:
-        raise TossAPIError(f"Toss request failed: {exc}") from exc
+        raise TossAPIError(f"Toss request failed ({type(exc).__name__}). Check connectivity.") from exc
 
     if response.status_code in (401, 403):
         raise TossAPIError("Toss API authentication failed: check client_id/client_secret/account_seq.")
-    if response.status_code >= 400:
+    if response.status_code != 200:
         raise TossAPIError(f"Toss API returned HTTP {response.status_code}: {_error_message(response)}")
     if not response.content:
         return None
@@ -568,12 +672,15 @@ def _public_config(cfg: TossConfig) -> dict[str, Any]:
     return data
 
 
-def _as_iter(value: Any) -> list[Any]:
-    if value is None:
-        return []
-    if isinstance(value, (list, tuple)):
-        return list(value)
-    return [value]
+def _order_refused(config: TossConfig, message: str, **extra: Any) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "status": "error",
+        "error": message,
+        "profile": config.profile,
+        "paper_guard": PAPER_GUARD,
+    }
+    payload.update({key: value for key, value in extra.items() if value is not None})
+    return payload
 
 
 def _unwrap(payload: Any) -> Any:
@@ -581,23 +688,6 @@ def _unwrap(payload: Any) -> Any:
     if isinstance(payload, Mapping) and "result" in payload:
         return payload["result"]
     return payload
-
-
-def _extract_items(payload: Any) -> list[Any]:
-    payload = _unwrap(payload)
-    if isinstance(payload, list):
-        return payload
-    if isinstance(payload, Mapping):
-        for key in ("items", "data", "holdings", "orders", "candles", "prices", "results"):
-            value = payload.get(key)
-            if isinstance(value, list):
-                return value
-    return _as_iter(payload)
-
-
-def _first_item(payload: Any) -> Any:
-    items = _extract_items(payload)
-    return items[0] if items else {}
 
 
 def _obj_get(obj: Any, name: str, default: Any = None) -> Any:
@@ -631,6 +721,7 @@ def _position_to_dict(item: Any) -> dict[str, Any]:
         "quantity": _first(item, ("quantity", "qty")),
         "average_price": _first(item, ("averagePurchasePrice", "averagePrice", "avgPrice")),
         "current_price": _first(item, ("lastPrice", "currentPrice", "price")),
+        "market_value": _nested(item, "marketValue", "amount"),
         "pnl": _nested(item, "profitLoss", "amount"),
         "currency": _first(item, ("currency",)),
         "market": _first(item, ("marketCountry", "market", "exchange")),

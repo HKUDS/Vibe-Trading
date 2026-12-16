@@ -43,7 +43,9 @@ class _Broker:
         self.calls.append((action, request))
         if key in self._fail_on:
             raise RuntimeError(f"broker rejected {key}")
-        return {"state": "accepted", "echo": key}
+        if action == "cancel":
+            return {"state": "cancelled", "order_id": key}
+        return {"state": "accepted", "order_id": "close-1", "symbol": key, "side": request["side"]}
 
 
 @pytest.fixture
@@ -194,12 +196,14 @@ def test_read_failure_recorded_not_raised(live_runtime: Path) -> None:
 def test_mandate_flatten_flag_honored(
     live_runtime: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # When a (future) mandate exposes a truthy flatten_on_halt, flatten runs
-    # without an explicit allow_flatten override.
+    from types import SimpleNamespace
+
     class _Mandate:
+        schema_version = 1
+        consent = SimpleNamespace(created_at="2020-01-01T00:00:00Z", expires_at="2099-01-01T00:00:00Z")
         flatten_on_halt = True
 
-    monkeypatch.setattr(flatten, "load_mandate", lambda broker: _Mandate())
+    monkeypatch.setattr(flatten, "load_mandate", lambda broker: _Mandate)
     broker = _Broker(open_orders=[], positions=[{"symbol": "NVDA", "qty": 1}])
     report = flatten.flatten_and_cancel(
         "robinhood", broker.submit, broker.read_positions, broker.read_open_orders
@@ -583,7 +587,7 @@ def test_dirty_position_qty_is_recorded_and_sweep_continues(
         qty = request.get("qty")
         assert qty is not None and qty > 0
     assert report["flatten_orders_submitted"] == [
-        {"symbol": "NVDA", "qty": 3.0, "side": "sell", "response": {"state": "accepted", "echo": "NVDA"}}
+        {"symbol": "NVDA", "qty": 3.0, "side": "sell", "response": {"state": "accepted", "order_id": "close-1", "symbol": "NVDA", "side": "sell"}}
     ]
     assert any(
         e["phase"] == "flatten"
@@ -637,3 +641,126 @@ def test_invalid_symbol_never_reaches_a_close_submission(live_runtime, symbol) -
     assert [request["symbol"] for _, request in broker.calls] == ["AAPL"]
     assert report["flatten_orders_submitted"][0]["side"] == "buy"
     assert any(error["phase"] == "flatten" and "symbol" in error["error"] for error in report["errors"])
+
+
+@pytest.mark.parametrize(("version", "expiry"), [
+    (999, "2099-01-01T00:00:00Z"),
+    (1, "2001-01-01T00:00:00Z"),
+    (1, "invalid"),
+])
+def test_unusable_mandate_only_cancels(live_runtime, monkeypatch, version, expiry):
+    from types import SimpleNamespace
+
+    mandate = SimpleNamespace(
+        schema_version=version, consent=SimpleNamespace(created_at="2000-01-01T00:00:00Z", expires_at=expiry), flatten_on_halt=True,
+    )
+    monkeypatch.setattr(flatten, "load_mandate", lambda broker: mandate)
+    broker = _Broker(open_orders=[{"order_id": "a"}], positions=[{"symbol": "NVDA", "qty": 1}])
+    report = flatten.flatten_and_cancel(
+        "robinhood", broker.submit, broker.read_positions, broker.read_open_orders
+    )
+    assert report["flatten_orders_submitted"] == []
+    assert report["cancelled_order_ids"] == ["a"]
+
+
+@pytest.mark.parametrize("change", ["new_account", "expired", "removed", "future", "after_first", "cancel"])
+def test_sweep_never_reuses_records_under_another_mandate(live_runtime, monkeypatch, change):
+    from dataclasses import replace
+    from tests.test_mandate_enforcement import _mandate
+
+    original = replace(_mandate(), flatten_on_halt=True)
+    other = replace(original, consent=replace(original.consent, account_ref="different"))
+    active = [original]
+    if change == "future":
+        active[0] = replace(original, consent=replace(original.consent, created_at="2098-01-01T00:00:00Z"))
+    monkeypatch.setattr(flatten, "load_mandate", lambda broker: active[0])
+    broker = _Broker(open_orders=[], positions=[{"symbol": "AAPL", "qty": 1}, {"symbol": "MSFT", "qty": 2}])
+
+    def orders():
+        if change == "cancel":
+            active[0] = other
+            return [{"order_id": "old"}]
+        return []
+
+    def positions():
+        if change == "new_account":
+            active[0] = other
+        if change == "removed":
+            active[0] = None
+        if change == "expired":
+            monkeypatch.setattr(flatten, "consent_current", lambda *args: False)
+        return broker.read_positions()
+
+    def submit(request):
+        if change == "after_first":
+            active[0] = other
+        return broker.submit(request)
+
+    report = flatten.flatten_and_cancel("robinhood", submit, positions, orders)
+    assert len(broker.calls) == int(change == "after_first")
+    assert report["side_effects_attempted"] == bool(broker.calls)
+    assert report["flatten_skipped_reason"]
+    if change != "future":
+        assert report["errors"]
+
+
+def test_duplicate_records_never_repeat_or_guess_a_close(live_runtime):
+    broker = _Broker(
+        [{"order_id": "o1"}, {"order_id": "o1"}],
+        [{"symbol": "NVDA", "qty": 3}, {"symbol": "AAPL", "qty": -1, "broker_type": "short"},
+         {"symbol": " nvda ", "qty": 2}],
+    )
+    report = flatten.flatten_and_cancel(
+        "robinhood", broker.submit, broker.read_positions, broker.read_open_orders, allow_flatten=True,
+    )
+    assert [request.get("order_id") or request["symbol"] for _, request in broker.calls] == ["o1", "AAPL"]
+    assert report["flatten_orders_submitted"][0]["side"] == "buy"
+    assert any("duplicate" in e["error"] and "NVDA" in e["error"] for e in report["errors"])
+
+
+@pytest.mark.parametrize("direction,qty", [
+    ("long", -1), ("short", 1), ("boxed", 1), ("boxed", 0), ("empty", 2), ("unknown", 1), (None, 1),
+])
+def test_inconsistent_direction_is_not_a_flat_book(live_runtime, direction, qty):
+    broker = _Broker([], [{"symbol": "NVDA", "qty": qty, "broker_type": direction}])
+    report = flatten.flatten_and_cancel(
+        "robinhood", broker.submit, broker.read_positions, broker.read_open_orders, allow_flatten=True,
+    )
+    assert not broker.calls
+    assert report["errors"]
+    assert not report["side_effects_attempted"]
+
+
+@pytest.mark.parametrize("reply", [
+    None, {}, "ok", {"status": "ok"}, {"status": "ok", "data": {}},
+    {"status": "ok", "data": {"state": "rejected", "order_id": "o1"}},
+    {"status": "ok", "data": {"state": "accepted", "symbol": "OTHER", "order_id": "other"}},
+    {"status": "ok", "structured_content": {"success": False},
+     "data": {"state": "accepted", "symbol": "NVDA", "order_id": "o1"}},
+    {"status": "ok", "data": {"state": "filled", "order_id": "o1", "symbol": "NVDA", "side": "buy"}},
+])
+def test_unconfirmed_halt_writes_never_report_success(live_runtime, reply):
+    report = flatten.flatten_and_cancel(
+        "robinhood", lambda request: reply, lambda: [{"symbol": "NVDA", "qty": 1}],
+        lambda: [{"order_id": "o1"}], allow_flatten=True,
+    )
+    assert not report["cancelled_order_ids"]
+    assert not report["flatten_orders_submitted"]
+    assert report["side_effects_attempted"]
+    assert [error["phase"] for error in report["errors"]] == ["cancel", "flatten"]
+    assert [r["outcome"] for r in _read_ledger()] == ["error", "error"]
+
+
+def test_matching_halt_receipts_in_mcp_transport(live_runtime):
+    def submit(request):
+        payload = ({"state": "canceled", "order_id": "o1"} if request["action"] == "cancel" else
+                   {"state": "accepted", "symbol": "NVDA", "side": "sell", "order_id": "next"})
+        return {"status": "ok", "data": payload, "structured_content": dict(payload)}
+
+    report = flatten.flatten_and_cancel(
+        "robinhood", submit, lambda: [{"symbol": "NVDA", "qty": 1, "broker_type": "long"}],
+        lambda: [{"order_id": "o1"}], allow_flatten=True,
+    )
+    assert report["cancelled_order_ids"] == ["o1"]
+    assert [r["symbol"] for r in report["flatten_orders_submitted"]] == ["NVDA"]
+    assert not report["errors"]

@@ -521,3 +521,27 @@ def test_trade_selection_compares_instants_instead_of_timestamp_strings():
     result = mcp.quote_summary(rh.quotes([rh.quote_result(quote)]))
     assert result["last"] == "110"
     assert result["price_as_of"] == "2026-10-12T15:00:00-04:00"
+
+
+@pytest.mark.parametrize("pages", [3, 4])
+def test_order_page_limit_counts_first_read_and_preserves_account(monkeypatch, pages):
+    monkeypatch.setattr(mcp, "_MAX_PAGES", 3)
+    tool = "get_equity_orders"
+    fetched = []
+
+    def fetch(cursor):
+        fetched.append(cursor)
+        number = int(cursor)
+        page = rh.envelope(tool, {"orders": [{"id": cursor}], "next": str(number + 1) if number < pages else ""})
+        if number == 2:
+            page["structured_content"]["account_number"] = ACCOUNT
+        return page
+
+    if pages == 3:
+        reply = mcp.with_all_pages(fetch("1"), "orders", tool, fetch)
+        assert reply["account_number"] == ACCOUNT
+        assert [row["id"] for row in mcp.records(reply, "orders", tool)] == ["1", "2", "3"]
+    else:
+        with pytest.raises(mcp.RobinhoodShapeError, match="within 3 pages"):
+            mcp.with_all_pages(fetch("1"), "orders", tool, fetch)
+    assert fetched == ["1", "2", "3"]

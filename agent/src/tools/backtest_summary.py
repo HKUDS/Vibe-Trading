@@ -171,7 +171,9 @@ def try_build_backtest_summary(
 
 def _load_run_card(run_dir: Path) -> dict[str, Any]:
     """Read and validate ``run_card.json`` at the run directory root."""
-    payload = json.loads(_contained(run_dir, run_dir / "run_card.json").read_text(encoding="utf-8"))
+    from src.research_lab.provenance import evidence_json
+
+    payload = evidence_json(_contained(run_dir, run_dir / "run_card.json").read_text(encoding="utf-8"))
     if not isinstance(payload, dict):
         raise ValueError(
             f"run_card.json must contain a JSON object, got {type(payload).__name__}"

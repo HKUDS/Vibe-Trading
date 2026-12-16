@@ -1,17 +1,42 @@
 """Mandate data model — the immutable bounded-autonomy contract.
 
-Frozen dataclasses (no Pydantic): the mandate is read once at boot and never
-mutated, so plain frozen dataclasses give the strongest immutability guarantee
-with zero validation surface the agent could exploit. See
-the live-trading SPEC, Mandate §1.
+Each read creates a frozen snapshot. Live order gates compare a fresh snapshot
+with the one used for pre-trade checks before forwarding a request.
+See the live-trading SPEC, Mandate §1.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from enum import Enum
 
 MANDATE_SCHEMA_VERSION = 1
+
+
+def parse_expiry(raw: str) -> datetime | None:
+    """Parse an ISO-8601 UTC ``expires_at`` string into an aware ``datetime``.
+
+    Reject padding and malformed zone markers. Naive values retain the
+    historical UTC convention.
+
+    Args:
+        raw: The ``ConsentMeta.expires_at`` value.
+
+    Returns:
+        A timezone-aware UTC ``datetime``, or ``None`` if unparseable.
+    """
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except (TypeError, ValueError):
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    try:
+        return parsed.astimezone(timezone.utc)
+    except OverflowError:
+        return None
 
 
 class InstrumentType(str, Enum):
@@ -78,14 +103,15 @@ class HardCaps:
 class UniverseConstraint:
     """Layer (b): user-set universe the agent picks symbols WITHIN.
 
-    Not a ticker whitelist — that would kill agent discovery. The agent selects
-    individual symbols freely so long as each clears these structural filters.
+    Orders must match the exact approved symbols as well as structural limits.
+    Research discovery does not expand execution permission.
 
     Attributes:
         asset_classes: Permitted asset-class buckets. Empty == deny all.
         min_market_cap_usd: Market-cap floor, USD. ``None`` == no floor.
         min_avg_daily_volume_usd: Liquidity floor as trailing avg daily dollar
             volume, USD. ``None`` == no floor.
+        allowed_symbols: Exact approved order symbols. Empty blocks new orders.
         exclude_symbols: Hard per-symbol denylist (normalized upper-case,
             e.g. ``BTC-USDT`` style for crypto). Takes precedence over every
             other universe rule.
@@ -95,6 +121,27 @@ class UniverseConstraint:
     min_market_cap_usd: float | None
     min_avg_daily_volume_usd: float | None
     exclude_symbols: tuple[str, ...]
+    allowed_symbols: tuple[str, ...] = ()
+
+
+def mandate_symbols(value: object) -> tuple[str, ...]:
+    """Normalize an explicit order allowlist without wildcard or alias expansion.
+
+    Args:
+        value: JSON array of broker order symbols.
+
+    Returns:
+        Unique uppercase symbols in display order.
+
+    Raises:
+        ValueError: An entry is missing, ambiguous or not a plain symbol.
+    """
+    if not isinstance(value, list) or any(
+        not isinstance(item, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/+-]*", item.strip())
+        for item in value
+    ):
+        raise ValueError("Provide universe as a list of exact broker symbols.")
+    return tuple(dict.fromkeys(item.strip().upper() for item in value))
 
 
 @dataclass(frozen=True)
@@ -118,6 +165,21 @@ class ConsentMeta:
     broker: str
     account_ref: str
     expires_at: str
+
+
+def consent_current(consent: ConsentMeta, now: datetime) -> bool:
+    """Check both boundaries of the authorization window at one instant.
+
+    Args:
+        consent: Stored broker consent.
+        now: Timezone-aware clock observation.
+
+    Returns:
+        True from the creation instant up to but excluding expiry.
+    """
+    created = parse_expiry(getattr(consent, "created_at", None))
+    expires = parse_expiry(getattr(consent, "expires_at", None))
+    return created is not None and expires is not None and now.tzinfo is not None and created <= now < expires
 
 
 @dataclass(frozen=True)

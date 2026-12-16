@@ -70,6 +70,8 @@ class FakeMT5:
     ORDER_TYPE_SELL = 1
     ORDER_TYPE_BUY_LIMIT = 2
     ORDER_TYPE_SELL_LIMIT = 3
+    ORDER_STATE_PLACED = 1
+    ORDER_STATE_PARTIAL = 3
     POSITION_TYPE_BUY = 0
     POSITION_TYPE_SELL = 1
     ORDER_TIME_GTC = 0
@@ -615,6 +617,7 @@ class TestReads:
         result = sdk.get_open_orders(_paper_config())
         assert result["status"] == "ok"
         assert result["open_orders"][0]["order_id"] == "888"
+        assert result["open_orders"][0]["reserved_usd"] == pytest.approx(5400)
 
 
 # --------------------------------------------------------------------------- #
@@ -762,11 +765,62 @@ class TestPlaceOrder:
 
 
 # --------------------------------------------------------------------------- #
-# cancel_order / close_position (risk-reducing dual semantics)                 #
+# cancel_order and explicit close_position (separate intents)                 #
 # --------------------------------------------------------------------------- #
 
 
 class TestCancelOrder:
+    def test_readonly_config_blocks_writes_before_terminal_attach(self, fake_mt5):
+        from src.trading.connectors.mt5 import sdk
+
+        cfg = _paper_config(profile="live-readonly")
+        fake_mt5.account.trade_mode = FakeMT5.ACCOUNT_TRADE_MODE_REAL
+        fake_mt5.pending_orders = [SimpleNamespace(ticket=777, symbol="EURUSDm")]
+        fake_mt5.positions = [SimpleNamespace(ticket=777, symbol="EURUSDm", type=0, volume=0.05)]
+        for result in (
+            sdk.place_order(cfg, symbol="EURUSDm", side="buy", quantity=0.05),
+            sdk.cancel_order(cfg, "777"),
+            sdk.close_position(cfg, 777),
+        ):
+            assert result["status"] == "error" and "read-only" in result["error"]
+        assert not fake_mt5.initialize_calls and not fake_mt5.order_send_requests
+
+    def test_live_position_close_has_no_unaudited_fallback(self, fake_mt5):
+        from src.trading.connectors.mt5 import sdk
+
+        fake_mt5.account.trade_mode = FakeMT5.ACCOUNT_TRADE_MODE_REAL
+        fake_mt5.positions = [SimpleNamespace(ticket=777, symbol="EURUSDm", type=0, volume=0.05)]
+        result = sdk.close_position(_paper_config(profile="live"), 777)
+        assert result["status"] == "error" and "terminal" in result["error"]
+        assert not fake_mt5.initialize_calls and not fake_mt5.order_send_requests
+
+    def test_cancel_terminal_switch_and_uncertain_dispatch(self, fake_mt5, monkeypatch):
+        from src.trading.connectors.mt5 import sdk
+
+        fake_mt5.pending_orders = [SimpleNamespace(ticket=777, symbol="EURUSDm")]
+        lookup = fake_mt5.orders_get
+
+        def switch(**kw):
+            fake_mt5.account.login += 1
+            return lookup(**kw)
+
+        monkeypatch.setattr(fake_mt5, "orders_get", switch)
+        assert sdk.cancel_order(_paper_config(), "777")["status"] == "error"
+        assert not fake_mt5.order_send_requests
+        fake_mt5.account.login -= 1
+        monkeypatch.setattr(fake_mt5, "orders_get", lookup)
+        assert sdk.cancel_order(_paper_config(), "777", symbol="GBPUSDm")["status"] == "error"
+        assert not fake_mt5.order_send_requests
+
+        def timeout(request):
+            fake_mt5.order_send_requests.append(request)
+            raise TimeoutError("private data")
+
+        monkeypatch.setattr(fake_mt5, "order_send", timeout)
+        result = sdk.cancel_order(_paper_config(), "777")
+        assert result["cancel_state"] == "unknown" and "private data" not in str(result)
+        assert len(fake_mt5.order_send_requests) == 1
+
     def test_pending_ticket_removed(self, fake_mt5: FakeMT5) -> None:
         from src.trading.connectors.mt5 import sdk
 
@@ -777,7 +831,12 @@ class TestCancelOrder:
                 sl=0.0, tp=0.0, time_setup=0, state=1,
             )
         ]
+        fake_mt5.order_send_result = SimpleNamespace(
+            retcode=FakeMT5.TRADE_RETCODE_DONE, order=0,
+            request=SimpleNamespace(action=FakeMT5.TRADE_ACTION_REMOVE, order=888),
+        )
         result = sdk.cancel_order(_paper_config(), "888")
+        assert result["order_id"] == "888"
         assert result["status"] == "ok"
         assert result["action"] == "order_cancelled"
         request = fake_mt5.order_send_requests[-1]
@@ -794,7 +853,9 @@ class TestCancelOrder:
                 sl=0.0, tp=0.0, swap=0.0, profit=0.0, time=0,
             )
         ]
-        result = sdk.cancel_order(_paper_config(), "777")
+        assert sdk.cancel_order(_paper_config(), "777")["status"] == "error"
+        assert not fake_mt5.order_send_requests
+        result = sdk.close_position(_paper_config(), 777)
         assert result["status"] == "ok"
         assert result["action"] == "position_closed"
         request = fake_mt5.order_send_requests[-1]
@@ -802,6 +863,42 @@ class TestCancelOrder:
         assert request["type"] == FakeMT5.ORDER_TYPE_SELL  # opposite of long
         assert request["position"] == 777
         assert request["volume"] == pytest.approx(0.1)
+
+    @pytest.mark.parametrize("ticket", ["7_77", "+777", "７７７", "0", "-777", str(2**64)])
+    def test_cancel_does_not_reinterpret_ticket(self, fake_mt5, ticket):
+        from src.trading.connectors.mt5 import sdk
+
+        fake_mt5.pending_orders = [SimpleNamespace(ticket=777, symbol="EURUSDm")]
+        assert sdk.cancel_order(_paper_config(), ticket)["status"] == "error"
+        assert not fake_mt5.initialize_calls and not fake_mt5.order_send_requests
+
+    @pytest.mark.parametrize("reply,kind", [
+        (None, "order_cancel_unconfirmed"),
+        ((10009, 8, 777), "order_cancelled"),
+        ((10010, 8, 777), "order_cancel_unconfirmed"),
+        ((10009, 8, 778), "order_cancel_unconfirmed"),
+        ((10009, 8, 777.0), "order_cancel_unconfirmed"),
+        ((10009, 1, 777), "order_cancel_unconfirmed"),
+    ])
+    def test_live_cancel_is_remove_only_and_audited(self, fake_mt5, monkeypatch, reply, kind):
+        from src.live.sdk_order_gate import LIVE_ACTION_RESULT_KEY
+        from src.trading import service
+        from src.trading.connectors.mt5 import _client
+
+        fake_mt5.account.trade_mode = FakeMT5.ACCOUNT_TRADE_MODE_REAL
+        _client.save_config(_paper_config(profile="live"))
+        monkeypatch.setattr(fake_mt5, "positions_get", lambda **kw: pytest.fail("cancel looked up positions"))
+        assert service.cancel_order("777", "mt5-live-trade")["status"] == "error"
+        assert not fake_mt5.order_send_requests
+        fake_mt5.pending_orders = [SimpleNamespace(ticket=777, symbol="EURUSDm")]
+        fake_mt5.order_send_result = None if reply is None else SimpleNamespace(
+            retcode=reply[0], request=SimpleNamespace(action=reply[1], order=reply[2]),
+        )
+        response = service.cancel_order("777", "mt5-live-trade", symbol="EURUSDm")
+        assert response[LIVE_ACTION_RESULT_KEY]["kind"] == kind
+        assert response["status"] == ("ok" if kind == "order_cancelled" else "error")
+        assert len(fake_mt5.order_send_requests) == 1
+        assert fake_mt5.order_send_requests[0]["action"] == FakeMT5.TRADE_ACTION_REMOVE
 
     def test_close_volume_capped_at_position(self, fake_mt5: FakeMT5) -> None:
         from src.trading.connectors.mt5 import sdk
@@ -1048,3 +1145,283 @@ def test_catalog_invalid_timeout_does_not_attach(fake_mt5, timeout):
     result = sdk.search_instruments("XAUUSD", config=cfg)
     assert result["status"] == "error"
     assert fake_mt5.initialize_calls == []
+
+
+@pytest.mark.parametrize("field,value", [
+    ("login", None), ("login", 12345.7), ("server", None), ("server", "Other-Server"),
+    ("trade_mode", False),
+])
+def test_terminal_identity_incomplete_or_wrong(fake_mt5, field, value):
+    from src.trading.connectors.mt5 import sdk
+
+    setattr(fake_mt5.account, field, value)
+    result = sdk.get_account_snapshot(_paper_config())
+    assert result["status"] == "error"
+    assert fake_mt5.shutdown_calls == 1
+
+
+@pytest.mark.parametrize("method", ["positions_get", "orders_get", "history_deals_get"])
+def test_terminal_empty_book_differs_from_failure(fake_mt5, monkeypatch, method):
+    from src.trading.connectors.mt5 import sdk
+
+    def read():
+        if method == "positions_get":
+            return sdk.get_positions(_paper_config())
+        return sdk.get_open_orders(_paper_config(), include_executions=True)
+
+    assert read()["status"] == "ok"
+    monkeypatch.setattr(fake_mt5, method, lambda *args, **kwargs: None)
+    assert read()["status"] == "error"
+
+
+def test_terminal_failed_order_lookup_cannot_close_position(fake_mt5, monkeypatch):
+    from src.trading.connectors.mt5 import sdk
+
+    fake_mt5.positions = [SimpleNamespace(ticket=777, symbol="EURUSDm", type=0, volume=0.1)]
+    monkeypatch.setattr(fake_mt5, "orders_get", lambda **kwargs: None)
+    assert sdk.cancel_order(_paper_config(), "777")["status"] == "error"
+    assert not fake_mt5.order_send_requests
+
+
+def test_terminal_rechecked_after_order_check(fake_mt5, monkeypatch):
+    from src.trading.connectors.mt5 import sdk
+
+    def check(request):
+        fake_mt5.account.server = "Other-Server"
+        return SimpleNamespace(retcode=0)
+
+    monkeypatch.setattr(fake_mt5, "order_check", check)
+    result = sdk.place_order(_paper_config(), symbol="EURUSD", side="buy", quantity=0.05)
+    assert result["status"] == "error"
+    assert not fake_mt5.order_send_requests
+
+
+def test_terminal_mandate_binds_server_and_login_before_submit(fake_mt5):
+    import json
+
+    from src.live.mandate.commit import commit_mandate
+    from src.live.mandate.sdk_accounts import sdk_account_choices
+    from src.tools.propose_mandate_tool import ProposeMandateProfilesTool
+    from src.trading import service
+    from src.trading.connectors.mt5 import _client
+
+    fake_mt5.account.trade_mode = FakeMT5.ACCOUNT_TRADE_MODE_REAL
+    _client.save_config(_paper_config(profile="live"))
+    choice, = sdk_account_choices("mt5")
+    assert "Trial8" in choice["label"] and "12345" not in choice["label"]
+    proposal = json.loads(ProposeMandateProfilesTool().execute(
+        broker="mt5",
+        ceilings={"universe": ["EURUSDm"], "instruments": ["forex"],
+                  "account_funding_usd": 100000, "max_order_usd": 8000},
+    ))
+    commit_mandate(
+        proposal_id=proposal["proposal_id"], broker="mt5", consent_ack=True,
+        account_ref=choice["account_ref"], ordinal=1, adjustments=None,
+    )
+
+    def submit(symbol="EURUSDm", **options):
+        return service.place_order(symbol, "mt5-live-trade", side="buy", quantity=0.01, **options)
+
+    initial = len(fake_mt5.initialize_calls)
+    assert submit(server="Another")["status"] == "blocked"
+    assert submit(login=98765)["status"] == "blocked"
+    assert len(fake_mt5.initialize_calls) == initial
+    assert submit("EURUSD")["status"] == "blocked"
+    assert fake_mt5.order_send_requests == []
+    fake_mt5.positions = [
+        SimpleNamespace(ticket=777, symbol="EURUSDm", type=side, volume=0.5)
+        for side in (FakeMT5.POSITION_TYPE_BUY, FakeMT5.POSITION_TYPE_SELL)
+    ]
+    fake_mt5.positions[1].ticket = 778
+    for mode in (None, 2):
+        fake_mt5.account.margin_mode = mode
+        assert submit()["breach"]["limit"] == "max_total_exposure_usd"
+    assert not fake_mt5.order_send_requests
+    fake_mt5.positions.clear()
+    fake_mt5.pending_orders = [SimpleNamespace(ticket=1, symbol="EURUSDm")]
+    assert "outstanding" in submit()["reason"]
+    assert not fake_mt5.order_send_requests
+    fake_mt5.pending_orders.clear()
+    assert submit(order_type="limit", limit_price=9.0)["breach"]["limit"] == "max_order_notional_usd"
+    fake_mt5.account.margin_mode = 0
+    pending = SimpleNamespace(ticket=8, symbol="EURUSDm", type=FakeMT5.ORDER_TYPE_SELL_LIMIT,
+                              volume_initial=1.0, volume_current=0.9, price_open=1.2, state=FakeMT5.ORDER_STATE_PARTIAL)
+    fake_mt5.pending_orders = [pending]
+    assert submit()["breach"]["limit"] == "max_total_exposure_usd"
+    assert not fake_mt5.order_send_requests
+    pending.volume_current = 0.01
+    allowed = submit()
+    assert allowed["status"] == "ok", allowed
+    assert len(fake_mt5.order_send_requests) == 1
+    assert fake_mt5.order_send_requests[0]["symbol"] == "EURUSDm"
+
+
+@pytest.mark.parametrize("login", [True, False, -1, 12345.7, "123.4"])
+def test_terminal_rejects_ambiguous_login(login):
+    from src.trading.connectors.mt5._client import MT5Config, MT5ConfigError
+
+    with pytest.raises(MT5ConfigError, match="login"):
+        MT5Config.from_mapping({"login": login})
+
+
+@pytest.mark.parametrize("change", [
+    {"type": None}, {"type": True}, {"type": 3}, {"ticket": 777.0},
+    {"symbol": "GBPUSDm"}, {"volume": float("nan")}, {"volume": 0},
+])
+def test_terminal_close_requires_unambiguous_position(fake_mt5, change):
+    from src.trading.connectors.mt5 import sdk
+
+    row = dict(ticket=777, symbol="EURUSDm", type=0, volume=0.1)
+    fake_mt5.positions = [SimpleNamespace(**{**row, **change})]
+    assert sdk.close_position(_paper_config(), 777, symbol="EURUSDm")["status"] == "error"
+    assert not fake_mt5.order_send_requests
+
+
+def test_terminal_demo_read_to_portfolio(fake_mt5, tmp_path, capsys):
+    import csv
+    from cli.commands.portfolio import _print_portfolio_snapshot
+    from decimal import Decimal
+    from src.portfolio.config import PortfolioSettingsStore
+    from src.portfolio.service import PortfolioService
+    from src.portfolio.store import PortfolioStore
+    from src.trading.connectors.mt5 import sdk
+
+    cfg = _paper_config()
+    fake_mt5.positions = [SimpleNamespace(ticket=111, symbol="EURUSDm", type=1, volume=0.05)]
+    settings = PortfolioSettingsStore(tmp_path / "portfolio.json")
+    settings.connection_store.ensure("test-demo", "mt5-paper-sdk", "Demo")
+    settings.save({"sources": [{"connection_id": "test-demo", "label": "Demo"}]})
+    service = PortfolioService(
+        PortfolioStore(tmp_path / "portfolio.sqlite3"), settings_store=settings,
+        get_account=lambda _: sdk.get_account_snapshot(cfg),
+        get_positions=lambda _: sdk.get_positions(cfg),
+        fx_fetcher=lambda: (Decimal("7.2"), Decimal("7.8"), "2026-12-15T00:00:00+00:00"),
+    )
+    snapshot = service.refresh()
+    assert snapshot["complete"]
+    assert snapshot["accounts"][0]["total_usd"] == fake_mt5.account.equity
+    assert snapshot["accounts"][0]["environment"] == "paper"
+    assert snapshot["positions"][0]["contract_exposure_usd"] == -5400
+    fake_mt5.positions.append(SimpleNamespace(ticket=112, symbol="EURUSDm", type=0, volume=0.05))
+    hedged = service.refresh()
+    assert not any(d["code"] == "unpriced" for d in hedged["warning_details"])
+    assert all(not r.get("price_error") for r in hedged["positions"])
+    context = service.analysis_context(hedged["snapshot_id"])
+    assert sorted(p["contract_exposure_usd"] for p in context["contract_positions"]) == [-5400, 5400]
+    assert context["totals"]["usd"] == fake_mt5.account.equity
+    assert context["environments"] == ["paper"]
+    assert context["includes_test_data"] is True
+    assert context["account_allocation"][0]["environment"] == "paper"
+    exported = list(csv.DictReader(service.export_csv().splitlines()))
+    assert [(r["environment"], r["read_origin"]) for r in exported] == [("paper", "injected")] * 2
+    _print_portfolio_snapshot(hedged)
+    assert "paper" in capsys.readouterr().out
+    assert not context["risk_xray_args"]["symbols"]
+    assert not fake_mt5.order_send_requests
+
+
+@pytest.mark.parametrize(("symbol", "price", "expected"), [
+    ("EURUSDm", 1.2, 2400), ("USDJPYm", 157, 2000), ("EURJPYm", 172, 2160), ("XAUUSDm", 2500, 5000),
+])
+def test_pending_limit_contract_value_in_cli_and_tool(fake_mt5, monkeypatch, symbol, price, expected):
+    import json
+    from io import StringIO
+
+    from rich.console import Console
+
+    from cli.commands import connectors
+    from src.tools.trading_connector_tool import TradingOrdersTool
+    from src.trading.connectors.mt5 import _client
+
+    _client.save_config(_paper_config())
+    fake_mt5.pending_orders = [SimpleNamespace(
+        ticket=901, symbol=symbol, type=FakeMT5.ORDER_TYPE_SELL_LIMIT, volume_initial=0.5,
+        volume_current=0.02, state=FakeMT5.ORDER_STATE_PARTIAL, price_open=price,
+    )]
+    orders = json.loads(TradingOrdersTool().execute(connection="mt5-paper-sdk"))
+    assert orders["status"] == "ok", orders
+    assert orders["open_orders"][0]["reserved_usd"] == pytest.approx(expected)
+    output = StringIO()
+    monkeypatch.setattr(connectors.common, "console", Console(file=output, width=130))
+    assert connectors.cmd_connector_orders("mt5-paper-sdk") == 0
+    printed = output.getvalue()
+    for value in ("901", symbol, "sell limit", "0.02", str(expected), "Reserved USD"):
+        assert value in printed
+    assert not fake_mt5.order_send_requests
+
+
+@pytest.mark.parametrize("change", [
+    {"type": 4}, {"state": 2}, {"volume_current": 0}, {"volume_current": 0.08},
+    {"volume_current": True}, {"volume_initial": None}, {"price_open": -1}, {"symbol": "UNK"},
+])
+def test_incomplete_or_unsupported_pending_risk_is_unknown(fake_mt5, change):
+    from src.trading.connectors.mt5 import sdk
+
+    row = dict(ticket=43, symbol="EURUSDm", type=FakeMT5.ORDER_TYPE_BUY_LIMIT,
+               volume_initial=0.05, volume_current=0.05, price_open=1.05, state=FakeMT5.ORDER_STATE_PLACED)
+    fake_mt5.pending_orders = [SimpleNamespace(**{**row, **change})]
+    assert sdk.get_open_orders(_paper_config())["open_orders"][0]["reserved_usd"] is None
+    fake_mt5.pending_orders *= 2
+    assert sdk.get_open_orders(_paper_config())["status"] == "error"
+
+
+def test_limit_order_sizing_uses_declared_price_for_ceiling_and_budget(fake_mt5):
+    from src.trading.connectors.mt5 import sdk
+
+    options = dict(symbol="EURUSD", side="sell", order_type="limit", limit_price=2.5)
+    denied = sdk.place_order(_paper_config(), **options, quantity=0.05)
+    assert denied["status"] == "error" and "max_order_notional_usd" in denied["error"]
+    assert not fake_mt5.order_send_requests
+    allowed = sdk.place_order(_paper_config(), **options, notional=5000)
+    assert allowed["status"] == "ok"
+    assert fake_mt5.order_send_requests[0]["volume"] == 0.02
+
+
+@pytest.mark.parametrize("fault", ["profit", "base", "name", "missing", "crossed", "nonfinite", "size"])
+def test_cross_order_requires_consistent_conversion_evidence(fake_mt5, fault):
+    from src.trading.connectors.mt5 import sdk
+
+    conv = fake_mt5.symbols["EURUSDm"]
+    if fault == "missing":
+        del fake_mt5.ticks["EURUSDm"]
+    elif fault in ("profit", "base"):
+        setattr(conv, "currency_" + fault, "JPY")
+    elif fault == "name":
+        conv.name = "EURCHFm"
+    elif fault == "size":
+        fake_mt5.symbols["EURJPYm"].trade_contract_size = float("inf")
+    else:
+        fake_mt5.ticks["EURUSDm"].bid = 2.0 if fault == "crossed" else float("nan")
+    assert sdk.quantity_notional_usd(_paper_config(), "EURJPY", 0.02) is None
+    result = sdk.place_order(_paper_config(), symbol="EURJPY", side="buy", quantity=0.02,
+                             order_type="limit", limit_price=170)
+    assert result["status"] == "error"
+    assert not fake_mt5.order_send_requests
+
+
+def test_cross_inverse_rate_uses_verified_pair(fake_mt5):
+    from src.trading.connectors.mt5 import sdk
+
+    del fake_mt5.symbols["EURUSDm"]
+    fake_mt5.symbols["USDEURm"] = _symbol("USDEURm", base="USD", profit="EUR")
+    fake_mt5.ticks["USDEURm"] = SimpleNamespace(bid=0.79, ask=0.81)
+    assert sdk.quantity_notional_usd(_paper_config(), "EURJPY", 0.02, limit_price=170) == pytest.approx(2500)
+
+
+def test_unsupported_history_period_skips_mt5_session(fake_mt5):
+    from src.trading.connectors.mt5 import sdk
+
+    for period in ("3d", "5M", ""):
+        result = sdk.get_historical_bars("EURUSD", config=_paper_config(), period=period)
+        assert result["status"] == "error" and "period" in result["error"]
+    assert not fake_mt5.initialize_calls and not fake_mt5.rates_calls
+
+
+def test_missing_history_is_not_a_successful_mt5_read(fake_mt5):
+    from src.trading.connectors.mt5 import sdk
+
+    result = sdk.get_historical_bars("EURUSD", config=_paper_config(), period="4h")
+    assert fake_mt5.rates_calls[-1][1] == FakeMT5.TIMEFRAME_H4
+    assert result["status"] == "error"
+    fake_mt5.rates["EURUSDm"] = []
+    assert sdk.get_historical_bars("EURUSD", config=_paper_config(), period="4H")["bars"] == []

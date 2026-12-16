@@ -160,6 +160,25 @@ class EvidenceRow:
     #: JSON string naming the regime-labeling parameters (window, bear/bull
     #: thresholds, Sharpe annualization) used when this row was computed.
     regime_definition: str = ""
+    #: Project definition at evidence refresh, absent on legacy and Alpha Zoo rows.
+    definition_sha256: str | None = None
+
+    def matches_definition(self, artifacts) -> bool | None:
+        """Compare this row with its current project definition.
+
+        Args:
+            artifacts: IdeaArtifacts adapter used for this catalog or adaptation.
+
+        Returns:
+            None for unversioned rows, false for changed or unavailable definitions.
+        """
+        from .store import idea_definition_sha256
+
+        if self.definition_sha256 is None:
+            return None
+        projects = getattr(artifacts, "store", None)
+        idea = projects.get_idea(self.strategy_id) if projects is not None else None
+        return idea is not None and idea_definition_sha256(idea) == self.definition_sha256
 
     def __post_init__(self) -> None:
         if self.regime not in REGIMES:

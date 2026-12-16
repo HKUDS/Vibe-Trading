@@ -1,6 +1,6 @@
 """Read-only Trading 212 connector via the public REST API.
 
-Wraps Trading 212's account cash/info, portfolio, open-order, order-history,
+Wraps Trading 212's account summary, positions, open-order, order-history,
 and metadata endpoints. Market quotes and OHLCV bars are not exposed by the
 public API, so the generic quote/history entry points return a clear unsupported
 payload instead of fabricating market data from account state.
@@ -14,8 +14,11 @@ offers a structural paper/demo safety boundary this connector can verify.
 
 from __future__ import annotations
 
+from src.trading.connectors._shared import save_private_config
 import json
+import re
 from dataclasses import asdict, dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Mapping
 from urllib.parse import urljoin
@@ -23,11 +26,12 @@ from urllib.parse import urljoin
 import requests
 
 from src.config.paths import get_runtime_root
-from src.trading.connectors._shared import READ_ONLY_GUARD as PAPER_GUARD
-from src.trading.connectors._shared import read_only_refusal, save_private_config
+from src.trading.connectors._book_reads import numeric
 
 CONFIG_FILENAME = "trading212.json"
 DEFAULT_BASE_URL = "https://live.trading212.com"
+DEMO_BASE_URL = "https://demo.trading212.com"
+PAPER_GUARD = "read_only_no_runtime_discriminator"
 
 PROFILE_ENVIRONMENTS = {
     "paper": "paper",
@@ -77,7 +81,7 @@ class Trading212Config:
         profile = str(payload.get("profile") or "live-readonly").strip().lower()
         if profile not in PROFILE_ENVIRONMENTS:
             raise Trading212ConfigError("profile must be 'paper', 'live-readonly' or 'live'")
-        base_url = str(payload.get("base_url") or DEFAULT_BASE_URL).strip().rstrip("/")
+        base_url = str(payload.get("base_url") or (DEMO_BASE_URL if profile == "paper" else DEFAULT_BASE_URL)).strip().rstrip("/")
         if not base_url.startswith(("http://", "https://")):
             raise Trading212ConfigError("base_url must start with http:// or https://")
         return cls(
@@ -183,75 +187,136 @@ def check_status(config: Trading212Config | None = None) -> dict[str, Any]:
 
     report["account"] = {
         "profile": cfg.profile,
-        "cash_currency": _first(snapshot.get("cash"), ("currencyCode", "currency")),
+        "cash_currency": snapshot["account"]["currency"],
         "account_type": _first(snapshot.get("metadata"), ("type", "accountType")),
     }
+    report["connection_state"] = "account_checked"
     return report
 
 
 def get_account_snapshot(config: Trading212Config | None = None) -> dict[str, Any]:
-    """Fetch account cash and account metadata for the configured API key."""
+    """Read one account observation in the primary account currency.
+
+    Args:
+        config: Selected practice or live configuration.
+
+    Returns:
+        Account identity, equity, cash components and investment value.
+
+    Raises:
+        Trading212APIError: If the account summary cannot be reconciled.
+    """
     cfg = config or load_config()
-    cash = get_account_cash(cfg)["cash"]
-    metadata = get_account_metadata(cfg)["metadata"]
+    data = _get(cfg, "/api/v0/equity/account/summary")
+    if not isinstance(data, dict) or type(data.get("id")) is not int or data["id"] <= 0:
+        raise Trading212APIError("Trading 212 account ID missing. Check account access and retry.")
+    currency = _currency(data)
+    cash = data.get("cash")
+    investments = data.get("investments")
+    if not isinstance(cash, dict) or not isinstance(investments, dict):
+        raise Trading212APIError("Trading 212 balances unavailable. Check account access and refresh.")
+    total = _amount(data, "totalValue")
+    invested = _amount(investments, "currentValue")
+    balance = sum(_amount(cash, key) for key in ("availableToTrade", "reservedForOrders", "inPies"))
+    if abs(total - invested - balance) > Decimal("0.01"):
+        raise Trading212APIError("Trading 212 summary does not reconcile. Refresh and check cash and investments.")
     return {
         "status": "ok",
         "profile": cfg.profile,
         "paper_guard": PAPER_GUARD,
         "cash": cash,
-        "metadata": metadata,
+        "metadata": {"id": data["id"], "currency": currency},
+        "account": {
+            "account_number": str(data["id"]), "currency": currency,
+            "equity": str(total), "cash": str(balance), "invested": str(invested),
+        },
     }
 
 
 def get_account_cash(config: Trading212Config | None = None) -> dict[str, Any]:
-    """Fetch account cash balances."""
-    cfg = config or load_config()
-    payload = _get(cfg, "/api/v0/equity/account/cash")
-    return {
-        "status": "ok",
-        "profile": cfg.profile,
-        "paper_guard": PAPER_GUARD,
-        "cash": _mapping_or_raw(payload),
-    }
+    """Fetch the cash components from the account summary."""
+    snapshot = get_account_snapshot(config)
+    return {key: snapshot[key] for key in ("status", "profile", "paper_guard", "cash")}
 
 
 def get_account_metadata(config: Trading212Config | None = None) -> dict[str, Any]:
-    """Fetch account metadata/info."""
-    cfg = config or load_config()
-    payload = _get(cfg, "/api/v0/equity/account/info")
-    return {
-        "status": "ok",
-        "profile": cfg.profile,
-        "paper_guard": PAPER_GUARD,
-        "metadata": _mapping_or_raw(payload),
-    }
+    """Fetch the account ID and currency from the account summary."""
+    snapshot = get_account_snapshot(config)
+    return {key: snapshot[key] for key in ("status", "profile", "paper_guard", "metadata")}
 
 
 def get_positions(config: Trading212Config | None = None) -> dict[str, Any]:
-    """Fetch current portfolio positions."""
+    """Fetch open positions, keeping instrument and wallet currencies distinct."""
     cfg = config or load_config()
-    payload = _get(cfg, "/api/v0/equity/portfolio")
+    payload = _get(cfg, "/api/v0/equity/positions")
+    if not isinstance(payload, list):
+        raise Trading212APIError("Trading 212 positions unavailable. Check portfolio access and retry.")
+    rows = [_position_to_dict(item) for item in payload]
+    if len({r["symbol"] for r in rows}) != len(rows):
+        raise Trading212APIError("Duplicate Trading 212 instrument. Check the position list and retry.")
     return {
         "status": "ok",
         "profile": cfg.profile,
         "paper_guard": PAPER_GUARD,
-        "positions": [_position_to_dict(item) for item in _extract_items(payload)],
+        "positions": rows,
     }
 
 
-def get_open_orders(config: Trading212Config | None = None, *, include_executions: bool = False) -> dict[str, Any]:
-    """Fetch currently open Trading 212 equity orders."""
+_HISTORY = "/api/v0/equity/history/orders"
+
+
+def _history_cursor(path: str) -> str:
+    """Validate an unfiltered history continuation without rebuilding the broker query."""
+    if isinstance(path, str) and path.startswith(_HISTORY + "?"):
+        parts = path[len(_HISTORY) + 1:].split("&")
+        if len(parts) in (1, 2) and all(re.fullmatch(r"(cursor=[0-9]{1,19}|limit=([1-9]|[1-4][0-9]|50))", part)
+                                        for part in parts):
+            fields = dict(part.split("=") for part in parts)
+            if len(fields) == len(parts) and "cursor" in fields:
+                return fields["cursor"]
+    raise Trading212APIError("Unexpected Trading 212 history path. Refresh the order list.")
+
+
+def get_open_orders(
+    config: Trading212Config | None = None, *, include_executions: bool = False,
+    execution_cursor: str | None = None,
+) -> dict[str, Any]:
+    """Fetch current orders and optionally one page of historical trade fills.
+
+    Args:
+        config: Configured read-only account.
+        include_executions: Request one history page.
+        execution_cursor: Previous next_page_path for the same connection.
+
+    Returns:
+        Open orders and the requested page with its continuation.
+
+    Raises:
+        Trading212APIError: Invalid continuation or incomplete broker response.
+    """
+    if execution_cursor is not None:
+        if not include_executions:
+            raise Trading212APIError("Request executions when using a Trading 212 cursor.")
+        _history_cursor(execution_cursor)
     cfg = config or load_config()
     payload = _get(cfg, "/api/v0/equity/orders")
+    if not isinstance(payload, list):
+        raise Trading212APIError("Invalid Trading 212 order list. Check orders access and retry.")
     result: dict[str, Any] = {
         "status": "ok",
         "profile": cfg.profile,
         "paper_guard": PAPER_GUARD,
-        "open_orders": [_order_to_dict(item) for item in _extract_items(payload)],
     }
+    open_orders = [_order_to_dict(item) for item in payload]
     if include_executions:
-        history = get_order_history(cfg)
-        result["executions"] = history["orders"]
+        history = get_order_history(cfg, cursor=execution_cursor)
+        result["execution_scope"] = "trading212_page"
+        result["history_items_on_page"] = len(history["orders"])
+        # Keep the continuation visible even in a bounded tool preview.
+        result["executions_complete"] = history["next_page_path"] is None
+        result["next_page_path"] = history["next_page_path"]
+        result["executions"] = [row for row in history["orders"] if row.get("fill_type") == "TRADE"]
+    result["open_orders"] = open_orders
     return result
 
 
@@ -263,16 +328,34 @@ def get_order_history(
 ) -> dict[str, Any]:
     """Fetch historical orders for the configured account."""
     cfg = config or load_config()
-    params: dict[str, Any] = {"limit": int(limit)}
-    if cursor:
-        params["cursor"] = cursor
-    payload = _get(cfg, "/api/v0/equity/history/orders", params=params)
+    if type(limit) is not int or not 1 <= limit <= 50:
+        raise Trading212APIError("Select a Trading 212 history limit from 1 to 50.")
+    current = cursor
+    if cursor is not None and not (isinstance(cursor, str) and re.fullmatch(r"[0-9]{1,19}", cursor)):
+        current = _history_cursor(cursor)
+        payload = _get(cfg, cursor)
+    else:
+        params = {"limit": limit}
+        if cursor is not None:
+            params["cursor"] = cursor
+        payload = _get(cfg, _HISTORY, params=params)
+    if not isinstance(payload, dict) or not isinstance(payload.get("items"), list) or "nextPagePath" not in payload:
+        raise Trading212APIError("Invalid Trading 212 history page. Check history access and retry.")
+    next_page = payload["nextPagePath"]
+    if next_page is not None and _history_cursor(next_page) == current:
+        raise Trading212APIError("Trading 212 repeated a cursor. Refresh the order history.")
+    if len(payload["items"]) > 50:
+        raise Trading212APIError("Unexpected Trading 212 history length. Refresh the order history.")
+    orders = [_history_row(item) for item in payload["items"]]
+    fills = [str(row["fill_id"]) for row in orders if row.get("fill_type") == "TRADE"]
+    if len(set(fills)) != len(fills):
+        raise Trading212APIError("Repeated Trading 212 fill. Refresh the order history.")
     return {
         "status": "ok",
         "profile": cfg.profile,
         "paper_guard": PAPER_GUARD,
-        "orders": [_order_to_dict(item) for item in _extract_items(payload)],
-        "next_page_path": _first(payload, ("nextPagePath", "next_page_path")),
+        "orders": orders,
+        "next_page_path": next_page,
     }
 
 
@@ -284,7 +367,7 @@ def get_instrument_metadata(
     """Fetch Trading 212 instrument metadata, optionally filtered by ticker."""
     cfg = config or load_config()
     payload = _get(cfg, "/api/v0/equity/metadata/instruments")
-    rows = [_instrument_to_dict(item) for item in _extract_items(payload)]
+    rows = [_instrument_to_dict(item) for item in _metadata_rows(payload, "ticker")]
     if ticker:
         clean = ticker.strip().upper()
         rows = [row for row in rows if str(row.get("ticker") or "").upper() == clean]
@@ -304,7 +387,7 @@ def get_exchanges(config: Trading212Config | None = None) -> dict[str, Any]:
         "status": "ok",
         "profile": cfg.profile,
         "paper_guard": PAPER_GUARD,
-        "exchanges": [_mapping_or_raw(item) for item in _extract_items(payload)],
+        "exchanges": _metadata_rows(payload, "id"),
     }
 
 
@@ -356,8 +439,8 @@ def place_order(
     cfg = config or load_config()
     # ---- HARD GUARD: no verified live safety boundary (must run first) ----
     if cfg.environment != "paper":
-        return read_only_refusal(cfg, _LIVE_ORDER_ERROR, symbol=symbol, side=side)
-    return read_only_refusal(
+        return _order_refused(cfg, _LIVE_ORDER_ERROR, symbol=symbol, side=side)
+    return _order_refused(
         cfg,
         _ORDER_DISABLED_ERROR,
         symbol=symbol,
@@ -380,8 +463,8 @@ def cancel_order(
     cfg = config or load_config()
     # ---- HARD GUARD: no verified live safety boundary (must run first) ----
     if cfg.environment != "paper":
-        return read_only_refusal(cfg, _LIVE_ORDER_ERROR, order_id=order_id, symbol=symbol)
-    return read_only_refusal(cfg, _ORDER_DISABLED_ERROR, order_id=order_id, symbol=symbol)
+        return _order_refused(cfg, _LIVE_ORDER_ERROR, order_id=order_id, symbol=symbol)
+    return _order_refused(cfg, _ORDER_DISABLED_ERROR, order_id=order_id, symbol=symbol)
 
 
 def _get(config: Trading212Config, path: str, *, params: Mapping[str, Any] | None = None) -> Any:
@@ -401,6 +484,9 @@ def _request(
     if missing:
         raise Trading212ConfigError(f"Trading 212 connector not configured: missing {', '.join(missing)}.")
 
+    expected = DEMO_BASE_URL if config.profile == "paper" else DEFAULT_BASE_URL
+    if config.profile not in PROFILE_ENVIRONMENTS or config.base_url.rstrip("/") != expected:
+        raise Trading212ConfigError("Trading 212 host mismatch. Select the official host for the chosen profile.")
     url = urljoin(f"{config.base_url.rstrip('/')}/", path.lstrip("/"))
     headers = {"Accept": "application/json"}
     auth = None
@@ -416,10 +502,13 @@ def _request(
             auth=auth,
             params=dict(params or {}),
             timeout=config.timeout,
+            allow_redirects=False,
         )
     except requests.RequestException as exc:
         raise Trading212APIError(f"Trading 212 request failed: {exc}") from exc
 
+    if 300 <= response.status_code < 400:
+        raise Trading212APIError("Trading 212 redirect refused. Check the selected profile.")
     if response.status_code in (401, 403):
         raise Trading212APIError("Trading 212 API authentication failed: check api_key/api_secret.")
     if response.status_code >= 400:
@@ -472,31 +561,21 @@ def _unsupported_market_data(config: Trading212Config, capability: str, *, symbo
     }
 
 
-def _as_iter(value: Any) -> list[Any]:
-    if value is None:
-        return []
-    if isinstance(value, (list, tuple)):
-        return list(value)
-    return [value]
+def _order_refused(config: Trading212Config, message: str, **extra: Any) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "status": "error",
+        "error": message,
+        "profile": config.profile,
+        "paper_guard": PAPER_GUARD,
+    }
+    payload.update({key: value for key, value in extra.items() if value is not None})
+    return payload
 
 
-def _extract_items(payload: Any) -> list[Any]:
-    if isinstance(payload, list):
-        return payload
-    if isinstance(payload, Mapping):
-        for key in ("items", "data", "orders", "instruments", "exchanges", "results"):
-            value = payload.get(key)
-            if isinstance(value, list):
-                return value
-    return _as_iter(payload)
-
-
-def _mapping_or_raw(value: Any) -> dict[str, Any]:
-    if isinstance(value, Mapping):
-        return dict(value)
-    if value is None:
-        return {}
-    return {"raw": value}
+def _metadata_rows(payload, key):
+    if not isinstance(payload, list) or any(not isinstance(row, dict) or not row.get(key) for row in payload):
+        raise Trading212APIError("Invalid Trading 212 metadata. Check instrument access and retry.")
+    return payload
 
 
 def _obj_get(obj: Any, name: str, default: Any = None) -> Any:
@@ -515,24 +594,65 @@ def _first(obj: Any, names: tuple[str, ...], default: Any = None) -> Any:
     return default
 
 
+def _currency(row):
+    code = row.get("currency")
+    if not isinstance(code, str) or len(code) != 3 or not code.isascii() or not code.isalpha() or not code.isupper():
+        raise Trading212APIError("Invalid Trading 212 currency. Check the statement currency and refresh.")
+    return code
+
+
+def _amount(row, key):
+    if not numeric(row.get(key)):
+        raise Trading212APIError(f"Invalid Trading 212 {key}. Check the broker statement and retry.")
+    return Decimal(str(row[key]))
+
+
 def _position_to_dict(item: Any) -> dict[str, Any]:
+    instrument = item.get("instrument") if isinstance(item, dict) else None
+    wallet = item.get("walletImpact") if isinstance(item, dict) else None
+    ticker = instrument.get("ticker") if isinstance(instrument, dict) else None
+    if not isinstance(ticker, str) or not ticker.strip() or not isinstance(wallet, dict):
+        raise Trading212APIError("Invalid Trading 212 position. Check instrument and wallet details and refresh.")
+    if _amount(item, "quantity") <= 0 or _amount(item, "currentPrice") <= 0 or _amount(item, "averagePricePaid") < 0:
+        raise Trading212APIError("Invalid Trading 212 quantity or price. Check the position and retry.")
+    _amount(wallet, "currentValue")
+    _amount(wallet, "unrealizedProfitLoss")
     return {
-        "symbol": _first(item, ("ticker", "symbol")),
-        "ticker": _first(item, ("ticker",)),
-        "quantity": _first(item, ("quantity",)),
-        "average_price": _first(item, ("averagePrice", "average_price")),
-        "current_price": _first(item, ("currentPrice", "current_price")),
-        "pnl": _first(item, ("ppl", "pnl")),
-        "fx_pnl": _first(item, ("fxPpl", "fx_pnl")),
-        "currency": _first(item, ("currencyCode", "currency")),
-        "initial_fill_date": _first(item, ("initialFillDate", "initial_fill_date")),
-        "max_buy": _first(item, ("maxBuy", "max_buy")),
-        "max_sell": _first(item, ("maxSell", "max_sell")),
-        "cash_invested": _first(item, ("cashInvested", "cash_invested")),
+        "symbol": ticker.strip(), "ticker": ticker.strip(), "name": instrument.get("name"),
+        "quantity": item["quantity"], "average_price": item["averagePricePaid"],
+        "current_price": item["currentPrice"], "currency": _currency(instrument),
+        "wallet_currency": _currency(wallet), "wallet_value": wallet["currentValue"],
+        "pnl": wallet["unrealizedProfitLoss"], "fx_pnl": wallet.get("fxImpact"),
+        "initial_fill_date": item.get("createdAt"), "cash_invested": wallet.get("totalCost"),
     }
 
 
+def _history_row(item):
+    if not isinstance(item, dict):
+        raise Trading212APIError("Invalid Trading 212 history row. Refresh order history.")
+    row = _order_to_dict(item.get("order"))
+    fill = item.get("fill")
+    if fill is None:
+        amounts = [key for key in ("filledQuantity", "filledValue") if item["order"].get(key) is not None]
+        if (row["status"] in {"FILLED", "PARTIALLY_FILLED"} or not amounts
+                or any(_amount(item["order"], key) != 0 for key in amounts)):
+            raise Trading212APIError("Missing Trading 212 fill. Check the execution report and retry.")
+        return row
+    if not isinstance(fill, dict) or not fill.get("type"):
+        raise Trading212APIError("Invalid Trading 212 fill. Check the execution report and retry.")
+    if fill["type"] == "TRADE" and (
+        not fill.get("id") or not fill.get("filledAt")
+        or _amount(fill, "price") <= 0 or _amount(fill, "quantity") == 0
+    ):
+        raise Trading212APIError("Incomplete Trading 212 trade. Check the execution report and retry.")
+    return dict(row, fill_type=fill["type"], fill_id=fill.get("id"), price=fill.get("price"),
+                fill_quantity=fill.get("quantity"), executed_at=fill.get("filledAt"))
+
+
 def _order_to_dict(item: Any) -> dict[str, Any]:
+    if (not isinstance(item, dict) or not item.get("id") or not item.get("ticker")
+            or not item.get("status") or item.get("side") not in ("BUY", "SELL")):
+        raise Trading212APIError("Incomplete Trading 212 order. Refresh the order list.")
     return {
         "order_id": str(_first(item, ("id", "orderId", "order_id"), "")),
         "symbol": _first(item, ("ticker", "symbol")),
@@ -547,7 +667,7 @@ def _order_to_dict(item: Any) -> dict[str, Any]:
         "price": _first(item, ("price",)),
         "value": _first(item, ("value",)),
         "currency": _first(item, ("currencyCode", "currency")),
-        "time_validity": _first(item, ("timeValidity", "time_validity")),
+        "time_validity": _first(item, ("timeInForce", "timeValidity", "time_validity")),
         "created_at": _first(item, ("creationTime", "createdAt", "dateCreated", "created_at")),
         "executed_at": _first(item, ("dateExecuted", "executedAt", "executed_at")),
     }

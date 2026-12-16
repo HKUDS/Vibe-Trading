@@ -1,6 +1,11 @@
 # mStock read-only boundary
 
-This connector sends only GET requests to the documented Type B resources:
+The public `search_instruments` operation downloads the
+[Type B instrument master](https://tradingapi.miraeassetmaps.in/docs/v1/typeB/market-quote-and-instrument/)
+from Mirae Asset without a credential lookup. Only unique NSE EQ and BSE
+A/B listings qualify. This directory is independent of the account books.
+
+Private reads send only GET requests to the documented Type B resources:
 `portfolio/holdings`, `portfolio/positions`, and `user/fundsummary`. Credentials
 come from the connection's OS credential vault. It never logs in, refreshes a
 session, follows a redirect, or calls a logout/order endpoint. Both order entry

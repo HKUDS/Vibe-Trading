@@ -363,7 +363,7 @@ def test_pinned_sectors_do_not_query_current_industry(client, monkeypatch, pin):
 def test_off_page_count_invalidates_when_same_size_evidence_changes(client, monkeypatch):
     import hashlib
     import os
-    from src.reports import integrity
+    from src.research_lab import provenance
 
     older = _run("run_20250101_100000_demo")
     _run("run_20250102_100000_demo")
@@ -373,13 +373,13 @@ def test_off_page_count_invalidates_when_same_size_evidence_changes(client, monk
         json.dumps({"artifacts": [{"path": "artifacts/metrics.csv", "sha256": digest}]})
     )
     checked = []
-    original = integrity.check_artifacts
+    original = provenance.check_artifacts
 
     def counted(root, card):
         checked.append(root)
         return original(root, card)
 
-    monkeypatch.setattr(integrity, "check_artifacts", counted)
+    monkeypatch.setattr(provenance, "check_artifacts", counted)
     url = "/api/reports?source=backtest&limit=1"
     for _ in range(2):
         assert client.get(url).json()["total"] == 2
@@ -794,6 +794,15 @@ def test_duplicate_manifest_keys_invalidate_index_and_download(client):
     assert client.get(url).json()["items"][0]["version"] == row["version"]
 
 
+def _without_bindings(snapshot):
+    from copy import deepcopy
+
+    result = deepcopy(snapshot)
+    for account in result["accounts"]:
+        account.pop("binding_key", None)
+    return result
+
+
 def test_same_connection_id_cannot_open_previous_account_reports(tmp_path):
     from dataclasses import replace
 
@@ -897,7 +906,7 @@ def test_vault_outage_does_not_switch_accounts(client, monkeypatch):
 def test_unbound_latest_snapshot_is_retired_on_vault_change(tmp_path, monkeypatch):
     service, _ = _pinned_service(tmp_path, "300")
     snapshot = service.refresh()
-    legacy = dict(snapshot, snapshot_id="old-snapshot", created_at="2099-01-01T00:00:00+00:00")
+    legacy = dict(_without_bindings(snapshot), snapshot_id="old-snapshot", created_at="2099-01-01T00:00:00+00:00")
     service.store.save_snapshot(legacy)
     assert service.latest() is None
     assert not service.export_csv()
@@ -920,7 +929,7 @@ def test_legacy_recovery_preserves_exact_snapshot_and_all_read_paths(client, tmp
     monkeypatch.setattr(portfolio_routes, "PortfolioService", lambda **kwargs: service)
     monkeypatch.setattr(catalog, "_portfolio_service", lambda: service)
     original = service.refresh()
-    legacy = dict(original, snapshot_id="legacy", created_at="2099-01-01T00:00:00+00:00")
+    legacy = dict(_without_bindings(original), snapshot_id="legacy", created_at="2099-01-01T00:00:00+00:00")
     service.store.save_snapshot(legacy)
     export = "/api/portfolio/export.csv"
     analysis = "/api/portfolio/analysis-context"
@@ -938,7 +947,8 @@ def test_legacy_recovery_preserves_exact_snapshot_and_all_read_paths(client, tmp
         assert service.store.get("legacy") == legacy
 
     assert_hidden()
-    assert service.history(limit=1)[0]["id"] == original["snapshot_id"]
+    # A later capture without the original login binding breaks the series.
+    assert service.history(limit=1) == []
     assert service.recover_legacy("legacy", lambda *_: False) is False
     assert_hidden()
     assert service.recover_legacy("legacy", lambda *_: True)
@@ -968,7 +978,7 @@ def test_recovery_refuses_changed_sources_and_replaced_snapshot(tmp_path):
 
     service, _ = _pinned_service(tmp_path, "300")
     original = service.refresh()
-    legacy = dict(original, snapshot_id="old")
+    legacy = dict(_without_bindings(original), snapshot_id="old")
     service.store.save_snapshot(legacy)
     registry = service.settings_store.connection_store
 
@@ -995,7 +1005,7 @@ def test_recovery_is_local_interactive_and_one_snapshot_at_a_time(tmp_path, monk
     service, _ = _pinned_service(tmp_path, "300")
     original = service.refresh()
     for key in ("first", "second"):
-        service.store.save_snapshot(dict(original, snapshot_id=key))
+        service.store.save_snapshot(dict(_without_bindings(original), snapshot_id=key))
     monkeypatch.setattr(portfolio, "_portfolio_service", lambda: service)
     tty = SimpleNamespace(isatty=lambda: False)
     monkeypatch.setattr(common, "sys", SimpleNamespace(stdin=tty, stdout=tty))
@@ -1058,7 +1068,7 @@ def test_fallback_account_change_revokes_all_portfolio_reads(tmp_path, monkeypat
     assert not service.history() and not list(service.report_history())
     assert service.store.get(sid) == original
     if route != "longbridge":
-        service.store.save_snapshot(dict(original, snapshot_id="unbound-before-edit",
+        service.store.save_snapshot(dict(_without_bindings(original), snapshot_id="unbound-before-edit",
                                          created_at="2000-01-01T00:00:00+00:00"))
         with pytest.raises(ValueError, match="cannot be verified"):
             service.recover_legacy("unbound-before-edit", lambda *_: True)
@@ -1078,8 +1088,9 @@ def test_upgrade_registry_only_digest_requires_exact_match_and_owner_confirmatio
         c = registry.get(source.id)
         identity = [c.profile_id, c.created_at, c.account_ref, c.endpoint, c.credential_ref, c.binding_revision]
         old[c.id] = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
-    legacy = dict(original, snapshot_id="pre-route")
-    service.store.save_snapshot(legacy, bindings=old)
+    legacy = dict(_without_bindings(original), snapshot_id="pre-route")
+    service.store.save_snapshot(legacy)
+    service.store.bind_legacy(legacy, old)
     assert list(service.recovery_candidates()) == [("pre-route", original["created_at"])]
     assert not service.snapshot_by_id("pre-route")
     assert not service.recover_legacy("pre-route", lambda *_: False)
@@ -1092,7 +1103,9 @@ def test_upgrade_registry_only_digest_requires_exact_match_and_owner_confirmatio
     with pytest.raises(ValueError):
         service.store.bind_legacy(legacy, old, previous=old)
 
-    service.store.save_snapshot(dict(original, snapshot_id="retired"), bindings=old)
+    retired = dict(_without_bindings(original), snapshot_id="retired")
+    service.store.save_snapshot(retired)
+    service.store.bind_legacy(retired, old)
     registry.save(replace(registry.get("ibkr"), endpoint={"host": "changed.example", "port": 4002}))
     assert not list(service.recovery_candidates())
     with pytest.raises(ValueError, match="changed"):

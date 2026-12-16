@@ -2,17 +2,27 @@
 
 from __future__ import annotations
 
+import sqlite3
 import subprocess
 import sys
 import threading
+from collections import defaultdict
 from copy import deepcopy
 from datetime import datetime, timezone
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Response
-from pydantic import BaseModel, Field, StrictFloat, StrictInt
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field, StrictBool, StrictFloat, StrictInt
 
 from src.api.security import require_auth, require_settings_write_auth
+from src.portfolio.changes import unavailable_currencies
+from src.portfolio.config import InvalidPortfolioScope
+from src.portfolio.fx import DISPLAY_RATE_CURRENCIES
+from src.personal.portfolio import can_reconcile_shadow
+from src.portfolio.compatibility import valuation_scope
 from src.portfolio.service import PortfolioService
+from src.portfolio.store import RefreshInProgress
+from src.trading.connections import DuplicateConnectionId
 
 _REFRESH_LOCK = threading.Lock()
 _REFRESH_OPERATION_LOCK = threading.Lock()
@@ -34,13 +44,42 @@ _REFRESH_STATE = {
 }
 
 
+class TranslationRequest(BaseModel):
+    version: str = Field(min_length=1)
+    start: str
+    end: str
+    fx_csv: str
+
+
+class CombinedJournalRequest(BaseModel, extra="forbid"):
+    versions: list[str] = Field(min_length=2, max_length=20)
+    currency: str
+    anchor: str | None = None
+    detail_date: str | None = None
+    through: str | None = None
+    fx_csv: str | None = Field(None, max_length=131072)
+
+
+class StatementRequest(BaseModel):
+    version: str = Field(min_length=1)
+    start: str
+    end: str
+    statement_csv: str = Field(description=(
+        "Normalized period totals and end quantities. Optional daily balances and "
+        "holdings,YYYY-MM-DD,count[,SYMBOL,qty], valued rows with market values, "
+        "trades grouped by symbol and side, or fills,YYYY-MM-DD,count[,SYMBOL,buy|sell,qty,unit_price,fee]. "
+        "Repeat the five fields for each fill. Each supplied "
+        "series must cover every selected session. Limit 131072 characters."
+    ))
+
+
 class PortfolioSourceRequest(BaseModel):
     connection_id: str
     source_kind: str = "connection"
     label: str
-    enabled: bool = True
+    enabled: StrictBool = True
     order: int = 0
-    include_cash: bool = True
+    include_cash: StrictBool = True
 
 
 class PortfolioSettingsRequest(BaseModel):
@@ -139,18 +178,55 @@ def register_portfolio_routes(app: FastAPI) -> None:
         app: The FastAPI application to mount the routes on.
     """
 
+    @app.exception_handler(InvalidPortfolioScope)
+    async def _invalid_scope(_request, exc):
+        return JSONResponse(status_code=422, content={
+            "detail": {"code": "invalid_portfolio_scope", "message": str(exc)},
+        })
+
+    @app.exception_handler(DuplicateConnectionId)
+    async def _ambiguous_connection(_request, exc):
+        return JSONResponse(status_code=422, content={
+            "detail": {"code": "duplicate_connection_id", "message": str(exc)},
+        })
+
     def service(*, progress: bool = False) -> PortfolioService:
         return PortfolioService(
             progress_callback=_set_refresh_progress if progress else None
         )
 
+    def snapshot_response(snapshot, portfolio):
+        # Derived labels belong on the wire. Research events hash the original capture.
+        lots = defaultdict(list)
+        for position in snapshot.get("positions", []):
+            lots[position.get("source_id") or position.get("broker")].append(position)
+        accounts = []
+        for row in snapshot.get("accounts", []):
+            source = row.get("source_id")
+            eligible = can_reconcile_shadow(row, lots[source], snapshot.get("fx"))
+            # Either half of a login receipt can be missing. Only the store
+            # can distinguish a legacy snapshot from a damaged recent one.
+            if eligible:
+                try:
+                    portfolio.store.shadow_scope(snapshot, source)
+                except (sqlite3.Error, ValueError):
+                    eligible = False
+            visible = {k: v for k, v in row.items() if k != "shadow_scope_proof"}
+            accounts.append({**visible, "can_reconcile_shadow": eligible})
+        view = {**snapshot, "accounts": accounts, **valuation_scope(accounts)}
+        fx = snapshot.get("fx") or {}
+        if fx and (unavailable := unavailable_currencies(snapshot)):
+            view["fx"] = {**fx, "unavailable_currencies": unavailable}
+        return {"status": "ok", "snapshot": view}
+
     @app.get("/api/portfolio", dependencies=[Depends(require_auth)])
     def latest_portfolio(response: Response):
         response.headers["Cache-Control"] = "private, no-store"
-        snapshot = service().latest()
+        portfolio = service()
+        snapshot = portfolio.latest()
         if snapshot is None:
             return {"status": "empty", "snapshot": None}
-        return {"status": "ok", "snapshot": snapshot}
+        return snapshot_response(snapshot, portfolio)
 
     @app.post("/api/portfolio/refresh", dependencies=[Depends(require_auth)])
     def refresh_portfolio():
@@ -171,7 +247,10 @@ def register_portfolio_routes(app: FastAPI) -> None:
                         for item in selected
                     },
                 )
-            return {"status": "ok", "snapshot": service(progress=True).refresh()}
+            portfolio = service(progress=True)
+            return snapshot_response(portfolio.refresh(), portfolio)
+        except RefreshInProgress as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except RuntimeError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         finally:
@@ -184,6 +263,10 @@ def register_portfolio_routes(app: FastAPI) -> None:
     def portfolio_refresh_status():
         with _REFRESH_LOCK:
             refresh = deepcopy(_REFRESH_STATE)
+            # ``brokers`` was the original dashboard field name. Keep it as a
+            # compatibility alias so an already-open frontend can safely poll
+            # a newer backend while its cached assets are being replaced.
+            refresh["brokers"] = deepcopy(refresh["sources"])
             return {"status": "ok", "refresh": refresh}
 
     @app.post(
@@ -198,6 +281,9 @@ def register_portfolio_routes(app: FastAPI) -> None:
             )
         try:
             service().reconnect_target(source_id)
+        except (InvalidPortfolioScope, DuplicateConnectionId):
+            _RECONNECT_OPERATION_LOCK.release()
+            raise
         except RuntimeError as exc:
             _RECONNECT_OPERATION_LOCK.release()
             raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -244,6 +330,7 @@ def register_portfolio_routes(app: FastAPI) -> None:
         return {
             "status": "ok",
             "settings": instance.settings(),
+            "display_currencies": DISPLAY_RATE_CURRENCIES,
             "catalog": instance.sources(),
         }
 
@@ -255,7 +342,10 @@ def register_portfolio_routes(app: FastAPI) -> None:
         try:
             instance = service()
             settings = instance.save_settings(payload.model_dump())
-            return {"status": "ok", "settings": settings, "catalog": instance.sources()}
+            return {"status": "ok", "settings": settings, "catalog": instance.sources(),
+                    "display_currencies": DISPLAY_RATE_CURRENCIES}
+        except (DuplicateConnectionId, InvalidPortfolioScope):
+            raise
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -279,6 +369,62 @@ def register_portfolio_routes(app: FastAPI) -> None:
         response.headers["Cache-Control"] = "private, no-store"
         return {"status": "ok", "history": service().history(limit)}
 
+    @app.get("/api/portfolio/attribution", dependencies=[Depends(require_auth)])
+    def portfolio_attribution(version: str = Query(min_length=1), start: str | None = None, end: str | None = None):
+        from src.portfolio.attribution import journal_attribution
+
+        try:
+            return journal_attribution(version, start, end)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/portfolio/attribution/combine", dependencies=[Depends(require_auth)])
+    def combine_journals(body: CombinedJournalRequest):
+        """Reconcile independent journal versions with no broker or Paper access."""
+        from src.portfolio.combined import combined_attribution
+
+        try:
+            return combined_attribution(**body.model_dump())
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/portfolio/attribution/fx", dependencies=[Depends(require_auth)])
+    def portfolio_translation(body: TranslationRequest):
+        from src.portfolio.attribution import journal_attribution
+
+        try:
+            return journal_attribution(**body.model_dump())["translation"]
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/portfolio/attribution/statement", dependencies=[Depends(require_auth)])
+    def portfolio_statement(body: StatementRequest):
+        from src.portfolio.attribution import journal_attribution
+
+        try:
+            return journal_attribution(**body.model_dump())["statement"]
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.get("/api/portfolio/accounts", dependencies=[Depends(require_auth)])
+    def portfolio_accounts(snapshot_id: str | None = Query(None, min_length=1)):
+        try:
+            return service().accounts(snapshot_id)
+        except (DuplicateConnectionId, InvalidPortfolioScope):
+            raise
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/api/portfolio/changes", dependencies=[Depends(require_auth)])
+    def portfolio_changes(
+        snapshot_id: str | None = Query(None, min_length=1),
+        baseline_id: str | None = Query(None, min_length=1),
+        currency: str = Query("USD"),
+    ):
+        if currency not in DISPLAY_RATE_CURRENCIES:
+            raise HTTPException(status_code=422, detail="Unsupported display currency")
+        return service().changes(snapshot_id, baseline_id, currency=currency)
+
     @app.get("/api/portfolio/analysis-context", dependencies=[Depends(require_auth)])
     def portfolio_analysis_context(response: Response, snapshot_id: str | None = Query(None, min_length=1)):
         response.headers["Cache-Control"] = "private, no-store"
@@ -289,7 +435,8 @@ def register_portfolio_routes(app: FastAPI) -> None:
 
     @app.get("/api/portfolio/export.csv", dependencies=[Depends(require_auth)])
     def export_portfolio_csv(snapshot_id: str | None = Query(None, min_length=1)):
-        content = service().export_csv(snapshot_id) if snapshot_id else service().export_csv()
+        portfolio = service()
+        content = portfolio.export_csv() if snapshot_id is None else portfolio.export_csv(snapshot_id)
         if not content:
             raise HTTPException(status_code=404, detail="no portfolio snapshot exists")
         return Response(

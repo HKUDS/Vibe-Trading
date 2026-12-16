@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 
 from backtest.run_card import is_sector_cache
-from src.reports.integrity import evidence_json
+from src.research_lab.provenance import evidence_json
 from src.session.input_rules import SAFE_ID_RE
 from src.ui_services import load_csv_records, load_json_file, load_run_context
 
@@ -98,6 +98,58 @@ def directory(root: Path, key: str, variant: str = "") -> Path:
     return path
 
 
+def personal_card(root: Path) -> tuple[dict, str]:
+    """Verify the private strategy ledger and valuation fields.
+
+    Args:
+        root: Personal strategy result directory.
+
+    Returns:
+        Card and digest, both empty on verification failure.
+    """
+    from hashlib import sha256
+    from src.research_lab.provenance import check_artifacts
+
+    path = root / "run_card.json"
+    if root.is_symlink() or path.is_symlink():
+        return {}, ""
+    try:
+        raw = path.read_bytes()
+        card = evidence_json(raw)
+        if card["schema_version"] != "personal-v1" or not check_artifacts(root, card):
+            return {}, ""
+        total = card["metrics"]["total_return"]
+        start, end = card["backtest"]["start"], card["backtest"]["end"]
+        if type(total) not in (float, int) or not math.isfinite(total):
+            return {}, ""
+        if not isinstance(start, str) or not isinstance(end, str):
+            return {}, ""
+        return card, sha256(raw).hexdigest()
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
+        return {}, ""
+
+
+def personal_summary(root: Path) -> dict:
+    """Read the verified personal card and its declared configuration.
+
+    Args:
+        root: Personal strategy result directory.
+
+    Returns:
+        Verified summary or an empty mapping.
+    """
+    card, digest = personal_card(root)
+    if not card:
+        return {}
+    return dict(
+        codes=evidence_json((root / "config.json").read_bytes())["codes"],
+        total_return=card["metrics"]["total_return"],
+        report_sha256=digest,
+        start_date=card["backtest"]["start"],
+        end_date=card["backtest"]["end"],
+    )
+
+
 def _artifact_files(path: Path) -> list[Path]:
     """Apply identical file eligibility rules to page counts and pinned reads."""
     artifacts = path / "artifacts"
@@ -145,7 +197,7 @@ def verify_manifest(path: Path, *, count_index: int | None = None) -> int:
         ValueError: The card or its declared evidence cannot be verified.
         OSError: The card cannot be read.
     """
-    from src.reports.integrity import _file, check_artifacts
+    from src.research_lab.provenance import _file, check_artifacts
 
     if count_index is not None:
         _artifact_files(path)
@@ -203,11 +255,12 @@ def published_files(card: dict | None) -> set[str] | None:
     }
 
 
-def summary(path: Path, *, catalog_time: bool = False, strict: bool = False) -> dict:
+def summary(path: Path, personal: dict | None = None, *, catalog_time: bool = False, strict: bool = False) -> dict:
     """Read summary fields with missing values distinct from observed zeros.
 
     Args:
         path: Run directory.
+        personal: Verified personal metrics or an empty mapping on verification failure.
         catalog_time: Prefer the exact publication instant over the legacy directory time.
         strict: Propagate transient input read errors for incremental indexing.
 
@@ -238,17 +291,24 @@ def summary(path: Path, *, catalog_time: bool = False, strict: bool = False) -> 
         prompt = planner.get("user_goal") or planner.get("goal")
     if not prompt and (path / "user_prompt.txt").is_file():
         prompt = (path / "user_prompt.txt").read_text(encoding="utf-8").strip()
-    metric_path = path / FILES["metrics"]
-    published = published_files(raw_card)
-    allowed = published is None or metric_path.name in published
-    rows = []
-    if allowed and not metric_path.is_symlink():
-        if strict and metric_path.is_file():
-            with metric_path.open(encoding="utf-8", newline="") as stream:
-                rows = [next(csv.DictReader(stream), {})]
-        else:
-            rows = load_csv_records(metric_path, limit=1)
-    metrics = rows[0] if rows else {}
+    if personal is None:
+        metric_path = path / FILES["metrics"]
+        published = published_files(raw_card)
+        allowed = published is None or metric_path.name in published
+        rows = []
+        if allowed and not metric_path.is_symlink():
+            if strict and metric_path.is_file():
+                with metric_path.open(encoding="utf-8", newline="") as stream:
+                    rows = [next(csv.DictReader(stream), {})]
+            else:
+                rows = load_csv_records(metric_path, limit=1)
+        metrics = rows[0] if rows else {}
+    else:
+        metrics = personal
+        if personal:
+            state = "success"
+        elif state == "success":
+            state = "unknown"
     return dict(
         run_id=path.name,
         status=state,
@@ -256,10 +316,10 @@ def summary(path: Path, *, catalog_time: bool = False, strict: bool = False) -> 
         prompt=str(prompt or "Manual Analysis"),
         total_return=_finite(metrics.get("total_return")),
         sharpe=_finite(metrics.get("sharpe")),
-        codes=context.get("codes") or [],
-        report_sha256=None,
-        start_date=context.get("start_date"),
-        end_date=context.get("end_date"),
+        codes=personal.get("codes", []) if personal is not None else context.get("codes") or [],
+        report_sha256=(personal or {}).get("report_sha256"),
+        start_date=(personal or {}).get("start_date") or context.get("start_date"),
+        end_date=(personal or {}).get("end_date") or context.get("end_date"),
     )
 
 
@@ -276,7 +336,7 @@ def version(path: Path, *, variant: str = "") -> tuple[str, str | None, list[str
     Raises:
         ValueError: Changed manifest or unsafe file.
     """
-    from src.reports.integrity import check_artifacts
+    from src.research_lab.provenance import check_artifacts
 
     card_path = path / "run_card.json"
     pin = None
@@ -291,7 +351,7 @@ def version(path: Path, *, variant: str = "") -> tuple[str, str | None, list[str
             declared = {item["path"]: item["sha256"] for item in card["artifacts"]}
         if verified:
             pin = hashlib.sha256(raw).hexdigest()
-    if not variant and path.name.startswith("personal-"):
+    if not variant and path.name.startswith("personal-") and (not pin or card.get("schema_version") != "personal-v1"):
         raise ValueError("Unverified personal report")
     files = [key for key, name in FILES.items() if (path / name).is_file()]
     if declared is not None:

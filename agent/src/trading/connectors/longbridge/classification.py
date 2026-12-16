@@ -15,6 +15,7 @@ LONGBRIDGE_TOOL_CLASS: dict[str, ToolClass] = {
     # READ
     "account_balance": ToolClass.READ,
     "stock_positions": ToolClass.READ,
+    "fund_positions": ToolClass.READ,
     "today_orders": ToolClass.READ,
     "history_orders": ToolClass.READ,
     "today_executions": ToolClass.READ,

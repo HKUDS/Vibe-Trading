@@ -47,12 +47,14 @@ def _fence_for(text: str) -> str:
     return "`" * max(3, longest_run + 1)
 
 
-def render_series(note_id: str, revisions: Sequence[NoteRevision], format: str = "json") -> NoteExport:
+def render_series(note_id: str, revisions: Sequence[NoteRevision], format: str = "json",
+                  *, filed_reference: str | None = None) -> NoteExport:
     """Render revisions, oldest first, without volatile metadata.
 
     Args:
         note_id: The note the revisions belong to.
         revisions: Revisions to include, oldest first.
+        filed_reference: Exact reference for a single verified filing.
         format: ``json`` or ``markdown``.
 
     Returns:
@@ -64,12 +66,16 @@ def render_series(note_id: str, revisions: Sequence[NoteRevision], format: str =
     """
     if not revisions:
         raise KeyError(f"note not found: {note_id}")
+    if filed_reference and (len(revisions) != 1 or revisions[0].filed_reference != filed_reference
+                            or revisions[0].note_id != note_id):
+        raise ValueError("The export must contain exactly the requested filing.")
     if format == "json":
         content = json.dumps(
             {
                 "schema_version": 1,
                 "note_id": note_id,
                 "revision_count": len(revisions),
+                **({"project_revision": filed_reference} if filed_reference else {}),
                 "revisions": [revision.to_dict() for revision in revisions],
             },
             ensure_ascii=False,
@@ -80,6 +86,9 @@ def render_series(note_id: str, revisions: Sequence[NoteRevision], format: str =
     elif format == "markdown":
         last = revisions[-1]
         lines = [f"# {_inline(last.subject)}", ""]
+        if filed_reference:
+            label = "Investigation note" if last.review_links is None else "Filed review"
+            lines.extend([f"{label}: `{filed_reference}`", ""])
         if last.universe:
             lines.extend([f"Universe: {_inline(last.universe)}", ""])
         lines.extend([f"Revisions: {len(revisions)}", ""])
@@ -111,12 +120,16 @@ def render_series(note_id: str, revisions: Sequence[NoteRevision], format: str =
                 evidence_fence,
                 "",
             ])
+            if revision.review_links is not None:
+                context = json.dumps(revision.review_links, ensure_ascii=False, indent=2)
+                fence = _fence_for(context)
+                lines.extend(["### Project links at filing (unverified)", "", fence + "json", context, fence, ""])
         content = "\n".join(lines)
         media_type, extension = "text/markdown; charset=utf-8", "md"
     else:
         raise ValueError("export format must be 'json' or 'markdown'")
     return NoteExport(
-        filename=f"{note_id}.{extension}",
+        filename=f"{revisions[0].revision_id if filed_reference else note_id}.{extension}",
         media_type=media_type,
         content=content,
         sha256=hashlib.sha256(content.encode("utf-8")).hexdigest(),
@@ -144,6 +157,7 @@ def _markdown_comparison(comparison: dict[str, Any]) -> str:
             [
                 f"{label} revision: r{revision['revision_number']}",
                 f"Revision ID: {_inline(revision['revision_id'])}",
+                f"Identity SHA-256: {_inline(revision['identity_hash'])}",
                 f"Created at: {_inline(revision['created_at'])}",
                 f"Content SHA-256: {_inline(revision['content_hash'])}",
                 f"Provenance SHA-256: {_inline(revision['provenance_hash'])}",
@@ -187,10 +201,40 @@ def _markdown_comparison(comparison: dict[str, Any]) -> str:
             "",
             _fenced(evidence_json, "json"),
             "",
-            "## Metadata",
-            "",
         ]
     )
+    if comparison.get("paper_comparison"):
+        lines.extend(["## Paper evidence at filing", ""])
+        for row in comparison["paper_comparison"]:
+            lines.extend([f"### {_inline(row['edge_id'])}", ""])
+            for label, side in (("From", row["from"]), ("To", row["to"])):
+                if not side:
+                    lines.append(f"- {label} · No link")
+                    continue
+                text = f"- {label} · {_inline(side.get('run_id', '—'))} · version {_inline(side['version'])}"
+                if not side["available_at_filing"]:
+                    text += " · Unavailable at filing"
+                elif "confirmed_sessions" in side:
+                    text += f" · {side['confirmed_sessions']} confirmed closes"
+                    if side.get("confirmed_through"):
+                        text += f" through {_inline(side['confirmed_through'])}"
+                lines.append(text)
+                if side.get("available_at_filing") and "paper_return" in side and "paper_drawdown" in side:
+                    lines.append(f"  - Return (fraction) · {_inline(side['paper_return'])}")
+                    lines.append(f"  - Maximum drawdown (fraction) · {_inline(side['paper_drawdown'])}")
+                if side.get("paper_periods"):
+                    periods = json.dumps(side["paper_periods"], ensure_ascii=False, indent=2, allow_nan=False)
+                    lines.extend(["", _fenced(periods, "json"), ""])
+                for issue in ("performance_gap_date", "basket_version_gap"):
+                    if side.get(issue):
+                        lines.append(f"  - {_inline(issue)} · {_inline(side[issue])}")
+            lines.append(f"- Comparison · {_inline(row['status'])}")
+            if "new_confirmed_sessions" in row:
+                lines.append(f"- New confirmed closes · {row['new_confirmed_sessions']}")
+            if row.get("changed_sections"):
+                lines.append(f"- Changed records · {_inline(', '.join(row['changed_sections']))}")
+            lines.append("")
+    lines.extend(["## Metadata", ""])
     if metadata:
         metadata_json = json.dumps(metadata, ensure_ascii=False, indent=2, allow_nan=False)
         lines.extend([_fenced(metadata_json, "json"), ""])

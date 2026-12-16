@@ -52,7 +52,7 @@ def test_connector_setup_prompts_locally_and_never_writes_secrets_to_registry(
     credentials = CredentialStore(_MemoryCredentials())
     store = ConnectionStore(tmp_path / "connections.json", credential_store=credentials)
     monkeypatch.setattr(connections, "ConnectionStore", lambda: store)
-    monkeypatch.setattr(service, "check_connection", lambda *args, **kwargs: {"status": "ok"})
+    monkeypatch.setattr(service, "check_connection", lambda *args, **kwargs: {"status": "ok", "profile_id": args[0]})
     answers = iter(("key-value", "secret-value", "passphrase-value"))
     monkeypatch.setattr(_cmd_common.Prompt, "ask", lambda *args, **kwargs: next(answers))
 
@@ -106,3 +106,26 @@ def test_connector_setup_saves_the_endpoint_used_by_the_agent_read_path(tmp_path
     monkeypatch.setattr("src.trading.connectors.ibkr.local.get_account_snapshot", read_account)
     trading_connector_tool.TradingAccountTool().execute(connection="ibkr-paper-local", connection_id="gateway")
     assert seen == [("localhost", 4002, True)]
+
+
+def test_connector_setup_reprompts_after_interrupted_save(tmp_path, monkeypatch):
+    import pytest
+    from src.trading import connections
+
+    backend = _MemoryCredentials()
+    store = ConnectionStore(tmp_path / "connections.json", credential_store=CredentialStore(backend))
+    monkeypatch.setattr(connections, "ConnectionStore", lambda: store)
+    row = store.create("desk", "binance-live-sdk-readonly", "Desk")
+    store.save_credentials(row, {"api_key": "old", "api_secret": "secret"})
+    def failed_write(*args):
+        raise ValueError("private backend detail")
+
+    with monkeypatch.context() as failure:
+        failure.setattr(backend, "set_password", failed_write)
+        with pytest.raises(RuntimeError, match="re-enter all required fields") as exc:
+            store.save_credentials(store.get("desk"), {"api_key": "next"})
+    assert "private backend detail" not in str(exc.value)
+    answers = iter(("", "replacement", " ", "updated"))
+    monkeypatch.setattr(_cmd_common.Prompt, "ask", lambda *args, **kwargs: next(answers))
+    assert _cmd_connectors.cmd_connector_setup(row.profile_id, connection_id=row.id, skip_check=True) == _cmd_common.EXIT_SUCCESS
+    assert store.credentials.load(row.id, ("api_key", "api_secret")) == {"api_key": "replacement", "api_secret": "updated"}

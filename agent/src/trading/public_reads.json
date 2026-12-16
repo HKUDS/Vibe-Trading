@@ -1,0 +1,1668 @@
+[
+  {
+    "profile_id": "alpaca-paper-sdk",
+    "environment": "paper",
+    "connector": "alpaca",
+    "transport": "broker_sdk",
+    "operation": "quotes.read",
+    "symbol": "BTC/USD",
+    "source_sha256": "2131dc9ab8ba2f0d46350ecc25732a30abe672bcaff9302b41419215b213b1df",
+    "client": "httpx 0.28.1",
+    "at": "2026-12-16T15:18:15.864892+00:00",
+    "market_at": "2026-12-16T15:18:15.699615+00:00"
+  },
+  {
+    "profile_id": "alpaca-paper-sdk",
+    "environment": "paper",
+    "connector": "alpaca",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC/USD",
+    "source_sha256": "2131dc9ab8ba2f0d46350ecc25732a30abe672bcaff9302b41419215b213b1df",
+    "client": "httpx 0.28.1",
+    "at": "2026-12-16T15:18:17.222808+00:00",
+    "market_at": "2026-12-16T00:00:00+00:00",
+    "bar_opens": [
+      "2026-12-14T00:00:00+00:00",
+      "2026-12-15T00:00:00+00:00",
+      "2026-12-16T00:00:00+00:00"
+    ]
+  },
+  {
+    "profile_id": "alpaca-paper-sdk",
+    "environment": "paper",
+    "connector": "alpaca",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC/USD",
+    "source_sha256": "2131dc9ab8ba2f0d46350ecc25732a30abe672bcaff9302b41419215b213b1df",
+    "client": "httpx 0.28.1",
+    "at": "2026-12-16T15:18:18.175814+00:00",
+    "market_at": "2026-12-16T15:17:00+00:00",
+    "bar_opens": [
+      "2026-12-16T15:15:00+00:00",
+      "2026-12-16T15:16:00+00:00",
+      "2026-12-16T15:17:00+00:00"
+    ],
+    "period": "1m"
+  },
+  {
+    "profile_id": "alpaca-paper-sdk",
+    "environment": "paper",
+    "connector": "alpaca",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC/USD",
+    "source_sha256": "2131dc9ab8ba2f0d46350ecc25732a30abe672bcaff9302b41419215b213b1df",
+    "client": "httpx 0.28.1",
+    "at": "2026-12-16T15:18:19.088185+00:00",
+    "market_at": "2026-12-16T15:10:00+00:00",
+    "bar_opens": [
+      "2026-12-16T15:00:00+00:00",
+      "2026-12-16T15:05:00+00:00",
+      "2026-12-16T15:10:00+00:00"
+    ],
+    "period": "5m"
+  },
+  {
+    "profile_id": "alpaca-paper-sdk",
+    "environment": "paper",
+    "connector": "alpaca",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC/USD",
+    "source_sha256": "2131dc9ab8ba2f0d46350ecc25732a30abe672bcaff9302b41419215b213b1df",
+    "client": "httpx 0.28.1",
+    "at": "2026-12-16T15:18:20.065567+00:00",
+    "market_at": "2026-12-16T15:00:00+00:00",
+    "bar_opens": [
+      "2026-12-16T14:30:00+00:00",
+      "2026-12-16T14:45:00+00:00",
+      "2026-12-16T15:00:00+00:00"
+    ],
+    "period": "15m"
+  },
+  {
+    "profile_id": "alpaca-paper-sdk",
+    "environment": "paper",
+    "connector": "alpaca",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC/USD",
+    "source_sha256": "2131dc9ab8ba2f0d46350ecc25732a30abe672bcaff9302b41419215b213b1df",
+    "client": "httpx 0.28.1",
+    "at": "2026-12-16T15:18:21.128008+00:00",
+    "market_at": "2026-12-16T14:30:00+00:00",
+    "bar_opens": [
+      "2026-12-16T13:30:00+00:00",
+      "2026-12-16T14:00:00+00:00",
+      "2026-12-16T14:30:00+00:00"
+    ],
+    "period": "30m"
+  },
+  {
+    "profile_id": "alpaca-paper-sdk",
+    "environment": "paper",
+    "connector": "alpaca",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC/USD",
+    "source_sha256": "2131dc9ab8ba2f0d46350ecc25732a30abe672bcaff9302b41419215b213b1df",
+    "client": "httpx 0.28.1",
+    "at": "2026-12-16T15:18:22.535935+00:00",
+    "market_at": "2026-12-16T14:00:00+00:00",
+    "bar_opens": [
+      "2026-12-16T12:00:00+00:00",
+      "2026-12-16T13:00:00+00:00",
+      "2026-12-16T14:00:00+00:00"
+    ],
+    "period": "1h"
+  },
+  {
+    "profile_id": "alpaca-paper-sdk",
+    "environment": "paper",
+    "connector": "alpaca",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC/USD",
+    "source_sha256": "2131dc9ab8ba2f0d46350ecc25732a30abe672bcaff9302b41419215b213b1df",
+    "client": "httpx 0.28.1",
+    "at": "2026-12-16T15:18:23.415456+00:00",
+    "market_at": "2026-12-16T08:00:00+00:00",
+    "bar_opens": [
+      "2026-12-16T00:00:00+00:00",
+      "2026-12-16T04:00:00+00:00",
+      "2026-12-16T08:00:00+00:00"
+    ],
+    "period": "4h"
+  },
+  {
+    "profile_id": "alpaca-paper-sdk",
+    "environment": "paper",
+    "connector": "alpaca",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC/USD",
+    "source_sha256": "2131dc9ab8ba2f0d46350ecc25732a30abe672bcaff9302b41419215b213b1df",
+    "client": "httpx 0.28.1",
+    "at": "2026-12-16T15:18:24.307466+00:00",
+    "market_at": "2026-12-07T00:00:00+00:00",
+    "bar_opens": [
+      "2026-11-23T00:00:00+00:00",
+      "2026-11-30T00:00:00+00:00",
+      "2026-12-07T00:00:00+00:00"
+    ],
+    "period": "1w"
+  },
+  {
+    "profile_id": "alpaca-paper-sdk",
+    "environment": "paper",
+    "connector": "alpaca",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC/USD",
+    "source_sha256": "2131dc9ab8ba2f0d46350ecc25732a30abe672bcaff9302b41419215b213b1df",
+    "client": "httpx 0.28.1",
+    "at": "2026-12-16T15:18:25.428970+00:00",
+    "market_at": "2026-11-01T00:00:00+00:00",
+    "bar_opens": [
+      "2026-09-01T00:00:00+00:00",
+      "2026-10-01T00:00:00+00:00",
+      "2026-11-01T00:00:00+00:00"
+    ],
+    "period": "1M"
+  },
+  {
+    "profile_id": "alpaca-live-sdk-readonly",
+    "environment": "live",
+    "connector": "alpaca",
+    "transport": "broker_sdk",
+    "operation": "quotes.read",
+    "symbol": "BTC/USD",
+    "source_sha256": "2131dc9ab8ba2f0d46350ecc25732a30abe672bcaff9302b41419215b213b1df",
+    "client": "httpx 0.28.1",
+    "at": "2026-12-16T15:18:26.582255+00:00",
+    "market_at": "2026-12-16T15:18:25.699627+00:00"
+  },
+  {
+    "profile_id": "alpaca-live-sdk-readonly",
+    "environment": "live",
+    "connector": "alpaca",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC/USD",
+    "source_sha256": "2131dc9ab8ba2f0d46350ecc25732a30abe672bcaff9302b41419215b213b1df",
+    "client": "httpx 0.28.1",
+    "at": "2026-12-16T15:18:27.523124+00:00",
+    "market_at": "2026-12-16T00:00:00+00:00",
+    "bar_opens": [
+      "2026-12-14T00:00:00+00:00",
+      "2026-12-15T00:00:00+00:00",
+      "2026-12-16T00:00:00+00:00"
+    ]
+  },
+  {
+    "profile_id": "alpaca-live-sdk-readonly",
+    "environment": "live",
+    "connector": "alpaca",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC/USD",
+    "source_sha256": "2131dc9ab8ba2f0d46350ecc25732a30abe672bcaff9302b41419215b213b1df",
+    "client": "httpx 0.28.1",
+    "at": "2026-12-16T15:18:28.453728+00:00",
+    "market_at": "2026-12-16T15:17:00+00:00",
+    "bar_opens": [
+      "2026-12-16T15:15:00+00:00",
+      "2026-12-16T15:16:00+00:00",
+      "2026-12-16T15:17:00+00:00"
+    ],
+    "period": "1m"
+  },
+  {
+    "profile_id": "alpaca-live-sdk-readonly",
+    "environment": "live",
+    "connector": "alpaca",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC/USD",
+    "source_sha256": "2131dc9ab8ba2f0d46350ecc25732a30abe672bcaff9302b41419215b213b1df",
+    "client": "httpx 0.28.1",
+    "at": "2026-12-16T15:18:29.483253+00:00",
+    "market_at": "2026-12-16T15:10:00+00:00",
+    "bar_opens": [
+      "2026-12-16T15:00:00+00:00",
+      "2026-12-16T15:05:00+00:00",
+      "2026-12-16T15:10:00+00:00"
+    ],
+    "period": "5m"
+  },
+  {
+    "profile_id": "alpaca-live-sdk-readonly",
+    "environment": "live",
+    "connector": "alpaca",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC/USD",
+    "source_sha256": "2131dc9ab8ba2f0d46350ecc25732a30abe672bcaff9302b41419215b213b1df",
+    "client": "httpx 0.28.1",
+    "at": "2026-12-16T15:18:30.569381+00:00",
+    "market_at": "2026-12-16T15:00:00+00:00",
+    "bar_opens": [
+      "2026-12-16T14:30:00+00:00",
+      "2026-12-16T14:45:00+00:00",
+      "2026-12-16T15:00:00+00:00"
+    ],
+    "period": "15m"
+  },
+  {
+    "profile_id": "alpaca-live-sdk-readonly",
+    "environment": "live",
+    "connector": "alpaca",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC/USD",
+    "source_sha256": "2131dc9ab8ba2f0d46350ecc25732a30abe672bcaff9302b41419215b213b1df",
+    "client": "httpx 0.28.1",
+    "at": "2026-12-16T15:18:31.580908+00:00",
+    "market_at": "2026-12-16T14:30:00+00:00",
+    "bar_opens": [
+      "2026-12-16T13:30:00+00:00",
+      "2026-12-16T14:00:00+00:00",
+      "2026-12-16T14:30:00+00:00"
+    ],
+    "period": "30m"
+  },
+  {
+    "profile_id": "alpaca-live-sdk-readonly",
+    "environment": "live",
+    "connector": "alpaca",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC/USD",
+    "source_sha256": "2131dc9ab8ba2f0d46350ecc25732a30abe672bcaff9302b41419215b213b1df",
+    "client": "httpx 0.28.1",
+    "at": "2026-12-16T15:18:33.086805+00:00",
+    "market_at": "2026-12-16T14:00:00+00:00",
+    "bar_opens": [
+      "2026-12-16T12:00:00+00:00",
+      "2026-12-16T13:00:00+00:00",
+      "2026-12-16T14:00:00+00:00"
+    ],
+    "period": "1h"
+  },
+  {
+    "profile_id": "alpaca-live-sdk-readonly",
+    "environment": "live",
+    "connector": "alpaca",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC/USD",
+    "source_sha256": "2131dc9ab8ba2f0d46350ecc25732a30abe672bcaff9302b41419215b213b1df",
+    "client": "httpx 0.28.1",
+    "at": "2026-12-16T15:18:34.743940+00:00",
+    "market_at": "2026-12-16T08:00:00+00:00",
+    "bar_opens": [
+      "2026-12-16T00:00:00+00:00",
+      "2026-12-16T04:00:00+00:00",
+      "2026-12-16T08:00:00+00:00"
+    ],
+    "period": "4h"
+  },
+  {
+    "profile_id": "alpaca-live-sdk-readonly",
+    "environment": "live",
+    "connector": "alpaca",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC/USD",
+    "source_sha256": "2131dc9ab8ba2f0d46350ecc25732a30abe672bcaff9302b41419215b213b1df",
+    "client": "httpx 0.28.1",
+    "at": "2026-12-16T15:18:35.788668+00:00",
+    "market_at": "2026-12-07T00:00:00+00:00",
+    "bar_opens": [
+      "2026-11-23T00:00:00+00:00",
+      "2026-11-30T00:00:00+00:00",
+      "2026-12-07T00:00:00+00:00"
+    ],
+    "period": "1w"
+  },
+  {
+    "profile_id": "alpaca-live-sdk-readonly",
+    "environment": "live",
+    "connector": "alpaca",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC/USD",
+    "source_sha256": "2131dc9ab8ba2f0d46350ecc25732a30abe672bcaff9302b41419215b213b1df",
+    "client": "httpx 0.28.1",
+    "at": "2026-12-16T15:18:36.683900+00:00",
+    "market_at": "2026-11-01T00:00:00+00:00",
+    "bar_opens": [
+      "2026-09-01T00:00:00+00:00",
+      "2026-10-01T00:00:00+00:00",
+      "2026-11-01T00:00:00+00:00"
+    ],
+    "period": "1M"
+  },
+  {
+    "profile_id": "mstock-live-rest-readonly",
+    "environment": "live",
+    "connector": "mstock",
+    "transport": "broker_sdk",
+    "operation": "instruments.search",
+    "symbol": "RELIANCE.NS",
+    "source_sha256": "3866c932750b7d090f9a32887463b8b56b54e7ca88cacec61ec441abdc421260",
+    "client": "httpx 0.28.1",
+    "at": "2026-12-16T15:18:56.052505+00:00"
+  },
+  {
+    "profile_id": "mstock-live-rest-readonly",
+    "environment": "live",
+    "connector": "mstock",
+    "transport": "broker_sdk",
+    "operation": "instruments.search",
+    "symbol": "500325.BO",
+    "source_sha256": "3866c932750b7d090f9a32887463b8b56b54e7ca88cacec61ec441abdc421260",
+    "client": "httpx 0.28.1",
+    "at": "2026-12-16T15:19:10.115169+00:00"
+  },
+  {
+    "profile_id": "zerodha-paper-sdk",
+    "environment": "paper",
+    "connector": "zerodha",
+    "transport": "broker_sdk",
+    "operation": "instruments.search",
+    "symbol": "RELIANCE.NS",
+    "source_sha256": "62d3dfc3d19ee4bec8584f2689a118c01a22fc3580742fd734d05d135c97d475",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:19:14.924898+00:00"
+  },
+  {
+    "profile_id": "zerodha-paper-sdk",
+    "environment": "paper",
+    "connector": "zerodha",
+    "transport": "broker_sdk",
+    "operation": "instruments.search",
+    "symbol": "500325.BO",
+    "source_sha256": "62d3dfc3d19ee4bec8584f2689a118c01a22fc3580742fd734d05d135c97d475",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:19:16.301082+00:00"
+  },
+  {
+    "profile_id": "zerodha-live-sdk-readonly",
+    "environment": "live",
+    "connector": "zerodha",
+    "transport": "broker_sdk",
+    "operation": "instruments.search",
+    "symbol": "RELIANCE.NS",
+    "source_sha256": "62d3dfc3d19ee4bec8584f2689a118c01a22fc3580742fd734d05d135c97d475",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:19:18.058582+00:00"
+  },
+  {
+    "profile_id": "zerodha-live-sdk-readonly",
+    "environment": "live",
+    "connector": "zerodha",
+    "transport": "broker_sdk",
+    "operation": "instruments.search",
+    "symbol": "500325.BO",
+    "source_sha256": "62d3dfc3d19ee4bec8584f2689a118c01a22fc3580742fd734d05d135c97d475",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:19:19.924744+00:00"
+  },
+  {
+    "profile_id": "kis-paper-sdk",
+    "environment": "paper",
+    "connector": "kis",
+    "transport": "broker_sdk",
+    "operation": "instruments.search",
+    "symbol": "005930.KS",
+    "source_sha256": "da7537a76a1addb4cca20848058c39d8da22ffde8447d9165ca77656f6ca7563",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:19:33.257841+00:00"
+  },
+  {
+    "profile_id": "kis-paper-sdk",
+    "environment": "paper",
+    "connector": "kis",
+    "transport": "broker_sdk",
+    "operation": "instruments.search",
+    "symbol": "247540.KQ",
+    "source_sha256": "da7537a76a1addb4cca20848058c39d8da22ffde8447d9165ca77656f6ca7563",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:19:34.310034+00:00"
+  },
+  {
+    "profile_id": "kis-live-sdk-readonly",
+    "environment": "live",
+    "connector": "kis",
+    "transport": "broker_sdk",
+    "operation": "instruments.search",
+    "symbol": "005930.KS",
+    "source_sha256": "da7537a76a1addb4cca20848058c39d8da22ffde8447d9165ca77656f6ca7563",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:19:35.326427+00:00"
+  },
+  {
+    "profile_id": "kis-live-sdk-readonly",
+    "environment": "live",
+    "connector": "kis",
+    "transport": "broker_sdk",
+    "operation": "instruments.search",
+    "symbol": "247540.KQ",
+    "source_sha256": "da7537a76a1addb4cca20848058c39d8da22ffde8447d9165ca77656f6ca7563",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:19:36.315132+00:00"
+  },
+  {
+    "profile_id": "shoonya-paper-sdk",
+    "environment": "paper",
+    "connector": "shoonya",
+    "transport": "broker_sdk",
+    "operation": "instruments.search",
+    "symbol": "RELIANCE.NS",
+    "source_sha256": "20c54044d1057076b488d3c27a5e954b7da17f0ba608cdca5736cffbfee75568",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:19:38.172967+00:00"
+  },
+  {
+    "profile_id": "shoonya-paper-sdk",
+    "environment": "paper",
+    "connector": "shoonya",
+    "transport": "broker_sdk",
+    "operation": "instruments.search",
+    "symbol": "500325.BO",
+    "source_sha256": "20c54044d1057076b488d3c27a5e954b7da17f0ba608cdca5736cffbfee75568",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:19:39.981797+00:00"
+  },
+  {
+    "profile_id": "shoonya-live-sdk-readonly",
+    "environment": "live",
+    "connector": "shoonya",
+    "transport": "broker_sdk",
+    "operation": "instruments.search",
+    "symbol": "RELIANCE.NS",
+    "source_sha256": "20c54044d1057076b488d3c27a5e954b7da17f0ba608cdca5736cffbfee75568",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:19:41.265593+00:00"
+  },
+  {
+    "profile_id": "shoonya-live-sdk-readonly",
+    "environment": "live",
+    "connector": "shoonya",
+    "transport": "broker_sdk",
+    "operation": "instruments.search",
+    "symbol": "500325.BO",
+    "source_sha256": "20c54044d1057076b488d3c27a5e954b7da17f0ba608cdca5736cffbfee75568",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:19:42.732154+00:00"
+  },
+  {
+    "profile_id": "dhan-paper-sdk",
+    "environment": "paper",
+    "connector": "dhan",
+    "transport": "broker_sdk",
+    "operation": "instruments.search",
+    "symbol": "RELIANCE.NS",
+    "source_sha256": "f763ba35b5f09d1b70338de45c3651f7c0aa35f8fd7e2ce18d2cdd6945159fd7",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:19:46.008849+00:00"
+  },
+  {
+    "profile_id": "dhan-paper-sdk",
+    "environment": "paper",
+    "connector": "dhan",
+    "transport": "broker_sdk",
+    "operation": "instruments.search",
+    "symbol": "500325.BO",
+    "source_sha256": "f763ba35b5f09d1b70338de45c3651f7c0aa35f8fd7e2ce18d2cdd6945159fd7",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:19:49.993338+00:00"
+  },
+  {
+    "profile_id": "dhan-live-sdk-readonly",
+    "environment": "live",
+    "connector": "dhan",
+    "transport": "broker_sdk",
+    "operation": "instruments.search",
+    "symbol": "RELIANCE.NS",
+    "source_sha256": "f763ba35b5f09d1b70338de45c3651f7c0aa35f8fd7e2ce18d2cdd6945159fd7",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:19:54.069314+00:00"
+  },
+  {
+    "profile_id": "dhan-live-sdk-readonly",
+    "environment": "live",
+    "connector": "dhan",
+    "transport": "broker_sdk",
+    "operation": "instruments.search",
+    "symbol": "500325.BO",
+    "source_sha256": "f763ba35b5f09d1b70338de45c3651f7c0aa35f8fd7e2ce18d2cdd6945159fd7",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:19:58.561686+00:00"
+  },
+  {
+    "profile_id": "binance-paper-sdk",
+    "environment": "paper",
+    "connector": "binance",
+    "transport": "broker_sdk",
+    "operation": "quotes.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "8eb92fe3167b135a99a501dc737c9fa223cdd17ba754e87d8d1e0ac556bcbe15",
+    "client": "ccxt 4.5.92",
+    "at": "2026-12-16T15:20:06.117727+00:00",
+    "market_at": "2026-12-16T15:20:04.412000+00:00"
+  },
+  {
+    "profile_id": "binance-paper-sdk",
+    "environment": "paper",
+    "connector": "binance",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "8eb92fe3167b135a99a501dc737c9fa223cdd17ba754e87d8d1e0ac556bcbe15",
+    "client": "ccxt 4.5.92",
+    "at": "2026-12-16T15:20:06.798292+00:00",
+    "market_at": "2026-12-16T00:00:00+00:00",
+    "bar_opens": [
+      "2026-12-14T00:00:00+00:00",
+      "2026-12-15T00:00:00+00:00",
+      "2026-12-16T00:00:00+00:00"
+    ]
+  },
+  {
+    "profile_id": "binance-paper-sdk",
+    "environment": "paper",
+    "connector": "binance",
+    "transport": "broker_sdk",
+    "operation": "instruments.search",
+    "symbol": "BTC-USDT",
+    "source_sha256": "8eb92fe3167b135a99a501dc737c9fa223cdd17ba754e87d8d1e0ac556bcbe15",
+    "client": "ccxt 4.5.92",
+    "at": "2026-12-16T15:20:07.234661+00:00"
+  },
+  {
+    "profile_id": "binance-paper-sdk",
+    "environment": "paper",
+    "connector": "binance",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "8eb92fe3167b135a99a501dc737c9fa223cdd17ba754e87d8d1e0ac556bcbe15",
+    "client": "ccxt 4.5.92",
+    "at": "2026-12-16T15:20:07.765138+00:00",
+    "market_at": "2026-12-16T15:20:00+00:00",
+    "bar_opens": [
+      "2026-12-16T15:18:00+00:00",
+      "2026-12-16T15:19:00+00:00",
+      "2026-12-16T15:20:00+00:00"
+    ],
+    "period": "1m"
+  },
+  {
+    "profile_id": "binance-paper-sdk",
+    "environment": "paper",
+    "connector": "binance",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "8eb92fe3167b135a99a501dc737c9fa223cdd17ba754e87d8d1e0ac556bcbe15",
+    "client": "ccxt 4.5.92",
+    "at": "2026-12-16T15:20:08.269483+00:00",
+    "market_at": "2026-12-16T15:20:00+00:00",
+    "bar_opens": [
+      "2026-12-16T15:10:00+00:00",
+      "2026-12-16T15:15:00+00:00",
+      "2026-12-16T15:20:00+00:00"
+    ],
+    "period": "5m"
+  },
+  {
+    "profile_id": "binance-paper-sdk",
+    "environment": "paper",
+    "connector": "binance",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "8eb92fe3167b135a99a501dc737c9fa223cdd17ba754e87d8d1e0ac556bcbe15",
+    "client": "ccxt 4.5.92",
+    "at": "2026-12-16T15:20:08.897860+00:00",
+    "market_at": "2026-12-16T15:15:00+00:00",
+    "bar_opens": [
+      "2026-12-16T14:45:00+00:00",
+      "2026-12-16T15:00:00+00:00",
+      "2026-12-16T15:15:00+00:00"
+    ],
+    "period": "15m"
+  },
+  {
+    "profile_id": "binance-paper-sdk",
+    "environment": "paper",
+    "connector": "binance",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "8eb92fe3167b135a99a501dc737c9fa223cdd17ba754e87d8d1e0ac556bcbe15",
+    "client": "ccxt 4.5.92",
+    "at": "2026-12-16T15:20:09.902390+00:00",
+    "market_at": "2026-12-16T15:00:00+00:00",
+    "bar_opens": [
+      "2026-12-16T14:00:00+00:00",
+      "2026-12-16T14:30:00+00:00",
+      "2026-12-16T15:00:00+00:00"
+    ],
+    "period": "30m"
+  },
+  {
+    "profile_id": "binance-paper-sdk",
+    "environment": "paper",
+    "connector": "binance",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "8eb92fe3167b135a99a501dc737c9fa223cdd17ba754e87d8d1e0ac556bcbe15",
+    "client": "ccxt 4.5.92",
+    "at": "2026-12-16T15:20:10.800624+00:00",
+    "market_at": "2026-12-16T15:00:00+00:00",
+    "bar_opens": [
+      "2026-12-16T13:00:00+00:00",
+      "2026-12-16T14:00:00+00:00",
+      "2026-12-16T15:00:00+00:00"
+    ],
+    "period": "1h"
+  },
+  {
+    "profile_id": "binance-paper-sdk",
+    "environment": "paper",
+    "connector": "binance",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "8eb92fe3167b135a99a501dc737c9fa223cdd17ba754e87d8d1e0ac556bcbe15",
+    "client": "ccxt 4.5.92",
+    "at": "2026-12-16T15:20:12.755416+00:00",
+    "market_at": "2026-12-16T12:00:00+00:00",
+    "bar_opens": [
+      "2026-12-16T04:00:00+00:00",
+      "2026-12-16T08:00:00+00:00",
+      "2026-12-16T12:00:00+00:00"
+    ],
+    "period": "4h"
+  },
+  {
+    "profile_id": "binance-paper-sdk",
+    "environment": "paper",
+    "connector": "binance",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "8eb92fe3167b135a99a501dc737c9fa223cdd17ba754e87d8d1e0ac556bcbe15",
+    "client": "ccxt 4.5.92",
+    "at": "2026-12-16T15:20:13.811050+00:00",
+    "market_at": "2026-12-14T00:00:00+00:00",
+    "bar_opens": [
+      "2026-11-30T00:00:00+00:00",
+      "2026-12-07T00:00:00+00:00",
+      "2026-12-14T00:00:00+00:00"
+    ],
+    "period": "1w"
+  },
+  {
+    "profile_id": "binance-live-sdk-readonly",
+    "environment": "live",
+    "connector": "binance",
+    "transport": "broker_sdk",
+    "operation": "quotes.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "8eb92fe3167b135a99a501dc737c9fa223cdd17ba754e87d8d1e0ac556bcbe15",
+    "client": "ccxt 4.5.92",
+    "at": "2026-12-16T15:20:17.426718+00:00",
+    "market_at": "2026-12-16T15:20:17.002000+00:00"
+  },
+  {
+    "profile_id": "binance-live-sdk-readonly",
+    "environment": "live",
+    "connector": "binance",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "8eb92fe3167b135a99a501dc737c9fa223cdd17ba754e87d8d1e0ac556bcbe15",
+    "client": "ccxt 4.5.92",
+    "at": "2026-12-16T15:20:18.050658+00:00",
+    "market_at": "2026-12-16T00:00:00+00:00",
+    "bar_opens": [
+      "2026-12-14T00:00:00+00:00",
+      "2026-12-15T00:00:00+00:00",
+      "2026-12-16T00:00:00+00:00"
+    ]
+  },
+  {
+    "profile_id": "binance-live-sdk-readonly",
+    "environment": "live",
+    "connector": "binance",
+    "transport": "broker_sdk",
+    "operation": "instruments.search",
+    "symbol": "BTC-USDT",
+    "source_sha256": "8eb92fe3167b135a99a501dc737c9fa223cdd17ba754e87d8d1e0ac556bcbe15",
+    "client": "ccxt 4.5.92",
+    "at": "2026-12-16T15:20:18.432552+00:00"
+  },
+  {
+    "profile_id": "binance-live-sdk-readonly",
+    "environment": "live",
+    "connector": "binance",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "8eb92fe3167b135a99a501dc737c9fa223cdd17ba754e87d8d1e0ac556bcbe15",
+    "client": "ccxt 4.5.92",
+    "at": "2026-12-16T15:20:19.073102+00:00",
+    "market_at": "2026-12-16T15:20:00+00:00",
+    "bar_opens": [
+      "2026-12-16T15:18:00+00:00",
+      "2026-12-16T15:19:00+00:00",
+      "2026-12-16T15:20:00+00:00"
+    ],
+    "period": "1m"
+  },
+  {
+    "profile_id": "binance-live-sdk-readonly",
+    "environment": "live",
+    "connector": "binance",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "8eb92fe3167b135a99a501dc737c9fa223cdd17ba754e87d8d1e0ac556bcbe15",
+    "client": "ccxt 4.5.92",
+    "at": "2026-12-16T15:20:19.807597+00:00",
+    "market_at": "2026-12-16T15:20:00+00:00",
+    "bar_opens": [
+      "2026-12-16T15:10:00+00:00",
+      "2026-12-16T15:15:00+00:00",
+      "2026-12-16T15:20:00+00:00"
+    ],
+    "period": "5m"
+  },
+  {
+    "profile_id": "binance-live-sdk-readonly",
+    "environment": "live",
+    "connector": "binance",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "8eb92fe3167b135a99a501dc737c9fa223cdd17ba754e87d8d1e0ac556bcbe15",
+    "client": "ccxt 4.5.92",
+    "at": "2026-12-16T15:20:20.338994+00:00",
+    "market_at": "2026-12-16T15:15:00+00:00",
+    "bar_opens": [
+      "2026-12-16T14:45:00+00:00",
+      "2026-12-16T15:00:00+00:00",
+      "2026-12-16T15:15:00+00:00"
+    ],
+    "period": "15m"
+  },
+  {
+    "profile_id": "binance-live-sdk-readonly",
+    "environment": "live",
+    "connector": "binance",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "8eb92fe3167b135a99a501dc737c9fa223cdd17ba754e87d8d1e0ac556bcbe15",
+    "client": "ccxt 4.5.92",
+    "at": "2026-12-16T15:20:21.016999+00:00",
+    "market_at": "2026-12-16T15:00:00+00:00",
+    "bar_opens": [
+      "2026-12-16T14:00:00+00:00",
+      "2026-12-16T14:30:00+00:00",
+      "2026-12-16T15:00:00+00:00"
+    ],
+    "period": "30m"
+  },
+  {
+    "profile_id": "binance-live-sdk-readonly",
+    "environment": "live",
+    "connector": "binance",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "8eb92fe3167b135a99a501dc737c9fa223cdd17ba754e87d8d1e0ac556bcbe15",
+    "client": "ccxt 4.5.92",
+    "at": "2026-12-16T15:20:21.929263+00:00",
+    "market_at": "2026-12-16T15:00:00+00:00",
+    "bar_opens": [
+      "2026-12-16T13:00:00+00:00",
+      "2026-12-16T14:00:00+00:00",
+      "2026-12-16T15:00:00+00:00"
+    ],
+    "period": "1h"
+  },
+  {
+    "profile_id": "binance-live-sdk-readonly",
+    "environment": "live",
+    "connector": "binance",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "8eb92fe3167b135a99a501dc737c9fa223cdd17ba754e87d8d1e0ac556bcbe15",
+    "client": "ccxt 4.5.92",
+    "at": "2026-12-16T15:20:22.551737+00:00",
+    "market_at": "2026-12-16T12:00:00+00:00",
+    "bar_opens": [
+      "2026-12-16T04:00:00+00:00",
+      "2026-12-16T08:00:00+00:00",
+      "2026-12-16T12:00:00+00:00"
+    ],
+    "period": "4h"
+  },
+  {
+    "profile_id": "binance-live-sdk-readonly",
+    "environment": "live",
+    "connector": "binance",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "8eb92fe3167b135a99a501dc737c9fa223cdd17ba754e87d8d1e0ac556bcbe15",
+    "client": "ccxt 4.5.92",
+    "at": "2026-12-16T15:20:23.548861+00:00",
+    "market_at": "2026-12-14T00:00:00+00:00",
+    "bar_opens": [
+      "2026-11-30T00:00:00+00:00",
+      "2026-12-07T00:00:00+00:00",
+      "2026-12-14T00:00:00+00:00"
+    ],
+    "period": "1w"
+  },
+  {
+    "profile_id": "binance-live-sdk-readonly",
+    "environment": "live",
+    "connector": "binance",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "8eb92fe3167b135a99a501dc737c9fa223cdd17ba754e87d8d1e0ac556bcbe15",
+    "client": "ccxt 4.5.92",
+    "at": "2026-12-16T15:20:24.681878+00:00",
+    "market_at": "2026-12-01T00:00:00+00:00",
+    "bar_opens": [
+      "2026-10-01T00:00:00+00:00",
+      "2026-11-01T00:00:00+00:00",
+      "2026-12-01T00:00:00+00:00"
+    ],
+    "period": "1M"
+  },
+  {
+    "profile_id": "okx-paper-sdk",
+    "environment": "paper",
+    "connector": "okx",
+    "transport": "broker_sdk",
+    "operation": "quotes.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "b4e22c1fe01742a52e7de7cf347fe893354a84c5c275be770323c533057cea7b",
+    "client": "python-okx 0.4.5",
+    "at": "2026-12-16T15:20:25.904333+00:00",
+    "market_at": "2026-12-16T15:20:25.263000+00:00"
+  },
+  {
+    "profile_id": "okx-paper-sdk",
+    "environment": "paper",
+    "connector": "okx",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "b4e22c1fe01742a52e7de7cf347fe893354a84c5c275be770323c533057cea7b",
+    "client": "python-okx 0.4.5",
+    "at": "2026-12-16T15:20:26.632479+00:00",
+    "market_at": "2026-12-15T16:00:00+00:00",
+    "bar_opens": [
+      "2026-12-13T16:00:00+00:00",
+      "2026-12-14T16:00:00+00:00",
+      "2026-12-15T16:00:00+00:00"
+    ]
+  },
+  {
+    "profile_id": "okx-paper-sdk",
+    "environment": "paper",
+    "connector": "okx",
+    "transport": "broker_sdk",
+    "operation": "instruments.search",
+    "symbol": "BTC-USDT",
+    "source_sha256": "b4e22c1fe01742a52e7de7cf347fe893354a84c5c275be770323c533057cea7b",
+    "client": "python-okx 0.4.5",
+    "at": "2026-12-16T15:20:27.469402+00:00"
+  },
+  {
+    "profile_id": "okx-paper-sdk",
+    "environment": "paper",
+    "connector": "okx",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "b4e22c1fe01742a52e7de7cf347fe893354a84c5c275be770323c533057cea7b",
+    "client": "python-okx 0.4.5",
+    "at": "2026-12-16T15:20:28.056406+00:00",
+    "market_at": "2026-12-16T15:20:00+00:00",
+    "bar_opens": [
+      "2026-12-16T15:18:00+00:00",
+      "2026-12-16T15:19:00+00:00",
+      "2026-12-16T15:20:00+00:00"
+    ],
+    "period": "1m"
+  },
+  {
+    "profile_id": "okx-paper-sdk",
+    "environment": "paper",
+    "connector": "okx",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "b4e22c1fe01742a52e7de7cf347fe893354a84c5c275be770323c533057cea7b",
+    "client": "python-okx 0.4.5",
+    "at": "2026-12-16T15:20:28.714817+00:00",
+    "market_at": "2026-12-16T15:20:00+00:00",
+    "bar_opens": [
+      "2026-12-16T15:10:00+00:00",
+      "2026-12-16T15:15:00+00:00",
+      "2026-12-16T15:20:00+00:00"
+    ],
+    "period": "5m"
+  },
+  {
+    "profile_id": "okx-paper-sdk",
+    "environment": "paper",
+    "connector": "okx",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "b4e22c1fe01742a52e7de7cf347fe893354a84c5c275be770323c533057cea7b",
+    "client": "python-okx 0.4.5",
+    "at": "2026-12-16T15:20:29.246405+00:00",
+    "market_at": "2026-12-16T15:15:00+00:00",
+    "bar_opens": [
+      "2026-12-16T14:45:00+00:00",
+      "2026-12-16T15:00:00+00:00",
+      "2026-12-16T15:15:00+00:00"
+    ],
+    "period": "15m"
+  },
+  {
+    "profile_id": "okx-paper-sdk",
+    "environment": "paper",
+    "connector": "okx",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "b4e22c1fe01742a52e7de7cf347fe893354a84c5c275be770323c533057cea7b",
+    "client": "python-okx 0.4.5",
+    "at": "2026-12-16T15:20:29.946515+00:00",
+    "market_at": "2026-12-16T15:00:00+00:00",
+    "bar_opens": [
+      "2026-12-16T14:00:00+00:00",
+      "2026-12-16T14:30:00+00:00",
+      "2026-12-16T15:00:00+00:00"
+    ],
+    "period": "30m"
+  },
+  {
+    "profile_id": "okx-paper-sdk",
+    "environment": "paper",
+    "connector": "okx",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "b4e22c1fe01742a52e7de7cf347fe893354a84c5c275be770323c533057cea7b",
+    "client": "python-okx 0.4.5",
+    "at": "2026-12-16T15:20:30.529686+00:00",
+    "market_at": "2026-12-16T15:00:00+00:00",
+    "bar_opens": [
+      "2026-12-16T13:00:00+00:00",
+      "2026-12-16T14:00:00+00:00",
+      "2026-12-16T15:00:00+00:00"
+    ],
+    "period": "1h"
+  },
+  {
+    "profile_id": "okx-paper-sdk",
+    "environment": "paper",
+    "connector": "okx",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "b4e22c1fe01742a52e7de7cf347fe893354a84c5c275be770323c533057cea7b",
+    "client": "python-okx 0.4.5",
+    "at": "2026-12-16T15:20:31.107502+00:00",
+    "market_at": "2026-12-16T12:00:00+00:00",
+    "bar_opens": [
+      "2026-12-16T04:00:00+00:00",
+      "2026-12-16T08:00:00+00:00",
+      "2026-12-16T12:00:00+00:00"
+    ],
+    "period": "4h"
+  },
+  {
+    "profile_id": "okx-paper-sdk",
+    "environment": "paper",
+    "connector": "okx",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "b4e22c1fe01742a52e7de7cf347fe893354a84c5c275be770323c533057cea7b",
+    "client": "python-okx 0.4.5",
+    "at": "2026-12-16T15:20:31.819479+00:00",
+    "market_at": "2026-12-13T16:00:00+00:00",
+    "bar_opens": [
+      "2026-11-29T16:00:00+00:00",
+      "2026-12-06T16:00:00+00:00",
+      "2026-12-13T16:00:00+00:00"
+    ],
+    "period": "1w"
+  },
+  {
+    "profile_id": "okx-paper-sdk",
+    "environment": "paper",
+    "connector": "okx",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "b4e22c1fe01742a52e7de7cf347fe893354a84c5c275be770323c533057cea7b",
+    "client": "python-okx 0.4.5",
+    "at": "2026-12-16T15:20:32.657049+00:00",
+    "market_at": "2026-11-30T16:00:00+00:00",
+    "bar_opens": [
+      "2026-09-30T16:00:00+00:00",
+      "2026-10-31T16:00:00+00:00",
+      "2026-11-30T16:00:00+00:00"
+    ],
+    "period": "1M"
+  },
+  {
+    "profile_id": "okx-live-sdk-readonly",
+    "environment": "live",
+    "connector": "okx",
+    "transport": "broker_sdk",
+    "operation": "quotes.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "b4e22c1fe01742a52e7de7cf347fe893354a84c5c275be770323c533057cea7b",
+    "client": "python-okx 0.4.5",
+    "at": "2026-12-16T15:20:33.253108+00:00",
+    "market_at": "2026-12-16T15:20:32.031000+00:00"
+  },
+  {
+    "profile_id": "okx-live-sdk-readonly",
+    "environment": "live",
+    "connector": "okx",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "b4e22c1fe01742a52e7de7cf347fe893354a84c5c275be770323c533057cea7b",
+    "client": "python-okx 0.4.5",
+    "at": "2026-12-16T15:20:33.963998+00:00",
+    "market_at": "2026-12-15T16:00:00+00:00",
+    "bar_opens": [
+      "2026-12-13T16:00:00+00:00",
+      "2026-12-14T16:00:00+00:00",
+      "2026-12-15T16:00:00+00:00"
+    ]
+  },
+  {
+    "profile_id": "okx-live-sdk-readonly",
+    "environment": "live",
+    "connector": "okx",
+    "transport": "broker_sdk",
+    "operation": "instruments.search",
+    "symbol": "BTC-USDT",
+    "source_sha256": "b4e22c1fe01742a52e7de7cf347fe893354a84c5c275be770323c533057cea7b",
+    "client": "python-okx 0.4.5",
+    "at": "2026-12-16T15:20:34.636269+00:00"
+  },
+  {
+    "profile_id": "okx-live-sdk-readonly",
+    "environment": "live",
+    "connector": "okx",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "b4e22c1fe01742a52e7de7cf347fe893354a84c5c275be770323c533057cea7b",
+    "client": "python-okx 0.4.5",
+    "at": "2026-12-16T15:20:35.517153+00:00",
+    "market_at": "2026-12-16T15:20:00+00:00",
+    "bar_opens": [
+      "2026-12-16T15:18:00+00:00",
+      "2026-12-16T15:19:00+00:00",
+      "2026-12-16T15:20:00+00:00"
+    ],
+    "period": "1m"
+  },
+  {
+    "profile_id": "okx-live-sdk-readonly",
+    "environment": "live",
+    "connector": "okx",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "b4e22c1fe01742a52e7de7cf347fe893354a84c5c275be770323c533057cea7b",
+    "client": "python-okx 0.4.5",
+    "at": "2026-12-16T15:20:36.326537+00:00",
+    "market_at": "2026-12-16T15:20:00+00:00",
+    "bar_opens": [
+      "2026-12-16T15:10:00+00:00",
+      "2026-12-16T15:15:00+00:00",
+      "2026-12-16T15:20:00+00:00"
+    ],
+    "period": "5m"
+  },
+  {
+    "profile_id": "okx-live-sdk-readonly",
+    "environment": "live",
+    "connector": "okx",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "b4e22c1fe01742a52e7de7cf347fe893354a84c5c275be770323c533057cea7b",
+    "client": "python-okx 0.4.5",
+    "at": "2026-12-16T15:20:37.201208+00:00",
+    "market_at": "2026-12-16T15:15:00+00:00",
+    "bar_opens": [
+      "2026-12-16T14:45:00+00:00",
+      "2026-12-16T15:00:00+00:00",
+      "2026-12-16T15:15:00+00:00"
+    ],
+    "period": "15m"
+  },
+  {
+    "profile_id": "okx-live-sdk-readonly",
+    "environment": "live",
+    "connector": "okx",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "b4e22c1fe01742a52e7de7cf347fe893354a84c5c275be770323c533057cea7b",
+    "client": "python-okx 0.4.5",
+    "at": "2026-12-16T15:20:37.952847+00:00",
+    "market_at": "2026-12-16T15:00:00+00:00",
+    "bar_opens": [
+      "2026-12-16T14:00:00+00:00",
+      "2026-12-16T14:30:00+00:00",
+      "2026-12-16T15:00:00+00:00"
+    ],
+    "period": "30m"
+  },
+  {
+    "profile_id": "okx-live-sdk-readonly",
+    "environment": "live",
+    "connector": "okx",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "b4e22c1fe01742a52e7de7cf347fe893354a84c5c275be770323c533057cea7b",
+    "client": "python-okx 0.4.5",
+    "at": "2026-12-16T15:20:38.724451+00:00",
+    "market_at": "2026-12-16T15:00:00+00:00",
+    "bar_opens": [
+      "2026-12-16T13:00:00+00:00",
+      "2026-12-16T14:00:00+00:00",
+      "2026-12-16T15:00:00+00:00"
+    ],
+    "period": "1h"
+  },
+  {
+    "profile_id": "okx-live-sdk-readonly",
+    "environment": "live",
+    "connector": "okx",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "b4e22c1fe01742a52e7de7cf347fe893354a84c5c275be770323c533057cea7b",
+    "client": "python-okx 0.4.5",
+    "at": "2026-12-16T15:20:39.417654+00:00",
+    "market_at": "2026-12-16T12:00:00+00:00",
+    "bar_opens": [
+      "2026-12-16T04:00:00+00:00",
+      "2026-12-16T08:00:00+00:00",
+      "2026-12-16T12:00:00+00:00"
+    ],
+    "period": "4h"
+  },
+  {
+    "profile_id": "okx-live-sdk-readonly",
+    "environment": "live",
+    "connector": "okx",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "b4e22c1fe01742a52e7de7cf347fe893354a84c5c275be770323c533057cea7b",
+    "client": "python-okx 0.4.5",
+    "at": "2026-12-16T15:20:40.202087+00:00",
+    "market_at": "2026-12-13T16:00:00+00:00",
+    "bar_opens": [
+      "2026-11-29T16:00:00+00:00",
+      "2026-12-06T16:00:00+00:00",
+      "2026-12-13T16:00:00+00:00"
+    ],
+    "period": "1w"
+  },
+  {
+    "profile_id": "okx-live-sdk-readonly",
+    "environment": "live",
+    "connector": "okx",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "BTC-USDT",
+    "source_sha256": "b4e22c1fe01742a52e7de7cf347fe893354a84c5c275be770323c533057cea7b",
+    "client": "python-okx 0.4.5",
+    "at": "2026-12-16T15:20:40.985321+00:00",
+    "market_at": "2026-11-30T16:00:00+00:00",
+    "bar_opens": [
+      "2026-09-30T16:00:00+00:00",
+      "2026-10-31T16:00:00+00:00",
+      "2026-11-30T16:00:00+00:00"
+    ],
+    "period": "1M"
+  },
+  {
+    "profile_id": "upbit-paper-sdk",
+    "environment": "paper",
+    "connector": "upbit",
+    "transport": "broker_sdk",
+    "operation": "quotes.read",
+    "symbol": "KRW-BTC",
+    "source_sha256": "9308c03348ab866fd51ef3a95e39d6a8cd652883248bec10051bbea4982a07d5",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:20:41.734402+00:00",
+    "market_at": "2026-12-16T15:20:41.396000+00:00"
+  },
+  {
+    "profile_id": "upbit-paper-sdk",
+    "environment": "paper",
+    "connector": "upbit",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "KRW-BTC",
+    "source_sha256": "9308c03348ab866fd51ef3a95e39d6a8cd652883248bec10051bbea4982a07d5",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:20:42.352462+00:00",
+    "market_at": "2026-12-16T00:00:00+00:00",
+    "bar_opens": [
+      "2026-12-14T00:00:00+00:00",
+      "2026-12-15T00:00:00+00:00",
+      "2026-12-16T00:00:00+00:00"
+    ]
+  },
+  {
+    "profile_id": "upbit-paper-sdk",
+    "environment": "paper",
+    "connector": "upbit",
+    "transport": "broker_sdk",
+    "operation": "instruments.search",
+    "symbol": "KRW-BTC",
+    "source_sha256": "9308c03348ab866fd51ef3a95e39d6a8cd652883248bec10051bbea4982a07d5",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:20:42.926858+00:00"
+  },
+  {
+    "profile_id": "upbit-paper-sdk",
+    "environment": "paper",
+    "connector": "upbit",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "KRW-BTC",
+    "source_sha256": "9308c03348ab866fd51ef3a95e39d6a8cd652883248bec10051bbea4982a07d5",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:20:43.707009+00:00",
+    "market_at": "2026-12-16T15:20:00+00:00",
+    "bar_opens": [
+      "2026-12-16T15:18:00+00:00",
+      "2026-12-16T15:19:00+00:00",
+      "2026-12-16T15:20:00+00:00"
+    ],
+    "period": "1m"
+  },
+  {
+    "profile_id": "upbit-paper-sdk",
+    "environment": "paper",
+    "connector": "upbit",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "KRW-BTC",
+    "source_sha256": "9308c03348ab866fd51ef3a95e39d6a8cd652883248bec10051bbea4982a07d5",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:20:44.183024+00:00",
+    "market_at": "2026-12-16T15:18:00+00:00",
+    "bar_opens": [
+      "2026-12-16T15:12:00+00:00",
+      "2026-12-16T15:15:00+00:00",
+      "2026-12-16T15:18:00+00:00"
+    ],
+    "period": "3m"
+  },
+  {
+    "profile_id": "upbit-paper-sdk",
+    "environment": "paper",
+    "connector": "upbit",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "KRW-BTC",
+    "source_sha256": "9308c03348ab866fd51ef3a95e39d6a8cd652883248bec10051bbea4982a07d5",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:20:44.608101+00:00",
+    "market_at": "2026-12-16T15:20:00+00:00",
+    "bar_opens": [
+      "2026-12-16T15:10:00+00:00",
+      "2026-12-16T15:15:00+00:00",
+      "2026-12-16T15:20:00+00:00"
+    ],
+    "period": "5m"
+  },
+  {
+    "profile_id": "upbit-paper-sdk",
+    "environment": "paper",
+    "connector": "upbit",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "KRW-BTC",
+    "source_sha256": "9308c03348ab866fd51ef3a95e39d6a8cd652883248bec10051bbea4982a07d5",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:20:45.139856+00:00",
+    "market_at": "2026-12-16T15:15:00+00:00",
+    "bar_opens": [
+      "2026-12-16T14:45:00+00:00",
+      "2026-12-16T15:00:00+00:00",
+      "2026-12-16T15:15:00+00:00"
+    ],
+    "period": "15m"
+  },
+  {
+    "profile_id": "upbit-paper-sdk",
+    "environment": "paper",
+    "connector": "upbit",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "KRW-BTC",
+    "source_sha256": "9308c03348ab866fd51ef3a95e39d6a8cd652883248bec10051bbea4982a07d5",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:20:45.615802+00:00",
+    "market_at": "2026-12-16T15:00:00+00:00",
+    "bar_opens": [
+      "2026-12-16T14:00:00+00:00",
+      "2026-12-16T14:30:00+00:00",
+      "2026-12-16T15:00:00+00:00"
+    ],
+    "period": "30m"
+  },
+  {
+    "profile_id": "upbit-paper-sdk",
+    "environment": "paper",
+    "connector": "upbit",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "KRW-BTC",
+    "source_sha256": "9308c03348ab866fd51ef3a95e39d6a8cd652883248bec10051bbea4982a07d5",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:20:47.149296+00:00",
+    "market_at": "2026-12-16T15:00:00+00:00",
+    "bar_opens": [
+      "2026-12-16T13:00:00+00:00",
+      "2026-12-16T14:00:00+00:00",
+      "2026-12-16T15:00:00+00:00"
+    ],
+    "period": "60m"
+  },
+  {
+    "profile_id": "upbit-paper-sdk",
+    "environment": "paper",
+    "connector": "upbit",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "KRW-BTC",
+    "source_sha256": "9308c03348ab866fd51ef3a95e39d6a8cd652883248bec10051bbea4982a07d5",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:20:48.121708+00:00",
+    "market_at": "2026-12-16T12:00:00+00:00",
+    "bar_opens": [
+      "2026-12-16T04:00:00+00:00",
+      "2026-12-16T08:00:00+00:00",
+      "2026-12-16T12:00:00+00:00"
+    ],
+    "period": "240m"
+  },
+  {
+    "profile_id": "upbit-paper-sdk",
+    "environment": "paper",
+    "connector": "upbit",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "KRW-BTC",
+    "source_sha256": "9308c03348ab866fd51ef3a95e39d6a8cd652883248bec10051bbea4982a07d5",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:20:48.582513+00:00",
+    "market_at": "2026-12-14T00:00:00+00:00",
+    "bar_opens": [
+      "2026-11-30T00:00:00+00:00",
+      "2026-12-07T00:00:00+00:00",
+      "2026-12-14T00:00:00+00:00"
+    ],
+    "period": "1w"
+  },
+  {
+    "profile_id": "upbit-paper-sdk",
+    "environment": "paper",
+    "connector": "upbit",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "KRW-BTC",
+    "source_sha256": "9308c03348ab866fd51ef3a95e39d6a8cd652883248bec10051bbea4982a07d5",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:20:49.210630+00:00",
+    "market_at": "2026-12-01T00:00:00+00:00",
+    "bar_opens": [
+      "2026-10-01T00:00:00+00:00",
+      "2026-11-01T00:00:00+00:00",
+      "2026-12-01T00:00:00+00:00"
+    ],
+    "period": "1M"
+  },
+  {
+    "profile_id": "upbit-live-sdk-readonly",
+    "environment": "live",
+    "connector": "upbit",
+    "transport": "broker_sdk",
+    "operation": "quotes.read",
+    "symbol": "KRW-BTC",
+    "source_sha256": "9308c03348ab866fd51ef3a95e39d6a8cd652883248bec10051bbea4982a07d5",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:20:49.829670+00:00",
+    "market_at": "2026-12-16T15:20:45.735000+00:00"
+  },
+  {
+    "profile_id": "upbit-live-sdk-readonly",
+    "environment": "live",
+    "connector": "upbit",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "KRW-BTC",
+    "source_sha256": "9308c03348ab866fd51ef3a95e39d6a8cd652883248bec10051bbea4982a07d5",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:20:50.453705+00:00",
+    "market_at": "2026-12-16T00:00:00+00:00",
+    "bar_opens": [
+      "2026-12-14T00:00:00+00:00",
+      "2026-12-15T00:00:00+00:00",
+      "2026-12-16T00:00:00+00:00"
+    ]
+  },
+  {
+    "profile_id": "upbit-live-sdk-readonly",
+    "environment": "live",
+    "connector": "upbit",
+    "transport": "broker_sdk",
+    "operation": "instruments.search",
+    "symbol": "KRW-BTC",
+    "source_sha256": "9308c03348ab866fd51ef3a95e39d6a8cd652883248bec10051bbea4982a07d5",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:20:50.969348+00:00"
+  },
+  {
+    "profile_id": "upbit-live-sdk-readonly",
+    "environment": "live",
+    "connector": "upbit",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "KRW-BTC",
+    "source_sha256": "9308c03348ab866fd51ef3a95e39d6a8cd652883248bec10051bbea4982a07d5",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:20:51.534019+00:00",
+    "market_at": "2026-12-16T15:20:00+00:00",
+    "bar_opens": [
+      "2026-12-16T15:18:00+00:00",
+      "2026-12-16T15:19:00+00:00",
+      "2026-12-16T15:20:00+00:00"
+    ],
+    "period": "1m"
+  },
+  {
+    "profile_id": "upbit-live-sdk-readonly",
+    "environment": "live",
+    "connector": "upbit",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "KRW-BTC",
+    "source_sha256": "9308c03348ab866fd51ef3a95e39d6a8cd652883248bec10051bbea4982a07d5",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:20:52.103392+00:00",
+    "market_at": "2026-12-16T15:18:00+00:00",
+    "bar_opens": [
+      "2026-12-16T15:12:00+00:00",
+      "2026-12-16T15:15:00+00:00",
+      "2026-12-16T15:18:00+00:00"
+    ],
+    "period": "3m"
+  },
+  {
+    "profile_id": "upbit-live-sdk-readonly",
+    "environment": "live",
+    "connector": "upbit",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "KRW-BTC",
+    "source_sha256": "9308c03348ab866fd51ef3a95e39d6a8cd652883248bec10051bbea4982a07d5",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:20:53.082727+00:00",
+    "market_at": "2026-12-16T15:20:00+00:00",
+    "bar_opens": [
+      "2026-12-16T15:10:00+00:00",
+      "2026-12-16T15:15:00+00:00",
+      "2026-12-16T15:20:00+00:00"
+    ],
+    "period": "5m"
+  },
+  {
+    "profile_id": "upbit-live-sdk-readonly",
+    "environment": "live",
+    "connector": "upbit",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "KRW-BTC",
+    "source_sha256": "9308c03348ab866fd51ef3a95e39d6a8cd652883248bec10051bbea4982a07d5",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:20:53.514365+00:00",
+    "market_at": "2026-12-16T15:15:00+00:00",
+    "bar_opens": [
+      "2026-12-16T14:45:00+00:00",
+      "2026-12-16T15:00:00+00:00",
+      "2026-12-16T15:15:00+00:00"
+    ],
+    "period": "15m"
+  },
+  {
+    "profile_id": "upbit-live-sdk-readonly",
+    "environment": "live",
+    "connector": "upbit",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "KRW-BTC",
+    "source_sha256": "9308c03348ab866fd51ef3a95e39d6a8cd652883248bec10051bbea4982a07d5",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:20:54.166986+00:00",
+    "market_at": "2026-12-16T15:00:00+00:00",
+    "bar_opens": [
+      "2026-12-16T14:00:00+00:00",
+      "2026-12-16T14:30:00+00:00",
+      "2026-12-16T15:00:00+00:00"
+    ],
+    "period": "30m"
+  },
+  {
+    "profile_id": "upbit-live-sdk-readonly",
+    "environment": "live",
+    "connector": "upbit",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "KRW-BTC",
+    "source_sha256": "9308c03348ab866fd51ef3a95e39d6a8cd652883248bec10051bbea4982a07d5",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:20:54.678582+00:00",
+    "market_at": "2026-12-16T15:00:00+00:00",
+    "bar_opens": [
+      "2026-12-16T13:00:00+00:00",
+      "2026-12-16T14:00:00+00:00",
+      "2026-12-16T15:00:00+00:00"
+    ],
+    "period": "60m"
+  },
+  {
+    "profile_id": "upbit-live-sdk-readonly",
+    "environment": "live",
+    "connector": "upbit",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "KRW-BTC",
+    "source_sha256": "9308c03348ab866fd51ef3a95e39d6a8cd652883248bec10051bbea4982a07d5",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:20:55.706121+00:00",
+    "market_at": "2026-12-16T12:00:00+00:00",
+    "bar_opens": [
+      "2026-12-16T04:00:00+00:00",
+      "2026-12-16T08:00:00+00:00",
+      "2026-12-16T12:00:00+00:00"
+    ],
+    "period": "240m"
+  },
+  {
+    "profile_id": "upbit-live-sdk-readonly",
+    "environment": "live",
+    "connector": "upbit",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "KRW-BTC",
+    "source_sha256": "9308c03348ab866fd51ef3a95e39d6a8cd652883248bec10051bbea4982a07d5",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:20:56.404007+00:00",
+    "market_at": "2026-12-14T00:00:00+00:00",
+    "bar_opens": [
+      "2026-11-30T00:00:00+00:00",
+      "2026-12-07T00:00:00+00:00",
+      "2026-12-14T00:00:00+00:00"
+    ],
+    "period": "1w"
+  },
+  {
+    "profile_id": "upbit-live-sdk-readonly",
+    "environment": "live",
+    "connector": "upbit",
+    "transport": "broker_sdk",
+    "operation": "history.read",
+    "symbol": "KRW-BTC",
+    "source_sha256": "9308c03348ab866fd51ef3a95e39d6a8cd652883248bec10051bbea4982a07d5",
+    "client": "requests 2.34.2",
+    "at": "2026-12-16T15:20:57.099623+00:00",
+    "market_at": "2026-12-01T00:00:00+00:00",
+    "bar_opens": [
+      "2026-10-01T00:00:00+00:00",
+      "2026-11-01T00:00:00+00:00",
+      "2026-12-01T00:00:00+00:00"
+    ],
+    "period": "1M"
+  }
+]

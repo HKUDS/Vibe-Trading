@@ -11,11 +11,19 @@ portfolio payload has dedicated or fixture-backed coverage.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, DecimalException, InvalidOperation
 from typing import Any, Literal, Mapping
 
 from src.portfolio.iso4217 import is_iso_currency
-from src.trading.types import TradingProfile
+from src.trading.profiles import BUILTIN_PROFILES
+from src.trading.types import MARGIN_LIMITS_ONLY, TradingProfile
+
+# Version 3 makes all valuation use an explicit FX rates map. Existing v2
+# snapshots/history are intentionally hidden after upgrade, including
+# USD/HKD/CNY snapshots whose numeric values would otherwise remain valid.
+# Version 4 rebuilds persisted holdings after market-prefix normalization;
+# old snapshots may have split one instrument into separate broker holdings.
+PORTFOLIO_VALUATION_VERSION = 4
 
 CompatibilityLevel = Literal["native", "contract_tested", "experimental"]
 _SYMBOL_FIELDS = ("symbol", "code", "ticker")
@@ -48,59 +56,65 @@ _CONNECTOR_COMPATIBILITY: dict[str, PortfolioCompatibility] = {
     "longbridge": PortfolioCompatibility(
         "native",
         1,
-        "stocks_etfs",
-        "Dedicated Longbridge mapping and quote fallback.",
+        "stocks_etfs_funds",
+        "Longbridge HK/SG stock quotes and fund NAVs. Both position reads are required.",
     ),
-    "binance": PortfolioCompatibility("native", 1, "spot", "Dedicated spot and Simple Earn balance handling."),
+    "binance": PortfolioCompatibility("native", 3, "spot", "Spot and identified Flexible holdings use a public USDT/USD reference."),
     "alpaca": PortfolioCompatibility(
         "contract_tested",
-        1,
+        4,
         "stocks_etfs",
-        "Canonical USD account and position payloads are covered by contract tests.",
+        "USD account and position reads check any echoed holdings account against the summary.",
     ),
     "okx": PortfolioCompatibility(
         "contract_tested",
-        1,
-        "spot_and_positions",
-        "Spot balances are adapted alongside open OKX positions.",
+        2,
+        "spot",
+        "OKX spot mode requires USD equity for each currency. Margin and derivative books are unsupported.",
     ),
-    "dhan": PortfolioCompatibility("experimental", 1, "positions", "INR valuation is not supported yet."),
-    "shoonya": PortfolioCompatibility("experimental", 1, "positions", "INR valuation is not supported yet."),
-    "zerodha": PortfolioCompatibility("experimental", 1, "positions", "INR valuation is not supported yet."),
+    "dhan": PortfolioCompatibility("experimental", 1, "positions", "Margin limits and net positions do not establish account equity."),
+    "shoonya": PortfolioCompatibility("experimental", 1, "positions", "Margin limits and net positions do not establish account equity."),
+    "zerodha": PortfolioCompatibility("experimental", 1, "positions", "Margin limits and net positions do not establish account equity."),
     "futu": PortfolioCompatibility(
         "experimental",
-        1,
+        2,
         "stocks_etfs",
         "Multi-market currency metadata still requires live verification.",
     ),
     "tiger": PortfolioCompatibility(
         "experimental",
-        1,
+        2,
         "stocks_etfs",
         "Multi-market account totals still require live verification.",
     ),
     "trading212": PortfolioCompatibility(
         "experimental",
-        1,
+        4,
         "stocks_etfs",
-        "Position aliases are supported; cash totals still require verification.",
+        "Account summary and positions mapped separately. Authenticated reads still require verification.",
     ),
     "mt5": PortfolioCompatibility(
         "experimental",
-        1,
+        3,
         "open_positions",
-        "Contract-size and non-USD account valuation require verification.",
+        "Terminal equity and gross contract exposure are separate. Private reads remain unverified.",
     ),
     "etoro": PortfolioCompatibility(
         "experimental",
-        1,
+        4,
         "open_positions",
-        "Account totals and instrument quote resolution require verification.",
+        "Direct USD equity and signed exposure. No copied or offsetting positions. Private reads unverified.",
     ),
-    "toss": PortfolioCompatibility("experimental", 1, "positions", "KRW valuation is not supported yet."),
+    "kis": PortfolioCompatibility(
+        "experimental", 2, "krx", "Domestic KRW net assets and holdings. Authenticated reads unverified.",
+    ),
+    "upbit": PortfolioCompatibility(
+        "experimental", 3, "spot", "One pocket with explicit KRW cash and direct KRW prices. Authenticated reads unverified.",
+    ),
+    "toss": PortfolioCompatibility("experimental", 2, "positions", "KRW and USD holdings only. Exclude cash. No account equity or buying power."),
     "robinhood": PortfolioCompatibility(
         "experimental",
-        1,
+        4,
         "stocks_etfs",
         "Equity positions for one selected account, priced through get_equity_quotes.",
     ),
@@ -109,6 +123,14 @@ _CONNECTOR_COMPATIBILITY: dict[str, PortfolioCompatibility] = {
     # holdings reply shape is unverified (no published tool argument schemas),
     # so a portfolio read could not be mapped; add the entry with the
     # normalisation once a live tools/list settles the shape (#1367).
+}
+
+# TWS does not share the OAuth reader or its pagination contract.
+_PROFILE_COMPATIBILITY = {
+    "ibkr-live-official-mcp-readonly": PortfolioCompatibility(
+        "experimental", 2, "stocks_etfs",
+        "Single-account MCP reads require a complete response. Authenticated reads remain unverified.",
+    ),
 }
 
 _EXPERIMENTAL_DEFAULT = PortfolioCompatibility(
@@ -123,9 +145,109 @@ class PortfolioContractError(RuntimeError):
     """Raised when a connector payload cannot be aggregated without guessing."""
 
 
+def partial_valuation_basis(broker: str, include_cash: bool) -> str | None:
+    """Classify partial totals consistently across current and legacy snapshots.
+
+    Args:
+        broker: Source connector or import type.
+        include_cash: Whether the source includes its reported cash.
+
+    Returns:
+        The scope of a partial total, or None for an unfiltered account.
+    """
+    if broker in {"toss", "extraetf"}:
+        return "holdings_only"
+    # Margin accounts use reported equity without a separable cash leg.
+    if not include_cash and broker not in {"mt5", "etoro"}:
+        return "cash_excluded"
+    return None
+
+
+_BUILTIN_BY_ID = {profile.id: profile for profile in BUILTIN_PROFILES}
+
+
+def valuation_scope(accounts: list[dict[str, Any]]) -> dict[str, Any]:
+    """Describe all sources contributing to a total before pagination.
+
+    Args:
+        accounts: Snapshot rows, including excluded refresh errors.
+
+    Returns:
+        Distinct profile environments and whether test data contributed.
+    """
+    included = [row for row in accounts if row.get("status") == "ok"]
+    return {
+        "environments": sorted({row.get("environment") or "unknown" for row in included}),
+        "includes_test_data": any(row.get("read_origin") == "injected" for row in included),
+    }
+
+
+def reconciled_account_value(account: Mapping[str, Any]) -> bool:
+    """Check both signs of a full account's USD valuation gap.
+
+    Args:
+        account: Saved account with separate cash and marked position values.
+
+    Returns:
+        Whether the two finite subtotals exactly explain the saved NAV.
+    """
+    try:
+        cash, holdings, total = (
+            Decimal(str(account[key])) for key in ("cash_usd", "priced_value_usd", "total_usd")
+        )
+        return all(v.is_finite() for v in (cash, holdings, total)) and cash + holdings == total
+    except (KeyError, DecimalException, ValueError, TypeError):
+        return False
+
+
+def current_account_valuation(account: Mapping[str, Any]) -> bool:
+    """Check whether a saved account used the current valuation contract.
+
+    Args:
+        account: Saved account row with its original compatibility metadata.
+
+    Returns:
+        False for old valuations with incompatible account scope or totals.
+    """
+    if type(account.get("include_cash", True)) is not bool:
+        return False
+    broker = account.get("broker")
+    profile = _BUILTIN_BY_ID.get(account.get("profile_id"))
+    if profile and (
+        account.get("environment", profile.environment) != profile.environment
+        or account.get("broker", profile.connector) != profile.connector
+        or account.get("source_kind", "connection") != "connection"
+    ):
+        return False
+    if broker == "extraetf" and account.get("environment", "import") != "import":
+        return False
+    if account.get("status") != "ok":
+        return True
+    if broker in MARGIN_LIMITS_ONLY:
+        return False
+    return current_read_contract(account)
+
+
+def current_read_contract(account: Mapping[str, Any]) -> bool:
+    """Check the saved read format even when the account failed to refresh.
+
+    Args:
+        account: Account row before any fallback metadata is attached.
+
+    Returns:
+        Whether its reader contract is compatible with the current profile.
+    """
+    contract = _PROFILE_COMPATIBILITY.get(account.get("profile_id")) or _CONNECTOR_COMPATIBILITY.get(account.get("broker"))
+    if contract is None or contract.contract_version == 1:
+        return True
+    metadata = account.get("portfolio_compatibility")
+    return isinstance(metadata, Mapping) and metadata.get("contract_version") == contract.contract_version
+
+
 def profile_compatibility(profile: TradingProfile) -> dict[str, Any]:
     """Return compatibility metadata for a built-in or local profile."""
-    return _CONNECTOR_COMPATIBILITY.get(profile.connector, _EXPERIMENTAL_DEFAULT).to_dict()
+    contract = _PROFILE_COMPATIBILITY.get(profile.id) or _CONNECTOR_COMPATIBILITY.get(profile.connector)
+    return (contract or _EXPERIMENTAL_DEFAULT).to_dict()
 
 
 def adapt_and_validate_payloads(
@@ -158,10 +280,31 @@ def adapt_and_validate_payloads(
         raise PortfolioContractError("positions payload must contain a list")
     rows = [dict(row) if isinstance(row, dict) else row for row in raw_rows]
 
+    if connector == "etoro":
+        rows = _etoro_exposures(account, positions, rows)
+
     if connector == "okx":
-        rows.extend(_okx_spot_rows(account, rows))
+        if rows or account.get("spot_mode") is not True or positions.get("spot_mode") is not True:
+            raise PortfolioContractError("Use an OKX spot account without margin or derivative positions.")
+        rows = _okx_spot_rows(account)
 
     default_currency = _account_currency(account)
+    if connector == "kis" and default_currency != "KRW":
+        raise PortfolioContractError("KIS domestic valuation requires a KRW balance.")
+    if connector == "upbit":
+        wallet = account.get("account")
+        if (default_currency != "KRW" or not account.get("balance_digest")
+                or account["balance_digest"] != positions.get("balance_digest")
+                or not isinstance(wallet, dict)):
+            raise PortfolioContractError("Upbit KRW account equity requires matching balance reads. Refresh the pocket.")
+        try:
+            free, locked, cash = (Decimal(str(wallet.get(key))) for key in ("balance", "locked", "cash"))
+        except InvalidOperation:
+            raise PortfolioContractError("Missing Upbit KRW balance. Refresh the pocket.") from None
+        if not all(x.is_finite() and x >= 0 for x in (free, locked, cash)) or free + locked != cash:
+            raise PortfolioContractError("Inconsistent Upbit KRW cash. Refresh the pocket.")
+    if connector == "toss":
+        _toss_holdings(account, positions, rows)
     validated: list[dict[str, Any]] = []
     for index, row in enumerate(rows):
         if not isinstance(row, dict):
@@ -170,11 +313,118 @@ def adapt_and_validate_payloads(
             raise PortfolioContractError(f"position {index} has no symbol")
         if not any(field in row and row.get(field) is not None for field in _QUANTITY_FIELDS):
             raise PortfolioContractError(f"position {index} has no quantity")
+        if any(str(row.get(key) or "").strip() == "GBp" for key in ("currency", "price_currency")):
+            raise PortfolioContractError("Pence quotes require conversion to pounds before GBP valuation.")
+        if connector == "upbit":
+            if row.get("currency") != "KRW" or row.get("asset_type") != "crypto":
+                raise PortfolioContractError("Upbit requires KRW cost units and a direct KRW market for each holding.")
+            row["quote_symbol"] = f"KRW-{row['symbol']}"
+        if connector == "kis" and (row.get("currency") != "KRW" or row.get("market") != "KRX"):
+            raise PortfolioContractError("KIS domestic positions require KRX and KRW.")
         if default_currency and not row.get("currency"):
             row["currency"] = default_currency
         validated.append(row)
     positions["positions"] = validated
     return account, positions
+
+
+def _toss_holdings(account, positions, rows):
+    """Reconcile native holdings without treating either currency subtotal as account equity."""
+    if not account.get("balance_digest") or account["balance_digest"] != positions.get("balance_digest"):
+        raise PortfolioContractError("Toss KRW account equity is unavailable. Refresh for matching holdings reads.")
+    totals = ((account.get("account") or {}).get("market_value") or {}).get("amount")
+    if not isinstance(totals, dict) or not totals or set(totals) - {"krw", "usd"}:
+        raise PortfolioContractError("Check Toss holdings totals by currency and refresh.")
+    seen = set()
+    values = {"krw": Decimal(0), "usd": Decimal(0)}
+    for row in rows:
+        if not isinstance(row, dict):
+            raise PortfolioContractError("Missing Toss holding. Refresh the book.")
+        market, currency, symbol = row.get("market"), row.get("currency"), row.get("symbol")
+        if ((market, currency) not in (("KR", "KRW"), ("US", "USD"))
+                or not isinstance(symbol, str) or not symbol.strip() or symbol != symbol.strip().upper()
+                or (market, symbol) in seen):
+            raise PortfolioContractError("Check Toss symbols, markets and currencies for duplicate or missing entries.")
+        seen.add((market, symbol))
+        units, price, amount = (_decimal(row.get(field)) for field in ("quantity", "current_price", "market_value"))
+        if (min(units, price, amount) <= 0 or units * price != amount
+                or any(Decimal(str(round(float(x), 8))) != x for x in (units, price))):
+            raise PortfolioContractError("Check Toss units, prices and gross market values before refreshing.")
+        values[currency.lower()] += amount
+        if market == "KR":
+            row["market"] = "KRX"
+    for currency, value in values.items():
+        reported = totals.get(currency)
+        if reported is None and not value:
+            continue
+        try:
+            if Decimal(str(reported)) == value:
+                continue
+        except InvalidOperation:
+            pass
+        raise PortfolioContractError("Toss holding values differ from currency totals. Refresh both reads.")
+
+
+def _etoro_exposures(account, positions, rows):
+    """Reconcile both direct position reads with each USD instrument aggregate."""
+    message = "Check eToro USD equity, direct positions and instrument totals. Refresh both reads."
+    detail = account.get("account") or {}
+    aggregate = detail.get("aggregated_portfolio") or {}
+    book = (detail.get("portfolio") or {}).get("clientPortfolio") or {}
+    cid = aggregate.get("cid")
+    if (type(cid) is not int or cid <= 0 or aggregate.get("accountCurrency") != "USD"
+            or aggregate.get("mirrors") != [] or book.get("mirrors") != []
+            or positions.get("mirrors_empty") is not True):
+        raise PortfolioContractError(message)
+    first = book.get("positions")
+    totals = aggregate.get("instrumentAggregates")
+    if not isinstance(first, list) or not isinstance(totals, list):
+        raise PortfolioContractError(message)
+
+    def inventory(items):
+        by_ticket = {}
+        for item in items:
+            if not isinstance(item, dict):
+                raise PortfolioContractError(message)
+            ticket, instrument = item.get("positionID"), item.get("instrumentID")
+            units = _decimal(item.get("units"))
+            if (type(ticket) is not int or ticket <= 0 or ticket in by_ticket
+                    or type(instrument) is not int or instrument <= 0
+                    or type(item.get("CID")) is not int or item["CID"] != cid
+                    or type(item.get("isBuy")) is not bool or units <= 0):
+                raise PortfolioContractError(message)
+            by_ticket[ticket] = (instrument, units if item["isBuy"] else -units)
+        return by_ticket
+
+    opening = inventory(first)
+    if opening != inventory(row.get("raw") if isinstance(row, dict) else None for row in rows):
+        raise PortfolioContractError(message)
+    quantities, labels = {}, {}
+    for row in rows:
+        instrument, amount = opening[row["raw"]["positionID"]]
+        name = row.get("symbol")
+        if not isinstance(name, str) or not name.strip() or labels.setdefault(instrument, name) != name:
+            raise PortfolioContractError(message)
+        previous = quantities.get(instrument, Decimal(0))
+        if previous * amount < 0:
+            raise PortfolioContractError("Offsetting eToro positions hide gross exposure. Review the book separately.")
+        quantities[instrument] = previous + amount
+
+    result = []
+    for total in totals:
+        if not isinstance(total, dict):
+            raise PortfolioContractError(message)
+        instrument = total.get("instrumentId")
+        units = _decimal(total.get("netUnits"))
+        exposure = _decimal(total.get("netCurrentExposureAccountCurrency"))
+        if (type(instrument) is not int or quantities.pop(instrument, None) != units
+                or units * exposure <= 0):
+            raise PortfolioContractError(message)
+        result.append({"symbol": labels[instrument], "instrument_id": str(instrument),
+                       "quantity": units, "currency": "USD", "contract_exposure_usd": exposure})
+    if quantities:
+        raise PortfolioContractError(message)
+    return result
 
 
 def _require_equity_only_robinhood_account(account_payload: dict[str, Any]) -> None:
@@ -260,25 +510,26 @@ def _account_currency(payload: dict[str, Any]) -> str | None:
     return None
 
 
-def _okx_spot_rows(account_payload: dict[str, Any], existing_rows: list[object]) -> list[dict[str, Any]]:
+def _okx_spot_rows(account_payload: dict[str, Any]) -> list[dict[str, Any]]:
+    from src.trading.connectors.okx.spot import spot_wallet
+
     account = account_payload.get("account")
-    details = account.get("details", []) if isinstance(account, dict) else []
-    if not isinstance(details, list):
-        return []
-    existing_symbols = {str(row.get("symbol") or "").upper() for row in existing_rows if isinstance(row, dict)}
+    try:
+        wallet = spot_wallet(account)
+    except ValueError as exc:
+        raise PortfolioContractError(str(exc)) from exc
     result = []
     stablecoins = {"USDT", "USDC", "FDUSD", "TUSD", "BUSD"}
-    for detail in details:
-        if not isinstance(detail, dict):
+    for detail in account["details"]:
+        symbol = detail["currency"]
+        if symbol not in wallet:
             continue
-        symbol = str(detail.get("currency") or "").strip().upper()
-        quantity = _decimal(detail.get("equity"))
-        if not symbol or quantity <= 0 or symbol in existing_symbols:
-            continue
+        quantity, value = wallet[symbol]
         result.append(
             {
                 "symbol": symbol,
                 "quantity": str(quantity),
+                "market_value": str(value),
                 "currency": "USD",
                 "quote_symbol": symbol if symbol in stablecoins else f"{symbol}-USDT",
                 "asset_type": "stablecoin" if symbol in stablecoins else "crypto",

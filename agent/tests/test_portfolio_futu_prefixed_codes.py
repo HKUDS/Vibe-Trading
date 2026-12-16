@@ -61,3 +61,71 @@ def test_futu_whitespace_does_not_split_the_same_holding():
     ])
     assert len(rows) == 1
     assert rows[0]["market_value_usd"] == 2000.0
+
+
+def test_dual_listings_stay_separate_and_hk_aliases_share_one_weight():
+    positions = [
+        _futu("TD", "NYSE", "USD"), _futu("TD", "TSX", "CAD"),
+        _futu("TD.TO", "SMART", "CAD"), _futu("HK.00700", "HK", "HKD"),
+        _futu("700.HK", "SEHK", "HKD"),
+    ]
+    rows = PortfolioService._combine_holdings(positions)
+    assert {r["canonical_id"]: r["market_value_usd"] for r in rows} == {
+        "US:TD": 1000, "TO:TD": 2000, "HK:700": 2000,
+    }
+    assert PortfolioService._risk_xray_args(positions)["weights"] == {
+        "TD.US": 0.2, "TD.TO": 0.4, "00700.HK": 0.4,
+    }
+
+
+@pytest.mark.parametrize("symbol,market,currency", [
+    ("TD.TO", "NYSE", "CAD"), ("TD.TO", "TSX", "USD"),
+    ("TD", "SGX", "USD"), ("TD", "SMART", "CAD"),
+])
+def test_unknown_or_conflicting_listing_does_not_enter_us_basket(symbol, market, currency):
+    row = _futu(symbol, market, currency)
+    assert PortfolioService._risk_xray_symbol(row) is None
+    assert PortfolioService._combine_holdings([row])[0]["canonical_id"].startswith("UNRESOLVED:")
+
+
+def test_legacy_merged_snapshot_is_preserved_but_cannot_drive_allocation(tmp_path, monkeypatch):
+    from decimal import Decimal
+
+    from src.portfolio.fx import FxQuote
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    service = PortfolioService(
+        get_account=lambda p: {"account": "U123", "summary": [
+            {"tag": "NetLiquidation", "currency": "USD", "value": 200},
+        ]},
+        get_positions=lambda p: {"account": "U123", "positions": [
+            {"sec_type": "STK", "exchange": market, "currency": currency,
+             "symbol": "TD", "position": 1, "market_price": price}
+            for market, currency, price in [("NYSE", "USD", 100), ("TSX", "CAD", 130)]
+        ]},
+        fx_fetcher=lambda: FxQuote(
+            {"USD": Decimal(1), "CAD": Decimal("1.3"), "CNY": Decimal(7), "HKD": Decimal(8)},
+            "2026-12-01T00:00:00+00:00",
+        ),
+    )
+    service.settings_store.connection_store.ensure("stocks", "ibkr-live-local-readonly", "Stocks")
+    service.settings_store.save({"sources": [{"connection_id": "stocks", "label": "Stocks"}]})
+    snap = service.refresh()
+    assert snap["complete"]
+    targets = {"US:TD": 0.6, "TO:TD": 0.4}
+    proposal = service.rebalance(snap["snapshot_id"], targets)
+    assert {r["canonical_id"]: r["change_value"] for r in proposal["rows"]} == {
+        "US:TD": 20, "TO:TD": -20, "CASH": 0,
+    }
+    legacy = {**snap, "snapshot_id": "legacy", "combined_holdings": [
+        {**snap["combined_holdings"][0], "market_value_usd": 200},
+    ]}
+    service.store.save_snapshot(legacy)
+    assert service.snapshot_by_id("legacy")["combined_holdings"] == legacy["combined_holdings"]
+    assert service.latest()["snapshot_id"] == "legacy"
+    assert service.latest()["combined_holdings"] == snap["combined_holdings"]
+    assert service.analysis_context("legacy")["risk_xray_args"]["weights"] == {
+        "TD.US": 0.5, "TD.TO": 0.5,
+    }
+    with pytest.raises(ValueError, match="Refresh"):
+        service.rebalance("legacy", {"US:TD": 1})

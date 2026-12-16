@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -18,12 +17,6 @@ import src.live.paths as paths
 from src.live.halt import trip_halt
 from src.live.mandate.model import (
     MANDATE_SCHEMA_VERSION,
-    AssetClass,
-    ConsentMeta,
-    HardCaps,
-    InstrumentType,
-    Mandate,
-    UniverseConstraint,
 )
 from src.live.order_guard import LiveOrderGuardTool
 from src.tools.mcp import MCPRemoteTool, MCPRemoteToolSpec
@@ -88,6 +81,7 @@ def _write_mandate(live_runtime: Path) -> None:
             "asset_classes": ["us_equity", "us_etf"],
             "min_market_cap_usd": None,
             "min_avg_daily_volume_usd": None,
+            "allowed_symbols": ["AAPL"],
             "exclude_symbols": [],
         },
         "consent": {
@@ -141,3 +135,29 @@ def test_read_tools_unaffected_by_halt(live_runtime: Path) -> None:
     payload = json.loads(read_tool.execute())
     assert payload["status"] == "ok"
     assert adapter.calls == ["get_equity_positions"]
+
+
+@pytest.mark.parametrize("change", ["halt", "account", "revoked"])
+def test_recheck_after_advisory(live_runtime, monkeypatch, change):
+    _write_mandate(live_runtime)
+    adapter = _MockAdapter()
+    guard = LiveOrderGuardTool(adapter, _order_spec(), broker="robinhood", session_id="s1")
+
+    def review(*args):
+        path = live_runtime / "live" / "robinhood" / "mandate.json"
+        if change == "halt":
+            trip_halt(by="cli", reason="during review", broker="robinhood")
+        elif change == "account":
+            payload = json.loads(path.read_text())
+            payload["consent"]["account_ref"] = "replacement"
+            path.write_text(json.dumps(payload))
+        else:
+            path.unlink()
+
+    monkeypatch.setattr(guard, "_advisory_review", review)
+    result = json.loads(guard.execute(
+        symbol="AAPL", side="buy", instrument_type="equity", notional_usd=100.0,
+    ))
+    assert result["status"] == "blocked"
+    assert "get_portfolio" in adapter.calls
+    assert "place_equity_order" not in adapter.calls

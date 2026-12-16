@@ -223,3 +223,18 @@ def test_engine_family_execution_is_code_order_independent(
         )
 
     assert signatures[0] == signatures[1]
+
+
+@pytest.mark.parametrize("bad_open", [0., float("nan"), float("inf")])
+def test_missing_open_cannot_use_todays_close_for_another_symbol(bad_open):
+    dates = pd.bdate_range("2026-01-05", periods=2)
+    for close in (40., 200.):
+        frames = {
+            "A": pd.DataFrame({"open": [100., bad_open], "close": [110., close]}, index=dates),
+            "B": pd.DataFrame({"open": [100., 100.], "close": [100., 100.]}, index=dates),
+        }
+        engine = _FrictionlessEngine({"initial_cash": 100000.})
+        targets = pd.DataFrame({"A": [.5, .5], "B": [0., .2]}, index=dates)
+        engine._execute_bars(dates, frames, pd.DataFrame({s: f.close for s, f in frames.items()}),
+                             targets, ["A", "B"])
+        assert next(t.size for t in engine.trades if t.symbol == "B") == 210

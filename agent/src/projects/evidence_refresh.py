@@ -234,6 +234,46 @@ def validate_refresh_entries(
     return specs, skipped
 
 
+def _bind_definition(spec: dict, projects, roots: FileRoots) -> None:
+    """Pin the definition at refresh and reject a conflicting linked launch."""
+    from .ids import kind_of
+    from .lifecycle import verify_backtest
+    from .runrefs import RunRef, resolve, to_ref
+    from .shared import get_store
+    from .store import idea_definition_sha256
+
+    sid = spec["strategy_id"]
+    if kind_of(sid) != "idea":
+        return
+    if projects is None:
+        projects = get_store()
+    idea = projects.get_idea(sid)
+    if idea is None:
+        raise ValueError("Idea unavailable. Check the project and idea id before refreshing.")
+    digest = idea_definition_sha256(idea)
+    path = Path(spec["run_dir"])
+    ref = to_ref(path, file_roots=roots)
+    if pin := projects.run_launch(idea, ref):
+        if pin["launch_sha256"] != digest:
+            raise ValueError("Idea definition changed since launch. Rerun the current idea.")
+        verify_backtest(path, ref, pin["report_sha256"], roots)
+    for edge in projects.edges(idea.project_id, kind="run", src=sid, include_stale=False):
+        if not isinstance(edge.dst, dict) or edge.attrs.get("study_id"):
+            continue
+        try:
+            ref = RunRef.from_dict(edge.dst)
+            linked = resolve(ref, file_roots=roots).resolve()
+        except (ValueError, KeyError, OSError, RuntimeError):
+            continue
+        if linked != path:
+            continue
+        if edge.attrs.get("launch_sha256", digest) != digest:
+            raise ValueError("Idea definition changed since launch. Rerun the current idea.")
+        if expected := edge.attrs.get("report_sha256"):
+            verify_backtest(path, ref, expected, roots)
+    spec["definition_sha256"] = digest
+
+
 def refresh_evidence(
     *,
     roots: FileRoots,
@@ -241,6 +281,7 @@ def refresh_evidence(
     runs: list | None = None,
     scope: str = "all",
     evidence_store=None,
+    project_store=None,
 ) -> dict:
     """Rebuild regime evidence from run artifacts (the agent tool and MCP share it).
 
@@ -256,6 +297,7 @@ def refresh_evidence(
         runs: Inline run-spec entries; exclusive with *manifest_path*.
         scope: ``"all"`` rebuilds the whole store; ``"strategies"`` replaces only the regime sets
             of strategies that produced rows.
+        project_store: Project definitions and report links, defaulting to the shared store.
         evidence_store: Store to rebuild; ``None`` uses the default ``EvidenceStore()``.
 
     Returns:
@@ -293,6 +335,7 @@ def refresh_evidence(
     for spec in specs:
         try:
             validate_adapted_run(spec["strategy_id"], spec["run_dir"])
+            _bind_definition(spec, project_store, roots)
         except ValueError as exc:
             skipped.append({"run_dir": spec["run_dir"], "reason": str(exc)})
         else:
@@ -319,20 +362,23 @@ def refresh_evidence(
     return result
 
 
-def idea_runs(store: Any, idea_id: str) -> list[dict[str, Any]]:
+def idea_runs(store: Any, idea_id: str, *, roots: FileRoots) -> list[dict[str, Any]]:
     """Return run specs for the runs linked to an idea.
 
     Args:
         store: Project store.
         idea_id: Strategy or factor idea.
+        roots: Authorized run roots for this caller.
 
     Returns:
-        ``[{strategy_id, run_dir}]``, one per live run edge whose reference
-        still resolves.
+        Run specs excluding Lab studies, which are not backtest inputs.
 
     Raises:
         KeyError: For an unknown idea.
+        ValueError: A pinned backtest changed since it was linked.
     """
+    from .lifecycle import verify_backtest
+    from .store import idea_definition_sha256
     from .runrefs import RunRef, resolve
 
     idea = store.get_idea(idea_id)
@@ -340,13 +386,24 @@ def idea_runs(store: Any, idea_id: str) -> list[dict[str, Any]]:
         raise KeyError(f"idea not found: {idea_id}")
     specs: list[dict[str, Any]] = []
     seen: set[str] = set()
+    definition = idea_definition_sha256(idea)
     for edge in store.edges(idea.project_id, kind="run", src=idea_id, include_stale=False):
-        if not isinstance(edge.dst, dict):
+        if edge.attrs.get("launch_sha256", definition) != definition:
+            continue
+        if not isinstance(edge.dst, dict) or edge.attrs.get("study_id"):
             continue
         try:
-            run_dir = str(resolve(RunRef.from_dict(edge.dst)))
-        except (ValueError, KeyError):
+            ref = RunRef.from_dict(edge.dst)
+            resolved = resolve(ref, file_roots=roots).resolve()
+            run_dir = str(resolved)
+        except (ValueError, KeyError, OSError, RuntimeError) as exc:
+            if edge.attrs.get("report_sha256"):
+                raise ValueError("Linked run unavailable. Restore the original run.") from exc
             continue
+        if expected := edge.attrs.get("report_sha256"):
+            if not _run_dir_allowed(resolved, _allowed_refresh_run_roots(file_roots=roots)):
+                raise ValueError("Linked run is outside allowed roots.")
+            verify_backtest(resolved, ref, expected, roots)
         if run_dir not in seen:
             seen.add(run_dir)
             specs.append({"strategy_id": idea_id, "run_dir": run_dir})

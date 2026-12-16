@@ -19,14 +19,14 @@ from .decay import DecayEvaluator
 from .decay_metrics import DECAY_BENCH_TYPES, compute_decay_metrics, decay_inputs, has_decay_inputs
 from .models import Idea
 from .sdm_models import ArtifactStatus, DecaySignal, DecaySnapshot
-from .store import ProjectStore
+from .store import ProjectStore, idea_definition_sha256
 
 #: Benches a scan needs before it can judge an idea.
 MIN_BENCHES = 3
 
 
 def _prior_signals(store: ProjectStore, idea_id: str) -> list[DecaySignal]:
-    history = store.decay_history(idea_id, limit=10)
+    history = store.decay_history(idea_id, limit=10, current_definition=True)
     return [snap.decay_signal for snap in reversed(history) if snap.decay_signal is not None]
 
 
@@ -48,9 +48,17 @@ def check(store: ProjectStore, idea_id: str) -> dict[str, Any]:
     idea = store.get_idea(idea_id)
     if idea is None:
         raise KeyError(f"idea not found: {idea_id}")
+    with store._project_lock(idea.project_id):
+        return _check_locked(store, idea_id)
+
+
+def _check_locked(store: ProjectStore, idea_id: str) -> dict[str, Any]:
+    idea = store.get_idea(idea_id)
+    if idea is None:
+        raise KeyError(f"idea not found: {idea_id}")
     if idea.kind == "hypothesis":
         raise ValueError("decay is measured on strategies and factors, not hypotheses")
-    benches = store.benches(idea_id, limit=10, bench_types=DECAY_BENCH_TYPES)
+    benches = store.benches(idea_id, limit=10, bench_types=DECAY_BENCH_TYPES, current_definition=True)
     if len(benches) < MIN_BENCHES:
         return {"idea_id": idea_id, "signal": "insufficient_data",
                 "message": f"Need at least {MIN_BENCHES} initial or periodic bench results, have {len(benches)}"}
@@ -108,46 +116,53 @@ def scan(
     applied = 0
     entries: list[dict[str, Any]] = []
     evaluator = DecayEvaluator()
-    for idea in targets:
-        counts["total_scanned"] += 1
-        benches = store.benches(idea.idea_id, limit=20, bench_types=DECAY_BENCH_TYPES)
-        metrics = compute_decay_metrics(benches) if len(benches) >= MIN_BENCHES else {}
-        if len(benches) < MIN_BENCHES or not has_decay_inputs(metrics):
-            counts["insufficient_data"] += 1
-            entries.append({"idea_id": idea.idea_id, "title": idea.title, "signal": "insufficient_data",
-                            "bench_count": len(benches)})
-            continue
-        signal = evaluator.evaluate_decay(**decay_inputs(metrics))
-        counts[signal.value] = counts.get(signal.value, 0) + 1
-        history = _prior_signals(store, idea.idea_id) + [signal]
-        recommended = evaluator.should_transition(ArtifactStatus(idea.lifecycle), history)
-        consecutive = 0
-        for item in reversed(history):
-            if item.value == "healthy":
-                break
-            consecutive += 1
-        entry: dict[str, Any] = {"idea_id": idea.idea_id, "title": idea.title,
-                                 "current_lifecycle": idea.lifecycle, "signal": signal.value, "metrics": metrics}
-        held = idea.user_owned and source != "user"
-        if recommended and not dry_run and not held:
-            store.set_lifecycle(idea.idea_id, recommended.value,
-                                reason=f"Decay scan: {signal.value} signal triggered transition", source=source)
-            entry["transition"] = {"from": idea.lifecycle, "to": recommended.value}
-            applied += 1
-        elif recommended:
-            entry["recommended_transition"] = recommended.value
-            if held and not dry_run:
-                entry["held"] = "user-owned"
-        if not dry_run:
-            store.record_decay(DecaySnapshot(
-                artifact_id=idea.idea_id,
-                rolling_ic_mean=metrics["rolling_ic_mean"],
-                rolling_ir=metrics["rolling_ir"],
-                baseline_ic_mean=metrics["baseline_ic_mean"],
-                ic_ratio=metrics["ic_ratio"],
-                decay_signal=signal,
-                consecutive_warnings=consecutive,
-                detail=json.dumps(metrics, ensure_ascii=False),
-            ))
-        entries.append(entry)
+    # Serialize history, the lifecycle decision and its snapshot with idea edits.
+    for target in targets:
+        with store._project_lock(target.project_id):
+            idea = store.get_idea(target.idea_id)
+            if (idea is None or idea.lifecycle != target.lifecycle
+                    or (universe and idea.universe != universe)):
+                continue
+            counts["total_scanned"] += 1
+            benches = store.benches(idea.idea_id, limit=20, bench_types=DECAY_BENCH_TYPES, current_definition=True)
+            metrics = compute_decay_metrics(benches) if len(benches) >= MIN_BENCHES else {}
+            if len(benches) < MIN_BENCHES or not has_decay_inputs(metrics):
+                counts["insufficient_data"] += 1
+                entries.append({"idea_id": idea.idea_id, "title": idea.title, "signal": "insufficient_data",
+                                "bench_count": len(benches)})
+                continue
+            signal = evaluator.evaluate_decay(**decay_inputs(metrics))
+            counts[signal.value] = counts.get(signal.value, 0) + 1
+            history = _prior_signals(store, idea.idea_id) + [signal]
+            recommended = evaluator.should_transition(ArtifactStatus(idea.lifecycle), history)
+            consecutive = 0
+            for item in reversed(history):
+                if item.value == "healthy":
+                    break
+                consecutive += 1
+            entry: dict[str, Any] = {"idea_id": idea.idea_id, "title": idea.title,
+                                     "current_lifecycle": idea.lifecycle, "signal": signal.value, "metrics": metrics}
+            held = idea.user_owned and source != "user"
+            if recommended and not dry_run and not held:
+                store.set_lifecycle(idea.idea_id, recommended.value,
+                                    reason=f"Decay scan: {signal.value} signal triggered transition", source=source)
+                entry["transition"] = {"from": idea.lifecycle, "to": recommended.value}
+                applied += 1
+            elif recommended:
+                entry["recommended_transition"] = recommended.value
+                if held and not dry_run:
+                    entry["held"] = "user-owned"
+            if not dry_run:
+                store.record_decay(DecaySnapshot(
+                    artifact_id=idea.idea_id,
+                    definition_sha256=idea_definition_sha256(idea),
+                    rolling_ic_mean=metrics["rolling_ic_mean"],
+                    rolling_ir=metrics["rolling_ir"],
+                    baseline_ic_mean=metrics["baseline_ic_mean"],
+                    ic_ratio=metrics["ic_ratio"],
+                    decay_signal=signal,
+                    consecutive_warnings=consecutive,
+                    detail=json.dumps(metrics, ensure_ascii=False),
+                ))
+            entries.append(entry)
     return {"summary": counts, "transitions_applied": applied, "dry_run": dry_run, "ideas": entries}

@@ -124,6 +124,9 @@ include = ["src*", "backtest*", "cli*", "evals.harness", "vibe_trading*"]
     "memory/*.yaml",
     "product/*.json",
     "data_gateway/*.json",
+    "projects/projects.yaml",
+    "trading/public_reads.json",
+    "trading/public_failures.json",
     "paper/*.yaml",
     "personal/*.yaml",
     "paper/*.md",
@@ -143,6 +146,18 @@ include = ["src*", "backtest*", "cli*", "evals.harness", "vibe_trading*"]
 "src.factors" = ["*.json", "zoo/**/*.yaml", "zoo/**/*.md", "zoo/**/NOTICE"]
 
 [project.optional-dependencies]
+execution = ["nautilus-trader==1.231.0; python_version >= '3.12'"]
+shoonya = [
+    "NorenRestApiPy==0.0.22",
+    "pyotp",
+    "websocket-client",
+]
+dhan = [
+    "dhanhq==2.3.0",
+]
+okx = [
+    "python-okx==0.4.5",
+]
 ibkr = [
     "ib_async>=2.0",
 ]

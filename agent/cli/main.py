@@ -689,6 +689,10 @@ def _render_mandate_proposal(console: Any, proposal: Dict[str, Any]) -> None:
         bits = []
         if universe:
             bits.append(f"univ: {universe}")
+        if profile.get("account_funding_usd") is not None:
+            bits.append(f"${profile['account_funding_usd']} leverage basis")
+        if profile.get("max_total_exposure_usd") is not None:
+            bits.append(f"≤${profile['max_total_exposure_usd']} total exposure")
         if profile.get("max_order_usd") is not None:
             bits.append(f"≤${profile['max_order_usd']}/order")
         if profile.get("daily_trade_cap") is not None:
@@ -728,7 +732,9 @@ def _render_scheduled_proposal(console: Any, proposal: Dict[str, Any]) -> None:
     console.print()
     console.print(f"[bold orange1]定时研究确认 · {verb}[/bold orange1]")
     console.print(f"  任务: {job.get('title') or job.get('id') or '?'}")
-    if operation == "create":
+    if job.get("project_id"):
+        console.print(f"  研究课题 · {job['project_id']}", markup=False)
+    if operation == "create" or job.get("schedule"):
         console.print(
             f"  节奏: {schedule.get('expression')} · "
             f"{schedule.get('timezone') or 'UTC'} · 截止 {schedule.get('end_at') or '无'}"
@@ -789,9 +795,12 @@ def _handle_scheduled_proposal_reply(text: str, ctx: InteractiveContext) -> bool
 def _choose_mandate_account(accounts: List[Dict[str, Any]]) -> str:
     """Ask the user which broker account a mandate may trade."""
     console = get_console()
-    usable = [row for row in accounts if not row.get("deactivated") and row.get("agentic_allowed")]
+    usable = [
+        row for row in accounts if not row.get("deactivated")
+        and (row.get("agentic_allowed") is True or row.get("sdk_binding_available") is True)
+    ]
     if not usable:
-        console.print("[yellow]The broker lists no active account that allows agentic trading.[/yellow]")
+        console.print("[yellow]No active account is available for this mandate.[/yellow]")
         return ""
     console.print("[bold]Which account may this mandate trade?[/bold]")
     for index, row in enumerate(usable, start=1):
@@ -832,7 +841,6 @@ def _commit_mandate(
                 "selected_ordinal": selected_ordinal,
                 "adjustments": None,
                 "session_id": proposal.get("session_id"),
-                "account_ref": account.get("account_ref", ""),
                 "consent_ack": True,
             }
         ).model_dump(mode="json")
@@ -859,6 +867,17 @@ def _commit_mandate(
         )
         response.raise_for_status()
         return response.json()
+    except httpx.HTTPStatusError as exc:
+        from src.live.mandate.sdk_accounts import AlpacaAccountUnavailable
+
+        if exc.response.status_code == 409:
+            try:
+                detail = exc.response.json().get("detail")
+            except (ValueError, AttributeError):
+                detail = None
+            if isinstance(detail, dict) and detail.get("code") == AlpacaAccountUnavailable.code:
+                return {"status": "error", "error": AlpacaAccountUnavailable.message}
+        return {"status": "error", "error": str(exc)}
     except Exception as exc:  # noqa: BLE001 — surface a clean error to the user
         return {"status": "error", "error": str(exc)}
 

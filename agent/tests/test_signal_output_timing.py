@@ -107,3 +107,423 @@ def test_runner_refuses_extra_shift_before_any_data_fetch(tmp_path, monkeypatch,
         runner.main(tmp_path)
     assert exc.value.code == 1
     assert "signal_timing_double_delay" in capsys.readouterr().out
+
+
+def test_causal_daily_signals_keep_independent_calendars_and_isolate_writes():
+    import pandas as pd
+
+    from backtest.signal_timing import causal_daily_signals
+
+    dates = pd.bdate_range("2024-05-01", periods=4)
+    left = pd.DataFrame({"close": [2, 4, 6, 8]}, index=dates)
+    right = pd.DataFrame({"close": [10, 30, 40]}, index=dates.delete(1))
+
+    class Engine:
+        def generate(self, frames):
+            value = frames["B"].close.iloc[-1]
+            frames["B"].iloc[0, 0] = -1
+            return {s: pd.Series(value, index=f.index) for s, f in frames.items()}
+
+    signals = causal_daily_signals(Engine(), {"A": left, "B": right})
+    assert signals["A"].tolist() == [10, 10, 30, 40]
+    assert signals["B"].equals(right.close.astype(float))
+    assert right.close.iloc[0] == 10
+    for bad in (left.iloc[::-1], pd.concat([left, left.iloc[-1:]])):
+        with pytest.raises(ValueError, match="increasing decision dates"):
+            causal_daily_signals(Engine(), {"A": bad, "B": right})
+
+
+@pytest.mark.parametrize("interval", ["1W", "1m"])
+def test_python_runner_does_not_rewrite_the_past(interval, tmp_path):
+    """Appending a future outlier cannot change the earlier mean comparison."""
+    import pandas as pd
+    from backtest.engines.global_equity import GlobalEquityEngine
+
+    class SignalEngine:
+        def generate(self, frames):
+            return {s: (f.close > f.close.mean()).astype(float) * 0.6 for s, f in frames.items()}
+
+    dates = (pd.date_range("2024-04-05", periods=5, freq="W-FRI") if interval == "1W" else
+             pd.date_range("2024-04-05 09:30", periods=5, freq="min", tz="America/New_York"))
+    frame = pd.DataFrame({k: [10, 12, 14, 16, 100] for k in ("open", "high", "low", "close")}, index=dates)
+    frame["volume"] = 10000
+
+    class Loader:
+        def fetch(self, *args, **kwargs):
+            return {"AAPL.US": frame}
+
+    config = dict(codes=["AAPL.US"], start_date="2024-04-05", end_date=str(dates[-1].date()),
+                  initial_cash=100000, interval=interval, engine="daily", source="local", benchmark=None)
+    engine = GlobalEquityEngine(config, market="us")
+    engine.run_backtest(config, Loader(), SignalEngine(), tmp_path, emit_metrics=False)
+    targets = pd.read_csv(tmp_path / "artifacts/target_positions.csv")
+    assert targets["AAPL.US"].tolist() == [0, 0, 0.6, 0.6, 0.6]
+
+
+def test_ordinary_calendar_keeps_exchanges_separate():
+    import pandas as pd
+    from backtest.action_history import validate_sessions
+
+    config = dict(start_date="2024-07-03", end_date="2024-07-05")
+    dates = pd.date_range("2024-07-03", periods=3)
+    data = {"AAPL.US": pd.DataFrame(index=dates.delete(1)), "00700.HK": pd.DataFrame(index=dates)}
+    validate_sessions(config, data)
+    data["AAPL.US"] = data["AAPL.US"].iloc[:1]
+    with pytest.raises(ValueError, match="Missing market session for us on 2024-07-05"):
+        validate_sessions(config, data)
+
+
+def test_window_signals_match_every_prefix_including_rounding_ties(monkeypatch):
+    import pandas as pd
+    from backtest import signal_timing
+
+    class Mean:
+        def generate(self, frames):
+            return {s: (f.close > f.close.mean()).astype(float) * 0.6 for s, f in frames.items()}
+
+    class Cross:
+        def generate(self, frames):
+            return {s: f["close"].rolling(3).mean() >= f["close"].expanding().mean() for s, f in frames.items()}
+
+    class Lookahead:
+        def generate(self, frames):
+            return {s: f.close > f.close.shift(-1) for s, f in frames.items()}
+
+    dates = pd.date_range("2025-04-02", periods=100, freq="min", tz="America/New_York")
+    frame = pd.DataFrame({"close": [0.1]*32 + [1.0, 0.5, 2.0, 0.2]*17}, index=dates)
+    data = {"A": frame, "B": frame * 10.0}
+    assert signal_timing._window_signals(Lookahead(), data) is None
+    assert not signal_timing.causal_daily_signals(Lookahead(), data)["A"].any()
+    for engine in (Mean(), Cross()):
+        assert signal_timing._window_signals(engine, data) is not None
+        fast = signal_timing.causal_daily_signals(engine, data)
+        with monkeypatch.context() as patch:
+            patch.setattr(signal_timing, "_window_signals", lambda *_: None)
+            slow = signal_timing.causal_daily_signals(engine, data)
+        for name in data:
+            pd.testing.assert_series_equal(fast[name], slow[name], check_exact=True)
+
+
+@pytest.mark.parametrize(("imports", "expression", "reason"), [
+    ("from datetime import datetime as dt", "dt.now()", "wall clock"),
+    ("import pandas as pd", "pd.Timestamp('today')", "wall clock"),
+    ("import pandas as pd", "pd.Timestamp(''.join(['to', 'day']))", "wall clock"),
+    ("import numpy as np", "np.array(['now']).astype('datetime64[s]')", "wall clock"),
+    ("import pandas as pd", "pd.Timestamp('to' + 'day')", "wall clock"),
+    ("from pandas import DatetimeIndex as idx", "idx(['now'])", "wall clock"),
+    ("import pandas as pd", "pd.date_range(start='today', periods=3)", "wall clock"),
+    ("import pandas as pd", "pd.Period.now('D')", "wall clock"),
+    ("import pandas as pd", "pd.Timestamp('Now'.lower())", "wall clock"),
+    ("import pandas as pd", "pd.Timestamp(**{'ts_input':'today'})", "wall clock"),
+    ("import numpy as np", "np.array(['today'], dtype='datetime64[D]')", "wall clock"),
+    ("import numpy as np", "hash(np.float64('nan'))", "process identity"),
+    ("", "id(object())", "process identity"),
+    ("", "hash(float('nan'))", "process identity"),
+    ("import numpy as np", "hash((np.nan, 1))", "process identity"),
+    ("import scipy.stats", "scipy.stats.norm.rvs()", "ambient randomness"),
+    ("from sklearn.ensemble import RandomForestClassifier as RF", "RF()", "ambient randomness"),
+    ("import numpy as np", "np.random.normal()", "ambient randomness"),
+    ("import numpy as np", "np.seterr(all='ignore')", "global settings"),
+    ("from pandas import set_option as setopt", "setopt('display.precision', 1)", "global settings"),
+    ("from numpy.random import default_rng as rng", "rng(None)", "ambient randomness"),
+    ("import pandas as pd", "pd.read_csv('latest.csv')", "external dataset"),
+    ("from pandas import read_csv as load", "load(filepath_or_buffer='history.csv')", "external dataset"),
+])
+def test_replay_inputs_rejected_in_runner_and_paper(tmp_path, imports, expression, reason):
+    from backtest.runner import _validate_signal_engine_source
+    from src.paper.strategy import _validate_source
+
+    source = imports + "\ndef helper():\n    return " + expression + "\n" + _source(["return helper()"])
+    path = tmp_path / "signal_engine.py"
+    path.write_text(source)
+    with pytest.raises(ValueError, match=reason):
+        _validate_signal_engine_source(path)
+    with pytest.raises(ValueError, match=reason):
+        _validate_source(source)
+
+
+@pytest.mark.parametrize(("lines", "reason"), [
+    (["helper = wall", "return helper()"], "wall clock"),
+    (["days = np.asarray(['today'])", "return days.astype(dtype='M8[D]')"], "wall clock"),
+    (["t = 'to'", "t = t + 'day'", "return pd.Timestamp(t)"], "wall clock"),
+    (["seed = None", "return np.random.default_rng(seed)"], "ambient randomness"),
+    (["seed = None", "return f.sample(random_state=seed)"], "ambient randomness"),
+    (["return hash(self)"], "process identity"),
+    (["path = 'data.csv'", "return pd.read_csv(path)"], "external dataset"),
+])
+def test_replay_tracks_local_inputs(tmp_path, lines, reason):
+    from backtest.runner import _validate_signal_engine_source
+    from src.paper.strategy import _validate_source
+
+    prefix = "import numpy as np\ndef wall():\n    return pd.Timestamp.now()\n"
+    path = tmp_path / "signal_engine.py"
+    path.write_text(prefix + _source(lines))
+    with pytest.raises(ValueError, match=reason):
+        _validate_signal_engine_source(path)
+    with pytest.raises(ValueError, match=reason):
+        _validate_source(path.read_text())
+
+
+def test_local_rng_and_decision_time_are_reproducible():
+    from src.paper.strategy import _validate_source
+
+    _validate_source("import numpy as np\n" + _source([
+        "labels = np.array(['today'])",
+        "seed = 42",
+        "generator = np.random.default_rng(seed)",
+        "return {s: f.close * generator.random() for s, f in data_map.items()}",
+    ]))
+
+
+def test_trailing_loop_uses_only_completed_observations(monkeypatch):
+    import numpy as np
+    import pandas as pd
+    from backtest import signal_timing as timing
+
+    class Trend:
+        def generate(self, frames):
+            out = {}
+            for code, f in frames.items():
+                fast = f.close.ewm(span=12, adjust=False).mean()
+                slow = f.close.ewm(span=26, adjust=False).mean()
+                spread = fast - slow
+                signal = spread.ewm(span=9, adjust=False).mean()
+                volume = f["volume"].rolling(5).mean()
+                out[code] = ((spread > signal) & (f.volume > volume)).astype(float) * 0.6
+            return out
+
+    class Future:
+        def generate(self, frames):
+            out = {}
+            for code, f in frames.items():
+                avg = f.close.rolling(3, center=True).mean()
+                out[code] = (f.close > avg).astype(float)
+            return out
+
+    rng = np.random.default_rng(90)
+    frame = pd.DataFrame({"close": rng.normal(size=120), "volume": rng.integers(1, 60, 120)},
+                         index=pd.date_range("2024-05-01", periods=120, freq="min", tz="Asia/Hong_Kong"))
+    frame.iloc[50, 0] = np.nan
+    frames = {"A": frame}
+    assert timing._window_signals(Future(), frames) is None
+    assert not timing.causal_daily_signals(Future(), frames)["A"].any()
+    fast = timing._window_signals(Trend(), frames)
+    assert fast is not None
+    monkeypatch.setattr(timing, "_window_signals", lambda *_: None)
+    slow = timing.causal_daily_signals(Trend(), frames)
+    pd.testing.assert_series_equal(fast["A"], slow["A"], check_exact=True)
+
+
+def test_runner_reinitializes_module_class_and_default_arguments(tmp_path, monkeypatch):
+    import pandas as pd
+    from backtest import runner
+    from backtest.signal_timing import causal_daily_signals
+
+    source = tmp_path / "signal_engine.py"
+    source.write_text("""import pandas as pd
+seen = []
+class SignalEngine:
+    count = 0
+
+    def generate(self, frames, calls=[]):
+        seen.append(1)
+        SignalEngine.count += 1
+        calls.append(1)
+        weight = (len(seen) + SignalEngine.count + len(calls)) / 10
+        return {s: pd.Series(weight, index=f.index) for s, f in frames.items()}
+""")
+    dates = pd.date_range("2024-05-01", periods=4)
+    frames = {"A": pd.DataFrame({"close": [10, 11, 12, 13]}, index=dates)}
+
+    def check(config, run_dir, roots, factory):
+        engine = factory()
+        for _ in range(2):
+            assert causal_daily_signals(engine, frames)["A"].tolist() == [0.3] * 4
+
+    monkeypatch.setattr(runner, "_run_with_signal", check)
+    runner._run_signal_module({}, tmp_path, None, source)
+
+
+@pytest.mark.parametrize("lines", [
+    ["clock = pd.Timestamp.now", "return clock()"],
+    ["return getattr(pd.Timestamp, 'today')()"],
+    ["draw = np.random.default_rng", "return draw()"],
+    ["return data_map['AAPL'].sample(n=1)"],
+])
+def test_rejects_indirect_clock_and_randomness(lines):
+    from src.paper.strategy import _validate_source
+
+    with pytest.raises(ValueError, match="wall clock|ambient randomness"):
+        _validate_source("import numpy as np\n" + _source(lines))
+
+
+def test_decision_replay_detects_unstable_outputs_and_indirect_reads(tmp_path):
+    import pandas as pd
+    from backtest.signal_timing import ReplayStrategy, verified_signals
+
+    path = tmp_path / "future.csv"
+    path.write_text("close\n42\n")
+    observations = iter([1, 2])
+
+    class Engine:
+        def generate(self, frames):
+            return {"X": frames["X"].close * next(observations)}
+
+    class External:
+        def generate(self, frames):
+            return {"X": pd.read_csv(path).close}
+
+    frame = pd.DataFrame({"close": [1]}, index=pd.date_range("2024-01-02", periods=1))
+    with pytest.raises(ValueError, match="non_reproducible_strategy"):
+        verified_signals(ReplayStrategy(Engine(), Engine), {"X": frame})
+    with pytest.raises(ValueError, match="external dataset"):
+        verified_signals(ReplayStrategy(External(), External), {"X": frame})
+    assert pd.read_csv(path).close.iloc[0] == 42
+
+
+@pytest.mark.parametrize("source", ["python", "numpy", "pandas"])
+def test_indirect_global_randomness_restored_even_on_failure(source):
+    import pickle
+    import random
+    import numpy as np
+    import pandas as pd
+    from backtest.strategy_replay import strategy_inputs
+
+    draw = {"python": random.gauss, "numpy": np.random.normal,
+            "pandas": pd.Series(range(10)).sample}[source]
+    before = pickle.dumps((random.getstate(), np.random.get_state()))
+    for fail in (False, True):
+        with pytest.raises(ValueError, match="original failure" if fail else "ambient randomness"):
+            with strategy_inputs():
+                draw()
+                if fail:
+                    raise ValueError("original failure")
+        assert pickle.dumps((random.getstate(), np.random.get_state())) == before
+    with strategy_inputs():
+        pd.Series(range(10)).sample(random_state=9)
+        np.random.default_rng(17).normal()
+        random.Random(17).random()
+
+
+def test_seeded_sample_has_private_inputs():
+    import pandas as pd
+    from backtest.signal_timing import ReplayStrategy, verified_signals
+
+    class Engine:
+        def generate(self, frames):
+            frame = frames["X"]
+            assert frame.attrs == {} and frame.index.name == "date" and frame.index.freq is None
+            assert frame.close.dtype == float
+            signal = frame.close.sample(n=1, random_state=123)
+            frame.columns.values[0] = "price"
+            return {"X": signal}
+
+    original = pd.DataFrame({"close": [3, 5]}, index=pd.date_range("2024-01-02", periods=2))
+    original.attrs["last"] = "future"
+    result = verified_signals(ReplayStrategy(Engine(), Engine), {"X": original})
+    assert len(result["X"]) == 1 and original.columns.tolist() == ["close"]
+    assert original.attrs and original.index.freq and original.index.name is None
+
+
+def test_fast_volume_math_and_intermittent_cash_symbols():
+    import pandas as pd
+    from backtest.signal_timing import ReplayStrategy, causal_daily_signals
+
+    class Volume:
+        def generate(self, frames):
+            out = {}
+            for code, f in frames.items():
+                out[code] = (f.volume * f.volume > 0).astype(float)
+            return out
+
+    class Omit:
+        def generate(self, frames):
+            return {s: f.volume for s, f in frames.items() if s == "A" or len(f) != 2}
+
+    frame = pd.DataFrame({"volume": [3_500_000_000] * 3}, index=pd.date_range("2024-04-01", periods=3))
+    frames = {"A": frame, "B": frame.copy()}
+    result = causal_daily_signals(ReplayStrategy(Volume(), Volume), frames)
+    assert result["A"].tolist() == [1, 1, 1]
+    with pytest.raises(ValueError, match="each symbol on 2024-04-02"):
+        causal_daily_signals(ReplayStrategy(Omit(), Omit, require_all_symbols=True), frames)
+
+
+def test_replay_binds_math_source_and_model_dependencies(tmp_path):
+    from backtest.runner import _validate_signal_engine_source
+    from backtest.strategy_replay import runtime_identity, verify_runtime
+    from src.paper.strategy import _validate_source
+
+    source = ("from src.quantlib.indicators import compute_rsi\n"
+              "from sklearn.ensemble import RandomForestClassifier as RF\n"
+              + _source(["model = RF(random_state=0)", "seed = hash(str(42))", "return {}"]))
+    path = tmp_path / "signal_engine.py"
+    path.write_text(source)
+    _validate_signal_engine_source(path)
+    _validate_source(source)
+    for key in ("quantlib_sha256", "scikit-learn"):
+        config = {"_strategy_runtime": runtime_identity(source)}
+        verify_runtime(config, source)
+        assert key in config["_strategy_runtime"]["packages"]
+        config["_strategy_runtime"]["packages"][key] = "changed"
+        with pytest.raises(ValueError, match="strategy_runtime_mismatch"):
+            verify_runtime(config, source)
+    assert "quantlib_sha256" not in runtime_identity("import pandas")["packages"]
+
+
+def test_editable_entry_points_only_via_distribution_reader(tmp_path):
+    from importlib.metadata import PathDistribution
+    from backtest.strategy_replay import strategy_inputs
+
+    folder = tmp_path / "sample.egg-info"
+    folder.mkdir()
+    path = folder / "entry_points.txt"
+    path.write_text("[example]\nmodel = sample:model\n")
+    with strategy_inputs():
+        assert next(iter(PathDistribution(folder).entry_points)).name == "model"
+        with pytest.raises(ValueError, match="external dataset"):
+            path.read_text()
+        with pytest.raises(ValueError, match="external dataset"):
+            PathDistribution(folder).read_text("future.csv")
+
+
+def test_cash_replay_uses_paper_column_order_and_index_units():
+    import pandas as pd
+    from backtest.signal_timing import ReplayStrategy, causal_daily_signals
+
+    class Engine:
+        def generate(self, frames):
+            data = frames["X"]
+            assert list(data) == ["open", "high", "low", "close", "volume"]
+            assert data.columns.name is None and data.index.name == "date"
+            assert data.index.unit == "ns" and data.index.freq is None
+            return {"X": data.iloc[:, 0] / 10}
+
+    frame = pd.DataFrame(
+        {"volume": 300, "close": 3, "high": 4, "low": 1, "open": 2, "turnover": 900},
+        index=pd.date_range("2024-04-01", periods=3).as_unit("us"),
+    )
+    frame.columns.name = "vendor"
+    engine = ReplayStrategy(Engine(), Engine, require_all_symbols=True)
+    assert causal_daily_signals(engine, {"X": frame})["X"].tolist() == [0.2] * 3
+    assert frame.columns.name == "vendor" and frame.index.unit == "us"
+
+
+@pytest.mark.parametrize("call", ["Helper().read()", "helper_type().read()"])
+def test_reachable_helper_classes_share_python_replay_checks(tmp_path, call):
+    from backtest.runner import _validate_signal_engine_source
+    from src.paper.strategy import _validate_source
+
+    code = """from datetime import datetime
+class Helper:
+    def read(self):
+        return datetime.now()
+"""
+    path = tmp_path / "signal_engine.py"
+    lines = ["helper_type = Helper"] if "helper_type" in call else []
+    source = code + _source(lines + ["return " + call])
+    path.write_text(source)
+    for check, arg in [(_validate_signal_engine_source, path), (_validate_source, source)]:
+        with pytest.raises(ValueError, match="wall clock"):
+            check(arg)
+    path.write_text(code + _source(["return {}"]))
+    _validate_signal_engine_source(path)

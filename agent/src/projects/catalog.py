@@ -360,6 +360,8 @@ class StrategyCatalog:
             return {}
         try:
             for row in store.get_rows():
+                if row.definition_sha256 is not None and not row.matches_definition(self._get_sdm_store()):
+                    continue
                 grouped.setdefault(row.strategy_id, set()).add(row.regime)
         except Exception:  # noqa: BLE001 — evidence enrichment is best-effort
             logger.warning(
@@ -572,10 +574,14 @@ class StrategyCatalog:
             if strategy_ids is not None:
                 rows = [row for row in rows if row.strategy_id in strategy_ids]
 
+            definition_excluded = 0
             below_floor = 0
             decay_by_key: dict[tuple[str, str], dict[str, Any]] = {}
             survivors: list[Any] = []
             for row in rows:
+                if row.definition_sha256 is not None and not row.matches_definition(self._get_sdm_store()):
+                    definition_excluded += 1
+                    continue
                 if not passes(row):
                     below_floor += 1
                     continue
@@ -642,6 +648,7 @@ class StrategyCatalog:
                 },
                 "stale_excluded": stale_excluded,
                 "lifecycle_excluded": lifecycle_excluded,
+                "definition_excluded": definition_excluded,
                 "items": items,
             }
             if table_empty:
@@ -654,6 +661,7 @@ class StrategyCatalog:
                     "Evidence exists but every row was excluded by gates: "
                     f"{below_floor} below the quality/cost/trades/Sharpe "
                     f"floors, {stale_excluded} stale-excluded, "
+                    f"{definition_excluded} definition-excluded, "
                     f"{lifecycle_excluded} lifecycle-excluded. Use "
                     "include_stale=true to inspect stale rows; "
                     "lifecycle-excluded rows stay out of recommendations "
@@ -729,6 +737,8 @@ class StrategyCatalog:
             rendered: list[dict[str, Any]] = []
             for row in rows:
                 data = dataclasses.asdict(row)
+                if _is_idea(row.strategy_id):
+                    data["definition_matches"] = row.matches_definition(self._get_sdm_store())
                 decay = _decay_fields(row, today_date)
                 data["decay_status"] = decay["decay_status"]
                 data["evidence_age_days"] = decay["evidence_age_days"]

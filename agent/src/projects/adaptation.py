@@ -149,6 +149,8 @@ def register_adaptation(
         raise AdaptationError("a decayed or disabled parent cannot be adapted")
     if any(row.strategy_id != parent_id for row in parent_evidence):
         raise AdaptationError("evidence must belong to the parent strategy")
+    if any(row.matches_definition(store) is False for row in parent_evidence):
+        raise AdaptationError("Parent definition changed. Rerun and refresh its evidence before adapting.")
     blockers = parent_adaptation_blockers(parent_evidence, today)
     if blockers:
         raise AdaptationError(

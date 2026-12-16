@@ -1,9 +1,15 @@
+import { ShadowEvidence } from "@/components/portfolio/ShadowEvidence";
+import { shadowFigure, shadowWarning } from "@/lib/shadowComparison";
+import { DividendBalance } from "@/components/portfolio/AccountHistory";
+import { ReturnPeriods, ShadowPeriods } from "@/components/portfolio/ReturnPeriods";
+import { ExecutionComparison } from "@/components/portfolio/ExecutionComparison";
+import { LinkResearch } from "@/components/projects/LinkResearch";
 import { PaperSnapshot } from "./PaperSnapshot";
 import { AutomationPanel } from "./AutomationPanel";
 import { PersonalStrategy, Curve } from "./PersonalStrategy";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { MiniEquityChart } from "@/components/charts/MiniEquityChart";
 import {
   paperApi,
@@ -11,6 +17,7 @@ import {
   type CombinedComparison,
   type PaperAccount,
   type PaperSummary,
+  type PaperPreview,
 } from "@/lib/api";
 
 const field =
@@ -32,14 +39,93 @@ const percent = (n: number | null) =>
         maximumFractionDigits: 2,
       });
 
+function PinnedSimulation({ run, pin, onCreated }: {
+  run: string; pin: string; onCreated: (id: string, binding?: { id: string; version: string }) => void;
+}) {
+  const { t } = useTranslation();
+  const [preview, show] = useState<PaperPreview>();
+  const [failed, fail] = useState("");
+  const [busy, wait] = useState(false);
+  const [created, finish] = useState("");
+  const [requestId] = useState(() => crypto.randomUUID());
+  const [automatic, enable] = useState(false);
+  const valid = /^[a-f0-9]{64}$/.test(pin) && !!run;
+  useEffect(() => {
+    if (!valid) return;
+    let current = true;
+    paperApi.preview(run, pin)
+      .then((result) => { if (current) show(result); })
+      .catch(() => { if (current) fail("projects.changedEvidence"); });
+    return () => { current = false; };
+  }, [run, pin, valid]);
+
+  if (!valid || (!preview && failed)) return <p role="alert">{t("projects.changedEvidence")}</p>;
+  if (!preview) return <p role="status">{t("paper.working")}</p>;
+  const market = preview.differences.market;
+  const currency = currencies[market];
+  const ref = { strategy_ref: run, report_sha256: pin, automatic, start: "next_session" };
+  return <section className="space-y-3 rounded-xl border border-border bg-card p-4">
+    <h2 className="font-medium">{t("paper.fromRun")} · {t(`paper.${market}`)}</h2>
+    <Link className="break-all text-xs text-primary" to={`/runs/${encodeURIComponent(run)}?report_sha256=${pin}`}>
+      {t("reports.fullReport")} · {run} · {pin.slice(0, 12)}
+    </Link>
+    <p className="break-words">{preview.symbols.join(", ")}</p>
+    <p className="text-xs text-muted-foreground">{t("paper.execution", {
+      rate: percent(preview.differences.backtest_slippage),
+    })}</p>
+    {created ? <p role="status">{t("paper.accounts")} · {created}</p> :
+      <form onSubmit={async (event) => {
+        event.preventDefault();
+        if (busy) return;
+        const fields = new FormData(event.currentTarget);
+        wait(true);
+        fail("");
+        try {
+          const result = await paperApi.write({
+            action: "create", ...ref, base_currency: currency,
+            label: String(fields.get("label")).trim(), cash: fields.get("cash"), request_id: requestId,
+          });
+          if (!result.id) throw new Error(t("projects.saveError"));
+          finish(result.id);
+          const bindings = result.versions?.filter(v => v.binding_id === result.binding_id);
+          onCreated(result.id, result.binding_id && bindings?.length === 1 && bindings[0].sha256 === preview.version
+            ? { id: result.binding_id, version: preview.version } : undefined);
+        } catch (error) { fail((error as Error).message); }
+        finally { wait(false); }
+      }}>
+        <fieldset disabled={busy} className="flex flex-wrap items-end gap-3">
+          <label>{t("paper.label")}<input className={field} name="label" required maxLength={80} /></label>
+          <label>{t("paper.cash")} · {currency}<input className={field} name="cash" type="number" min="0.01" step="0.01" required /></label>
+          <label className="flex items-center gap-2 py-2">
+            <input type="checkbox" checked={automatic} onChange={(e) => enable(e.target.checked)} />
+            {t("paper.daily")}
+          </label>
+          <button className={primary} type="submit">{busy ? t("paper.working") : t("paper.create")} · {t("paper.nextSession")}</button>
+          {!busy && <Link className="py-2 text-primary" to="/" state={{ paperDraft: t("paper.fromRun") + " · " + JSON.stringify(ref) }}>
+            {t("paper.askAgent")} →
+          </Link>}
+        </fieldset>
+        {automatic && <p className="mt-2 text-xs">{t("paper.executionNote")}</p>}
+        {failed && <p role="alert" className="mt-2 text-destructive">{failed}</p>}
+      </form>}
+  </section>;
+}
+
 export function PaperTrading() {
   const { t } = useTranslation();
   const [query] = useSearchParams();
+  const navigate = useNavigate();
+  const project = query.get("project");
+  const idea = query.get("idea");
   const [automatic, setAutomatic] = useState(true);
   const [personal, setPersonal] = useState(query.has("personal"));
   const [accounts, setAccounts] = useState<PaperSummary[]>([]);
   const [hidden, showHidden] = useState(false);
-  const [selected, select] = useState(query.get("account") ?? "");
+  const linked = query.get("account") ?? "";
+  const [requested, select] = useState(linked);
+  const [listed, markListed] = useState(false);
+  const selected = accounts.some(row => row.id === requested && (hidden || !row.hidden)) ? requested : "";
+  useEffect(() => { select(linked); }, [linked]);
   const [account, setAccount] = useState<PaperAccount>();
   const [error, fail] = useState("");
   const [refresh, setRefresh] = useState(0);
@@ -62,12 +148,15 @@ export function PaperTrading() {
       .then((rows) => {
         if (!current) return;
         setAccounts(rows);
-        select((id) =>
-          rows.some((r) => r.id === id) ? id : (rows[0]?.id ?? ""),
-        );
+        markListed(true);
+        select((id) => id || rows[0]?.id || "");
       })
       .catch((e) => {
-        if (current) fail(e.message);
+        if (current) {
+          markListed(false);
+          setAccounts([]);
+          fail(e.message);
+        }
       });
     return () => {
       current = false;
@@ -80,17 +169,43 @@ export function PaperTrading() {
       paperApi
         .get(selected)
         .then((row) => {
-          if (current) setAccount(row);
+          if (!current) return;
+          if (row.id !== selected || (row.hidden && !hidden)) {
+            setAccount(undefined);
+            fail(t("paper.accountUnavailable"));
+            return;
+          }
+          setAccount(row);
         })
         .catch((e) => {
-          if (current) fail(e.message);
+          if (current) {
+            setAccount(undefined);
+            fail(e.message);
+          }
         });
     return () => {
       current = false;
     };
-  }, [selected, refresh]);
+  }, [selected, refresh, hidden]);
   const nav = account?.nav ?? [],
     last = nav[nav.length - 1];
+  const gap = account?.report.gap;
+  const matches = account?.binding_id
+    ? account.versions.filter(row => row.binding_id === account.binding_id)
+    : [];
+  const binding = matches.length === 1 ? matches[0] : undefined;
+  const pinned = selected === linked && !!linked && (query.has("binding") || query.has("version"));
+  const changed = pinned && account?.id === selected && (
+    account.mode !== "strategy" || account.hidden || !binding ||
+    query.getAll("account").length !== 1 || query.getAll("binding").length !== 1 || query.getAll("version").length !== 1 ||
+    binding.binding_id !== query.get("binding") || binding.sha256 !== query.get("version")
+  );
+  const balance = (row: PaperAccount["nav"][number]) =>
+    row.gap || row.provisional || row.hindsight ? null : row.nav_base;
+  const latestBalance = last && balance(last);
+  const confirmed = nav.filter(row => balance(row) != null);
+  const latestConfirmed = confirmed[confirmed.length - 1];
+  const pin = query.get("report_sha256");
   const run = query.get("run"),
     snapshot = query.get("snapshot"),
     source = query.get("source");
@@ -110,7 +225,7 @@ export function PaperTrading() {
             {t("paper.description")}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-3">
+        {pin === null && <div className="flex flex-wrap items-center gap-3">
         {!snapshot && <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={automatic} onChange={e=>setAutomatic(e.target.checked)}/>{t("paper.daily")}</label>}
         <Link className={primary} to="/" state={{ paperDraft: snapshot || automatic ? draft : draft+" · automatic=false" }}>
           {run
@@ -120,8 +235,24 @@ export function PaperTrading() {
               : t("paper.newAccount")}{" "}
           · {t("paper.askAgent")} →
         </Link>
-        </div>
+        </div>}
       </header>
+      {pin !== null && (
+        <PinnedSimulation key={JSON.stringify([run, pin, project, idea])} run={run ?? ""} pin={pin}
+          onCreated={(id, attachment) => {
+            if (project && run && attachment) {
+              const next = new URLSearchParams({
+                account: id, binding: attachment.id, version: attachment.version,
+                project, source_run: run, source_report: pin,
+              });
+              if (idea) next.set("idea", idea);
+              navigate({ search: next.toString() }, { replace: true });
+            }
+            setPersonal(false);
+            select(id);
+            setRefresh((n) => n + 1);
+          }} />
+      )}
       {!accounts.length && <p className="text-xs text-muted-foreground">{t("automation.host")}</p>}
       <div className="flex gap-2">
         <button
@@ -162,6 +293,7 @@ export function PaperTrading() {
                   select(e.target.value);
                 }}
               >
+                {!selected && <option value="" disabled>{listed && requested ? t("paper.accountUnavailable") : ""}</option>}
                 {accounts.map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.shadow ? t("paper.shadow") + " · " : ""}
@@ -179,12 +311,21 @@ export function PaperTrading() {
               {t("paper.showHidden")}
             </label>
           </div>
-          {account && account.id === selected && (
+          {changed && <p role="alert" className="text-warning">
+            {t("projects.changedEvidence")} · {t("projects.paperLinkError")}
+          </p>}
+          {!changed && account && account.id === selected && (
             <fieldset key={account.id} className="min-w-0 space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <code className="break-all text-xs text-muted-foreground">
                   {account.id}
                 </code>
+                {account.mode === "strategy" && !account.hidden && !account.comparison && binding?.sha256 &&
+                  <LinkResearch origin={pinned && project && query.get("source_run") && query.get("source_report")
+                    ? { project, idea, run: query.get("source_run")!, report: query.get("source_report")! }
+                    : undefined} evidence={{
+                    paper_account_id: account.id, binding_id: binding.binding_id, version: binding.sha256,
+                  }} />}
                 <div className="flex gap-3">
                   {!account.daily && !account.comparison?.stopped && (
                     <Link
@@ -224,7 +365,7 @@ export function PaperTrading() {
               <section className="space-y-4">
                 <div className="grid grid-cols-2 gap-4 tabular-nums sm:grid-cols-4">
                   {[
-                    [t("paper.nav"), last ? fmt(last.nav_base) : "—"],
+                    [t("paper.nav"), latestBalance != null ? fmt(latestBalance) : "—"],
                     [t("paper.cash"), fmt(account.cash[account.base_currency])],
                     [
                       t("runDashboard.kpiTotalReturn"),
@@ -241,17 +382,31 @@ export function PaperTrading() {
                     </div>
                   ))}
                 </div>
-                {nav.length > 1 && (
+                <ReturnPeriods periods={account.report.periods} />
+                {gap && (
+                  <p role="status" className="text-sm text-muted-foreground">
+                    {gap.date} · {gap.reason === "invalid" ? t("portfolio.comparison.invalidClose")
+                      : gap.reason === "pending" ? t("portfolio.comparison.pending")
+                      : gap.reason === "nonpositive_base" ? t("paper.nonpositiveBase")
+                      : t("paper.excluded")}
+                  </p>
+                )}
+                {last?.dividend_receivable && latestBalance != null &&
+                  <DividendBalance data={last.dividend_receivable} base={account.base_currency} />}
+                {latestConfirmed && nav.length > 1 && (
                   <MiniEquityChart
                     data={nav.map((r) => ({
                       time: r.date,
-                      equity: r.nav_base,
+                      equity: balance(r),
                     }))}
                     height={124}
+                    currency={account.base_currency}
                   />
                 )}
                 <p className="text-muted-foreground">
-                  {last?.date ?? t("paper.pending")} · {account.base_currency}
+                  {latestBalance == null && latestConfirmed ? <>
+                    {t("paper.latestConfirmedNav")} · <bdi dir="ltr">{latestConfirmed.date} · {fmt(latestConfirmed.nav_base!)} {account.base_currency}</bdi>
+                  </> : <bdi>{last?.date ?? t("paper.pending")} · {account.base_currency}</bdi>}
                 </p>
               </section>
 
@@ -355,13 +510,15 @@ export function PaperTrading() {
                     >
                       <span>{r.date}</span>
                       <span>
-                        {r.isolation_level === "legacy"
+                        {r.gap === "invalid" ? t("portfolio.comparison.invalidClose")
+                          : r.gap === "pending" ? t("portfolio.comparison.pending")
+                          : r.isolation_level === "legacy"
                           ? t("paper.legacy")
                           : r.hindsight || r.provisional
                             ? t("paper.excluded")
                             : ""}
                       </span>
-                      {fmt(r.nav_base)}
+                      {r.nav_base == null ? "—" : fmt(r.nav_base)}
                     </p>
                   ))}
               </details>
@@ -383,8 +540,93 @@ export function PaperTrading() {
   );
 }
 
-function CombinedShadows({ accounts }: { accounts: PaperSummary[] }) {
+function ShadowAmounts({ group, currency }: {
+  group: NonNullable<CombinedComparison["attribution"]>["by_currency"][string];
+  currency: string;
+}) {
   const { t } = useTranslation();
+  const rows = [
+    ["opening", t("portfolio.attribution.opening")],
+    ["transfers", t("portfolio.comparison.netTransfers")],
+    ["local_pnl", t("paper.localPnl")],
+    ["fx_effect", t("paper.fxEffect")],
+    ["closing", t("portfolio.attribution.closing")],
+  ] as const;
+  return (
+    <>
+    <table className={table}>
+      <thead><tr>
+        <th>{currency}</th><th>{t("paper.real")}</th><th>{t("paper.shadow")}</th>
+      </tr></thead>
+      <tbody>{rows.map(([key, label]) => (
+        <tr key={key}>
+          <th scope="row" className="whitespace-normal">{label}</th>
+          {(["real", "paper"] as const).map(side => (
+            <td key={side}><bdi dir="ltr">{fmt(group[side][key])}</bdi></td>
+          ))}
+        </tr>
+      ))}</tbody>
+    </table>
+    {group.equity_gap && <ExecutionComparison comparison={{ attribution: { ...group.equity_gap, currency } }} />}
+    </>
+  );
+}
+
+function CombinedAttribution({ data, currency }: {
+  data: NonNullable<CombinedComparison["attribution"]>;
+  currency: string;
+}) {
+  return (
+    <div className="mt-3 overflow-x-auto">
+      <ShadowAmounts group={data} currency={currency} />
+      {Object.entries(data.by_currency).map(([source, group]) => (
+        <details key={source} className="mt-2">
+          <summary className="cursor-pointer text-sm"><bdi dir="ltr">{source} → {currency}</bdi></summary>
+          <ShadowAmounts group={group} currency={currency} />
+        </details>
+      ))}
+    </div>
+  );
+}
+
+function ShadowCoverage({ result, accounts }: { result: CombinedComparison; accounts: PaperSummary[] }) {
+  const { t } = useTranslation();
+  if (!result.accounts?.length) return null;
+  return <section className="mt-4 space-y-2 text-sm">
+    <h3 className="font-semibold">{t(result.through ? "paper.accountContributions" : "paper.accountCoverage")}</h3>
+    {result.accounts.map(row => {
+      const label = accounts.find(a => a.id === row.account_id)?.label;
+      const gap = row.reporting?.equity_gap?.gap;
+      const warning = row.reason ? t(shadowWarning(row.reason, row.evidence_break), { date: row.evidence_break?.date ?? "" }) : null;
+      const header = <>
+        <bdi className="font-medium">{label || row.account_id}</bdi> · {row.currency}
+        {gap != null && <span> · {t("paper.equityGap")} <bdi dir="ltr">{fmt(gap)} {result.currency}</bdi></span>}
+      </>;
+      return <div key={row.account_id} className="rounded-lg border p-3">
+        {row.reporting ? <details>
+          <summary className="cursor-pointer">{header}</summary>
+          <div className="mt-2 overflow-x-auto">
+            <p className="text-xs text-muted-foreground"><bdi>{result.anchor} → {result.through}</bdi></p>
+            <ShadowAmounts group={row.reporting} currency={result.currency} />
+            {row.native && <details className="mt-2">
+              <summary className="cursor-pointer font-medium">{row.currency}</summary>
+              <ShadowAmounts group={row.native} currency={row.currency} />
+            </details>}
+          </div>
+        </details> : header}
+        <p className="mt-1 text-xs text-muted-foreground">
+          {t("paper.accountCoverage")} · <bdi>{row.anchor} → {row.through ?? "—"}</bdi>
+          {row.stopped && <> · {t("paper.trackingEnded")}</>}
+        </p>
+        <ShadowEvidence data={row} />
+        {warning && <p className="mt-1 text-xs text-warning">{warning}</p>}
+      </div>;
+    })}
+  </section>;
+}
+
+function CombinedShadows({ accounts }: { accounts: PaperSummary[] }) {
+  const { t, i18n } = useTranslation();
   const [ids, pick] = useState<string[]>([]);
   const [ccy, base] = useState("USD");
   const [pending, wait] = useState(false);
@@ -421,7 +663,7 @@ function CombinedShadows({ accounts }: { accounts: PaperSummary[] }) {
           </label>
         ))}
         <select
-          aria-label={t("paper.fx")}
+          aria-label={t("portfolio.accounts.reportingCurrency")}
           className={field + " w-auto"}
           value={ccy}
           onChange={(e) => base(e.target.value)}
@@ -454,16 +696,29 @@ function CombinedShadows({ accounts }: { accounts: PaperSummary[] }) {
         <div className="mt-4 space-y-1 tabular-nums">
           <p>
             {result.anchor} → {last.date} · {result.currency}{" "}
-            {last.fx_date && t("paper.fx") + " " + last.fx_date}
+            {last.fx_date && <>
+              {t("paper.fxDates")} <bdi dir="ltr">
+                {result.attribution?.opening_fx_date && result.attribution.opening_fx_date + " → "}
+                {last.fx_date}
+              </bdi>
+            </>}
           </p>
           <p>
-            {t("paper.real")} {fmt(result.real_nav!)} ({percent(last.real)}) ·{" "}
-            {t("paper.shadow")} {fmt(result.paper_nav!)} ({percent(last.paper)})
-            · {t("paper.gap")} {result.difference_pp?.toFixed(2)}
+            {t("paper.real")} {fmt(result.real_nav!)} ({shadowFigure(last.real, "return", i18n.language)}) ·{" "}
+            {t("paper.shadow")} {fmt(result.paper_nav!)} ({shadowFigure(last.paper, "return", i18n.language)})
+            · {t("paper.gap")} {shadowFigure(result.difference_pp, "pp", i18n.language)}
           </p>
+          <ShadowPeriods data={result} />
+          {result.attribution && <CombinedAttribution data={result.attribution} currency={result.currency} />}
         </div>
       )}
-      {result?.reason && (
+      {result && <ShadowCoverage result={result} accounts={accounts} />}
+      {result?.conflict ? (
+        <p role="alert">
+          {result.reason === "journal_conflicting_split" ? t("portfolio.attribution.conflictingSplit") : t("portfolio.attribution.conflictingMark")}{" "}
+          <bdi dir="ltr">{result.conflict.market.toUpperCase()} · {result.conflict.symbol} · {result.conflict.date}</bdi>
+        </p>
+      ) : result?.reason && (
         <p>
           {result.reason === "missing_fx"
             ? t("paper.missingFx")
@@ -471,7 +726,7 @@ function CombinedShadows({ accounts }: { accounts: PaperSummary[] }) {
               ? t("paper.unmatchedFlow")
               : result.reason === "waiting_for_common_marks"
                 ? t("paper.waiting")
-                : result.reason}
+                : result.reason === "nonpositive_base" ? t("paper.nonpositiveBase") : result.reason}
         </p>
       )}
     </details>

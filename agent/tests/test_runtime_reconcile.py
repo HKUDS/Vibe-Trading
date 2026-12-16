@@ -319,7 +319,7 @@ def test_unsafe_reconcile_does_not_advance_state(live_runtime: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("contents", ["{not json", "[]"])
+@pytest.mark.parametrize("contents", ["{not json", "[]", '{"positions":[{"qty":10,"qty":0}]}', '{"qty":1e400}', '{"qty":NaN}'])
 def test_corrupt_state_fails_closed_and_preserves_evidence(
     live_runtime: Path,
     contents: str,

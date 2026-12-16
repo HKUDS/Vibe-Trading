@@ -20,6 +20,15 @@ from src.trading.connectors.alpaca import sdk as al
 pytestmark = pytest.mark.unit
 
 
+@pytest.fixture(autouse=True)
+def _isolated_live_book(monkeypatch, tmp_path):
+    # A simulated accepted order leaves durable pending evidence. Keep the
+    # recovery gate intact and give each test a separate account directory.
+    from src.live import paths
+
+    monkeypatch.setattr(paths, "get_runtime_root", lambda: tmp_path)
+
+
 def _paper_cfg() -> "al.AlpacaConfig":
     # No keys needed on the TAP path — placeholders are injected by TAP.
     return al.AlpacaConfig(profile="paper")
@@ -311,13 +320,14 @@ def test_reads_do_not_route_through_tap_when_disabled(monkeypatch) -> None:
 
     class _FakeClient:
         def get_all_positions(self):
-            return [{"symbol": "NVDA", "side": "long", "qty": "1", "avg_entry_price": "1",
-                     "market_value": "1", "current_price": "1", "unrealized_pl": "0", "cost_basis": "1"}]
+            return []
 
-    monkeypatch.setattr(al, "_trading_client", lambda cfg: _FakeClient())
-    result = al.get_positions(_paper_cfg())
+    def client(cfg, *, raw_data):
+        assert raw_data is True
+        return _FakeClient()
 
-    assert result["positions"][0]["symbol"] == "NVDA"   # came from the SDK path
+    monkeypatch.setattr(al, "_trading_client", client)
+    assert al.get_positions(_paper_cfg())["positions"] == []
 
 
 # --------------------------------------------------------------------------- #
@@ -340,7 +350,7 @@ def test_cancel_order_routes_through_tap(monkeypatch) -> None:
     assert captured["target"] == "https://paper-api.alpaca.markets/v2/orders/ord-1"
     assert captured["cred_headers"]["APCA-API-SECRET-KEY"] == "<CREDENTIAL:alpaca.secret_key>"
     assert result["status"] == "ok"
-    assert result["cancelled"] is True
+    assert result["cancel_state"] == "requested" and result["cancellation_confirmed"] is False
     assert result["via"] == "tap"
     assert result["symbol"] == "AAPL"
 
@@ -411,23 +421,39 @@ def test_live_mandate_halt_blocks_before_any_tap_call(monkeypatch) -> None:
     assert calls == []
 
 
-def test_live_mandate_allow_routes_order_through_tap(monkeypatch) -> None:
+@pytest.mark.parametrize("restrictions,change", [
+    *[(restriction, {}) for restriction in (
+        {"trade_suspended_by_user": True}, {"account_blocked": True},
+        {"profile_id": "alpaca-paper-sdk"}, {"config": {"is_paper": True}}, {"success": False},
+        {"trade_suspended_by_user": "false"}, {"account_blocked": None}, {"currency": "CAD"},
+    )],
+    *[({}, change) for change in (
+        {"is_paper": True}, {"account_number": "wrong"}, {"profile_id": "alpaca-paper-trade"},
+        {}, {"account_number": "acct-1"}, {"id": None}, {"symbol": "MSFT"}, {"notional": "501"}, {"client_order_id": "other"},
+        {"status": "new", "filled_qty": "1"}, {"status": "rejected"}, {"status": "mystery"},
+    )],
+])
+def test_live_mandate_allow_routes_order_through_tap(monkeypatch, restrictions, change) -> None:
     order_posts: list[str] = []
 
     def fake_forward(target, method, body, cred_headers, **_):
+        if method == "GET" and target.endswith("/v2/orders?status=open&limit=500"):
+            return _ok(json.dumps([]))
         if method == "GET" and target.endswith("/v2/positions"):
             return _ok(json.dumps([]))
         if method == "GET" and target.endswith("/v2/account"):
             return _ok(json.dumps({
-                "account_number": "LA123", "status": "ACTIVE", "currency": "USD",
+                "account_number": "acct-1", "status": "ACTIVE", "currency": "USD",
                 "cash": "100000", "equity": "100000", "buying_power": "200000",
                 "portfolio_value": "100000", "pattern_day_trader": False,
-                "trading_blocked": False,
+                "trading_blocked": False, "account_blocked": False, "trade_suspended_by_user": False,
+                **restrictions,
             }))
         assert method == "POST" and target.endswith("/v2/orders")
         order_posts.append(target)
         return {"ok": True, "decision": "forwarded", "status": 200,
-                "body": json.dumps({"id": "ord-live-1", "status": "accepted"}),
+                "body": json.dumps({**json.loads(body), "id": "ord-live-1", "status": "accepted",
+                                    "filled_qty": "0", "submitted_at": "2026-08-25T00:00:00Z", **change}),
                 "error": None}
 
     monkeypatch.setattr(al.tap_forward, "tap_enabled", lambda: True)
@@ -443,9 +469,203 @@ def test_live_mandate_allow_routes_order_through_tap(monkeypatch) -> None:
                       "order_type": "market"},
     )
 
+    if restrictions:
+        assert out["status"] == "blocked" and "live_action" in out
+        assert order_posts == []
+        return
+    assert len(order_posts) == 1
+    if change.get("status") == "rejected":
+        assert out["status"] == "error" and out["order_status"] == "rejected"
+        assert "recovery_pending" not in out
+        return
+    if change and change != {"account_number": "acct-1"}:
+        assert out["status"] == "error" and out["recovery_pending"]
+        assert out["outcome"] == "unknown"
+        return
+    assert "recovery_pending" not in out
+    assert "account_digest" not in out["order_evidence"] and "account_number" not in out["order_evidence"]
     # Same gate, same ordering — the ALLOW went out through TAP, to the live host.
     assert out["status"] == "ok"
     assert out["via"] == "tap"
     assert out["order_id"] == "ord-live-1"
     assert "live_action" in out  # the gate audited the allowed order
     assert order_posts == ["https://api.alpaca.markets/v2/orders"]
+
+
+@pytest.mark.parametrize("positions", [None, {}, [{"symbol": "AAPL", "side": "long", "qty": "-1"}]])
+def test_invalid_position_book_blocks_before_submission(monkeypatch, positions) -> None:
+    calls = []
+
+    def fake_forward(target, method, body, cred_headers, **kwargs):
+        calls.append((method, target))
+        if target.endswith("/v2/orders?status=open&limit=500"):
+            return _ok(json.dumps([]))
+        if target.endswith("/v2/positions"):
+            return _ok(json.dumps(positions))
+        return _ok(json.dumps({
+            "account_number": "acct-1", "status": "ACTIVE", "currency": "USD", "trading_blocked": False,
+            "account_blocked": False, "trade_suspended_by_user": False,
+            "cash": "100000", "equity": "100000", "buying_power": "200000",
+        }))
+
+    monkeypatch.setattr(al.tap_forward, "tap_enabled", lambda: True)
+    monkeypatch.setattr(al.tap_forward, "forward", fake_forward)
+    _patch_gate(monkeypatch, mandate=_mandate())
+    out = gate.execute_live_order(
+        broker="alpaca", connector_module=al, config=al.AlpacaConfig(profile="live"),
+        intent=_intent(notional=500.0),
+        place_kwargs={"symbol": "AAPL", "side": "buy", "notional": 500.0, "order_type": "market"},
+    )
+    assert any(target.endswith("/v2/positions") for _, target in calls)
+    assert all(method == "GET" for method, _ in calls)
+    assert out["status"] == "blocked" and "live_action" in out
+
+
+@pytest.mark.parametrize("decision,code", [("forwarded", 200), ("immediate", 204), ("timeout", None)])
+def test_cancel_needs_forwarded_receipt(monkeypatch, decision, code):
+    _enable_tap(monkeypatch, lambda *a, **kw: dict(ok=bool(code), decision=decision, status=code))
+    result = al.cancel_order(_paper_cfg(), order_id="ord-1")
+    assert result["status"] == "error" and result["cancel_state"] == "unknown"
+
+
+def test_direct_cancel_only_acknowledges_request(monkeypatch):
+    from types import SimpleNamespace
+
+    ids = []
+    monkeypatch.setattr(al.tap_forward, "tap_enabled", lambda: False)
+    monkeypatch.setattr(al, "_trading_client", lambda _: SimpleNamespace(cancel_order_by_id=ids.append))
+    assert al.cancel_order(_paper_cfg(), "../orders")["status"] == "error"
+    result = al.cancel_order(_paper_cfg(), "ord-1")
+    assert ids == ["ord-1"]
+    assert result["cancel_state"] == "requested" and result["cancellation_confirmed"] is False
+
+
+def test_tap_activation_cannot_redirect_pending_vault_operations(monkeypatch):
+    cfg = al.VaultAlpacaConfig(profile="paper", api_key="fixture", secret_key="fixture")
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("Conflicting credentials must not reach either transport")
+
+    monkeypatch.setattr(al.tap_forward, "tap_enabled", lambda: True)
+    monkeypatch.setattr(al.tap_forward, "forward", unexpected)
+    monkeypatch.setattr(al, "_trading_client", unexpected)
+    denied = {"status": "error", "error": al.TAP_VAULT_CONFLICT}
+    assert al.place_order(cfg, symbol="AAPL", side="buy", quantity=1,
+                          order_type="limit", limit_price=1, time_in_force="day") == denied
+    assert al.cancel_order(cfg, "fixture-123") == denied
+
+
+@pytest.mark.parametrize("scenario", [
+    "denied", "timed_out", "error", "bad_http", "conflicting", "wrong_txn",
+    "bad_forward", "audit_failure", "route_switch", "route_roundtrip", "redirect_submit", "redirect_poll",
+])
+def test_live_tap_approval_recovery(monkeypatch, scenario):
+    from src.live import audit, pending_action
+    from src.tools.trading_connector_tool import TradingPlaceOrderTool
+
+    _patch_gate(monkeypatch, mandate=_mandate())
+    monkeypatch.setattr(gate, "write_live_action", audit.write_live_action)
+    monkeypatch.setattr(gate, "increment_daily_count", lambda *a: pytest.fail("unexpected count"))
+    monkeypatch.setenv("TAP_PROXY_URL", "https://fixture.invalid")
+    monkeypatch.setenv("TAP_AGENT_KEY", "offline")
+    monkeypatch.setenv("TAP_ALPACA_CREDENTIAL", "first")
+    monkeypatch.setattr(al.tap_forward, "_POLL_INTERVAL", 0)
+    monkeypatch.setattr(al, "load_config", lambda: al.AlpacaConfig(profile="live"))
+    writes = []
+
+    def replay(method, url, headers, data, timeout):
+        if method == "GET":
+            assert url == "https://fixture.invalid/agent/approvals/txn-1"
+            if scenario == "redirect_poll":
+                return 302, "{}"
+            decision = scenario if scenario in ("timed_out", "error") else "denied"
+            payload = {"status": decision, "txn_id": "txn-1", "message": "private-data"}
+            if scenario == "wrong_txn":
+                payload["txn_id"] = "txn-2"
+            if scenario == "conflicting":
+                payload["response"] = {"status": 200, "body": {"id": "unexpected"}}
+            if scenario == "bad_forward":
+                payload.update(status="forwarded", response="malformed")
+            return 503 if scenario == "bad_http" else 200, json.dumps(payload)
+        assert method == "POST" and url == "https://fixture.invalid/forward"
+        target = headers["X-TAP-Target"]
+        if headers["X-TAP-Method"] == "POST":
+            assert target == "https://api.alpaca.markets/v2/orders"
+            writes.append(json.loads(data))
+            if scenario == "redirect_submit":
+                return 302, "{}"
+            return 202, json.dumps({"txn_id": "txn-1"})
+        assert headers["X-TAP-Method"] == "GET"
+        if target.endswith("/account"):
+            if scenario == "route_switch":
+                monkeypatch.setenv("TAP_ALPACA_CREDENTIAL", "second")
+            return 200, json.dumps(dict(account_number="acct-1", status="ACTIVE", currency="USD",
+                                        cash="100000", equity="100000", buying_power="100000",
+                                        trading_blocked=False, account_blocked=False, trade_suspended_by_user=False))
+        if "by_client_order_id" in target:
+            return 404, "{}"
+        assert "/v2/orders?" in target or target.endswith("/positions")
+        if scenario == "route_roundtrip":
+            monkeypatch.setenv("TAP_ALPACA_CREDENTIAL", "first" if target.endswith("/positions") else "second")
+        return 200, "[]"
+
+    monkeypatch.setattr(al.tap_forward, "_http", replay)
+    if scenario == "audit_failure":
+        monkeypatch.setattr(gate, "write_live_action", lambda *a, **kw: None)
+
+    def submit():
+        return json.loads(TradingPlaceOrderTool().execute(
+            connection="alpaca-live-trade", symbol="AAPL", side="buy", notional=500))
+
+    result = submit()
+    assert "private-data" not in str(result)
+    marker = pending_action.load_pending_action("alpaca")
+    if scenario in ("route_switch", "route_roundtrip"):
+        assert result["status"] == "blocked" and not writes and marker is None
+        return
+    assert len(writes) == 1 and result["status"] == "error"
+    if scenario == "denied":
+        assert marker is None and "recovery_pending" not in result
+        assert result["tap_decision"] == "denied"
+        assert result["live_action"]["kind"] == "order_rejected"
+        assert result["live_action"]["outcome"] == "rejected"
+        assert "private-data" not in audit.audit_ledger_path().read_text()
+        return
+    assert marker is not None and result["recovery_pending"]
+    if scenario != "audit_failure":
+        assert result["outcome"] == "unknown"
+        assert result["live_action"]["kind"] == "order_submit_unconfirmed"
+    assert submit()["status"] == "blocked" and len(writes) == 1
+
+
+@pytest.mark.parametrize("case", ["restricted", "switched", "route_change", "read_failure", "denied"])
+def test_cancel_checks_bound_account_through_tap(monkeypatch, case):
+    from src.tools.trading_connector_tool import TradingCancelOrderTool
+
+    _patch_gate(monkeypatch, mandate=_mandate(), halted=True)
+    monkeypatch.setattr(al, "load_config", lambda: al.AlpacaConfig(profile="live"))
+    calls = []
+    monkeypatch.setattr(al.tap_forward, "_resolve_config", lambda: (
+        "https://local.invalid", "changed" if case == "route_change" and calls else "test",
+    ))
+
+    def forward(target, method, *args, **kwargs):
+        calls.append((target, method))
+        if method == "GET":
+            if case == "read_failure":
+                raise RuntimeError("private failure")
+            return _ok(json.dumps({"account_number": "other" if case == "switched" else "acct-1",
+                                   "status": "ACTIVE", "trading_blocked": True}))
+        if case == "denied":
+            return {"ok": False, "decision": "denied"}
+        return {"ok": True, "decision": "forwarded", "status": 204}
+
+    _enable_tap(monkeypatch, forward)
+    result = json.loads(TradingCancelOrderTool().execute(connection="alpaca-live-trade", order_id="ord-1"))
+    expected = [(al.LIVE_HOST + "/v2/account", "GET")]
+    if case in ("restricted", "denied"):
+        expected.append((al.LIVE_HOST + "/v2/orders/ord-1", "DELETE"))
+        assert result["status"] == ("error" if case == "denied" else "ok")
+    else:
+        assert result["status"] == "blocked"
+    assert calls == expected and "private failure" not in str(result)

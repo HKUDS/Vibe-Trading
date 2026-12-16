@@ -6,6 +6,8 @@ import math
 import uuid
 from typing import Any
 
+from src.trading.order_terms import order_terms_error, write_profile_error
+from src.trading.crypto_reads import valid_price
 from src.trading.connectors.etoro.client import (
     EtoroAPIError,
     EtoroConfig,
@@ -44,6 +46,8 @@ def place_order(
     from src.trading.connectors.etoro.client import load_config
 
     cfg = config or load_config()
+    if refusal := write_profile_error(cfg.profile):
+        return refusal
     clean_side = str(side or "").strip().lower()
     if clean_side not in ("buy", "sell"):
         return _order_error(cfg, "side must be 'buy' or 'sell'", symbol=symbol)
@@ -56,10 +60,12 @@ def place_order(
     clean_type = str(order_type or "market").strip().lower()
     if clean_type not in ("market", "limit"):
         return _order_error(cfg, "order_type must be 'market' or 'limit'", symbol=symbol, side=clean_side)
-    if clean_type == "limit" and limit_price is None:
-        # eToro limit orders are MIT orders keyed on TriggerRate; without one
-        # the order rests untriggered while looking accepted.
-        return _order_error(cfg, "limit orders require limit_price", symbol=symbol, side=clean_side)
+    error = order_terms_error("etoro", cfg.environment, order_type, limit_price, time_in_force)
+    if error:
+        return _order_error(cfg, error, symbol=symbol, side=clean_side)
+
+    if not valid_price(quantity if has_qty else notional):
+        return _order_error(cfg, "Provide a positive finite size")
 
     try:
         instrument_ref = _order_instrument_ref(symbol, cfg)
@@ -70,7 +76,7 @@ def place_order(
         "action": "open",
         "transaction": clean_side,
         **instrument_ref,
-        "orderType": "mkt" if clean_type == "market" else "mit",
+        "orderType": "mkt" if clean_type == "market" else "limitIOC",
         "orderCurrency": "usd",
         "leverage": 1,
         "stopLossType": "fixed",
@@ -80,7 +86,7 @@ def place_order(
     else:
         body["units"] = float(quantity)
     if clean_type == "limit" and limit_price is not None:
-        body["TriggerRate"] = float(limit_price)
+        body["limitRate"] = float(limit_price)
 
     req_id = (request_id or str(uuid.uuid4())).strip()
     path = f"{execution_root(cfg)}/orders"
@@ -89,7 +95,16 @@ def place_order(
     except EtoroAPIError as exc:
         return _order_error(cfg, str(exc), symbol=symbol, side=clean_side, request_id=req_id)
 
-    order_id = _extract_order_id(payload)
+    receipt = payload if isinstance(payload, dict) else {}
+    order_id = receipt.get("orderId", receipt.get("orderID"))
+    if (type(order_id) is not int or not 0 < order_id < 2**63
+            or receipt.get("orderID", order_id) != order_id
+            or receipt.get("referenceId", req_id) != req_id
+            or receipt.get("error") or receipt.get("errorCode")):
+        return _order_error(
+            cfg, "Order outcome unknown. Check the request ID in eToro before retrying.",
+            error_code="order_outcome_unknown", request_id=req_id, symbol=symbol,
+        )
     instrument_id = instrument_ref.get("instrumentId")
     return {
         "status": "ok",
@@ -98,8 +113,9 @@ def place_order(
         "instrument_id": instrument_id,
         "side": clean_side,
         "order_type": clean_type,
-        "time_in_force": time_in_force,
-        "order_id": order_id,
+        "time_in_force": "ioc" if clean_type == "limit" else None,
+        "order_id": str(order_id),
+        "execution_confirmed": False,
         "request_id": req_id,
         "raw": payload,
     }
@@ -115,25 +131,59 @@ def cancel_order(
     from src.trading.connectors.etoro.client import load_config
 
     cfg = config or load_config()
+    if refusal := write_profile_error(cfg.profile):
+        return refusal
     clean_id = str(order_id or "").strip()
-    if not clean_id:
-        return _order_error(cfg, "order_id is required", symbol=symbol)
+    if _positive_id(clean_id) is None:
+        return _order_error(cfg, "Provide a positive eToro order id", symbol=symbol)
 
     req_id = (request_id or str(uuid.uuid4())).strip()
     path = f"{execution_root(cfg)}/orders/{clean_id}"
     try:
         payload = make_client(cfg).request("DELETE", path, request_id=req_id)
-    except EtoroAPIError as exc:
-        return _order_error(cfg, str(exc), order_id=clean_id, symbol=symbol, request_id=req_id)
+    except EtoroAPIError:
+        payload = None
+    if not _cancel_ack(payload, clean_id, req_id):
+        return _order_error(cfg, "Check the eToro order and fills before retrying.", order_id=clean_id,
+                            symbol=symbol, request_id=req_id, cancel_state="unknown",
+                            cancellation_confirmed=False, retryable=False)
 
     return {
         "status": "ok",
+        "cancel_state": "requested",
+        "cancellation_confirmed": False,
         **_base(cfg),
         "order_id": clean_id,
         "symbol": symbol,
         "request_id": req_id,
-        "raw": payload,
     }
+
+
+def _cancel_ack(payload, order_id, request_id):
+    """An empty DELETE acknowledgement can only establish a request."""
+    if not isinstance(payload, dict):
+        return False
+    for row in (payload, payload.get("data", {})):
+        if (not isinstance(row, dict) or row.get("success", True) is not True
+                or row.get("isSuccess", True) is not True
+                or str(row.get("status", "")).strip().lower() in {"failed", "error", "rejected", "denied"}
+                or any(row.get(k) for k in ("error", "errors", "errorCode", "errorMessage"))
+                or any(row[k] != request_id for k in ("requestId", "requestID", "referenceId", "referenceID") if k in row)
+                or any(_positive_id(row[k]) != int(order_id) for k in ("orderID", "orderId", "order_id", "id") if k in row)):
+            return False
+    return True
+
+
+def _positive_id(value):
+    if type(value) not in (int, str):
+        return None
+    if type(value) is int:
+        return value if 0 < value < 2**63 else None
+    token = value.strip()
+    if not (1 <= len(token) <= 19 and token.isascii() and token.isdecimal() and token[0] != "0"):
+        return None
+    number = int(token)
+    return number if number < 2**63 else None
 
 
 def close_position(
@@ -147,24 +197,19 @@ def close_position(
     from src.trading.connectors.etoro.client import load_config
 
     cfg = config or load_config()
-    pos_id = str(position_id).strip()
-    if not pos_id:
-        return _order_error(cfg, "position_id is required")
-
-    if instrument_id is None:
-        return _order_error(
-            cfg,
-            "instrument_id is required by the eToro close-position contract",
-            position_id=pos_id,
-        )
-    try:
-        clean_instrument_id = int(instrument_id)
-    except (TypeError, ValueError, OverflowError):
-        return _order_error(cfg, "instrument_id must be a positive integer", position_id=pos_id)
-    if clean_instrument_id <= 0:
-        return _order_error(cfg, "instrument_id must be a positive integer", position_id=pos_id)
+    if refusal := write_profile_error(cfg.profile):
+        return refusal
+    position = _positive_id(position_id)
+    if position is None:
+        return _order_error(cfg, "Provide a positive eToro position_id")
+    pos_id = str(position)
+    clean_instrument_id = _positive_id(instrument_id)
+    if clean_instrument_id is None:
+        return _order_error(cfg, "instrument_id is required and must be a positive integer", position_id=pos_id)
 
     body: dict[str, Any] = {"InstrumentId": clean_instrument_id}
+    if isinstance(units_to_close, bool):
+        return _order_error(cfg, "units_to_close must be a finite positive number", position_id=pos_id)
     if units_to_close is not None:
         try:
             clean_units = float(units_to_close)
@@ -178,8 +223,13 @@ def close_position(
     path = f"{execution_v1_root(cfg)}/market-close-orders/positions/{pos_id}"
     try:
         payload = make_client(cfg).request("POST", path, json_body=body, request_id=req_id)
-    except EtoroAPIError as exc:
-        return _order_error(cfg, str(exc), position_id=pos_id, request_id=req_id)
+    except EtoroAPIError:
+        payload = None
+    order_id = _close_receipt(payload, position, clean_instrument_id, req_id)
+    if order_id is None:
+        return _order_error(cfg, "Close unconfirmed. Check the eToro position and orders before retrying.",
+                            request_id=req_id, position_id=pos_id, outcome="unknown",
+                            error_code="order_outcome_unknown", execution_confirmed=False, retryable=False)
 
     return {
         "status": "ok",
@@ -187,8 +237,8 @@ def close_position(
         "position_id": pos_id,
         "units_to_close": units_to_close,
         "request_id": req_id,
-        "order_id": _extract_order_id(payload),
-        "raw": payload,
+        "order_id": str(order_id),
+        "execution_confirmed": False,
     }
 
 
@@ -201,6 +251,8 @@ def cancel_close_order(
     from src.trading.connectors.etoro.client import load_config
 
     cfg = config or load_config()
+    if refusal := write_profile_error(cfg.profile, paper_only=True):
+        return refusal
     clean_id = str(order_id or "").strip()
     if not clean_id:
         return _order_error(cfg, "order_id is required")
@@ -229,6 +281,8 @@ def edit_position_stops(
     from src.trading.connectors.etoro.client import load_config
 
     cfg = config or load_config()
+    if refusal := write_profile_error(cfg.profile, paper_only=True):
+        return refusal
     pos_id = str(position_id).strip()
     if not pos_id:
         return _order_error(cfg, "position_id is required")
@@ -293,22 +347,25 @@ def _order_instrument_ref(symbol: str, cfg: EtoroConfig) -> dict[str, Any]:
     return {"instrumentId": instrument_id}
 
 
-def _extract_order_id(payload: Any) -> str | None:
+def _close_receipt(payload, position, instrument, request_id):
+    """Accept a single explicit order ID with no contradictory identity echoes."""
     if not isinstance(payload, dict):
         return None
-    for key in ("orderID", "orderId", "order_id", "id"):
-        value = payload.get(key)
-        if value is not None:
-            return str(value)
-    data = payload.get("data")
-    if isinstance(data, dict):
-        for key in ("orderID", "orderId", "order_id", "id"):
-            value = data.get(key)
-            if value is not None:
-                return str(value)
-    order_for_close = payload.get("orderForClose")
-    if isinstance(order_for_close, dict):
-        value = order_for_close.get("orderID") or order_for_close.get("orderId")
-        if value is not None:
-            return str(value)
-    return None
+    ids = set()
+    rows = [payload]
+    if "data" in payload:
+        rows.append(payload["data"])
+    for item in tuple(rows):
+        if isinstance(item, dict) and "orderForClose" in item:
+            rows.append(item["orderForClose"])
+    for row in rows:
+        if (not isinstance(row, dict) or row.get("success", True) is not True
+                or str(row.get("status", "")).lower() in {"error", "failed", "rejected"}
+                or any(row.get(key) for key in ("error", "errors", "errorCode", "errorMessage"))
+                or row.get("referenceId", request_id) != request_id):
+            return None
+        for expected, keys in ((position, ("positionID", "positionId")), (instrument, ("instrumentID", "instrumentId"))):
+            if any(_positive_id(row[k]) != expected for k in keys if k in row):
+                return None
+        ids.update(_positive_id(row[k]) for k in ("orderID", "orderId", "order_id") if k in row)
+    return ids.pop() if len(ids) == 1 else None

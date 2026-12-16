@@ -9,9 +9,10 @@ import pandas as pd
 import yaml
 
 from src.paper.fees import decimal
-from src.paper.prices import normalize
+from src.paper.prices import _CURRENCIES, normalize
+from src.personal.settlement import settle_record, verify_settlement
 from src.quantlib.personal import features
-from src.tools.trade_journal_parsers import parse_file, load_dataframe, _to_float
+from src.tools.trade_journal_parsers import parse_dataframe, load_dataframe
 
 RULES = yaml.safe_load(Path(__file__).with_name("learning.yaml").read_text(encoding="utf-8"))
 
@@ -32,6 +33,7 @@ class Study:
     records: list
     actions: dict
     signals: dict
+    unfunded: frozenset
 
 
 def journal(path: Path) -> list[dict]:
@@ -46,33 +48,23 @@ def journal(path: Path) -> list[dict]:
     Raises:
         ValueError: Empty, unsupported or invalid records.
     """
-    _, records = parse_file(path)
     raw = load_dataframe(path)
-    fee_cols = [
-        k
-        for k in raw
-        if k.strip().lower()
-        in {"fee", "commission", "fees", "platform fee", "手续费", "印花税", "佣金", "过户费"}
-    ]
-    if not fee_cols or any(pd.isna(_to_float(v, float("nan"))) for k in fee_cols for v in raw[k]):
-        raise ValueError("explicit_fees_required")
+    _, records = parse_dataframe(raw, strict_cash=True)
     if len(records) != len(raw):
         raise ValueError("unmapped_journal_rows")
     output = []
-    for trade in records:
+    for index, trade in enumerate(records):
         symbol, market = normalize(trade.symbol)
         stamp = pd.Timestamp(trade.datetime)
         if stamp.tz is not None:
             from src.paper.calendar import _CONFIG
 
             stamp = stamp.tz_convert(_CONFIG["markets"][market]["timezone"]).tz_localize(None)
-        if pd.isna(stamp) or trade.side not in {"buy", "sell", "dividend"}:
+        if pd.isna(stamp) or not pd.Timestamp.min <= stamp <= pd.Timestamp.max or trade.side not in {"buy", "sell", "dividend"}:
             raise ValueError("invalid_trade_record")
         qty = decimal(trade.quantity)
         if trade.side != "dividend" and (qty <= 0 or qty != int(qty) or decimal(trade.price) <= 0):
             raise ValueError("invalid_trade_quantity_or_price")
-        if decimal(trade.fee) < 0:
-            raise ValueError("invalid_trade_fee")
         output.append(
             {
                 "when": stamp.isoformat(),
@@ -84,6 +76,7 @@ def journal(path: Path) -> list[dict]:
                 "amount": str(trade.amount),
             }
         )
+        settle_record(output[-1], raw.iloc[index], _CURRENCIES[market], index + 2)
     if not output:
         raise ValueError("empty_journal")
     return sorted(output, key=lambda row: row["when"])
@@ -160,6 +153,7 @@ def reconstruct(records, frames, cash, *, flows=None, initial=None, actions=None
         raise ValueError("invalid_calendar")
     by_day = defaultdict(list)
     for r in records:
+        verify_settlement(r, _CURRENCIES[market])
         day = pd.Timestamp(r["when"][:10])
         if day not in ref.index or day not in frames[r["symbol"]].index:
             raise ValueError(f"outside_price_coverage: {day.date()}")
@@ -172,6 +166,7 @@ def reconstruct(records, frames, cash, *, flows=None, initial=None, actions=None
     panels = {c: features(signals[c], signals[benchmark].close).shift(1) for c in symbols}
     # Reindex once per symbol, instead of copying a Series for every candidate day.
     values = {c: panel.reindex(dates).to_numpy() for c, panel in panels.items()}
+    unfunded = set()
     balance = decimal(cash)
     qty = defaultdict(int)
     basis = defaultdict(Decimal)
@@ -213,6 +208,12 @@ def reconstruct(records, frames, cash, *, flows=None, initial=None, actions=None
         eligible = {s for s in series if not qty[s] and series[s] < label}
         flow = decimal(flows.get(label, 0))
         balance += flow
+        if balance < 0:
+            raise ValueError(f"insufficient_opening_cash: {label}. Check the withdrawal date and opening balance.")
+        # Transfers precede decisions. Closing cash (including late dividends)
+        # cannot establish that the account had capital at the open.
+        if not balance and not any(qty.values()):
+            unfunded.add(day)
         entries = []
         for r in by_day[day]:
             c, n, price = r["symbol"], r["qty"], decimal(r["price"])
@@ -273,4 +274,4 @@ def reconstruct(records, frames, cash, *, flows=None, initial=None, actions=None
     if x.empty:
         raise ValueError("insufficient_history")
     y = pd.Series([labels[idx] for idx in x.index], index=x.index, dtype=int)
-    return Study(market, benchmark, frames, x, y, dates, series, ledger, spans, records, actions, signals)
+    return Study(market, benchmark, frames, x, y, dates, series, ledger, spans, records, actions, signals, frozenset(unfunded))

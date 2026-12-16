@@ -12,6 +12,10 @@ _INSTALL_HINT = (
 )
 
 
+class KeyringNotInstalled(RuntimeError):
+    """The optional keyring module is absent, distinct from a failed vault read."""
+
+
 class CredentialBackend(Protocol):
     """Minimal subset of the ``keyring`` API used by :class:`CredentialStore`."""
 
@@ -51,7 +55,9 @@ class CredentialStore:
             try:
                 import keyring
             except ModuleNotFoundError as exc:  # optional extra
-                raise RuntimeError(_INSTALL_HINT) from exc
+                if exc.name == "keyring":
+                    raise KeyringNotInstalled(_INSTALL_HINT) from exc
+                raise RuntimeError("Repair the credential vault installation with the vibe-trading-ai[keyring] extra.") from None
 
             self._backend = keyring
         return self._backend
@@ -88,11 +94,11 @@ class CredentialStore:
         for field, raw_value in values.items():
             value = str(raw_value or "").strip()
             if value:
-                self.backend.set_password(
-                    SERVICE_NAME,
-                    self._username(connection_id, field),
-                    value,
-                )
+                backend = self.backend
+                try:
+                    backend.set_password(SERVICE_NAME, self._username(connection_id, field), value)
+                except Exception:
+                    raise RuntimeError("Credential save interrupted. Unlock the vault and re-enter all required fields.") from None
 
     def load(self, connection_id: str, fields: Iterable[str]) -> dict[str, str]:
         """Read the stored secrets for a connection.

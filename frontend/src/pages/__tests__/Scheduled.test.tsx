@@ -589,6 +589,28 @@ describe("email format editing", () => {
     expect(await screen.findByRole("button", { name: /Edit scheduled run/ })).toBeDisabled();
   });
 
+  it("drafts a pinned project review without scheduling or enabling delivery", async () => {
+    const previous = window.location.href;
+    try {
+      window.history.replaceState(null, "", "/scheduled?project=prj_demo");
+      mocked.listProjects.mockResolvedValue({ projects: [
+        { project_id: "prj_demo", name: "Review demo", status: "active" },
+      ] });
+      render(<MemoryRouter><Scheduled /></MemoryRouter>);
+      const project = screen.getByLabelText("Research project (optional)");
+      await within(project).findByRole("option", { name: "Review demo" });
+      expect(project).toHaveValue("prj_demo");
+      const prompt = screen.getByLabelText("Research prompt") as HTMLTextAreaElement;
+      expect(prompt.value).toMatch(/pinned project.*confirmed Paper closes.*Do not trade/);
+      fireEvent.change(prompt, { target: { value: "Custom review" } });
+      expect(prompt).toHaveValue("Custom review");
+      expect(document.getElementById("scheduled-delivery-channel")).toHaveValue("");
+      expect(mocked.createScheduledRun).not.toHaveBeenCalled();
+    } finally {
+      window.history.replaceState(null, "", previous);
+    }
+  });
+
   it("sends the chosen research project, shows it in the list, and removes it on edit", async () => {
     mocked.listProjects.mockResolvedValue({ projects: [
       { project_id: "prj_1", name: "Momentum study", status: "active" },
@@ -607,6 +629,34 @@ describe("email format editing", () => {
     await waitFor(() => expect(mocked.createScheduledRun).toHaveBeenCalledWith(
       expect.objectContaining({ prompt: "weekly momentum check", project_id: "prj_1" }),
     ));
+  });
+
+  it("shows a project filing retry separately from the completed session", async () => {
+    const entry = { at: 1000, result: "completed", session_id: "s1", tokens: 20 };
+    mocked.listScheduledRuns.mockResolvedValue([run({
+      status: "completed", execution_result: "completed", project_id: "prj_old",
+      run_history: [
+        { ...entry, project_filing: "pending", filing_retry_at: 90000 },
+        { ...entry, session_id: "s0", project_filing: "failed" },
+      ],
+    })]);
+    render(<MemoryRouter><Scheduled /></MemoryRouter>);
+    expect(await screen.findByText(/Waiting to save the project note · Retry after/)).toBeVisible();
+    fireEvent.click(screen.getByText("Run history", { selector: "summary" }));
+    expect(screen.getByText(/Could not save the project note/)).toBeVisible();
+  });
+
+  it("opens a past review in its original project after the job changes targets", async () => {
+    const ref = "note_000000000001_r1@" + "c".repeat(64);
+    mocked.listScheduledRuns.mockResolvedValue([run({
+      project_id: "prj_new",
+      run_history: [{ at: 1000, result: "completed", tokens: 20, session_id: "first",
+        project_filing: "filed", filed_project_id: "prj_old", project_revision: ref }],
+    })]);
+    render(<MemoryRouter><Scheduled /></MemoryRouter>);
+    fireEvent.click(await screen.findByText("Run history", { selector: "summary" }));
+    expect(screen.getByRole("link", { name: "Filed review" })).toHaveAttribute(
+      "href", "/projects/prj_old?note=" + encodeURIComponent(ref));
   });
 
   it("lists a job's project and lets an edit clear it", async () => {
@@ -630,4 +680,13 @@ describe("email format editing", () => {
       "auckland-scan", expect.objectContaining({ project_id: null }),
     ));
   });
+});
+
+it("distinguishes an unattached session from a failed write", async () => {
+  mocked.listScheduledRuns.mockResolvedValue([run({
+    status: "completed", execution_result: "completed", project_id: "prj_old",
+    run_history: [{ at: 1000, result: "completed", session_id: "s1", tokens: 20, project_attachment_failed: true }],
+  })]);
+  render(<MemoryRouter><Scheduled /></MemoryRouter>);
+  expect(await screen.findByText(/This run could not attach to the project/)).toBeVisible();
 });

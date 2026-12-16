@@ -25,6 +25,7 @@ mid-record, never broken JSON), following ``src/tools/_result_paging.py``.
 
 from __future__ import annotations
 
+from src.research_lab.provenance import evidence_json
 from src.tools.path_utils import FileRoots
 
 import csv
@@ -137,7 +138,7 @@ def _load_artifact_manifest(run_root: Path) -> dict[str, tuple[Path, dict[str, A
         card_path = _safe_relative_resolve(run_root, _RUN_CARD_PATH)
         if card_path is None:
             return {}
-        card = json.loads(card_path.read_text(encoding="utf-8"))
+        card = evidence_json(card_path.read_bytes())
     except (OSError, ValueError, UnicodeDecodeError):
         return {}
     entries = card.get("artifacts") if isinstance(card, dict) else None
@@ -398,8 +399,8 @@ def _read_json_artifact(path: Path, artifact: str, run_dir: str, *, meta: bool =
                                    "hint": "JSON exceeds the result budget; inspect it locally."})
             return _error("JSON artifact exceeds the result budget",
                           "Inspect the artifact locally or regenerate a smaller JSON artifact.")
-        parsed = json.loads(content, parse_constant=lambda value: None)
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        parsed = evidence_json(content, parse_constant=lambda value: None)
+    except (OSError, ValueError) as exc:
         return _error(
             f"{artifact} is not valid JSON: {exc}",
             f"Delete or regenerate {path.name}; this tool never returns partial JSON.",

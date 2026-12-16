@@ -70,6 +70,7 @@ def _mandate(
             asset_classes=asset_classes,
             min_market_cap_usd=min_market_cap_usd,
             min_avg_daily_volume_usd=None,
+            allowed_symbols=("EURUSD", "XAUUSD"),
             exclude_symbols=(),
         ),
         consent=ConsentMeta(
@@ -332,7 +333,7 @@ class TestImpliedNotionalHook:
     def test_legacy_path_unchanged_without_hook(self) -> None:
         # Hook absent → exact legacy behavior: quantity x connector quote.
         connector = SimpleNamespace(
-            get_quote=lambda symbol, config=None: {"quote": {"last": 50_000.0}},
+            get_quote=lambda symbol, config=None: {"status": "ok", "symbol": symbol, "quote": {"last": 50_000.0}},
         )
         intent = sdk_order_gate._normalize_notional(
             _intent_with_quantity(0.5), connector, config=None

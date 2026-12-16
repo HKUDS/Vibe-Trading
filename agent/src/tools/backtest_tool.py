@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from src.tools.path_utils import FileRoots
 
-import csv
+from hashlib import sha256
 import json
 import subprocess
 from pathlib import Path
@@ -75,39 +75,57 @@ _BENCH_METRIC_COLUMNS = ("sharpe", "annual_return", "max_drawdown", "calmar")
 _DEFAULT_BENCH_TYPE = "manual"
 
 
-def _read_bench_metrics(run_path: Path) -> dict[str, float] | None:
-    """Read the strategy metrics a bench row records from ``metrics.csv``.
+def _bench_inputs(run_path):
+    """Pin the files the engine is about to use for a declared idea."""
+    from src.research_lab.provenance import _file
 
-    Args:
-        run_path: Run directory containing ``artifacts/metrics.csv``.
+    return {name: sha256(_file(run_path, name).read_bytes()).hexdigest()
+            for name in ("config.json", "code/signal_engine.py")}
 
-    Returns:
-        Finite bench metric values keyed by column name, or ``None`` when the
-        file is missing or has no data row. NaN and infinities are dropped
-        because decay monitoring treats them as missing observations.
-    """
-    from src.projects.run_artifacts import parse_finite_float
 
-    metrics_path = run_path / "artifacts" / "metrics.csv"
-    if not metrics_path.is_file():
+def _bench_report(run_path, config, inputs, data):
+    """Check the exact bytes used for the measurement against the completed report."""
+    from src.projects.lifecycle import _document
+    from src.research_lab.provenance import check_artifacts
+
+    card, digest = _document(run_path, "run_card.json")
+    check_artifacts(run_path, card)
+    hashes = {item["path"]: item["sha256"] for item in card.get("artifacts", [])}
+    expected = {**inputs, "artifacts/metrics.csv": sha256(data).hexdigest()}
+    if (any(hashes.get(k) != v for k, v in expected.items())
+            or _document(run_path, "config.json")[0] != config):
+        raise ValueError("Report inputs or metrics changed. Rerun in a new directory.")
+    return digest
+
+
+def _bench_launch(config):
+    """Read the declared idea before the subprocess, without blocking unrelated runs."""
+    idea_id = str(config.get("idea_id") or "").strip()
+    artifact_id = str(config.get("artifact_id") or "").strip()
+    if not idea_id and not artifact_id:
         return None
-    with metrics_path.open(encoding="utf-8-sig", newline="") as handle:
-        row = next(csv.DictReader(handle), None)
-    if not row:
+    try:
+        from src.projects.ids import kind_of
+        from src.projects.importer import legacy_id_map
+        from src.projects.shared import get_store
+        from src.projects.store import idea_definition_sha256
+
+        store = get_store()
+        if not idea_id:
+            idea_id = artifact_id if kind_of(artifact_id) == "idea" else legacy_id_map(store).get(artifact_id, "")
+        idea = store.get_idea(idea_id) if idea_id else None
+        if idea and idea.idea_id == idea_id and idea.kind in ("strategy", "factor"):
+            return idea_id, idea.project_id, idea_definition_sha256(idea)
+    except Exception:
+        # The engine can still produce a report. The write path below must
+        # refuse the measurement even if the idea becomes readable later.
         return None
-    # Same header normalisation as read_metrics_trade_count, so the two readers
-    # of this file cannot disagree about a column.
-    row = {(name or "").strip().lower(): value for name, value in row.items()}
-    metrics: dict[str, float] = {}
-    for column in _BENCH_METRIC_COLUMNS:
-        value = parse_finite_float(row.get(column))
-        if value is not None:
-            metrics[column] = value
-    return metrics
+    return None
 
 
 def _record_bench_if_declared(
-    config: dict[str, Any], run_path: Path, *, success: bool
+    config: dict[str, Any], run_path: Path, *, success: bool, launch: tuple[str, str, str] | None,
+    inputs: dict[str, str] | None = None,
 ) -> dict[str, Any] | None:
     """Record the run in the bench history of the idea its config declares.
 
@@ -122,13 +140,14 @@ def _record_bench_if_declared(
 
     One row is kept per distinct measurement. A rerun that reproduces a stored
     measurement is skipped atomically, even from another directory or
-    concurrent process, so copying a run cannot count as independent evidence; a rerun of the same directory whose metrics or window
-    changed is a new measurement and is recorded.
+    concurrent process. A changed measurement needs a new report directory.
 
     Args:
         config: Parsed ``config.json`` of the run.
         run_path: Resolved run directory.
         success: Whether the backtest engine finished successfully.
+        launch: Declared idea, project and definition digest captured before execution.
+        inputs: Strategy and config digests captured before the subprocess.
 
     Returns:
         ``None`` when the config declares neither id. Otherwise a dict with
@@ -163,13 +182,17 @@ def _record_bench_if_declared(
     try:
         from src.projects.ids import kind_of
         from src.projects.importer import legacy_id_map
-        from src.projects.run_artifacts import read_metrics_trade_count
-        from src.projects.runrefs import to_ref
+        from src.projects.run_artifacts import metrics_row, parse_finite_float
+        from src.research_lab.provenance import _file
         from src.projects.sdm_models import BenchResult
         from src.projects.shared import get_store
 
-        metrics = _read_bench_metrics(run_path)
-        if metrics is None:
+        if not (run_path / "artifacts/metrics.csv").is_file():
+            return _outcome("skipped", reason="artifacts/metrics.csv missing or empty")
+        data = _file(run_path, "artifacts/metrics.csv").read_bytes()
+        row, trade_count = metrics_row(data)
+        metrics = {k: v for k in _BENCH_METRIC_COLUMNS if (v := parse_finite_float(row.get(k))) is not None}
+        if not row:
             return _outcome("skipped", reason="artifacts/metrics.csv missing or empty")
         if not metrics:
             return _outcome(
@@ -178,7 +201,6 @@ def _record_bench_if_declared(
             )
         # A run without trades has nothing to measure decay against, and its
         # zero-valued metrics would read as a real collapse in performance.
-        trade_count = read_metrics_trade_count(run_path)
         if trade_count is None:
             return _outcome("skipped", reason="metrics.csv has no usable trade_count")
         if trade_count <= 0:
@@ -196,6 +218,9 @@ def _record_bench_if_declared(
         if idea is None or idea.kind == "hypothesis":
             return _outcome("failed", reason="idea_id names no strategy or factor idea")
 
+        if launch is None or launch[:2] != (idea_id, idea.project_id):
+            return _outcome("failed", reason="Idea unavailable or changed since launch. Check the idea and rerun.")
+        launch_sha256 = launch[2]
         result = BenchResult(
             artifact_id=idea_id,
             bench_type=bench_type,
@@ -204,12 +229,12 @@ def _record_bench_if_declared(
             run_dir=str(run_path),
             **metrics,
         )
-        if store.record_bench(result, once=True) is None:
+        if inputs is None:
+            return _outcome("failed", reason="Missing input hashes at launch. Rerun in a new directory.")
+        digest = _bench_report(run_path, config, inputs, data)
+        attrs = {"metrics": metrics, "bench_type": bench_type, "report_sha256": digest}
+        if store.record_bench(result, once=True, launch_sha256=launch_sha256, run_attrs=attrs) is None:
             return _outcome("skipped", reason="identical bench already recorded")
-        from src.projects.session import provenance
-
-        store.add_edge(idea.project_id, kind="run", src=idea_id, dst=to_ref(run_path).to_dict(),
-                       attrs={"metrics": metrics, "bench_type": bench_type}, **provenance())
         return _outcome("recorded", bench_type=bench_type)
     except Exception as exc:  # noqa: BLE001
         return _outcome("failed", reason=f"{type(exc).__name__}: {exc}")
@@ -271,6 +296,13 @@ def run_backtest(run_dir: str, *, roots: FileRoots) -> str:
         "simulate",
         message=f"running backtest engine (source={source})",
     )
+    launch = _bench_launch(config)
+    inputs = None
+    if launch:
+        try:
+            inputs = _bench_inputs(run_path)
+        except (OSError, ValueError):
+            launch = None
     runner = Runner(timeout=_backtest_timeout_seconds())
     try:
         result = runner.execute(
@@ -308,7 +340,7 @@ def run_backtest(run_dir: str, *, roots: FileRoots) -> str:
     else:
         state_store.mark_failure(run_path, f"backtest engine exited with code {result.exit_code}")
 
-    bench_record = _record_bench_if_declared(config, run_path, success=result.success)
+    bench_record = _record_bench_if_declared(config, run_path, success=result.success, launch=launch, inputs=inputs)
 
     emit_progress("finalize", message="collecting artifacts")
     artifacts_found = {name: str(path) for name, path in result.artifacts.items()}

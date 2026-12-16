@@ -279,7 +279,7 @@ def test_a_missing_total_value_is_an_error_not_a_zero_account(tmp_path, broker: 
 
 def test_the_connection_store_refuses_an_account_on_a_profile_that_takes_none(tmp_path) -> None:
     store = ConnectionStore(tmp_path / "connections.json")
-    store.ensure("ibkr", "ibkr-live-local-readonly", "IBKR")
+    store.ensure("ibkr", "ibkr-live-official-mcp-readonly", "IBKR MCP")
 
     with pytest.raises(ValueError, match="does not take an account"):
         store.select_account("ibkr", "U1234")
@@ -392,6 +392,392 @@ def test_quote_uses_the_newer_extended_hours_trade_and_retains_its_time(tmp_path
     row = _service(tmp_path).refresh()["positions"][0]
     assert row["market_price"] == 120
     assert "2026-10-12T21:00:00Z" in row["pricing_basis"]
+
+
+@pytest.mark.parametrize("duplicate", [True, False])
+def test_selected_account_counted_once_across_connections(tmp_path, broker, duplicate):
+    service = _service(tmp_path)
+    settings = service.settings_store
+    connections = settings.connection_store
+    connections.ensure("second", "robinhood-live-mcp-readonly", "Second")
+    other = ACCOUNT if duplicate else "5QR00009"
+    connections.select_account("second", other)
+    settings.save({"sources": [{"connection_id": name} for name in ("robinhood-live", "second")]})
+    snapshot = service.refresh()
+    assert snapshot["totals"]["usd"] == (1500 if duplicate else 3000)
+    assert snapshot["complete"] is not duplicate
+    assert snapshot["accounts"][0]["status"] == "ok"
+    assert [args["account_number"] for name, args in broker.calls if name == "get_portfolio"] == (
+        [ACCOUNT] if duplicate else [ACCOUNT, other]
+    )
+    if duplicate:
+        assert snapshot["accounts"][1]["error_code"] == "DuplicateBrokerAccount"
+        assert "Duplicate broker account" in snapshot["accounts"][1]["error"]
+        assert any("Account already counted" in msg for msg in snapshot["warnings"])
+        context = service.analysis_context()
+        assert context["complete"] is False and context["totals"]["usd"] == 1500
+        assert any("account_2 excluded" in msg for msg in context["warnings"])
+    assert ACCOUNT not in str(snapshot)
+
+
+@pytest.mark.parametrize("case", ["account", "second_page", "wrapper", "payload", "matching"])
+def test_conflicting_account_echo_excludes_entire_read(tmp_path, broker, case):
+    data = broker.replies["get_portfolio"]["structured_content"]["data"]
+    data["account_number"] = "5QR00009" if case == "account" else ACCOUNT
+    broker.replies["get_equity_positions"] = rh.positions([], next_page="more")
+    broker.page_replies["more"] = rh.positions([
+        dict(rh.position("AAPL", "1"), account_number="5QR00009" if case == "second_page" else ACCOUNT),
+    ])
+    if case == "wrapper":
+        broker.page_replies["more"]["account_number"] = "5QR00009"
+    if case == "payload":
+        broker.page_replies["more"]["structured_content"]["account_number"] = "5QR00009"
+    broker.quotes_by_symbol["AAPL"] = "100"
+    snapshot = _service(tmp_path).refresh()
+    assert snapshot["complete"] is (case == "matching")
+    if case != "matching":
+        assert not snapshot["positions"] and snapshot["totals"]["usd"] == 0
+        assert snapshot["accounts"][0]["error_code"] == "RobinhoodAccountMismatch"
+        assert "account" in snapshot["accounts"][0]["error"]
+        assert not any(name == "get_equity_quotes" for name, _ in broker.calls)
+    assert "5QR00009" not in str(snapshot) and ACCOUNT not in str(snapshot)
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_previous_robinhood_contract_cannot_back_new_account_evidence(tmp_path, broker, version):
+    service = _service(tmp_path)
+    snapshot = service.refresh()
+    assert service.latest()["complete"]
+    snapshot["accounts"][0]["portfolio_compatibility"]["contract_version"] = version
+    snapshot["snapshot_id"] = "legacy"
+    service.store.save_snapshot(snapshot)
+    assert service.latest() is None
+    assert service.snapshot_by_id("legacy") is None
+    assert service.refresh()["complete"]
+    assert service.changes(baseline_id="legacy")["status"] == "unavailable"
+
+
+def test_authorization_changed_during_selection_cannot_save_an_account(tmp_path, monkeypatch, broker):
+    from cli.commands.connectors import cmd_connector_select_account
+    from src.trading import connections
+    from src.config.loader import load_agent_config
+
+    client, store = _client(tmp_path, monkeypatch)
+    monkeypatch.setattr(connections, "ConnectionStore", lambda: store)
+    server = load_agent_config().mcp_servers["robinhood"]
+    server.auth.cache_dir = str(tmp_path)
+    entries = tmp_path / "mcp-oauth-token"
+    entries.mkdir()
+    read = broker.reply_for
+
+    def rotate(name, arguments):
+        result = read(name, arguments)
+        (entries / f"generation-{len(broker.calls)}").touch()
+        return result
+
+    monkeypatch.setattr(broker, "reply_for", rotate)
+    response = client.put("/api/connections/robinhood-live/account", json={"account_ref": ACCOUNT})
+    assert response.status_code == 400 and "Reload the account list" in response.text
+    assert not store.get("robinhood-live").account_ref
+    assert cmd_connector_select_account("robinhood-live", account=ACCOUNT) != 0
+    assert not store.get("robinhood-live").account_ref
+    assert broker.calls == [("get_accounts", {})] * 2
+
+
+@pytest.mark.parametrize("failure", ["cycle", "exception", "broker_error", "partial"])
+def test_bad_pagination_excludes_book_without_exposing_cursor(tmp_path, broker: _Broker, failure):
+    cursor = "private-cursor-value"
+    broker.replies["get_equity_positions"] = rh.positions([rh.position("AAPL", "1")], next_page=cursor)
+    if failure == "cycle":
+        broker.page_replies[cursor] = rh.positions([], next_page="another")
+        broker.page_replies["another"] = rh.positions([], next_page=cursor)
+    elif failure == "broker_error":
+        broker.page_replies[cursor] = {"status": "error", "error": f"invalid {cursor}"}
+    elif failure == "partial":
+        broker.page_replies[cursor] = rh.positions([])
+        broker.page_replies[cursor]["structured_content"]["partial"] = True
+
+    snapshot = _service(tmp_path).refresh()
+    assert not snapshot["complete"] and not snapshot["positions"]
+    assert snapshot["accounts"][0]["total_usd"] is None
+    assert cursor not in str(snapshot)
+    assert len(broker.calls) == (4 if failure == "cycle" else 3)
+    assert all(name != "get_equity_quotes" for name, _ in broker.calls)
+
+
+@pytest.mark.parametrize("metadata", [None, {"contract_version": 2}])
+def test_legacy_pagination_error_is_hidden_without_rewriting_archive(tmp_path, broker, metadata):
+    broker.replies["get_equity_positions"] = rh.positions([], next_page="missing")
+    service = _service(tmp_path)
+    legacy = service.refresh()
+    assert "next-page call failed" in service.latest()["accounts"][0]["error"]
+    legacy["snapshot_id"] = "previous-error"
+    row = legacy["accounts"][0]
+    row["portfolio_compatibility"] = metadata
+    row["error"] = "opaque-cursor-from-broker"
+    service.store.save_snapshot(legacy)
+    assert "opaque-cursor-from-broker" in str(service.store.get("previous-error"))
+    for visible in (service.latest(), service.snapshot_by_id("previous-error")):
+        assert visible and not visible["complete"]
+        assert "opaque-cursor-from-broker" not in str(visible)
+        assert "refresh" in visible["accounts"][0]["error"]
+
+
+def test_named_direct_reads_use_selected_account_on_every_page(tmp_path, broker, capsys, monkeypatch):
+    import json
+    from cli.commands.connectors import cmd_connector_positions
+    from src.tools.trading_connector_tool import TradingAccountTool, TradingPositionsTool
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    _service(tmp_path)
+    broker.replies["get_equity_positions"] = rh.positions([rh.position("AAPL", "1")], next_page="cursor-2")
+    broker.page_replies["cursor-2"] = rh.positions([rh.position("MSFT", "2")])
+    account = json.loads(TradingAccountTool().execute(connection_id="robinhood-live"))
+    assert account["status"] == "ok" and account["profile_id"] == "robinhood-live-mcp-readonly"
+    options = dict(connection="robinhood-live-mcp-readonly", connection_id="robinhood-live")
+    result = json.loads(TradingPositionsTool().execute(**options))
+    assert [p["symbol"] for p in result["positions"]] == ["AAPL", "MSFT"]
+    assert cmd_connector_positions(options["connection"], connection_id=options["connection_id"]) == 0
+    assert "MSFT" in capsys.readouterr().out
+    assert broker.calls == [("get_portfolio", {"account_number": ACCOUNT})] + [
+        ("get_equity_positions", {"account_number": ACCOUNT}),
+        ("get_equity_positions", {"account_number": ACCOUNT, "cursor": "cursor-2"}),
+    ] * 2
+
+
+@pytest.mark.parametrize("change", ["missing", "override", "wrong_profile", "orders"])
+def test_named_direct_reads_reject_wrong_scope_before_call(tmp_path, broker, change, monkeypatch):
+    import json
+    from src.tools.trading_connector_tool import TradingOrdersTool, TradingPositionsTool
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    _service(tmp_path, account_ref="" if change == "missing" else ACCOUNT)
+    tool = TradingOrdersTool() if change == "orders" else TradingPositionsTool()
+    result = json.loads(tool.execute(connection_id="robinhood-live",
+                                    connection="robinhood-live-mcp" if change == "wrong_profile" else "robinhood-live-mcp-readonly",
+                                    account="5QR00009" if change == "override" else None))
+    assert result["status"] == "error" and not broker.calls
+    assert ACCOUNT not in str(result) and "5QR00009" not in str(result)
+
+
+@pytest.mark.parametrize("change", ["echo", "before_next", "last"])
+def test_named_direct_read_rejects_account_switch(tmp_path, broker, monkeypatch, change):
+    import json
+    from src.tools.trading_connector_tool import TradingPositionsTool
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    _service(tmp_path)
+    broker.replies["get_equity_positions"] = rh.positions([rh.position("AAPL", "1")], next_page="cursor-2")
+    broker.page_replies["cursor-2"] = rh.positions([rh.position("MSFT", "2")])
+    if change == "echo":
+        broker.page_replies["cursor-2"]["account_number"] = "5QR00009"
+    reply = broker.reply_for
+
+    def switched(name, arguments):
+        if (change == "before_next" and "cursor" not in arguments) or (change == "last" and "cursor" in arguments):
+            ConnectionStore().select_account("robinhood-live", "5QR00009")
+        return reply(name, arguments)
+
+    monkeypatch.setattr(broker, "reply_for", switched)
+    result = json.loads(TradingPositionsTool().execute(connection_id="robinhood-live", connection="robinhood-live-mcp-readonly"))
+    assert result["status"] == "error" and "positions" not in result
+    assert len(broker.calls) == (1 if change == "before_next" else 2)
+    assert ACCOUNT not in str(result) and "5QR00009" not in str(result)
+
+
+@pytest.mark.parametrize("operation", ["account", "positions", "orders"])
+def test_unauthorized_cli_read_cannot_look_like_empty_portfolio(tmp_path, broker, monkeypatch, capsys, operation):
+    from cli.commands import common, connectors
+    from src.config.loader import load_agent_config
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    _service(tmp_path)
+    load_agent_config().mcp_servers["robinhood"].enabled_tools.append("get_equity_orders")
+    monkeypatch.setattr("src.live.registry.has_cached_oauth_token", lambda *_: False)
+    command = getattr(connectors, f"cmd_connector_{operation}")
+    if operation == "orders":
+        rc = command("robinhood-live-mcp", account=ACCOUNT)
+    else:
+        rc = command("robinhood-live-mcp-readonly", connection_id="robinhood-live")
+    output = capsys.readouterr().out
+    assert rc == common.EXIT_RUN_FAILED
+    assert "authorize" in output and "No positions" not in output
+    assert not broker.calls
+
+
+def test_large_positions_agent_pages_are_bound_to_first_read(tmp_path, broker, monkeypatch):
+    import json
+    from src.product.result_artifacts import deliver_tool_result
+    from src.tools.trading_connector_tool import TradingPositionsTool
+    from src.providers.session_context import bind_llm_session_id, reset_llm_session_id
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    _service(tmp_path)
+    expected = [f"A{i:03}" for i in range(130)]
+    broker.replies["get_equity_positions"] = rh.positions([rh.position(s, "2") for s in expected])
+    tool = TradingPositionsTool()
+
+    def read(**kwargs):
+        raw = tool.execute(connection_id="robinhood-live", **kwargs)
+        return json.loads(deliver_tool_result(raw, None, None, tool_name=tool.name))
+
+    first = read()
+    cursor = first["next_page_cursor"]
+    assert first["page"]["totals"]["positions"] == len(expected)
+    assert first["environment"] == "live" and first["page"]["connection_id"] == "robinhood-live"
+    assert read(page_cursor=cursor, account="other")["status"] == "error"
+    token = bind_llm_session_id("other-session")
+    try:
+        assert read(page_cursor=cursor)["status"] == "error"
+    finally:
+        reset_llm_session_id(token)
+    broker.replies["get_equity_positions"] = rh.positions([])
+    symbols = []
+    page = first
+    while True:
+        assert page["page"]["offsets"]["positions"] == len(symbols)
+        symbols.extend(row["symbol"] for row in page["positions"])
+        if "next_page_cursor" not in page:
+            break
+        page = read(page_cursor=page["next_page_cursor"])
+    assert symbols == expected
+    ConnectionStore().select_account("robinhood-live", "5QR00009")
+    assert read(page_cursor=cursor)["status"] == "error"
+    assert len(broker.calls) == 1
+
+
+@pytest.mark.parametrize(("layer", "flags"), [
+    ("balance", {"partial": True}),
+    ("balance", {"success": False}),
+    ("power", {"truncated": True}),
+    ("power", {"error": "private-error"}),
+    ("power", {"account_number": "5QR77777"}),
+    ("power", {"display_currency": "EUR"}),
+])
+def test_inconsistent_balance_is_excluded_from_portfolio(tmp_path, broker, layer, flags):
+    reply = rh.portfolio()
+    balance = reply["structured_content"]["data"]
+    (balance if layer == "balance" else balance["buying_power"]).update(flags)
+    broker.replies["get_portfolio"] = reply
+    broker.replies["get_equity_positions"] = rh.positions([])
+    snapshot = _service(tmp_path).refresh()
+    assert snapshot["accounts"][0]["status"] == "error"
+    assert not snapshot["complete"] and not snapshot["positions"]
+    assert "private-error" not in str(snapshot) and "5QR77777" not in str(snapshot)
+
+
+def test_previous_balance_contract_requires_refresh_without_erasing_snapshot(tmp_path, broker):
+    service = _service(tmp_path)
+    snapshot = service.refresh()
+    assert snapshot["accounts"][0]["status"] == "ok"
+    snapshot["snapshot_id"] = "legacy-balance"
+    snapshot["accounts"][0]["portfolio_compatibility"]["contract_version"] = 3
+    service.store.save_snapshot(snapshot)
+    assert service.store.get("legacy-balance") is None
+    assert service.snapshot_by_id("legacy-balance") is None
+    assert service.latest() is None
+    fresh = service.refresh()
+    assert service.latest()["snapshot_id"] == fresh["snapshot_id"]
+    with service.store._connect() as db:
+        saved = db.execute("SELECT payload FROM portfolio_snapshots WHERE id = ?", ("legacy-balance",)).fetchone()
+    import json
+
+    assert json.loads(saved[0]) == snapshot
+
+
+@pytest.mark.parametrize("case", ["missing", "conflict", "orders", "other", "partial", "bad_total", "healthy"])
+def test_profile_direct_reads_require_consistent_account_and_mapped_result(tmp_path, broker, monkeypatch, case):
+    import json
+    from src.config.loader import load_agent_config
+    from src.tools.trading_connector_tool import TradingAccountTool, TradingOrdersTool
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+
+    load_agent_config().mcp_servers["robinhood"].enabled_tools.append("get_equity_orders")
+    broker.replies["get_equity_orders"] = rh.envelope("get_equity_orders", {"orders": []})
+    tool = TradingOrdersTool() if case == "orders" else TradingAccountTool()
+    options = dict(connection="robinhood-live-mcp-readonly", account=ACCOUNT)
+    if case == "missing":
+        options.pop("account")
+    elif case == "conflict":
+        from src.trading.service import get_account
+
+        with pytest.raises(ValueError, match="account"):
+            get_account(options["connection"], account=ACCOUNT, account_number="5QR77777", interactive_oauth=False)
+        assert not broker.calls
+        return
+    elif case == "other":
+        broker.replies["get_portfolio"] = rh.portfolio(account_number="5QR77777")
+    elif case == "partial":
+        broker.replies["get_portfolio"] = rh.portfolio(partial=True)
+    elif case == "bad_total":
+        broker.replies["get_portfolio"] = rh.portfolio(total_value="invalid")
+    result = json.loads(tool.execute(**options))
+    if case == "healthy":
+        assert result["status"] == "ok" and result["account"]["portfolio_value"] == "1500.00"
+        assert ACCOUNT not in str(result) and "structured_content" not in result
+        assert broker.calls == [("get_portfolio", {"account_number": ACCOUNT})]
+        return
+    assert result["status"] == "error"
+    assert "5QR77777" not in str(result) and "structured_content" not in result
+    if case in {"missing", "orders"}:
+        assert not broker.calls
+        expected = "account" if case == "missing" else "profile"
+        assert expected in result["error"].lower()
+    else:
+        assert broker.calls == [("get_portfolio", {"account_number": ACCOUNT})]
+
+
+@pytest.mark.parametrize("operation", ["positions", "orders"])
+@pytest.mark.parametrize("wrong_account", [False, True])
+def test_cli_profile_rechecks_each_account_echo_before_display(broker, capsys, operation, wrong_account):
+    from cli.commands.connectors import cmd_connector_orders, cmd_connector_positions
+    from src.config.loader import load_agent_config
+
+    name = "get_equity_" + operation
+    command = cmd_connector_positions if operation == "positions" else cmd_connector_orders
+    load_agent_config().mcp_servers["robinhood"].enabled_tools.append("get_equity_orders")
+    broker.replies[name] = rh.envelope(name, {operation: [], "next": "later"})
+    broker.page_replies["later"] = rh.envelope(name, {operation: []})
+    broker.page_replies["later"]["account_number"] = "5QR77777" if wrong_account else ACCOUNT
+    assert command("robinhood-live-mcp") != 0 and not broker.calls
+    code = command("robinhood-live-mcp", account=ACCOUNT)
+    output = capsys.readouterr().out
+    assert (code != 0) == wrong_account, output
+    assert "5QR77777" not in output
+    assert broker.calls == [(name, {"account_number": ACCOUNT}), (name, {"account_number": ACCOUNT, "cursor": "later"})]
+
+
+@pytest.mark.parametrize("size", [1, 250])
+def test_robinhood_orders_keep_broker_scope_and_redact_on_every_page(tmp_path, broker, monkeypatch, size, capsys):
+    import json
+    from cli.commands.connectors import cmd_connector_orders
+    from src.config.loader import load_agent_config
+    from src.product.result_artifacts import deliver_tool_result
+    from src.tools.trading_connector_tool import TradingOrdersTool
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    load_agent_config().mcp_servers["robinhood"].enabled_tools.append("get_equity_orders")
+    rows = [{"symbol": f"A{i:03}", "account_number": ACCOUNT, "state": "filled"} for i in range(size)]
+    broker.replies["get_equity_orders"] = rh.envelope("get_equity_orders", {"orders": rows})
+    tool = TradingOrdersTool()
+    options = dict(connection="robinhood-live-mcp", account=ACCOUNT)
+    assert json.loads(tool.execute(**options, include_executions=True))["status"] == "error"
+    assert not broker.calls
+    symbols = []
+    while True:
+        raw = deliver_tool_result(tool.execute(**options), None, None, tool_name=tool.name)
+        assert ACCOUNT not in raw and "structured_content" not in raw
+        page = json.loads(raw)
+        assert page["order_scope"] == "broker_reported" and "open_orders" not in page
+        symbols.extend(row["symbol"] for row in page["orders"])
+        if "next_page_cursor" not in page:
+            break
+        options["page_cursor"] = page["next_page_cursor"]
+    assert symbols == [row["symbol"] for row in rows] and len(broker.calls) == 1
+    assert cmd_connector_orders(options["connection"], account=ACCOUNT) == 0
+    output = capsys.readouterr().out
+    assert ACCOUNT not in output and symbols[-1] in output and "broker_reported" in output
 
 
 def test_snapshot_follows_oauth_route_but_not_token_rotation(tmp_path, broker):

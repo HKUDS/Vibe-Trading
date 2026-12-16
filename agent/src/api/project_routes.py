@@ -223,8 +223,10 @@ def register_project_routes(app: FastAPI, require_auth: Any, require_write_auth:
 
     @app.get("/api/projects/notes/{note_id}/compare", dependencies=read)
     def compare(note_id: str, from_revision: Optional[int] = None, to_revision: Optional[int] = None,
+                from_identity: Optional[str] = None, to_identity: Optional[str] = None,
                 format: Optional[Literal["json", "markdown"]] = None) -> dict[str, Any]:
         args = {k: v for k, v in {"from_revision": from_revision, "to_revision": to_revision,
+                                  "from_identity": from_identity, "to_identity": to_identity,
                                   "format": format}.items() if v is not None}
         return _reply(_read_tool().execute(action="compare", id=note_id, **args))
 

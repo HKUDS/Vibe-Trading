@@ -30,6 +30,8 @@ are skipped rather than guessed at.
 from __future__ import annotations
 
 import csv
+from decimal import Decimal, InvalidOperation
+from io import StringIO
 import json
 import logging
 import math
@@ -357,43 +359,52 @@ def read_run_status(run_dir: str | Path) -> str | None:
     return status.strip()
 
 
-def read_metrics_trade_count(run_dir: str | Path) -> int | None:
-    """``trade_count`` from the ``artifacts/metrics.csv`` header row.
+def metrics_row(data: bytes) -> tuple[dict[str, str], int | None]:
+    """Parse one unambiguous engine measurement and its exact trade count.
 
-    The engine writes metrics.csv as one header row of metric names plus one
-    value row. Returns ``None`` when the file is missing, has no value row,
-    lacks a ``trade_count`` column, or the value is not a finite number —
-    the ingestion gate treats all of these as zero trades, fail-closed.
+    Args:
+        data: Original metrics CSV bytes.
+
+    Returns:
+        Normalized columns and a nonnegative integral count when available.
+
+    Raises:
+        ValueError: Duplicate columns, malformed data or multiple measurements.
+    """
+    reader = csv.reader(StringIO(data.decode("utf-8-sig"), newline=""), strict=True)
+    try:
+        columns = [name.strip().lower() for name in next(reader, [])]
+        values = next(reader, [])
+        if not values:
+            return {}, None
+        if (len(set(columns)) != len(columns) or not all(columns)
+                or len(values) != len(columns) or next(reader, None) is not None):
+            raise ValueError("Expected one metrics row with unique columns. Rerun in a new directory.")
+    except csv.Error as exc:
+        raise ValueError("Invalid metrics CSV. Rerun in a new directory.") from exc
+    row = dict(zip(columns, values, strict=True))
+    try:
+        count = Decimal(row.get("trade_count", ""))
+        if count.is_finite() and 0 <= count <= 2**63 - 1 and count == count.to_integral_value():
+            return row, int(count)
+    except InvalidOperation:
+        pass
+    return row, None
+
+
+def read_metrics_trade_count(run_dir: str | Path) -> int | None:
+    """Read the trade count for evidence ingestion.
 
     Args:
         run_dir: Backtest run directory.
 
     Returns:
-        The trade count truncated to ``int``, or ``None`` in the cases above or when the file is
-        unreadable.
+        Exact count or None for missing, malformed or ambiguous evidence.
     """
     path = Path(run_dir) / "artifacts" / "metrics.csv"
     try:
-        with path.open(newline="", encoding="utf-8-sig") as handle:
-            reader = csv.reader(handle)
-            header = next(reader, None)
-            if header is None:
-                return None
-            normalized = [name.strip().lower() for name in header]
-            if "trade_count" not in normalized:
-                return None
-            column = normalized.index("trade_count")
-            value_row = next(reader, None)
-            if value_row is None or column >= len(value_row):
-                return None
-            value = parse_finite_float(value_row[column])
-            if value is None:
-                return None
-            return int(value)
-    except _UNREADABLE_ERRORS as exc:
-        logger.warning(
-            "metrics.csv at %s is unreadable (%s); treated as unusable", path, exc
-        )
+        return metrics_row(path.read_bytes())[1]
+    except (OSError, ValueError):
         return None
 
 

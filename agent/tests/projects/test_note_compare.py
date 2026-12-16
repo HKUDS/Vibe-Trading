@@ -237,3 +237,35 @@ def test_compare_reports_pure_evidence_reordering(tmp_path):
         "order_changed": True,
         "changed": True,
     }
+
+
+def test_compare_uses_only_the_filed_paper_binding(tmp_path):
+    from dataclasses import replace
+    from src.projects.note_compare import compare_revisions
+
+    store = NoteStore(tmp_path / "projects")
+    note = _save(store).revision
+    link = dict(edge_id="original", kind="paper", available_at_filing=True, run_id="experiment",
+                attachment_sha256="a"*64, version="b"*64, report_sha256="c"*64,
+                confirmed_sessions=2, confirmed_sha256="d"*64, history_schema="paper-closes-v4")
+    first = replace(note, review_links=[link])
+    next_link = dict(link, compared_revision=1, compared_identity=first.identity_hash, new_confirmed_sessions=0)
+    second = replace(first, revision_number=2, review_links=[next_link])
+
+    def rows(**kwargs):
+        other = replace(second, review_links=[dict(next_link, **kwargs)])
+        return compare_revisions(first, other)["paper_comparison"]
+
+    assert rows()[0]["status"] == "matches"
+    for identity in (None, "0"*64):
+        item, = rows(compared_identity=identity, confirmed_sessions=3, new_confirmed_sessions=1)
+        assert item["status"] == "no_baseline" and "new_confirmed_sessions" not in item
+    assert rows(available_at_filing=False)[0]["status"] == "unavailable"
+    assert rows(confirmed_sha256="e"*64)[0]["status"] == "no_baseline"
+    assert rows(confirmed_sessions=4)[0]["status"] == "no_baseline"
+    assert rows(history_schema="paper-closes-v3")[0]["status"] == "no_baseline"
+    assert rows(attachment_sha256="e"*64)[0]["status"] == "rebound"
+    assert rows(version="f"*64)[0]["status"] == "rebound"
+    assert [row["status"] for row in rows(edge_id="replaced")] == ["removed", "added"]
+    assert "paper_comparison" not in compare_revisions(first, replace(second, review_links=None))
+    store.close()

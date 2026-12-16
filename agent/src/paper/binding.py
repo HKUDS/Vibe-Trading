@@ -3,17 +3,20 @@
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-import json
+from hashlib import sha256
 from pathlib import Path
 from time import monotonic
 from uuid import uuid4
 
+from src.research_lab.provenance import evidence_json
+
 from .personal import SOURCE, observations
-from .calendar import local_day, next_session, session
+from .calendar import close_date_bound, local_day, next_session, session
+from .corporate import require_actions
 from .fees import decimal, schedule_defaults, snapshot
-from .ledger import Ledger, encode, timestamp
+from .ledger import Ledger, checked_decision, encode, timestamp
 from .prices import Instrument, Prices, last_completed_day, lookup, normalize
-from .strategy import Strategy, evaluate_strategy, load_run
+from .strategy import Strategy, _load_run_with_report, evaluate_strategy, execution_terms
 
 
 @dataclass(frozen=True)
@@ -26,11 +29,12 @@ class Binding:
     level: str
     first_day: date
     targets: dict
+    report_sha256: str | None = None
 
     @property
     def identity(self):
         """Identify a creation request independently of its processing time."""
-        return [self.run, self.strategy.digest]
+        return [self.run, self.strategy.digest] + ([self.report_sha256] if self.report_sha256 else [])
 
     @property
     def differences(self) -> dict:
@@ -50,6 +54,12 @@ class Binding:
         """
         db = ledger.connection
         account = ledger.account(account_id)
+        if "cash_execution" in self.strategy.config:
+            if account["fee_schedule"] != "engine":
+                raise ValueError("Alpha portfolios require the engine fee schedule")
+            etfs = set(self.strategy.config["cash_execution"]["etfs"])
+            if any(item.is_etf != (item.symbol in etfs) for item in self.instruments):
+                raise ValueError("ETF metadata differs from the historical strategy")
         for item in self.instruments:
             if item.currency != account["base_currency"]:
                 raise ValueError("strategy_currency_mismatch")
@@ -64,10 +74,12 @@ class Binding:
                 ),
             )
             existing = db.execute("SELECT * FROM symbols WHERE symbol=?", (item.symbol,)).fetchone()
-            if (existing["market"], existing["currency"]) != (item.market, item.currency):
+            if (existing["market"], existing["currency"], existing["is_etf"], existing["listing_date"]) != (
+                item.market, item.currency, int(item.is_etf), item.listing_date.isoformat() if item.listing_date else None,
+            ):
                 raise ValueError("instrument_identity_changed")
         market = self.instruments[0].market
-        overrides = json.loads(account["fee_overrides"])
+        overrides = evidence_json(account["fee_overrides"])
         config = self.strategy.config
         overrides[market] = {
             k: str(decimal(config[k]))
@@ -75,7 +87,7 @@ class Binding:
             if k in config and decimal(config[k]) != decimal(value)
         }
         snapshot(account["fee_schedule"], market, overrides[market])
-        lots = json.loads(account["hk_lot_sizes"])
+        lots = evidence_json(account["hk_lot_sizes"])
         for code, lot in (config.get("hk_lot_sizes") or {}).items():
             if type(lot) is not int or lot <= 0:
                 raise ValueError("invalid_hk_lot_size")
@@ -95,11 +107,7 @@ class Binding:
             (
                 key,
                 self.run,
-                "orders"
-                if "order_symbols" in config
-                else "personal"
-                if self.strategy.source == SOURCE
-                else "generate",
+                self.strategy.interface,
                 self.strategy.config_json,
                 self.level,
                 account_id,
@@ -109,6 +117,9 @@ class Binding:
             "INSERT INTO strategy_versions VALUES (?,?,?,?,?,?)",
             (account_id, key, self.strategy.digest, self.strategy.source, stamp, stamp),
         )
+        execution, _ = execution_terms(db, ledger.account(account_id), self.strategy)
+        # A dropped receipt field must not silently downgrade a new binding to legacy.
+        db.execute("INSERT INTO meta(key,value) VALUES(?,?)", ("execution:" + key, execution))
         ledger.event(
             account_id,
             as_of,
@@ -117,6 +128,11 @@ class Binding:
             {
                 "version": self.strategy.digest,
                 "binding_id": key,
+                # Null means there was no report. Absence of both fields
+                # belongs to older ledgers. Do not expose a local path.
+                "report_sha256": self.report_sha256,
+                "run_ref_sha256": sha256(self.run.encode()).hexdigest(),
+                "execution_sha256": execution,
                 "source": "paper_raw",
                 "differences": self.differences,
             },
@@ -139,13 +155,15 @@ class Binding:
 
 
 def _store(db, account, digest, day, targets, level, as_of):
+    from backtest.engines._market_hooks import strip_local_prefix
+
     personal = account["strategy_interface"] == "personal"
-    market = normalize(json.loads(account["strategy_config"])["codes"][0].removeprefix("local:"))[1]
+    market = normalize(strip_local_prefix(evidence_json(account["strategy_config"])["codes"][0]))[1]
     field = (
         "orders" if account["strategy_interface"] == "orders" else "observation" if personal else "weights"
     )
     payload = {"isolation": level, field: targets}
-    params = snapshot(account["fee_schedule"], market, json.loads(account["fee_overrides"]).get(market, {}))
+    params = snapshot(account["fee_schedule"], market, evidence_json(account["fee_overrides"]).get(market, {}))
     db.execute(
         """INSERT OR IGNORE INTO strategy_targets VALUES (?,?,?,?,?,?,?)""",
         (
@@ -161,20 +179,17 @@ def _store(db, account, digest, day, targets, level, as_of):
 
 
 def _begin(config, day, market):
+    if "start_date" in config:
+        # The backtest includes warmup inside its requested price range.
+        # Extending the left edge changes expanding statistics in Paper.
+        return date.fromisoformat(config["start_date"][:10])
     warmup = config.get("warmup_bars") or 250
-    if config.get("evaluation_start_date"):
-        warmup = max(
-            warmup,
-            (
-                date.fromisoformat(config["evaluation_start_date"]) - date.fromisoformat(config["start_date"])
-            ).days,
-        )
     cursor = day
     while warmup > 0 and cursor > date(2005, 1, 4):
         cursor -= timedelta(days=1)
         if session(market, cursor):
             warmup -= 1
-    return min(cursor, date.fromisoformat(config["start_date"])) if "start_date" in config else cursor
+    return cursor
 
 
 def _history(db, data, symbols, day):
@@ -205,6 +220,7 @@ def _history(db, data, symbols, day):
                     high=bar.high * factor,
                     low=bar.low * factor,
                     close=bar.close * factor,
+                    volume=bar.volume * Decimal(event["ratio"]),
                 )
         result[symbol] = series
     return result
@@ -239,8 +255,125 @@ def _personal(strategy, history, day):
     return observations(strategy.config["signal_parameters"]["model"], frames, [day])[day]
 
 
+def _add_sessions(expected, market, attached, through, limit):
+    first = first_strategy_session(market, datetime.fromisoformat(attached)).day
+    day = close_date_bound(market, through)
+    while day >= first and (limit is None or len(expected) < limit):
+        current = session(market, day)
+        if current and current.closes <= through:
+            expected.add(day.isoformat())
+        day -= timedelta(days=1)
+
+
+def account_closes(db, aid, limit=None):
+    """Collect elapsed strategy sessions across replacements and detachments.
+
+    Args:
+        db: Paper ledger in a read transaction.
+        aid: Account identifier.
+        limit: Maximum number of latest exchange sessions, or all sessions.
+
+    Returns:
+        Expected dates across bindings and the current settlement bound.
+    """
+    from .prices import _CURRENCIES
+
+    expected, bound = strategy_closes(db, aid, limit)
+    if limit is not None and len(expected) >= limit:
+        return expected, bound
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='events'").fetchone():
+        return expected, bound
+    # Binding.apply requires all instruments to share the account currency.
+    # Detached accounts no longer store a strategy config. Only infer a
+    # calendar when there is a unique market for that currency.
+    currency, cursor = db.execute("SELECT base_currency,cursor_utc FROM accounts WHERE id=?", (aid,)).fetchone()
+    markets = [key for key, value in _CURRENCIES.items() if value == currency]
+    if len(markets) != 1:
+        return expected, bound
+    # Each replacement or detach ends the preceding attachment. Never
+    # extend a detached interval through subsequent manual activity.
+    end = None
+    for stamp, code, detail in db.execute(
+        """SELECT instant,code,detail FROM events WHERE account_id=? AND kind='strategy'
+           AND code IN ('attach','detach') ORDER BY id DESC""", (aid,)
+    ):
+        try:
+            if code == "attach" and end is not None:
+                receipt = evidence_json(detail)
+                version = db.execute(
+                    """SELECT sha256,stored_at_utc,effective_from_utc FROM strategy_versions
+                       WHERE account_id=? AND binding_id=?""", (aid, receipt["binding_id"])
+                ).fetchmany(2)
+                if len(version) == 1 and tuple(version[0]) == (receipt["version"], stamp, stamp):
+                    _add_sessions(expected, markets[0], stamp, min(end, datetime.fromisoformat(cursor)), limit)
+                    if limit is not None and len(expected) >= limit:
+                        break
+            end = datetime.fromisoformat(stamp)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            break
+    return expected, bound
+
+
+def strategy_closes(db, aid, limit=None, *, binding_id=None):
+    """Find elapsed closes even when both decision and valuation rows were lost.
+
+    Args:
+        db: Paper ledger in a read transaction.
+        aid: Account identifier.
+        limit: Maximum number of latest exchange sessions, or all since attachment.
+        binding_id: Specific attachment for historical review, defaulting to the active one.
+
+    Returns:
+        Expected session dates and the inclusive settlement date bound. Manual
+        accounts have no bound. An unreadable strategy clock permits no closes.
+    """
+
+    # Account balances remain independent of research artifacts. Only use
+    # the ledger's attachment clock, never today's date or the original run.
+    from backtest.engines._market_hooks import strip_local_prefix
+
+    account = db.execute(
+        """SELECT a.cursor_utc, a.strategy_config,
+                  (SELECT CASE WHEN count(*)=1 THEN min(v.stored_at_utc) END
+                   FROM strategy_versions v WHERE v.account_id=a.id AND v.binding_id=coalesce(?,a.binding_id))
+           FROM accounts a WHERE a.id=? AND a.mode='strategy'""", (binding_id, aid)
+    ).fetchone()
+    if not account:
+        return set(), None
+    cursor, config, attached = account
+    try:
+        market = normalize(strip_local_prefix(evidence_json(config)["codes"][0]))[1]
+        through = datetime.fromisoformat(cursor)
+        bound = close_date_bound(market, through)
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError):
+        return set(), ""
+    try:
+        expected = set()
+        _add_sessions(expected, market, attached, through, limit)
+        return expected, bound.isoformat()
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError):
+        # Missing attachment evidence cannot extend the account's settlement clock.
+        return set(), bound.isoformat()
+
+
+def first_strategy_session(market: str, as_of: datetime):
+    """Find the first session whose commitment is still open at attachment.
+
+    Args:
+        market: Strategy exchange calendar.
+        as_of: Time the strategy was attached to the account.
+
+    Returns:
+        First eligible exchange session.
+    """
+    day = next_session(market, local_day(market, as_of))
+    if as_of >= day.commitment:
+        day = next_session(market, day.day + timedelta(days=1))
+    return day
+
+
 def prepare(
-    prices: Prices, run_dir: str | Path, as_of: datetime, *, deadline=None, metadata=lookup
+    prices: Prices, run_dir: str | Path, as_of: datetime, *, deadline=None, metadata=lookup, report_sha256=None
 ) -> Binding:
     """Test the actual run before creating or changing an account.
 
@@ -250,11 +383,12 @@ def prepare(
         as_of: Current cutoff.
         deadline: Optional monotonic deadline.
         metadata: Instrument resolver.
+        report_sha256: Optional original report digest to verify before trial.
 
     Returns:
         Verified source, execution metadata and a trial decision.
     """
-    strategy = load_run(run_dir)
+    strategy, report_sha256 = _load_run_with_report(run_dir, report_sha256=report_sha256)
     from .prices import instrument_from_row
 
     def resolve(symbol):
@@ -263,9 +397,7 @@ def prepare(
 
     instruments = tuple(resolve(symbol) for symbol in strategy.symbols.values())
     market = instruments[0].market
-    day = next_session(market, local_day(market, as_of))
-    if as_of >= day.commitment:
-        day = next_session(market, day.day + timedelta(days=1))
+    day = first_strategy_session(market, as_of)
     symbols = {item.symbol: item.market for item in instruments}
     data = prices.read(
         symbols,
@@ -274,21 +406,26 @@ def prepare(
         as_of,
         deadline=deadline,
     )
-    history = _history(prices.ledger.connection, data, symbols, day.day)
-    targets, level = evaluate_strategy(strategy, history, day.day, _timeout(deadline))
+    # An intraday attachment is a trial only. The next real decision still
+    # requires today's close once that session is complete.
+    cutoff = min(day.day, last_completed_day(market, as_of) + timedelta(days=1))
+    require_actions(prices.ledger.connection, strategy.config, cutoff - timedelta(days=1))
+    history = _history(prices.ledger.connection, data, symbols, cutoff)
+    targets, level = evaluate_strategy(strategy, history, cutoff, _timeout(deadline), deadline=deadline)
     if strategy.source == SOURCE:
         targets = _personal(strategy, history, day.day)
     if "order_symbols" in strategy.config:
         targets = []  # Trial only. The actual ledger is available after creation.
-    return Binding(strategy, str(run_dir), instruments, level, day.day, targets)
+    return Binding(strategy, str(run_dir), instruments, level, day.day, targets, report_sha256)
 
 
-def decisions(ledger, account, prices, as_of, timeline, deadline):
+def decisions(ledger, account, binding, prices, as_of, timeline, deadline):
     """Calculate missing targets outside the write lock with per-day input cutoffs.
 
     Args:
         ledger: Account store.
         account: Account snapshot for optimistic validation.
+        binding: Verified strategy inputs for this snapshot.
         prices: Raw price reader.
         as_of: Knowledge cutoff.
         timeline: Upcoming paper events.
@@ -299,28 +436,27 @@ def decisions(ledger, account, prices, as_of, timeline, deadline):
     """
     db = ledger.connection
     key = account["id"], account["binding_id"]
-    version = db.execute(
-        "SELECT * FROM strategy_versions WHERE account_id=? AND binding_id=?", key
-    ).fetchone()
-    strategy = Strategy(version["source"], account["strategy_config"])
-    if strategy.digest != version["sha256"]:
-        raise ValueError("strategy_digest_mismatch")
+    strategy = binding.strategy
     symbols = {symbol: normalize(symbol)[1] for symbol in strategy.symbols.values()}
     market = next(iter(symbols.values()))
     days = [
         s.day
         for _, _, phase, s in timeline
-        if phase == "open" and timestamp(s.commitment) > version["stored_at_utc"]
+        if phase == "open" and timestamp(s.commitment) > binding.stored_at
     ]
-    following = next_session(market, last_completed_day(market, as_of) + timedelta(days=1))
+    completed = last_completed_day(market, as_of)
+    following = next_session(market, completed + timedelta(days=1))
     if (
-        timestamp(following.commitment) > version["stored_at_utc"]
+        timestamp(following.commitment) > binding.stored_at
         and following.day not in days
         and (not days or (following.day - days[-1]).days <= 14)
     ):
         days.append(following.day)
     if account["strategy_interface"] == "orders":
         days = days[:1]
+    if days:
+        # Validate even cached decisions, before persisting any new target.
+        require_actions(db, strategy.config, min(completed, days[-1]))
     result = {}
     data = None
     for day in days:
@@ -354,7 +490,9 @@ def decisions(ledger, account, prices, as_of, timeline, deadline):
                             )
                         ],
                     }
-                targets, level = evaluate_strategy(strategy, history, day, _timeout(deadline), state=state)
+                targets, level = evaluate_strategy(
+                    strategy, history, day, _timeout(deadline), state=state, deadline=deadline
+                )
             with ledger.transaction():
                 if ledger.account(account["id"])["ledger_seq"] != account["ledger_seq"]:
                     return {}
@@ -364,5 +502,8 @@ def decisions(ledger, account, prices, as_of, timeline, deadline):
                                     AND session_date=?""",
                     (*key, day.isoformat()),
                 ).fetchone()
+        if row["version_sha256"] != strategy.digest:
+            raise ValueError("strategy_digest_mismatch")
+        checked_decision(row["targets"], account["strategy_interface"], symbols=symbols)
         result[day] = row
     return result

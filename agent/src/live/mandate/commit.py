@@ -29,15 +29,18 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import os
 import re
+import tempfile
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
-from src.live.mandate.model import MANDATE_SCHEMA_VERSION
+from src.live.mandate.model import MANDATE_SCHEMA_VERSION, mandate_symbols
 from src.live.paths import broker_dir
+from src.live.state_json import decode_state
 
 logger = logging.getLogger(__name__)
 
@@ -50,8 +53,11 @@ _CONSENT_DIRNAME = "consent"
 _PROPOSAL_ID_RE = re.compile(r"^mp_[0-9a-f]{32}$")
 
 def _is_real_number(value: Any) -> bool:
-    """Return whether ``value`` is a non-bool int/float."""
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    """Require a real limit representable by the runtime's finite floats."""
+    try:
+        return type(value) in (int, float) and math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 #: The leverage axis is the one clamped limit whose FLOOR is spelled as a word:
@@ -91,9 +97,10 @@ def _normalize_leverage(value: Any) -> float | None:
 #: silently skip a limit whenever the two sides disagree on spelling — turning
 #: the commit-time ceiling re-check into a NO-OP for that field (audit H9). Both
 #: sides are normalized through this map before comparison so the re-check covers
-#: exactly the four fields ``propose_mandate_profiles`` clamps: order notional,
-#: daily trade cap, leverage, and instruments.
+#: order notional, funding, gross exposure, daily trades, leverage and instruments.
 _CEILING_ALIASES: dict[str, str] = {
+    "account_funding_usd": "account_funding_usd",
+    "max_total_exposure_usd": "max_total_exposure_usd",
     # order notional
     "max_order_usd": "max_order_notional_usd",
     "max_order_notional_usd": "max_order_notional_usd",
@@ -122,7 +129,7 @@ def _normalize_limits(source: Mapping[str, Any]) -> dict[str, Any]:
         source: A profile or ceiling snapshot keyed by human/schema field names.
 
     Returns:
-        A dict keyed by canonical limit names (a subset of the four clamped
+        A dict keyed by canonical limit names (a subset of the clamped
         limits present in ``source``).
     """
     normalized: dict[str, Any] = {}
@@ -176,14 +183,18 @@ def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
         payload: JSON-serializable mapping to persist.
     """
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    tmp = path.with_name(f".{path.name}.tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    # Distinct proposals for the same broker may publish concurrently.
+    # Give each writer a private 0600 file before serializing any account data.
+    stream = tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", delete=False,
+    )
+    tmp = Path(stream.name)
     try:
-        os.chmod(tmp, 0o600)
-    except OSError:
-        # Best-effort on platforms without POSIX perms (e.g. Windows).
-        pass
-    os.replace(tmp, path)
+        with stream:
+            json.dump(payload, stream, ensure_ascii=False)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _proposal_path(broker: str, proposal_id: str) -> Path:
@@ -242,19 +253,21 @@ def _load_proposal(broker: str, proposal_id: str) -> dict[str, Any] | None:
     if not path.is_file():
         return None
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = decode_state(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         logger.warning("proposal %s for %s is unreadable: %s", proposal_id, broker, exc)
         return None
     return raw if isinstance(raw, dict) else None
 
 
-def _invalidate_proposal(broker: str, proposal_id: str) -> None:
-    """Delete a proposal so it can never be committed twice (idempotency)."""
+def _consume_proposal(broker: str, proposal_id: str) -> None:
+    """Claim the validated proposal once, even across API processes."""
     try:
         _proposal_path(broker, proposal_id).unlink()
-    except (FileNotFoundError, ValueError):
-        pass
+    except FileNotFoundError as exc:
+        raise CommitError("Proposal already consumed. Check the current mandate.") from exc
+    except OSError as exc:
+        raise CommitError("Cannot consume proposal. Check live storage permissions and retry.") from exc
 
 
 # ---------------------------------------------------------------------------
@@ -286,13 +299,15 @@ def _resolve_profile(
             limit.
     """
     profiles = proposal.get("profiles") or []
-    match = next((p for p in profiles if int(p.get("ordinal", -1)) == ordinal), None)
+    match = next((p for p in profiles if type(p.get("ordinal")) is int and p["ordinal"] == ordinal), None)
     if match is None:
         raise CommitError(f"selected_ordinal {ordinal} is not in proposal {proposal.get('proposal_id')!r}")
 
     resolved = dict(match)
     if adjustments:
         for key, value in adjustments.items():
+            if key == "ordinal":
+                raise CommitError("The selected ordinal cannot be adjusted.")
             if key not in resolved:
                 raise CommitError(f"adjustment {key!r} is not a field of the selected profile")
             current = resolved[key]
@@ -366,6 +381,14 @@ def _profile_fits_ceilings(profile: Mapping[str, Any], ceilings: Mapping[str, An
     Returns:
         ``True`` when the profile fits the ceilings.
     """
+    if "universe" in ceilings:
+        try:
+            if not set(mandate_symbols(profile.get("universe", []))).issubset(
+                mandate_symbols(ceilings["universe"])
+            ):
+                return False
+        except ValueError:
+            return False
     prof = _normalize_limits(profile)
     caps = _normalize_limits(ceilings)
     for key, ceiling_value in caps.items():
@@ -431,9 +454,8 @@ def commit_mandate(
         broker: Broker key, e.g. ``"robinhood"``.
         account_ref: Opaque broker account identifier (never credentials).
         session_id: Originating session id, recorded in the consent record.
-        ceilings_ref: Optional ceiling snapshot to validate against. When
-            omitted, the snapshot stored on the proposal record is used (the
-            authoritative one the user saw).
+        ceilings_ref: Optional broker ceilings checked in addition to the
+            limits recorded on the proposal shown to the user.
         lifetime_days: Mandate lifetime in days (default 30).
         flatten_on_halt: Whether a kill-switch trip flattens open positions
             (vs. cancel-only). ``None`` (the default — keeps this param
@@ -455,18 +477,45 @@ def commit_mandate(
     if consent_ack is not True:
         raise CommitError("commit requires an explicit consent_ack=true")
 
+    if type(ordinal) is not int or not 1 <= ordinal <= 10:
+        raise CommitError("selected_ordinal must be an integer from 1 to 10")
+    if type(lifetime_days) is not int or not 1 <= lifetime_days <= 365:
+        raise CommitError("lifetime_days must be an integer from 1 to 365")
+
     proposal = _load_proposal(broker, proposal_id)
     if proposal is None:
         raise CommitError(f"proposal {proposal_id!r} is not live (already committed, expired, or unknown)")
 
     resolved = _resolve_profile(proposal, ordinal, adjustments)
+    try:
+        symbols = mandate_symbols(resolved.get("universe", []))
+        original = proposal.get("ceilings") or {}
+        if "universe" in original and not set(symbols).issubset(mandate_symbols(original["universe"])):
+            raise CommitError("Selected symbols exceed the proposal universe.")
+    except ValueError as exc:
+        raise CommitError(str(exc)) from exc
 
-    ceilings = dict(ceilings_ref) if ceilings_ref is not None else dict(proposal.get("ceilings") or {})
-    if ceilings and not _profile_fits_ceilings(resolved, ceilings):
-        raise CommitError("resolved profile exceeds the account ceilings — refusing to commit")
+    # Check both the proposal and any fresh broker limits. Also compare the
+    # effective caps so legacy profiles cannot bypass a funding ceiling by
+    # omitting the field and inheriting their larger exposure limit.
+    for field in ("account_funding_usd", "max_total_exposure_usd", "max_order_usd", "daily_trade_cap"):
+        if field in resolved and (not _is_real_number(resolved[field]) or resolved[field] < 0):
+            raise CommitError(f"Invalid {field}. Request a new proposal with finite non-negative limits.")
+    if type(resolved.get("daily_trade_cap", 0)) is not int:
+        raise CommitError("daily_trade_cap must be an integer")
+    multiple = _normalize_leverage(resolved.get("leverage"))
+    if multiple is None or multiple < 0:
+        raise CommitError("Invalid leverage. Request a new proposal with a finite non-negative limit.")
+    hard_caps = _profile_to_hard_caps(resolved)
+    effective = {**hard_caps, "universe": list(symbols)}
+    for ceilings in (original, ceilings_ref):
+        if ceilings and not (
+            _profile_fits_ceilings(resolved, ceilings) and _profile_fits_ceilings(effective, ceilings)
+        ):
+            raise CommitError("resolved profile exceeds the account ceilings — refusing to commit")
 
     created = _utcnow()
-    expires = created + timedelta(days=max(1, int(lifetime_days)))
+    expires = created + timedelta(days=lifetime_days)
     created_iso = created.isoformat().replace("+00:00", "Z")
     expires_iso = expires.isoformat().replace("+00:00", "Z")
 
@@ -488,8 +537,8 @@ def commit_mandate(
     mandate_doc = {
         "schema_version": MANDATE_SCHEMA_VERSION,
         "mandate_id": mandate_id,
-        "hard_caps": _profile_to_hard_caps(resolved),
-        "universe": _profile_to_universe(resolved),
+        "hard_caps": hard_caps,
+        "universe": {**_profile_to_universe(resolved), "allowed_symbols": list(symbols)},
         # Top-level halt-behavior policy (not a quantitative ceiling): read by
         # the read-only loader onto Mandate.flatten_on_halt; absent => False.
         "flatten_on_halt": do_flatten_on_halt,
@@ -517,14 +566,13 @@ def commit_mandate(
         "created_at": created_iso,
         "expires_at": expires_iso,
     }
+    # Only one caller may publish. After a storage failure require a new proposal.
+    _consume_proposal(broker, proposal_id)
     # Persist evidence before authority. If the consent write fails, no mandate
     # becomes usable. If mandate publication fails afterward, the orphaned
     # consent record is harmless and useful for audit/retry diagnosis.
     _atomic_write_json(_consent_dir(broker) / f"{consent_record_id}.json", consent_record)
     _atomic_write_json(broker_dir(broker) / _MANDATE_FILENAME, mandate_doc)
-
-    # One-shot: the proposal can never be committed again.
-    _invalidate_proposal(broker, proposal_id)
 
     logger.warning(
         "live mandate committed (broker=%s, mandate_id=%s, consent=%s, ordinal=%s)",
@@ -579,7 +627,7 @@ def _profile_to_hard_caps(profile: Mapping[str, Any]) -> dict[str, Any]:
     """
     leverage_raw = profile.get("leverage", "none")
     max_leverage = 1.0 if leverage_raw in ("none", None) else float(leverage_raw)
-    instruments = list(profile.get("instruments") or ["equity"])
+    instruments = list(profile.get("instruments", ["equity"]))
 
     funding_val = _explicit_float(profile, "account_funding_usd")
     exposure_val = _explicit_float(profile, "max_total_exposure_usd")
@@ -616,7 +664,7 @@ def _profile_to_universe(profile: Mapping[str, Any]) -> dict[str, Any]:
         A ``universe`` dict in the persisted mandate schema.
     """
     return {
-        "asset_classes": list(profile.get("asset_classes") or ["us_equity"]),
+        "asset_classes": list(profile.get("asset_classes", ["us_equity"])),
         "min_market_cap_usd": profile.get("min_market_cap_usd"),
         "min_avg_daily_volume_usd": profile.get("min_avg_daily_volume_usd"),
         "exclude_symbols": list(profile.get("exclude_symbols") or []),

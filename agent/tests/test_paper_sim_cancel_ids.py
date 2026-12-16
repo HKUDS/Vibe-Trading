@@ -37,13 +37,20 @@ def _mock_upbit_quote_if_needed(monkeypatch, mod) -> None:
 
 
 @pytest.mark.parametrize("mod, Config, order_kwargs", _CONNECTORS)
-def test_the_id_place_order_issued_can_be_cancelled(monkeypatch, mod, Config, order_kwargs) -> None:
+def test_only_pending_paper_orders_can_be_cancelled(monkeypatch, mod, Config, order_kwargs) -> None:
     _mock_upbit_quote_if_needed(monkeypatch, mod)
     placed = mod.place_order(Config(profile="paper"), side="buy", quantity=1, **order_kwargs)
     assert placed["status"] == "ok"
 
     cancelled = mod.cancel_order(Config(profile="paper"), placed["order_id"])
 
+    if mod is upbit_sdk:
+        assert placed["order_status"] == "simulated_fill"
+        assert placed["fill_price"] == 150_000_000
+        assert cancelled["status"] == "error"
+        assert "No pending order" in cancelled["error"]
+        assert "cancelled" not in cancelled
+        return
     assert cancelled["status"] == "ok"
     assert cancelled["cancelled"] is True
     assert cancelled["order_id"] == placed["order_id"]

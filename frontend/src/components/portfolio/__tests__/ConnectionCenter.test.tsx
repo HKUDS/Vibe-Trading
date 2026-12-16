@@ -15,6 +15,7 @@ vi.mock("@/lib/api", async () => {
       selectConnectionAccount: vi.fn(),
       saveConnectionEndpoint: vi.fn(),
       checkConnection: vi.fn(),
+      saveConnectionCredentials: vi.fn(),
       deleteConnection: vi.fn(),
     },
   };
@@ -26,6 +27,7 @@ const mocked = api as unknown as {
   selectConnectionAccount: ReturnType<typeof vi.fn>;
   saveConnectionEndpoint: ReturnType<typeof vi.fn>;
   checkConnection: ReturnType<typeof vi.fn>;
+  saveConnectionCredentials: ReturnType<typeof vi.fn>;
   deleteConnection: ReturnType<typeof vi.fn>;
 };
 
@@ -47,6 +49,14 @@ function robinhood(accountRef: string): LocalConnection {
     credentials_configured: false,
     portfolio_compatibility: { level: "experimental", contract_version: 1, asset_scope: "stocks_etfs", note: "" },
   };
+}
+
+function checked(connection: LocalConnection, fields: Record<string, unknown> = {}) {
+  return { status: "ok", connection_id: connection.id, report: {
+    status: "ok", connection_id: connection.id, profile_id: connection.profile_id,
+    connector: connection.connector, transport: connection.transport, environment: connection.environment,
+    order_access_verified: false, ...fields,
+  } };
 }
 
 function renderCenter(connection: LocalConnection, onChanged = vi.fn().mockResolvedValue(undefined)) {
@@ -186,23 +196,23 @@ describe("ConnectionCenter account selection", () => {
     expect(mocked.selectConnectionAccount).not.toHaveBeenCalled();
   });
 
-  it("keeps the original remote connection behavior while selecting an account", async () => {
+  it("invalidates prior authorization feedback after selecting a different account", async () => {
     let finishAccounts!: (value: unknown) => void;
     mocked.getConnectionAccounts.mockImplementation(() => new Promise((resolve) => { finishAccounts = resolve; }));
-    mocked.checkConnection.mockResolvedValue({ status: "ok", report: { status: "ok" } });
+    mocked.checkConnection.mockResolvedValue(checked(robinhood(""), { oauth_token_present: true, configured: true }));
     const onChanged = renderCenter(robinhood(""));
     const test = await screen.findByRole("button", { name: i18n.t("portfolio.connections.test") });
     fireEvent.click(test);
     expect(await screen.findByRole("status")).toHaveTextContent("Robinhood");
     fireEvent.click(screen.getByRole("button", { name: i18n.t("portfolio.connections.accountLoad") }));
-    expect(test).toBeEnabled();
+    expect(test).toBeDisabled();
     finishAccounts({ accounts: [{ account_ref: "5QR12345", label: "Main", deactivated: false }] });
     const select = await screen.findByLabelText(i18n.t("portfolio.connections.accountPicker"));
     fireEvent.change(select, { target: { value: "5QR12345" } });
     mocked.getConnections.mockResolvedValue({ status: "ok", connections: [robinhood("5QR12345")], profiles: [] });
     fireEvent.click(screen.getByRole("button", { name: i18n.t("portfolio.connections.accountSave") }));
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
-    expect(screen.getByRole("status")).toHaveTextContent("Robinhood");
+    expect(screen.queryByRole("status")).toBeNull();
   });
 });
 
@@ -224,7 +234,7 @@ describe("ConnectionCenter IBKR address", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocked.saveConnectionEndpoint.mockResolvedValue({ status: "ok" });
-    mocked.checkConnection.mockResolvedValue({ status: "ok", report: { status: "ok" } });
+    mocked.checkConnection.mockResolvedValue(checked(ibkr()));
   });
 
   it("localizes gateway field labels", async () => {
@@ -295,11 +305,20 @@ describe("ConnectionCenter IBKR address", () => {
     renderCenter(connection);
     fireEvent.change(await screen.findByLabelText("Port"), { target: { value: "4002" } });
     mocked.getConnections.mockResolvedValue({ status: "ok", connections: [{ ...connection, effective_endpoint: { host: "127.0.0.1", port: 4002 } }], profiles: [] });
-    mocked.checkConnection.mockResolvedValue({ status: "ok", report: { status: "error", error: "gateway unavailable" } });
+    mocked.checkConnection.mockResolvedValue({ status: "ok", report: { status: "error", error_code: "network_unreachable", error: "gateway unavailable" } });
     fireEvent.click(screen.getByRole("button", { name: i18n.t("portfolio.connections.test") }));
-    expect(await screen.findByRole("status")).toHaveTextContent("gateway unavailable");
+    expect(await screen.findByRole("status")).toHaveTextContent(i18n.t("runtime.diagnosticNetworkUnreachable"));
     expect(mocked.saveConnectionEndpoint).toHaveBeenCalledWith("ibkr-paper", { host: "127.0.0.1", port: 4002 });
     expect(screen.getByLabelText("Port")).toHaveValue("4002");
+  });
+
+  it("distinguishes missing credentials from a missing SDK", async () => {
+    renderCenter({ ...ibkr(), transport: "broker_sdk", connector: "zerodha" });
+    mocked.checkConnection.mockResolvedValue({
+      status: "ok", report: { status: "error", error_code: "credentials_missing", sdk_installed: true },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: i18n.t("portfolio.connections.test") }));
+    expect(await screen.findByRole("status")).toHaveTextContent(i18n.t("runtime.diagnosticCredentialsMissing"));
   });
 
   it("tests remote MCP connections without saving a socket address", async () => {
@@ -315,7 +334,32 @@ describe("Futu socket configuration", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocked.saveConnectionEndpoint.mockResolvedValue({ status: "ok" });
-    mocked.checkConnection.mockResolvedValue({ status: "ok", report: { status: "ok" } });
+    mocked.checkConnection.mockResolvedValue(checked(ibkr()));
+  });
+
+  it.each(["ibkr", "futu"])("selects a %s account exactly and clears choices when the gateway changes", async (broker) => {
+    const ref = broker === "ibkr" ? "DU10993" : "9007199254740993";
+    const connection: LocalConnection = broker === "ibkr" ? ibkr() : {
+      ...ibkr(), id: "futu-paper", connector: "futu", profile_id: "futu-paper-sdk",
+      label: "Futu", transport: "broker_sdk", effective_endpoint: { host: "127.0.0.1", port: 11111 },
+    };
+    mocked.getConnectionAccounts.mockResolvedValue({
+      status: "ok", connection_id: connection.id, account_ref: "",
+      accounts: [{ account_ref: ref, label: "SIMULATE · …0993", is_default: false,
+        agentic_allowed: false, deactivated: false }],
+    });
+    mocked.selectConnectionAccount.mockResolvedValue({ status: "ok", connection: { ...connection, account_ref: ref } });
+    renderCenter(connection);
+    const load = i18n.t("portfolio.connections.accountLoad");
+    fireEvent.click(await screen.findByRole("button", { name: load }));
+    const select = await screen.findByLabelText(i18n.t("portfolio.connections.accountPicker"));
+    expect(select).toHaveValue("");
+    fireEvent.change(select, { target: { value: ref } });
+    fireEvent.click(screen.getByRole("button", { name: i18n.t("portfolio.connections.accountSave") }));
+    await waitFor(() => expect(mocked.selectConnectionAccount).toHaveBeenCalledWith(connection.id, ref));
+    await screen.findByText(i18n.t("portfolio.connections.accountSaved"));
+    fireEvent.change(screen.getByLabelText("Host"), { target: { value: "new.local" } });
+    expect(screen.queryByRole("button", { name: load })).not.toBeInTheDocument();
   });
 
   it.each(["paper", "live"] as const)("shows original Futu %s defaults and saves before testing", async (environment) => {
@@ -339,5 +383,98 @@ describe("Futu socket configuration", () => {
     await waitFor(() => expect(mocked.checkConnection).toHaveBeenCalledWith(connection.id));
     expect(mocked.saveConnectionEndpoint).toHaveBeenCalledWith(connection.id, { host: "host.docker.internal", port: 11112 });
     expect(mocked.saveConnectionEndpoint.mock.invocationCallOrder[0]).toBeLessThan(mocked.checkConnection.mock.invocationCallOrder[0]);
+  });
+});
+
+describe("connection check evidence", () => {
+  const saved = { ...robinhood(""), transport: "broker_sdk" as const, connector: "zerodha",
+    id: "local", profile_id: "zerodha-paper-sdk", label: "Local", environment: "paper" as const };
+
+  it.each([
+    ["setup_checked", "runtime.setupChecked"],
+    ["account_checked", "runtime.accountChecked"],
+    ["positions_checked", "runtime.positionsChecked"],
+    ["sandbox_positions_checked", "runtime.sandboxPositionsChecked"],
+    ["connected", "runtime.connectedReadOnly"],
+  ] as const)("labels the scope of %s without implying order access", async (connection_state, key) => {
+    mocked.checkConnection.mockResolvedValue(checked(saved, { connection_state, paper_reads_unverified: true }));
+    renderCenter(saved);
+    fireEvent.click(await screen.findByRole("button", { name: i18n.t("portfolio.connections.test") }));
+    const status = await screen.findByRole("status");
+    expect(status).toHaveTextContent(i18n.t(key));
+    expect(status).toHaveTextContent(i18n.t("runtime.unverifiedPaperReads"));
+  });
+
+  it("does not retain a check after a settings conflict", async () => {
+    mocked.checkConnection.mockRejectedValue(new ApiError("sensitive error", 409));
+    renderCenter(saved);
+    fireEvent.click(await screen.findByRole("button", { name: i18n.t("portfolio.connections.test") }));
+    const status = await screen.findByRole("status");
+    expect(status).toHaveTextContent(i18n.t("portfolio.connections.checkChanged"));
+    expect(status).not.toHaveTextContent("sensitive error");
+  });
+
+  it.each([
+    { connection_id: "elsewhere" }, { profile_id: "another" }, { environment: "live" },
+    { connector: "other" }, { transport: "remote_mcp" }, { order_access_verified: true },
+    { error_code: "unexpected_error" }, { check_scope: "override" },
+  ])("rejects mismatched check evidence %j", async (fields) => {
+    mocked.checkConnection.mockResolvedValue(checked(saved, { connection_state: "account_checked", ...fields }));
+    renderCenter(saved);
+    fireEvent.click(await screen.findByRole("button", { name: i18n.t("portfolio.connections.test") }));
+    const status = await screen.findByRole("status");
+    expect(status).not.toHaveTextContent(i18n.t("runtime.accountChecked"));
+    expect(status).toHaveClass("text-danger");
+  });
+
+  it.each([true, false])("invalidates a prior account check after a failed save, reload=%s", async (reload) => {
+    const connection = { ...saved, account_selection_required: false, credentials_configured: true, credential_status: { api_key: true },
+      credential_fields: [{ name: "api_key", label: "API Key", required: true, secret: true }] };
+    mocked.checkConnection.mockResolvedValue(checked(saved, { connection_state: "account_checked" }));
+    mocked.saveConnectionCredentials.mockRejectedValue(new Error("private backend detail"));
+    const changed = renderCenter(connection);
+    fireEvent.click(await screen.findByRole("button", { name: i18n.t("portfolio.connections.test") }));
+    expect(await screen.findByRole("status")).toHaveTextContent(i18n.t("runtime.accountChecked"));
+    if (reload) {
+      mocked.getConnections.mockResolvedValueOnce({ status: "ok", profiles: [], connections: [
+        { ...connection, credentials_configured: false, credential_status: { api_key: false } },
+      ] });
+    } else {
+      mocked.getConnections.mockRejectedValueOnce(new Error("reload failed"));
+    }
+    const key = screen.getByLabelText(/API Key/);
+    fireEvent.change(key, { target: { value: "replacement" } });
+    fireEvent.click(screen.getByRole("button", { name: i18n.t("portfolio.connections.saveVault") }));
+    await waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(i18n.t("portfolio.connections.vaultUnconfirmed"))).toBeVisible();
+    expect(screen.queryByText("private backend detail")).toBeNull();
+    if (reload) expect(key).toHaveValue("");
+    expect(screen.queryByText(i18n.t("portfolio.connections.configured"))).toBeNull();
+    expect(screen.queryByText(i18n.t("portfolio.connections.credentialSaved"))).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("does not test saved credentials while replacement fields are pending", async () => {
+    const connection = { ...saved, account_selection_required: false, credentials_configured: true, credential_status: { api_key: true },
+      credential_fields: [{ name: "api_key", label: "API Key", required: true, secret: true }] };
+    mocked.checkConnection.mockClear().mockResolvedValue(checked(connection, { connection_state: "account_checked" }));
+    mocked.saveConnectionCredentials.mockResolvedValue({ status: "ok" });
+    const changed = renderCenter(connection);
+    const test = await screen.findByRole("button", { name: i18n.t("portfolio.connections.test") });
+    fireEvent.click(test);
+    await screen.findByRole("status");
+    const key = screen.getByLabelText(/API Key/);
+    fireEvent.change(key, { target: { value: "replacement" } });
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(test).toBeDisabled();
+    expect(screen.queryByText(i18n.t("portfolio.connections.credentialSaved"))).toBeNull();
+    expect(screen.getByText(i18n.t("portfolio.connections.saveBeforeTest"))).toBeVisible();
+    fireEvent.click(test);
+    expect(mocked.checkConnection).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: i18n.t("portfolio.connections.saveVault") }));
+    await waitFor(() => expect(changed).toHaveBeenCalled());
+    expect(key).toHaveValue("");
+    expect(test).toBeEnabled();
+    expect(screen.queryByRole("status")).toBeNull();
   });
 });

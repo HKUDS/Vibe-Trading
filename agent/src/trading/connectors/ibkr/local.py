@@ -7,17 +7,21 @@ endpoints directly, and exposes no order-placement method.
 
 from __future__ import annotations
 
+from src.trading.connectors._shared import save_private_config
 import itertools
 import json
+import math
+import re
 import socket
+import sys
 import threading
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
+from datetime import datetime, timezone
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Iterable, Mapping
+from typing import Any, Mapping
 
 from src.config.paths import get_runtime_root
-from src.trading.connectors._shared import save_private_config
 
 CONFIG_FILENAME = "ibkr-local.json"
 
@@ -56,7 +60,7 @@ class IBKRConnectionError(RuntimeError):
 
 
 class IBKRProfileMismatchError(RuntimeError):
-    """Raised when a paper profile appears to be connected to a live account."""
+    """Raised when TWS cannot confirm the selected environment or account."""
 
 
 @dataclass(frozen=True)
@@ -70,7 +74,7 @@ class IBKRLocalConfig:
         profile: ``paper`` or ``live-readonly``.
         account: Optional account code to filter requests.
         timeout: Connection timeout in seconds.
-        readonly: Always passed as true when the SDK supports it.
+        readonly: Legacy setting. The connector always requests read-only mode.
         market_data_type: TWS market-data tier (1 live, 2 frozen, 3 delayed,
             4 delayed-frozen). Defaults to delayed so quotes work without a
             paid market-data subscription.
@@ -107,7 +111,7 @@ class IBKRLocalConfig:
             profile=profile,
             account=_clean_optional_str(payload.get("account")),
             timeout=float(payload.get("timeout") or 8.0),
-            readonly=bool(payload.get("readonly", True)),
+            readonly=True,
             market_data_type=_clean_market_data_type(
                 payload.get("market_data_type", payload.get("marketDataType"))
             ),
@@ -179,6 +183,27 @@ def ib_async_available() -> bool:
         return False
 
 
+def matches_checked_account(account, profile, selected):
+    """Validate the single account returned by a read-only health check.
+
+    Args:
+        account: Snapshot or reduced account section of a health report.
+        profile: Expected local TWS profile.
+        selected: Optional configured managed account.
+
+    Returns:
+        Whether the observed account belongs to the requested environment and selection.
+    """
+    if not isinstance(account, dict) or account.get("profile") != profile:
+        return False
+    accounts = account.get("accounts")
+    if not isinstance(accounts, list) or len(accounts) != 1:
+        return False
+    observed = accounts[0]
+    return (_matches_environment(observed, profile)
+            and (selected is None or observed == selected))
+
+
 def check_local_status(
     config: IBKRLocalConfig | None = None,
     *,
@@ -228,8 +253,13 @@ def check_local_status(
         report["error"] = str(exc)
         return report
 
+    if (not matches_checked_account(account, cfg.profile, cfg.account)
+            or account.get("status") != "ok" or account.get("account") != account["accounts"][0]):
+        report.update(status="error", error_code="broker_error",
+                      error="Check the selected managed account and TWS environment.")
+        return report
     report["account"] = {
-        "accounts": account.get("accounts", []),
+        "accounts": account["accounts"],
         "profile": cfg.profile,
     }
     return report
@@ -260,14 +290,19 @@ def get_account_snapshot(config: IBKRLocalConfig | None = None) -> dict[str, Any
     cfg = config or load_config()
     ib = _pool.acquire(cfg)
     try:
-        accounts = _managed_accounts(ib)
-        summary = [_account_value_to_dict(item) for item in _account_summary(ib, cfg.account)]
-        accounts = sorted(set(accounts) | {str(item.get("account")) for item in summary if item.get("account")})
-        _assert_profile(cfg, accounts)
+        selected = _selected_account(ib, cfg)
+        summary = [_account_value_to_dict(item) for item in ib.accountSummary(selected)]
+        if not summary or any(row["account"] != selected for row in summary):
+            raise IBKRProfileMismatchError("Check the selected IBKR account and refresh its summary.")
+        nav = [row for row in summary if row["tag"] == "NetLiquidation" and not row["model_code"]]
+        if (len(nav) != 1 or not nav[0]["currency"] or not _finite(nav[0]["value"])):
+            raise IBKRConnectionError("Expected one account NetLiquidation in its base currency. Check TWS.")
+        summary = [row for row in summary if not row["model_code"]]
         return {
             "status": "ok",
             "profile": cfg.profile,
-            "accounts": accounts,
+            "accounts": [selected],
+            "account": selected,
             "summary": summary,
         }
     finally:
@@ -279,14 +314,17 @@ def get_positions(config: IBKRLocalConfig | None = None) -> dict[str, Any]:
     cfg = config or load_config()
     ib = _pool.acquire(cfg)
     try:
-        accounts = _managed_accounts(ib)
-        _assert_profile(cfg, accounts)
+        selected = _selected_account(ib, cfg)
         rows = []
-        for item in _call(ib, "positions"):
-            account = str(_obj_get(item, "account", ""))
-            if cfg.account and account and account != cfg.account:
+        for item in ib.reqPositions():
+            account = _obj_get(item, "account")
+            if not _belongs(account, selected):
                 continue
+            if not _finite(_obj_get(item, "position")):
+                raise IBKRConnectionError("Missing IBKR position quantity. Refresh positions in TWS.")
             contract = _obj_get(item, "contract")
+            if not all(_obj_get(contract, key) for key in ("symbol", "secType", "currency", "conId")):
+                raise IBKRConnectionError("Incomplete IBKR contract. Check TWS positions and retry.")
             rows.append(
                 {
                     "account": account,
@@ -297,10 +335,10 @@ def get_positions(config: IBKRLocalConfig | None = None) -> dict[str, Any]:
                     "currency": _obj_get(contract, "currency"),
                     "con_id": _obj_get(contract, "conId"),
                     "position": _obj_get(item, "position"),
-                    "avg_cost": _obj_get(item, "avgCost"),
+                    "avg_cost": _optional_number(item, "avgCost"),
                 }
             )
-        return {"status": "ok", "profile": cfg.profile, "positions": rows}
+        return {"status": "ok", "profile": cfg.profile, "account": selected, "positions": rows}
     finally:
         _pool.release()
 
@@ -310,15 +348,17 @@ def get_open_orders(config: IBKRLocalConfig | None = None, *, include_executions
     cfg = config or load_config()
     ib = _pool.acquire(cfg)
     try:
-        accounts = _managed_accounts(ib)
-        _assert_profile(cfg, accounts)
-        trades = _safe_call(ib, "openTrades") or []
-        orders = [_trade_to_dict(trade) for trade in trades]
-        if not orders:
-            orders = [_order_to_dict(order) for order in (_safe_call(ib, "openOrders") or [])]
-        result: dict[str, Any] = {"status": "ok", "profile": cfg.profile, "open_orders": orders}
+        selected = _selected_account(ib, cfg)
+        # Read-only ib_async connections do not populate the open-order cache.
+        orders = [
+            _trade_to_dict(trade) for trade in ib.reqAllOpenOrders()
+            if _belongs(_obj_get(_obj_get(trade, "order"), "account"), selected)
+        ]
+        result = {"status": "ok", "profile": cfg.profile, "account": selected, "open_orders": orders}
         if include_executions:
-            result["executions"] = [_execution_to_dict(item) for item in _executions(ib)]
+            result["execution_scope"] = "ibkr_session_fills"
+            filters = _require_ib_async().ExecutionFilter(acctCode=selected)
+            result["executions"] = _session_fills(ib.reqExecutions(filters), selected)
         return result
     finally:
         _pool.release()
@@ -334,11 +374,9 @@ def _tick_has_data(ticker: Any) -> bool:
     This function rejects both None and NaN so polling continues
     until actual market data arrives.
     """
-    import math
-
     for field in ("bid", "ask", "last"):
-        value = _obj_get(ticker, field)
-        if value is not None and not (isinstance(value, float) and math.isnan(value)):
+        value = _optional_number(ticker, field)
+        if value is not None and float(value) > 0:
             return True
     return False
 
@@ -423,8 +461,7 @@ def get_quote(
     cfg = config or load_config()
     ib = _pool.acquire(cfg)
     try:
-        accounts = _managed_accounts(ib)
-        _assert_profile(cfg, accounts)
+        _verified_accounts(ib, cfg)
         contract = _make_contract(symbol, exchange=exchange, currency=currency, sec_type=sec_type)
         _qualify_contract(ib, contract)
         tier_unapplied = _apply_market_data_type(ib, cfg)
@@ -435,15 +472,16 @@ def get_quote(
             "status": "ok" if received else "no_data",
             "symbol": symbol.upper(),
             "exchange": exchange,
+            "con_id": contract.conId,
             "currency": currency,
             "market_data_type_requested": tier,
             "market_data_type_applied": None if tier_unapplied else tier,
             "quote": {
-                "bid": _obj_get(ticker, "bid"),
-                "ask": _obj_get(ticker, "ask"),
-                "last": _obj_get(ticker, "last"),
-                "close": _obj_get(ticker, "close"),
-                "volume": _obj_get(ticker, "volume"),
+                "bid": _optional_number(ticker, "bid"),
+                "ask": _optional_number(ticker, "ask"),
+                "last": _optional_number(ticker, "last"),
+                "close": _optional_number(ticker, "close"),
+                "volume": _optional_number(ticker, "volume"),
                 "time": str(_obj_get(ticker, "time", "")),
             },
         }
@@ -484,8 +522,7 @@ def get_historical_bars(
     cfg = config or load_config()
     ib = _pool.acquire(cfg)
     try:
-        accounts = _managed_accounts(ib)
-        _assert_profile(cfg, accounts)
+        _verified_accounts(ib, cfg)
         contract = _make_contract(symbol, exchange=exchange, currency=currency, sec_type=sec_type)
         _qualify_contract(ib, contract)
         tier_unapplied = _apply_market_data_type(ib, cfg)
@@ -499,6 +536,10 @@ def get_historical_bars(
             formatDate=1,
         )
         tier = MARKET_DATA_TYPES.get(cfg.market_data_type, str(cfg.market_data_type))
+        if not bars or any(not _obj_get(bar, "date") or not all(
+            _finite(_obj_get(bar, field)) for field in ("open", "high", "low", "close")
+        ) for bar in bars):
+            raise IBKRConnectionError("No complete IBKR bars. Check the instrument, time range and permissions.")
         result = {
             "status": "ok",
             "symbol": symbol.upper(),
@@ -513,7 +554,6 @@ def get_historical_bars(
         return result
     finally:
         _pool.release()
-
 
 
 class _TwsPool:
@@ -542,9 +582,15 @@ class _TwsPool:
     def acquire(self, config: IBKRLocalConfig) -> Any:
         refcount = getattr(self._local, "refcount", 0)
         if refcount > 0:
+            if self._local.config != config:
+                raise IBKRConnectionError("Nested IBKR reads must use the same gateway and account.")
             self._local.refcount = refcount + 1
             return self._local.ib
 
+        # ib_async binds manual orders automatically for client ID zero,
+        # even on a read-only connection. The pool adds a positive sequence.
+        if config.client_id < 0:
+            raise IBKRConnectionError("Use a nonnegative base client ID for read-only TWS access.")
         if not tcp_port_open(config.host, config.port):
             raise IBKRConnectionError(
                 f"No TWS / IB Gateway socket is listening at {config.host}:{config.port}. "
@@ -552,6 +598,8 @@ class _TwsPool:
             )
         module = _require_ib_async()
         ib = module.IB()
+        ib.RaiseRequestErrors = True
+        ib.RequestTimeout = config.timeout
         unique_id = self._new_client_id(config.client_id)
         try:
             ib.connect(
@@ -559,15 +607,19 @@ class _TwsPool:
                 config.port,
                 clientId=unique_id,
                 timeout=config.timeout,
-                readonly=config.readonly,
+                readonly=True,
+                raiseSyncErrors=True,
                 account=config.account or "",
             )
-        except TypeError:
-            ib.connect(config.host, config.port, clientId=unique_id, timeout=config.timeout)
         except Exception as exc:
+            try:
+                ib.disconnect()
+            except Exception:
+                pass
             raise IBKRConnectionError(
-                f"Could not connect to TWS / IB Gateway at {config.host}:{config.port}: {exc}"
+                "Cannot synchronize TWS / IB Gateway. Check the SDK, read-only API access and local port."
             ) from exc
+        self._local.config = config
         self._local.ib = ib
         self._local.refcount = 1
         return ib
@@ -601,34 +653,77 @@ def _require_ib_async() -> ModuleType:
     return ib_async
 
 
-def _managed_accounts(ib: Any) -> list[str]:
-    accounts = _safe_call(ib, "managedAccounts") or []
-    if isinstance(accounts, str):
-        return [item.strip() for item in accounts.split(",") if item.strip()]
-    return [str(item) for item in accounts if str(item)]
-
-
-def _account_summary(ib: Any, account: str | None) -> list[Any]:
+def _finite(value):
     try:
-        if account:
-            return list(ib.accountSummary(account))
-        return list(ib.accountSummary())
-    except TypeError:
-        return list(ib.accountSummary())
+        return not isinstance(value, bool) and math.isfinite(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return False
 
 
-def _assert_profile(config: IBKRLocalConfig, accounts: Iterable[str]) -> None:
-    account_list = [account for account in accounts if account]
-    if config.profile != "paper":
-        return
-    has_paper = any(account.upper().startswith("DU") for account in account_list)
-    has_live = any(account.upper().startswith("U") and not account.upper().startswith("DU") for account in account_list)
-    if account_list and (not has_paper or has_live):
-        raise IBKRProfileMismatchError(
-            "Configured profile is paper, but connected accounts do not look like IBKR paper accounts. "
-            "Use `vibe-trading connector configure ibkr-live-local-readonly` only if you intend "
-            "read-only live-account access."
-        )
+def _optional_number(item, field):
+    value = _obj_get(item, field)
+    if not _finite(value) or abs(float(value)) == sys.float_info.max:
+        return None
+    return value
+
+
+def _matches_environment(account, profile):
+    pattern = {"paper": r"DU[0-9]+", "live-readonly": r"U[0-9]+"}.get(profile)
+    return bool(pattern and isinstance(account, str) and re.fullmatch(pattern, account))
+
+
+def _verified_accounts(ib, cfg):
+    accounts = ib.managedAccounts()
+    if isinstance(accounts, str):
+        accounts = accounts.split(",")
+    if not isinstance(accounts, (list, tuple)) or not accounts:
+        raise IBKRProfileMismatchError("No managed accounts returned. Check the TWS login.")
+    if any(not _matches_environment(value, cfg.profile) for value in accounts):
+        raise IBKRProfileMismatchError("Check TWS environment. Supported accounts are DU (paper) and U (live).")
+    if len(set(accounts)) != len(accounts) or (cfg.account and cfg.account not in accounts):
+        raise IBKRProfileMismatchError("Check the selected IBKR account in Connections.")
+    return accounts
+
+
+def _selected_account(ib, cfg):
+    accounts = _verified_accounts(ib, cfg)
+    if not cfg.account and len(accounts) != 1:
+        raise IBKRProfileMismatchError("Select one managed IBKR account for this connection.")
+    return cfg.account or accounts[0]
+
+
+def _belongs(account, selected):
+    if not isinstance(account, str) or not re.fullmatch(r"DU[0-9]+" if selected.startswith("DU") else r"U[0-9]+", account):
+        raise IBKRProfileMismatchError("IBKR returned an unassigned row. Check the selected account.")
+    return account == selected
+
+
+def account_choices(config: IBKRLocalConfig) -> list[dict[str, Any]]:
+    """List managed accounts from the configured read-only gateway.
+
+    Args:
+        config: Saved endpoint and environment.
+
+    Returns:
+        Masked account labels and exact selection references.
+
+    Raises:
+        IBKRProfileMismatchError: The gateway environment cannot be confirmed.
+    """
+    cfg = replace(config, account=None)
+    ib = _pool.acquire(cfg)
+    try:
+        accounts = _verified_accounts(ib, cfg)
+        width = 4
+        while len({value[-width:] for value in accounts}) < len(accounts):
+            width += 1
+        return [
+            {"account_ref": value, "label": f"IBKR · …{value[-width:]}",
+             "deactivated": False, "is_default": False, "agentic_allowed": False}
+            for value in accounts
+        ]
+    finally:
+        _pool.release()
 
 
 def _make_contract(symbol: str, *, exchange: str, currency: str, sec_type: str) -> Any:
@@ -651,7 +746,11 @@ def _qualify_contract(ib: Any, contract: Any) -> None:
     Raises IBKRConnectionError if qualification fails.
     """
     try:
-        ib.qualifyContracts(contract)
+        identity = (contract.symbol, contract.secType, contract.currency)
+        matches = ib.qualifyContracts(contract)
+        if (not matches or len(matches) != 1 or matches[0] is not contract or not contract.conId
+                or identity != (contract.symbol, contract.secType, contract.currency)):
+            raise ValueError("Expected a single matching contract.")
     except Exception as exc:
         raise IBKRConnectionError(
             f"Failed to qualify contract {contract}: {exc}"
@@ -661,25 +760,6 @@ def _qualify_contract(ib: Any, contract: Any) -> None:
 def _sleep(ib: Any, seconds: float) -> None:
     if hasattr(ib, "sleep"):
         ib.sleep(seconds)
-
-
-def _call(obj: Any, name: str) -> Any:
-    return getattr(obj, name)()
-
-
-def _safe_call(obj: Any, name: str) -> Any:
-    fn = getattr(obj, name, None)
-    if fn is None:
-        return None
-    return fn()
-
-
-def _executions(ib: Any) -> list[Any]:
-    for name in ("executions", "fills", "reqExecutions"):
-        result = _safe_call(ib, name)
-        if result:
-            return list(result)
-    return []
 
 
 def _obj_get(obj: Any, name: str, default: Any = None) -> Any:
@@ -743,8 +823,8 @@ def _order_to_dict(order: Any) -> dict[str, Any]:
         "action": _obj_get(order, "action"),
         "order_type": _obj_get(order, "orderType"),
         "total_quantity": _obj_get(order, "totalQuantity"),
-        "limit_price": _obj_get(order, "lmtPrice"),
-        "aux_price": _obj_get(order, "auxPrice"),
+        "limit_price": _optional_number(order, "lmtPrice"),
+        "aux_price": _optional_number(order, "auxPrice"),
         "tif": _obj_get(order, "tif"),
         "account": _obj_get(order, "account"),
     }
@@ -759,17 +839,62 @@ def _order_status_to_dict(status: Any) -> dict[str, Any]:
     }
 
 
+def _session_fills(items, selected):
+    """Keep the highest IBKR correction per execution, never group by order."""
+    if not isinstance(items, (list, tuple)):
+        raise IBKRConnectionError("Missing IBKR executions. Check TWS Trade Log and retry.")
+    groups = {}
+    for item in items:
+        execution = _obj_get(item, "execution", item)
+        if not _belongs(_obj_get(execution, "acctNumber"), selected):
+            continue
+        row = _execution_to_dict(item)
+        identifier = row["exec_id"]
+        root, dot, suffix = identifier.rpartition(".")
+        # TWS uses digits after the final dot for corrections. An opaque
+        # identifier without that suffix can only match itself.
+        corrected = bool(root and dot and re.fullmatch(r"[0-9]+", suffix))
+        key = (corrected, root if corrected else identifier)
+        revision = int(suffix) if corrected else 0
+        versions = groups.setdefault(key, {})
+        if revision in versions and versions[revision] != row:
+            raise IBKRConnectionError("Conflicting IBKR execution ID. Reconcile with the TWS Trade Log.")
+        versions[revision] = row
+    fills = []
+    for versions in groups.values():
+        latest = versions[max(versions)]
+        if latest.pop("pending_price_revision"):
+            raise IBKRConnectionError("An IBKR execution price is pending revision. Refresh after confirmation.")
+        latest["superseded_exec_ids"] = [versions[n]["exec_id"] for n in sorted(versions)[:-1]]
+        fills.append(latest)
+    return fills
+
+
 def _execution_to_dict(item: Any) -> dict[str, Any]:
     execution = _obj_get(item, "execution", item)
-    contract = _obj_get(item, "contract")
+    contract = _contract_to_dict(_obj_get(item, "contract"))
+    identifier = _obj_get(execution, "execId")
+    stamp = _obj_get(execution, "time")
+    shares = _optional_number(execution, "shares")
+    price = _optional_number(execution, "price")
+    pending = _obj_get(execution, "pendingPriceRevision")
+    if (not isinstance(identifier, str) or not 0 < len(identifier) <= 256 or identifier != identifier.strip()
+            or not isinstance(stamp, datetime) or stamp.tzinfo is None or stamp.year <= 1970
+            or type(pending) is not bool or _obj_get(execution, "side") not in ("BOT", "SLD")
+            or shares is None or float(shares) <= 0 or price is None
+            or not all(isinstance(contract[k], str) and contract[k].strip() for k in ("symbol", "sec_type", "currency"))
+            or type(contract["con_id"]) is not int or contract["con_id"] <= 0
+            or (contract["sec_type"] == "STK" and float(price) <= 0)):
+        raise IBKRConnectionError("Incomplete IBKR execution. Reconcile with the TWS Trade Log and retry.")
     return {
-        "contract": _contract_to_dict(contract),
-        "exec_id": _obj_get(execution, "execId"),
+        "contract": contract,
+        "exec_id": identifier,
+        "pending_price_revision": pending,
         "account": _obj_get(execution, "acctNumber"),
         "side": _obj_get(execution, "side"),
-        "shares": _obj_get(execution, "shares"),
-        "price": _obj_get(execution, "price"),
-        "time": str(_obj_get(execution, "time", "")),
+        "shares": float(shares),
+        "price": float(price),
+        "time": stamp.astimezone(timezone.utc).isoformat(),
     }
 
 
@@ -791,7 +916,7 @@ def _bar_to_dict(bar: Any) -> dict[str, Any]:
         "high": _obj_get(bar, "high"),
         "low": _obj_get(bar, "low"),
         "close": _obj_get(bar, "close"),
-        "volume": _obj_get(bar, "volume"),
-        "average": _obj_get(bar, "average"),
-        "bar_count": _obj_get(bar, "barCount"),
+        "volume": _optional_number(bar, "volume"),
+        "average": _optional_number(bar, "average"),
+        "bar_count": _optional_number(bar, "barCount"),
     }

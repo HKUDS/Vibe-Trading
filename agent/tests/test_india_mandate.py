@@ -42,6 +42,7 @@ def _mandate(asset_classes: tuple[AssetClass, ...]) -> Mandate:
             asset_classes=asset_classes,
             min_market_cap_usd=None,
             min_avg_daily_volume_usd=None,
+            allowed_symbols=("RELIANCE",),
             exclude_symbols=(),
         ),
         consent=ConsentMeta(

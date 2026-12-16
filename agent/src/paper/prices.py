@@ -248,7 +248,8 @@ class Prices:
                     if deadline is not None and monotonic() >= deadline:
                         return
                     try:
-                        bars, events = yahoo_history(symbol, market, start, last, as_of)
+                        pay_dates = {}
+                        bars, events = yahoo_history(symbol, market, start, last, as_of, pay_dates)
                     except (OSError, ValueError, KeyError, TypeError, RuntimeError, InvalidOperation):
                         bars = {}
                     if not bars:
@@ -256,6 +257,12 @@ class Prices:
                         continue
                     with self.ledger.transaction() as db:
                         for day, (ratio, cash) in events.items():
+                            if day in pay_dates:
+                                db.execute("INSERT OR IGNORE INTO dividend_dates VALUES(?,?,?)",
+                                           (symbol, day.isoformat(), pay_dates[day]))
+                                if db.execute("SELECT pay_date FROM dividend_dates WHERE symbol=? AND ex_date=?",
+                                              (symbol, day.isoformat())).fetchone()[0] != pay_dates[day]:
+                                    raise ValueError("corporate_terms_changed_reconcile_required")
                             prior = db.execute(
                                 "SELECT ratio,cash_per_share FROM corporate_events WHERE symbol=? AND ex_date=?",
                                 (symbol, day.isoformat()),

@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
+import math
 import re
-from datetime import date
+from datetime import date, datetime
 
 from typing import Any
 
@@ -76,9 +77,41 @@ def _valid_iso_date(value: str) -> bool:
     return True
 
 
+def _matches_daily_window(payload, window):
+    """Check normalized bars before a fixed investigation can cite or export them."""
+    symbol, start, end, _ = window
+    if not isinstance(payload, dict) or {key for key in payload if not key.startswith("_")} != {symbol}:
+        return False
+    rows = payload[symbol]
+    if not isinstance(rows, list) or not rows:
+        return False
+    previous = None
+    for row in rows:
+        if not isinstance(row, dict) or row.get("symbol", symbol) != symbol:
+            return False
+        close = row.get("close")
+        if type(close) not in (int, float) or not math.isfinite(close) or close <= 0:
+            return False
+        raw = row.get("trade_date")
+        if not isinstance(raw, str) or not _valid_iso_date(raw[:10]):
+            return False
+        try:
+            day = datetime.fromisoformat(raw).date()
+        except ValueError:
+            return False
+        if not start <= day <= end or (previous is not None and day <= previous):
+            return False
+        previous = day
+    return True
+
+
+_WINDOW_ERROR = "Expected one ordered daily series inside the research dates. Check source coverage and retry."
+
+
 class MarketDataTool(FileBoundTool, BaseTool):
     """Fetch normalized OHLCV data through repository loaders."""
 
+    research_window = None
     name = "get_market_data"
     background_safe = True
     use_user_date_window = True
@@ -287,6 +320,8 @@ class MarketDataTool(FileBoundTool, BaseTool):
         from src.data_gateway.bar_summary import summarize_bars
 
         payload = json.loads(fetch_market_data_json(**fetch_kwargs))
+        if self.research_window and not _matches_daily_window(payload, self.research_window):
+            return _error(_WINDOW_ERROR)
         if warmup_start or isinstance(kwargs.get("_user_date_window"), dict):
             payload["_request_window"] = {
                 "analysis_start": start_date, "analysis_end": end_date,

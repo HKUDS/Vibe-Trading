@@ -104,7 +104,7 @@ _BUILTIN: dict[str, ConnectorOnboarding] = {
             _field("access_token", "Access Token"),
         ),
         dependency="dhanhq",
-        install_command="pip install dhanhq keyring",
+        install_command="pip install dhanhq==2.3.0 keyring",
     ),
     "etoro": ConnectorOnboarding(
         auth_type="api_key",
@@ -181,7 +181,7 @@ _BUILTIN: dict[str, ConnectorOnboarding] = {
             _field("totp_secret", "TOTP Secret"),
         ),
         dependency="NorenRestApiPy",
-        install_command="pip install NorenRestApiPy pyotp keyring",
+        install_command="pip install NorenRestApiPy==0.0.22 pyotp websocket-client keyring",
     ),
     "tiger": ConnectorOnboarding(
         auth_type="private_key_file",
@@ -193,6 +193,11 @@ _BUILTIN: dict[str, ConnectorOnboarding] = {
         dependency="tigeropen",
         install_command="pip install tigeropen keyring",
         setup_hint="Only the private-key path is stored; the PEM file remains local.",
+    ),
+    "zerodha": ConnectorOnboarding(
+        auth_type="connector_managed",
+        dependency="kiteconnect",
+        install_command='pip install "vibe-trading-ai[zerodha]"',
     ),
     "trading212": ConnectorOnboarding(
         auth_type="api_key",
@@ -241,7 +246,7 @@ def onboarding_for_profile(profile: TradingProfile) -> ConnectorOnboarding:
     if profile.transport == "remote_mcp":
         return ConnectorOnboarding(
             auth_type="oauth",
-            test_operation="account.read",
+            test_operation="account.read" if "account.read" in profile.capabilities else "quotes.read",
             setup_hint="Authorize through the connector OAuth flow.",
         )
     if profile.transport == "local_tws":
@@ -250,6 +255,16 @@ def onboarding_for_profile(profile: TradingProfile) -> ConnectorOnboarding:
             dependency="ib_async",
             install_command='pip install "vibe-trading-ai[ibkr]"',
             setup_hint="Start TWS or IB Gateway and enable its local API socket.",
+        )
+    if profile.connector == "zerodha" and profile.readonly:
+        return ConnectorOnboarding(
+            auth_type="api_key",
+            credential_fields=(
+                _field("api_key", "Kite API Key"),
+                _field("access_token", "Kite Access Token"),
+            ),
+            dependency="kiteconnect",
+            install_command='pip install "vibe-trading-ai[zerodha]" keyring',
         )
     return _BUILTIN.get(
         profile.connector,

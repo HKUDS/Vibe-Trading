@@ -2,11 +2,20 @@
 
 from typing import Literal
 
-from fastapi import Depends, HTTPException, Query
+from fastapi import Depends, HTTPException, Query, Request
 
 from src.api.security import require_settings_write_auth
+from src.research_lab.provenance import evidence_json
 from src.scheduling import inbox
 from src.scheduling.inbox_worker import control_worker
+
+
+async def _unambiguous_input(request: Request):
+    """Check raw JSON before the parsed request can authorize a task."""
+    try:
+        evidence_json(await request.body())
+    except (ValueError, RecursionError) as exc:
+        raise HTTPException(422, "Send valid JSON with each field specified once.") from exc
 
 
 def register(app, require_auth):
@@ -18,6 +27,7 @@ def register(app, require_auth):
     """
     read = [Depends(require_auth)]
     write = [*read, Depends(require_settings_write_auth)]
+    structured = [*write, Depends(_unambiguous_input)]
 
     @app.get("/api/inbox", dependencies=read)
     def tasks(
@@ -28,15 +38,15 @@ def register(app, require_auth):
     ):
         return inbox.snapshot(view, offset, limit, ticket_id=ticket)
 
-    @app.post("/api/inbox/tasks", dependencies=write, status_code=202)
+    @app.post("/api/inbox/tasks", dependencies=structured, status_code=202)
     def submit(request: inbox.Request):
         return {"id": inbox.submit(request)}
 
-    @app.post("/api/inbox/rules", dependencies=write)
+    @app.post("/api/inbox/rules", dependencies=structured)
     def subscribe(rule: inbox.Rule):
         return {"id": inbox.subscribe(rule)}
 
-    @app.post("/api/inbox/events", dependencies=write)
+    @app.post("/api/inbox/events", dependencies=structured)
     def ingest(event: inbox.Event):
         try:
             return {"ids": inbox.ingest(event)}
@@ -51,7 +61,7 @@ def register(app, require_auth):
             raise HTTPException(409, "Use the deployment service manager to control this worker.")
         return {"requested": control_worker(action)}
 
-    @app.post("/api/inbox/items/{key}/steer", dependencies=write, status_code=202)
+    @app.post("/api/inbox/items/{key}/steer", dependencies=structured, status_code=202)
     def steer(key: str, direction: inbox.Direction):
         try:
             return {"id": inbox.steer(key, direction)}

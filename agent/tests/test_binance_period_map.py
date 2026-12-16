@@ -11,7 +11,7 @@ class _FakeEx:
 
     def fetch_ohlcv(self, symbol, timeframe="1d", limit=90):
         self.calls.append({"symbol": symbol, "timeframe": timeframe, "limit": limit})
-        return []
+        return [[1700006400000, 10, 11, 9, 10, 0]]
 
 
 def test_timeframe_map_covers_hour_tokens() -> None:
@@ -25,7 +25,7 @@ def test_history_1H_uses_hour_timeframe(monkeypatch) -> None:
     fake = _FakeEx()
     cfg = bn.BinanceConfig(api_key="k", api_secret="s", profile="paper")
     monkeypatch.setattr(bn, "_assert_host", lambda c: None)
-    monkeypatch.setattr(bn, "_exchange", lambda c: fake)
+    monkeypatch.setattr(bn, "_public_exchange", lambda c, pair: fake)
     monkeypatch.setattr(bn, "normalize_symbol", lambda s: "BTC/USDT")
     out = bn.get_historical_bars("BTC/USDT", config=cfg, period="1H", limit=10)
     assert out["status"] == "ok"
@@ -36,7 +36,7 @@ def test_history_4H_uses_four_hour_timeframe(monkeypatch) -> None:
     fake = _FakeEx()
     cfg = bn.BinanceConfig(api_key="k", api_secret="s", profile="paper")
     monkeypatch.setattr(bn, "_assert_host", lambda c: None)
-    monkeypatch.setattr(bn, "_exchange", lambda c: fake)
+    monkeypatch.setattr(bn, "_public_exchange", lambda c, pair: fake)
     monkeypatch.setattr(bn, "normalize_symbol", lambda s: "BTC/USDT")
     bn.get_historical_bars("BTC/USDT", config=cfg, period="4H", limit=10)
     assert fake.calls[0]["timeframe"] == "4h"

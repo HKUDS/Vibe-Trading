@@ -402,3 +402,52 @@ def test_registry_builds_both_tools_and_binds_the_write_tool_to_the_session(home
     removed = {"create_hypothesis", "link_backtest", "save_research_artifact", "save_financial_research_artifact",
                "sdm_register", "sdm_status", "sdm_decay_scan", "query_strategies", "refresh_strategy_evidence"}
     assert removed.isdisjoint(registry.tool_names)
+
+
+def test_pinned_run_replaces_manual_metrics_and_rechecks_before_refresh(write, read, home, hypothesis):
+    from hashlib import sha256
+
+    data = b"100"
+    run = _run(home, metrics={"sharpe": 1.5}, artifacts=[
+        {"path": "equity.csv", "sha256": sha256(data).hexdigest(), "size_bytes": len(data)}
+    ])
+    equity = run / "equity.csv"
+    equity.write_bytes(data)
+    assert write(action="link", id=hypothesis, runs=[{"run_dir": str(run), "metrics": {"sharpe": 99}}])["status"] == "ok"
+    link = dict(action="link", id=hypothesis, runs=[{"run_id": run.name}])
+    assert write(**link)["status"] == "ok"
+    [record] = read(action="get", id=hypothesis)["runs"]
+    assert record["available"] and record["metrics"] == {"sharpe": 1.5}
+    equity.write_bytes(b"999")
+    [stale] = read(action="get", id=hypothesis)["runs"]
+    assert not stale["available"] and "metrics" not in stale and "validation" not in stale
+    assert "artifacts" in write(action="refresh_evidence", id=hypothesis)["error"]
+    assert "artifacts" in write(**link)["error"]
+    equity.write_bytes(data)
+    assert read(action="get", id=hypothesis)["runs"][0]["available"]
+
+
+def test_nested_idea_run_keeps_metrics_only_while_it_matches(write, read, home, hypothesis):
+    run = _run(home, "batch/subrun", metrics={"sharpe": 1.5})
+    assert write(action="link", id=hypothesis, runs=[{"run_dir": str(run)}])["status"] == "ok"
+    [record] = read(action="get", id=hypothesis)["runs"]
+    assert record["available"] and record["metrics"] == {"sharpe": 1.5}
+    (run / "run_card.json").write_text("{}")
+    [record] = read(action="get", id=hypothesis)["runs"]
+    assert not record["available"] and "metrics" not in record
+
+
+def test_duplicate_metric_cannot_be_filed_or_summarized(write, read, home, hypothesis):
+    from src.tools.backtest_summary import try_build_backtest_summary
+
+    run = _run(home, metrics={"sharpe": 0.1})
+    card = run / "run_card.json"
+    original = card.read_bytes()
+    card.write_bytes(original.replace(b'"sharpe":', b'"sharpe": 9, "sharpe":'))
+    assert try_build_backtest_summary(run) is None
+    response = write(action="link", id=hypothesis, runs=[{"run_dir": str(run)}])
+    assert "Duplicate JSON field" in response["error"]
+    assert not read(action="get", id=hypothesis)["runs"]
+    card.write_bytes(original)
+    response = write(action="link", id=hypothesis, runs=[{"run_dir": str(run)}])
+    assert response["linked"][0]["metrics"] == {"sharpe": 0.1}

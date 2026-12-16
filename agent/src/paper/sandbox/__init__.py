@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from time import monotonic
 from typing import Literal
 
 __all__ = ["run_strategy"]
@@ -111,6 +112,8 @@ def run_strategy(
     interpreter: str | os.PathLike[str],
     script: str | os.PathLike[str],
     timeout: float,
+    *,
+    deadline: float | None = None,
 ) -> tuple[bytes, Literal["isolated", "none"]]:
     """Run one strategy subprocess and collect its protocol bytes.
 
@@ -124,6 +127,7 @@ def run_strategy(
         script: Absolute script path or path relative to the snapshot directory.
             It must resolve inside the snapshot, agent/src or agent/backtest.
         timeout: Maximum seconds to wait for the strategy subprocess.
+        deadline: Optional absolute monotonic deadline shared by all launches.
 
     Returns:
         Raw protocol bytes and the isolation level measured in the child.
@@ -139,6 +143,14 @@ def run_strategy(
     # symlinks or environment. Keep the application's imports out of the child bootstrap.
     from src.core.runner import _rlimit_bootstrap_argv
 
+    def _remaining():
+        if deadline is None:
+            return timeout
+        seconds = deadline - monotonic()
+        if seconds <= 0:
+            raise subprocess.TimeoutExpired("paper_strategy", timeout)
+        return min(timeout, seconds)
+
     snapshot = Path(snapshot_dir).resolve(strict=True)
     entry = (snapshot / script).resolve(strict=True)
     source = (_AGENT / "src", _AGENT / "backtest")
@@ -149,7 +161,10 @@ def run_strategy(
         raise FileNotFoundError(interpreter)
     # Keep the lexical executable path so a venv symlink still loads pyvenv.cfg.
     command = os.path.abspath(command)
+    from backtest.strategy_replay import CHILD_ENV
+
     env = _environment()
+    env.update(CHILD_ENV)
 
     with tempfile.TemporaryDirectory(prefix="vibe-paper-") as state:
         root = Path(state).resolve()
@@ -158,7 +173,7 @@ def run_strategy(
         witness = root / "witness"
         witness.write_bytes(b"paper sandbox probe")
         witness.chmod(0o600)
-        info = _run([command, *_PYTHON, "-c", _INSPECT_PYTHON], cwd=root, env=env, timeout=timeout)
+        info = _run([command, *_PYTHON, "-c", _INSPECT_PYTHON], cwd=root, env=env, timeout=_remaining())
         info.check_returncode()
         executable, paths, user_base, user_site = json.loads(info.stdout)
         env.update(HOME=str(private), TMPDIR=str(private))
@@ -180,14 +195,14 @@ def run_strategy(
         backend = "linux" if sys.platform == "linux" else "none"
         if sys.platform == "darwin" and os.path.isfile(_SEATBELT):
             prefix = [_SEATBELT, "-p", _seatbelt(spec, command, executable)]
-            probe = _run([*prefix, command, *_PYTHON, "-c", "pass"], cwd=snapshot, env=env, timeout=timeout)
+            probe = _run([*prefix, command, *_PYTHON, "-c", "pass"], cwd=snapshot, env=env, timeout=_remaining())
             probe.check_returncode()
             sandbox_prefix, backend = prefix, "seatbelt"
 
         bootstrap = _rlimit_bootstrap_argv() or []
         result = _run(
             [*sandbox_prefix, command, *_PYTHON, *bootstrap, str(_CHILD), backend, json.dumps(spec), str(entry)],
-            cwd=snapshot, env=env, timeout=timeout,
+            cwd=snapshot, env=env, timeout=_remaining(),
         )
         result.check_returncode()
         status, _, protocol = result.stdout.partition(b"\n")

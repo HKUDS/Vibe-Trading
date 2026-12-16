@@ -1,43 +1,25 @@
-"""Regression: Shoonya SDK must tolerate empty-string numeric fields.
-
-The Shoonya API frequently returns ``""`` for unset numeric fields (e.g.
-``netavgprc``, ``lp``, ``prc``).  A bare ``float(item.get("field", 0))`` crashes
-with ``ValueError`` because the ``.get`` default only fires on a *missing* key,
-not on an empty-string *value*.  The SDK now routes every numeric coercion
-through ``_to_float`` / ``_to_int`` which treat ``""`` and ``None`` as 0.
-"""
+"""Shoonya blank numbers must never crash a read or stand in for observed zero."""
 
 from __future__ import annotations
+
+import pytest
 
 from src.trading.connectors.shoonya import sdk as sh
 
 
-# --------------------------------------------------------------------------- #
-# _to_float / _to_int helpers
-# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("value", ["", None])
+def test_optional_unreported_numbers(value):
+    assert sh._optional({"n": value}, "n") is None
+    assert sh._optional({"n": value}, "n", whole=True) is None
 
 
-def test_to_float_handles_empty_string() -> None:
-    """Empty string — the actual Shoonya sentinel for 'no value' — must not raise."""
-    assert sh._to_float("") == 0.0
-    assert sh._to_float(None) == 0.0
-    assert sh._to_float("123.45") == 123.45
-    assert sh._to_float(123.45) == 123.45
-    assert sh._to_float("abc") == 0.0
-
-
-def test_to_int_handles_empty_string() -> None:
-    assert sh._to_int("") == 0
-    assert sh._to_int(None) == 0
-    assert sh._to_int("100") == 100
-    assert sh._to_int("100.00") == 100
-    assert sh._to_int(100) == 100
-    assert sh._to_int("abc") == 0
-
-
-# --------------------------------------------------------------------------- #
-# Integration: the four parse functions that used to crash on ""
-# --------------------------------------------------------------------------- #
+def test_optional_numbers_keep_zero_and_reject_bad_data():
+    assert sh._optional({"n": "0"}, "n") == 0
+    assert sh._optional({"n": "123.45"}, "n") == 123.45
+    assert sh._optional({"n": "100.00"}, "n", whole=True) == 100
+    for value in ("abc", "nan", "inf", True):
+        with pytest.raises(ValueError):
+            sh._optional({"n": value}, "n")
 
 
 class _FakeShoonyaApi:
@@ -86,15 +68,7 @@ def test_get_positions_tolerates_empty_string_numerics(monkeypatch) -> None:
     _patch_login(monkeypatch, fake)
     cfg = sh.ShoonyaConfig(profile="paper")
     result = sh.get_positions(cfg)
-    assert result["status"] == "ok"
-    row = result["positions"][0]
-    assert row["quantity"] == 0
-    assert row["average_cost"] == 0.0
-    assert row["ltp"] == 0.0
-    assert row["unrealized_pnl"] == 0.0
-    assert row["realized_pnl"] == 0.0
-    assert row["day_buy_qty"] == 0
-    assert row["day_sell_qty"] == 0
+    assert result["status"] == "error" and "positions" not in result
 
 
 def test_get_quote_tolerates_empty_string_numerics(monkeypatch) -> None:
@@ -106,16 +80,7 @@ def test_get_quote_tolerates_empty_string_numerics(monkeypatch) -> None:
     _patch_login(monkeypatch, fake)
     cfg = sh.ShoonyaConfig(profile="paper")
     result = sh.get_quote("RELIANCE", config=cfg)
-    assert result["status"] == "ok"
-    q = result["quote"]
-    assert q["ltp"] == 0.0
-    assert q["open"] == 0.0
-    assert q["high"] == 0.0
-    assert q["low"] == 0.0
-    assert q["close"] == 0.0
-    assert q["volume"] == 0
-    assert q["bid"] == 0.0
-    assert q["ask"] == 0.0
+    assert result["status"] == "error" and "quote" not in result
 
 
 def test_get_historical_bars_tolerates_empty_string_numerics(monkeypatch) -> None:
@@ -127,13 +92,7 @@ def test_get_historical_bars_tolerates_empty_string_numerics(monkeypatch) -> Non
     _patch_login(monkeypatch, fake)
     cfg = sh.ShoonyaConfig(profile="paper")
     result = sh.get_historical_bars("RELIANCE", config=cfg, period="1d")
-    assert result["status"] == "ok"
-    bar = result["bars"][0]
-    assert bar["open"] == 0.0
-    assert bar["high"] == 0.0
-    assert bar["low"] == 0.0
-    assert bar["close"] == 0.0
-    assert bar["volume"] == 0
+    assert result["status"] == "error" and "bars" not in result
 
 
 def test_order_to_dict_tolerates_empty_string_numerics() -> None:
@@ -150,9 +109,7 @@ def test_order_to_dict_tolerates_empty_string_numerics() -> None:
         "status": "PENDING",
         "prd": "CNC",
     })
-    assert row["quantity"] == 0
-    assert row["filled_qty"] == 0
-    assert row["price"] == 0.0
+    assert row["quantity"] is row["filled_qty"] is row["price"] is None
 
 
 def test_positions_mixed_empty_and_valid_values(monkeypatch) -> None:
@@ -160,7 +117,7 @@ def test_positions_mixed_empty_and_valid_values(monkeypatch) -> None:
     fake = _FakeShoonyaApi(positions=[
         {"tsym": "A", "exch": "NSE", "prd": "CNC", "netqty": "100", "netavgprc": "200.5",
          "lp": "210", "urmtom": "950", "rpnl": "", "daybuyqty": "100", "daysellqty": ""},
-        {"tsym": "B", "exch": "NSE", "prd": "CNC", "netqty": "", "netavgprc": "",
+        {"tsym": "B", "exch": "NSE", "prd": "CNC", "netqty": "0", "netavgprc": "",
          "lp": "", "urmtom": "", "rpnl": "500", "daybuyqty": "", "daysellqty": ""},
     ])
     _patch_login(monkeypatch, fake)
@@ -170,6 +127,6 @@ def test_positions_mixed_empty_and_valid_values(monkeypatch) -> None:
     r0, r1 = result["positions"]
     assert r0["quantity"] == 100 and r0["average_cost"] == 200.5
     assert r0["ltp"] == 210.0 and r0["unrealized_pnl"] == 950.0
-    assert r0["realized_pnl"] == 0.0  # empty string → 0
-    assert r1["quantity"] == 0 and r1["average_cost"] == 0.0
+    assert r0["realized_pnl"] is None
+    assert r1["quantity"] == 0 and r1["average_cost"] is None
     assert r1["realized_pnl"] == 500.0  # valid value preserved

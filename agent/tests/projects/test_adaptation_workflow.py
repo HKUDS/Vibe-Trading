@@ -108,6 +108,7 @@ def test_scoped_refresh_retains_parent_and_reports_childs_own_quality(context):
     assert output["rows"] > 0, output
     assert context[1].get_rows(strategy_id=context[2]) == before
     rows = context[1].get_rows(strategy_id=result["idea_id"])
+    assert all(row.matches_definition(context[0]) for row in rows)
     assert all(row.provenance != "parent-run" for row in rows)
     assert all(row.evidence_quality != "adequate" for row in rows)
 
@@ -217,3 +218,61 @@ def test_project_write_adapt_binds_the_child_run(context):
     assert context[0].get_adaptation_binding(child["idea_id"])["codes"] == config["codes"]
     bound = json.loads((Path(child["run_dir"]) / "config.json").read_text())
     assert bound["idea_id"] == child["idea_id"] and bound["bench_type"] == "initial"
+
+
+def test_definition_change_excludes_cached_parent_without_erasing_it(context):
+    from src.projects.catalog import StrategyCatalog
+    from src.projects.store import idea_definition_sha256
+
+    artifacts, evidence, sid = context
+    projects = artifacts.store
+    original = projects.get_idea(sid)
+    digest = idea_definition_sha256(original)
+    row, = evidence.get_rows(strategy_id=sid)
+    evidence.upsert_rows([replace(row, definition_sha256=digest, breakeven_fee_bps=45.0)])
+    catalog = StrategyCatalog(evidence_store=evidence, sdm_store=artifacts)
+    assert catalog.query_strategies(include_stale=True)["count"] == 1
+    assert catalog.get_strategy_evidence(sid)["rows"][0]["definition_matches"] is True
+    projects.update_idea(sid, signal_definition="Changed signal")
+    assert sid not in catalog._evidence_by_strategy()
+    result = catalog.query_strategies(include_stale=True)
+    assert result["count"] == 0 and result["definition_excluded"] == 1
+    history, = catalog.get_strategy_evidence(sid)["rows"]
+    assert history["definition_matches"] is False
+    assert history["definition_sha256"] == digest
+    with pytest.raises(ValueError, match="definition changed"):
+        prepare(context)
+    projects.update_idea(sid, signal_definition=original.signal_definition)
+    assert prepare(context)["parent_evidence"][0]["definition_sha256"] == digest
+
+
+def test_parent_edit_waits_until_adaptation_is_registered(context, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    artifacts, evidence, sid = context
+    projects = artifacts.store
+    original = projects.get_idea(sid)
+    read_rows = evidence.get_rows
+    started, completed = Event(), Event()
+
+    def edit_parent():
+        started.set()
+        projects.update_idea(sid, signal_definition="Later revision")
+        completed.set()
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        edits = []
+
+        def read_during_edit(**kwargs):
+            edits.append(executor.submit(edit_parent))
+            assert started.wait(5)
+            assert not completed.wait(0.2)
+            return read_rows(**kwargs)
+
+        monkeypatch.setattr(evidence, "get_rows", read_during_edit)
+        result = prepare(context)
+        edits[0].result(timeout=5)
+    assert completed.is_set()
+    assert projects.get_idea(sid).signal_definition == "Later revision"
+    assert projects.get_idea(result["idea_id"]).signal_definition == original.signal_definition

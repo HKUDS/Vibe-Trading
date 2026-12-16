@@ -1,4 +1,11 @@
-"""Shared bar capacity for five-minute matching.
+"""Per-order volume-share caps for 5m matching (pt-v1.3, T8).
+
+JoinQuant semantics: ``order_volume_ratio`` limits each ORDER independently —
+a market order against a share of the full continuous-session volume, a limit
+order against a share of the matched bar's volume (official PDF, 订单处理 /
+``set_option('order_volume_ratio')``).  There is deliberately no shared
+per-bar budget: two orders on one bar each receive the same cap, so their
+combined fill may exceed that bar's volume (the documented divergence).
 
 Arithmetic discipline (VD-9):
 
@@ -24,6 +31,7 @@ __all__ = [
     "executable_qty",
     "limit_bar_cap",
     "lot_floor",
+    "market_cap",
     "normalize_ratio",
 ]
 
@@ -65,24 +73,26 @@ def lot_floor(qty: object, lot: int) -> int:
     return int(whole_lots) * lot
 
 
-def limit_bar_cap(bar_volume_shares: object, ratio: object, lot: int) -> int:
-    """Compute capacity shared by all orders on a bar.
-
-    Args:
-        bar_volume_shares: Observed volume in shares.
-        ratio: Fraction of this volume available for matching.
-        lot: Board lot size.
-
-    Returns:
-        Maximum tradable shares rounded down to a whole lot.
-
-    Raises:
-        ValueError: For invalid volume, ratio or lot size.
-    """
-    shares = _as_decimal(bar_volume_shares, "bar_volume_shares")
+def _volume_cap(volume: object, ratio: object, lot: int, name: str) -> int:
+    shares = _as_decimal(volume, name)
     if shares < _ZERO:
-        raise ValueError(f"bar_volume_shares must be >= 0, got {bar_volume_shares!r}")
+        raise ValueError(f"{name} must be >= 0, got {volume!r}")
     return lot_floor(shares * normalize_ratio(ratio), lot)
+
+
+def market_cap(day_volume_shares: object, ratio: object, lot: int) -> int:
+    """Cap for a MARKET order: its share of the full continuous-session volume.
+
+    ``day_volume_shares`` is ``SessionBar.volume`` — provider shares, with the
+    09:30 opening auction already excluded by the continuous-session assembly
+    (T4).  The cap is computed once per order, never shared between orders.
+    """
+    return _volume_cap(day_volume_shares, ratio, lot, "day_volume_shares")
+
+
+def limit_bar_cap(bar_volume_shares: object, ratio: object, lot: int) -> int:
+    """Compute capacity shared by all eligible orders on a five-minute bar."""
+    return _volume_cap(bar_volume_shares, ratio, lot, "bar_volume_shares")
 
 
 def executable_qty(remaining: object, cap: object) -> int:

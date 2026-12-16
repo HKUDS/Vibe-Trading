@@ -112,6 +112,10 @@ class OpenAlgoAPIError(RuntimeError):
     """A bounded, credential-free failure message from a read operation."""
 
 
+class _ModeConflict(OpenAlgoAPIError):
+    """Unrecognized or inconsistent sandbox/live provenance."""
+
+
 @dataclass(frozen=True)
 class OpenAlgoConfig:
     """Server address and API key supplied by the connection's OS credential vault."""
@@ -231,10 +235,38 @@ def _post(
             "OpenAlgo rejected the read. Check the server and broker session before retrying."
         )
     if "mode" in payload and payload["mode"] != "analyze":
-        raise OpenAlgoAPIError(
+        raise _ModeConflict(
             "OpenAlgo returned an unmapped mode marker; the book's provenance is unknown."
         )
+    data = payload.get("data")
+    for section in (payload, data):
+        if isinstance(section, dict) and (
+            section.get("complete", True) is not True
+            or section.get("success", True) is not True
+            or any(section.get(field) for field in (
+                "partial", "truncated", "error", "errors", "error_code", "has_more",
+                "hasMore", "next", "next_cursor", "nextCursor", "next_page_token", "nextPageToken",
+            ))
+        ):
+            raise OpenAlgoAPIError(f"Incomplete OpenAlgo {endpoint} response. Refresh the full book.")
+    if endpoint in {"funds", "positionbook", "holdings", "orderbook", "tradebook"}:
+        mode = _mode(payload)
+        _check_book_mode(payload, mode, endpoint)
+        if isinstance(data, dict):
+            _check_book_mode(data, mode, endpoint)
+            data = data.get("orders" if endpoint == "orderbook" else "holdings")
+        if isinstance(data, list):
+            for row in data:
+                if isinstance(row, dict):
+                    _check_book_mode(row, mode, endpoint)
     return payload
+
+
+def _check_book_mode(section: Mapping[str, Any], mode: str, endpoint: str) -> None:
+    """Require any additional mode flags to agree with the book's envelope."""
+    if (section.get("mode", mode) != mode
+            or section.get("analyze_mode", mode == "analyze") is not (mode == "analyze")):
+        raise _ModeConflict(f"Conflicting OpenAlgo {endpoint} mode. Check Analyzer and retry.")
 
 
 def _mode(payload: Mapping[str, Any]) -> str:
@@ -245,7 +277,7 @@ def _mode(payload: Mapping[str, Any]) -> str:
 def _same_mode(*payloads: Mapping[str, Any]) -> str:
     modes = {_mode(payload) for payload in payloads}
     if len(modes) != 1:
-        raise OpenAlgoAPIError(
+        raise _ModeConflict(
             "OpenAlgo analyzer mode changed between reads; refusing to mix sandbox and live books. Retry."
         )
     return modes.pop()
@@ -269,7 +301,10 @@ def _num(value: Any) -> float | None:
     if isinstance(value, bool) or value is None:
         return None
     if isinstance(value, (int, float)):
-        number = float(value)
+        try:
+            number = float(value)
+        except OverflowError:
+            return None
     elif isinstance(value, str) and value.strip():
         try:
             number = float(value.strip())
@@ -390,6 +425,18 @@ def _row_with_currency(
     return mapped
 
 
+def _inventory(value: Any, name: str) -> list[dict[str, Any]]:
+    """Require an identifiable instrument and a finite quantity for every row."""
+    rows = _rows(value, name)
+    for row in rows:
+        if (not _text(row.get("symbol")) or not _text(row.get("exchange"))
+                or _num(row.get("quantity")) is None):
+            raise OpenAlgoAPIError(
+                f"Cannot identify a {name} row. Check symbol, exchange and quantity in the OpenAlgo response."
+            )
+    return rows
+
+
 def _book(mode: str, **values: Any) -> dict[str, Any]:
     return {
         "status": "ok",
@@ -430,13 +477,13 @@ def get_positions(config: OpenAlgoConfig | None = None) -> dict[str, Any]:
     position_payload = _post(cfg, "positionbook")
     holdings_payload = _post(cfg, "holdings")
     mode = _same_mode(position_payload, holdings_payload)
-    net = _rows(position_payload.get("data"), "positionbook")
+    net = _inventory(position_payload.get("data"), "positionbook")
     holdings_data = holdings_payload.get("data")
     if not isinstance(holdings_data, dict):
         raise OpenAlgoAPIError(
             "OpenAlgo returned an unmapped holdings shape; no empty book is inferred."
         )
-    holdings = _rows(holdings_data.get("holdings"), "holdings")
+    holdings = _inventory(holdings_data.get("holdings"), "holdings")
     statistics = holdings_data.get("statistics")
     return _book(
         mode,
@@ -452,6 +499,29 @@ def get_positions(config: OpenAlgoConfig | None = None) -> dict[str, Any]:
     )
 
 
+def _activity(value: Any, book: str) -> list[dict[str, Any]]:
+    """Validate each row before filtering so unknown activity never looks closed."""
+    orders = book == "orderbook"
+    seen = set()
+    result = []
+    for raw in _inventory(value, book):
+        row = _row_with_currency(raw, _ORDER_FIELDS if orders else _TRADE_FIELDS)
+        if not row["order_id"] or row["side"] not in ("buy", "sell") or row["quantity"] <= 0:
+            raise OpenAlgoAPIError(f"Check orderid, action and positive quantity in the OpenAlgo {book}.")
+        if orders:
+            status = (row["status"] or "").lower()
+            if status not in _OPEN_ORDER_STATUSES and status not in {"complete", "cancelled", "rejected"}:
+                raise OpenAlgoAPIError("Unknown OpenAlgo orderbook status. Check working orders at the broker.")
+            if row["order_id"] in seen:
+                raise OpenAlgoAPIError("Duplicate OpenAlgo orderbook ID. Refresh the broker book.")
+            seen.add(row["order_id"])
+        # One order can produce multiple fills without a trade ID.
+        elif row["average_price"] is None:
+            raise OpenAlgoAPIError("Check average_price in the OpenAlgo tradebook.")
+        result.append(row)
+    return result
+
+
 def get_open_orders(
     config: OpenAlgoConfig | None = None, *, include_executions: bool = False
 ) -> dict[str, Any]:
@@ -463,26 +533,25 @@ def get_open_orders(
         raise OpenAlgoAPIError(
             "OpenAlgo returned an unmapped orderbook shape; no empty book is inferred."
         )
-    orders = [
-        _row_with_currency(row, _ORDER_FIELDS)
-        for row in _rows(data.get("orders"), "orderbook")
-    ]
+    orders = _activity(data.get("orders"), "orderbook")
+    working = [order for order in orders if order["status"].lower() in _OPEN_ORDER_STATUSES]
+    stats = data.get("statistics")
+    if isinstance(stats, dict) and "total_open_orders" in stats:
+        count = _num(stats["total_open_orders"])
+        # Allow a summary to exclude pending stops, but never lose explicit open rows.
+        explicit = sum(order["status"].lower() == "open" for order in working)
+        if count is None or not count.is_integer() or not explicit <= count <= len(working):
+            raise OpenAlgoAPIError("Inconsistent OpenAlgo orderbook count. Refresh and check broker orders.")
     payloads = [order_payload]
     executions = None
     if include_executions:
         trade_payload = _post(cfg, "tradebook")
         payloads.append(trade_payload)
-        executions = [
-            _row_with_currency(row, _TRADE_FIELDS)
-            for row in _rows(trade_payload.get("data"), "tradebook")
-        ]
+        executions = _activity(trade_payload.get("data"), "tradebook")
     result = _book(
         _same_mode(*payloads),
-        open_orders=[
-            order
-            for order in orders
-            if (order.get("status") or "").lower() in _OPEN_ORDER_STATUSES
-        ],
+        execution_scope="openalgo_today",
+        open_orders=working,
         orders=orders,
     )
     if executions is not None:
@@ -643,21 +712,35 @@ def check_status(config: OpenAlgoConfig | None = None) -> dict[str, Any]:
         ping = _post(cfg, "ping")
         analyzer = _post(cfg, "analyzer")
         positions = _post(cfg, "positionbook")
-        _rows(positions.get("data"), "positionbook")
+        _inventory(positions.get("data"), "positionbook")
+        analyzer_data = analyzer.get("data")
+        mode = _mode(positions)
+        if not isinstance(analyzer_data, dict) or analyzer_data.get("mode") != mode:
+            raise _ModeConflict("Missing or inconsistent Analyzer mode.")
+        analyze_mode = analyzer_data.get("analyze_mode")
+        if analyze_mode is not (mode == "analyze"):
+            raise _ModeConflict("Missing or inconsistent Analyzer flag.")
+        _check_book_mode(analyzer, mode, "analyzer")
+        _check_book_mode(ping, mode, "ping")
+        if isinstance(ping.get("data"), dict):
+            _check_book_mode(ping["data"], mode, "ping")
+    except _ModeConflict:
+        return {
+            "status": "error", "portfolio_eligible": False,
+            "error_code": "openalgo_mode_unconfirmed",
+            "error": "Check the OpenAlgo analyzer mode and retry with the server mode unchanged.",
+        }
     except (OpenAlgoAPIError, ValueError) as exc:
         return {"status": "error", "error": str(exc), "portfolio_eligible": False}
     ping_data = ping.get("data") if isinstance(ping.get("data"), dict) else {}
-    analyzer_data = (
-        analyzer.get("data") if isinstance(analyzer.get("data"), dict) else {}
-    )
-    analyze_mode = analyzer_data.get("analyze_mode")
     return {
         "status": "ok",
+        "connection_state": "sandbox_positions_checked" if analyze_mode else "positions_checked",
         "read_verified": True,
         "portfolio_eligible": False,
         "openalgo_broker": _text(ping_data.get("broker")),
-        "analyze_mode": analyze_mode if isinstance(analyze_mode, bool) else None,
-        "openalgo_mode": _mode(positions),
+        "analyze_mode": analyze_mode,
+        "openalgo_mode": mode,
         "openalgo_contract": OPENALGO_CONTRACT,
     }
 

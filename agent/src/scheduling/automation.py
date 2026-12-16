@@ -185,13 +185,14 @@ def snapshot(task_id=None, *, offset=0, limit=-1):
     return dict(hosts=hosts, tasks=tasks, total=total, allowed=enabled(), paper_allowed=_paper_allowed())
 
 
-def change_research(store, key, action):
+def change_research(store, key, action, *, inspected=None):
     """Pause or resume a user-authored research task.
 
     Args:
         store: Research job store.
         key: User job ID.
         action: Pause, resume or retry.
+        inspected: Reviewed job snapshot for a conditional proposal write.
 
     Returns:
         Updated job.
@@ -204,7 +205,7 @@ def change_research(store, key, action):
     from src.scheduling.system_jobs import is_safe_job_id
     from src.scheduling.triggers import next_due
 
-    job = store.get(key)
+    job = store.get(key) if inspected is None else inspected
     if (
         not job or job.id != key
         or not is_safe_job_id(key)

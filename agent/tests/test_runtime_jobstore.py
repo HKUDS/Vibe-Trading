@@ -133,10 +133,11 @@ def test_sigkill_mid_write_leaves_old_store_intact(
     assert loaded["a"].next_run_at == 1000
 
 
-def test_corrupt_store_quarantined_and_refuses_empty_start(live_runtime: Path) -> None:
+@pytest.mark.parametrize("contents", ["{ this is not valid json", '{"schema_version":1,"jobs":[{}],"jobs":[]}'])
+def test_corrupt_store_quarantined_and_refuses_empty_start(live_runtime: Path, contents: str) -> None:
     store = JobStore()
     store.save([_job("a", 1000)])
-    store.path.write_text("{ this is not valid json", encoding="utf-8")
+    store.path.write_text(contents, encoding="utf-8")
 
     with pytest.raises(CorruptJobStoreError) as exc_info:
         store.load()

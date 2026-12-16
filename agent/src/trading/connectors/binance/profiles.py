@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from src.trading.types import READ_CAPABILITIES, TradingProfile
 
+_SPOT_READS = READ_CAPABILITIES + ("instruments.search",)
+
 BINANCE_PROFILES: tuple[TradingProfile, ...] = (
     TradingProfile(
         id="binance-paper-sdk",
@@ -18,7 +20,7 @@ BINANCE_PROFILES: tuple[TradingProfile, ...] = (
         label="Binance Spot Testnet · ccxt",
         environment="paper",
         transport="broker_sdk",
-        capabilities=READ_CAPABILITIES,
+        capabilities=_SPOT_READS,
         readonly=True,
         config={"profile": "paper"},
         notes=(
@@ -32,7 +34,7 @@ BINANCE_PROFILES: tuple[TradingProfile, ...] = (
         label="Binance Live · ccxt Read-Only",
         environment="live",
         transport="broker_sdk",
-        capabilities=READ_CAPABILITIES,
+        capabilities=_SPOT_READS,
         readonly=True,
         config={"profile": "live-readonly"},
         notes=(
@@ -47,7 +49,7 @@ BINANCE_PROFILES: tuple[TradingProfile, ...] = (
         label="Binance Spot Testnet · ccxt Trading",
         environment="paper",
         transport="broker_sdk",
-        capabilities=READ_CAPABILITIES + ("orders.place",),
+        capabilities=_SPOT_READS + ("orders.place",),
         readonly=False,
         config={"profile": "paper"},
         notes=(
@@ -62,7 +64,7 @@ BINANCE_PROFILES: tuple[TradingProfile, ...] = (
         label="Binance Spot Live · ccxt Trading",
         environment="live",
         transport="broker_sdk",
-        capabilities=READ_CAPABILITIES + ("orders.place.requires_mandate",),
+        capabilities=_SPOT_READS + ("orders.place.requires_mandate",),
         readonly=False,
         config={"profile": "live"},
         notes=(

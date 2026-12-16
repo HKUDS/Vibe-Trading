@@ -587,8 +587,6 @@ def test_verify_endpoint_is_readonly_and_idempotent(tmp_path: Path, monkeypatch)
     client = _client(tmp_path, monkeypatch)
 
     # Two calls with the same profile return the same result
-    payload = {"profile_id": "longbridge-live-sdk-readonly"}
-
     monkeypatch.setattr(
         api_server,
         "_check_connector_status",
@@ -699,7 +697,7 @@ def test_verify_cache_hit_and_expiry(tmp_path: Path, monkeypatch) -> None:
     assert call_count["n"] == 1  # still 1
 
     # Simulate time advancing past 15s TTL
-    api_server._connector_verify_cache._clock = lambda: time.time() + 20
+    monkeypatch.setattr(api_server._connector_verify_cache, "_clock", lambda: time.monotonic() + 20)
 
     r3 = client.post("/live/connectors/longbridge-live-sdk-readonly/verify")
     assert r3.status_code == 200
@@ -727,6 +725,7 @@ def test_verify_force_bypass_cache(tmp_path: Path, monkeypatch) -> None:
 
     # First call
     r1 = client.post("/live/connectors/longbridge-live-sdk-readonly/verify")
+    assert r1.status_code == 200
     assert call_count["n"] == 1
 
     # force=True bypasses cache
@@ -1017,3 +1016,225 @@ def test_cache_contains_no_credentials(tmp_path: Path, monkeypatch) -> None:
     # Cache should only store status-level fields, not config details
     assert "app_key" not in serialized
     assert "app_secret" not in serialized
+
+
+@pytest.mark.parametrize("error,expected", [(None, "connected"), ("hidden", "error")])
+def test_polling_never_probes_even_on_cache_miss_or_expiry(tmp_path, monkeypatch, error, expected):
+    client = _client(tmp_path, monkeypatch)
+    calls = []
+    now = [100.0]
+    cache = api_server._connector_verify_cache
+    monkeypatch.setattr(cache, "_clock", lambda: now[0])
+    profile = "futu-live-sdk-readonly"
+
+    def check(profile_id, **kwargs):
+        calls.append(profile_id)
+        return {"status": "ok", "connection_state": "connected", "profile_id": profile_id,
+                "sdk": {"installed": True, "key": "hidden"}, "config": {"key": "hidden"},
+                "error": error, "account": {"acc_id": "hidden"}, "assets": ["hidden"],
+                "credential_source": "hidden", "last_checked_at": "2026-12-15T02:10:30Z"}
+
+    monkeypatch.setattr("src.trading.service.check_connection", check)
+
+    def status(url):
+        response = client.get(url)
+        assert response.status_code == 200 and "hidden" not in response.text
+        return next(item["auth"] for item in response.json()["brokers"] if item["auth"]["broker"] == "futu")
+
+    initial = status("/live/status")
+    assert initial["connection_state"] == "ready" and initial["profile_id"] == profile
+    assert initial["last_checked_at"] is None and initial["configured"] is None
+    assert calls == []
+    assert status("/live/status?broker=futu") == initial
+    assert calls == []
+    response = client.post(f"/live/connectors/{profile}/verify?force=true")
+    assert response.status_code == 200 and "hidden" not in response.text
+    assert calls == [profile] and "hidden" not in str(cache.get(profile))
+    checked = status("/live/status")
+    assert checked["connection_state"] == expected and checked["sdk_installed"] is True
+    assert checked["last_checked_at"] == "2026-12-15T02:10:30Z"
+    now[0] += 16
+    assert status("/live/status") == initial
+    assert calls == [profile] and cache.get(profile) is None
+
+
+def test_verify_scope_changes_invalidate_without_reading_credentials(tmp_path, monkeypatch):
+    from src.config.accessor import reset_env_config
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    client = _client(tmp_path, monkeypatch)
+    profile = "longbridge-live-sdk-readonly"
+    calls = []
+
+    def check(profile_id):
+        calls.append(profile_id)
+        return dict(profile_id=profile_id, status="ok", connection_state="connected")
+
+    monkeypatch.setattr("src.trading.service.check_connection", check)
+    path = tmp_path / "longbridge.json"
+    original = Path.open
+
+    def guarded_open(file, *args, **kwargs):
+        if file == path and "w" not in str(args):
+            pytest.fail("Passive status read credentials")
+        return original(file, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", guarded_open)
+
+    def state():
+        data = client.get("/live/status?broker=longbridge").json()
+        return next(b["auth"]["connection_state"] for b in data["brokers"] if b["auth"]["broker"] == "longbridge")
+
+    def replace_config():
+        staged = tmp_path / "replacement"
+        staged.write_text("same size")
+        staged.replace(path)
+
+    for index, mutate in enumerate((replace_config, replace_config, path.unlink, reset_env_config,
+                                     lambda: monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path / "other"))), 1):
+        assert client.post(f"/live/connectors/{profile}/verify").json()["connection_state"] == "connected"
+        assert state() == "connected"
+        mutate()
+        assert state() == "ready"
+        assert len(calls) == index
+
+
+def test_verify_changed_during_probe_does_not_publish(tmp_path, monkeypatch):
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    client = _client(tmp_path, monkeypatch)
+    profile = "futu-live-sdk-readonly"
+
+    def check(profile_id):
+        (tmp_path / "futu.json").write_text("{}")
+        return dict(profile_id=profile_id, status="ok", connection_state="connected")
+
+    monkeypatch.setattr("src.trading.service.check_connection", check)
+    response = client.post(f"/live/connectors/{profile}/verify")
+    assert response.status_code == 409
+    assert api_server._connector_verify_cache.get(profile) is None
+
+
+def test_older_check_cannot_restore_success_after_newer_failure(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    client = _client(tmp_path, monkeypatch)
+    profile = "longbridge-live-sdk-readonly"
+    url = f"/live/connectors/{profile}/verify?force=true"
+    started, release = Event(), Event()
+
+    def check(profile_id):
+        if not started.is_set():
+            started.set()
+            assert release.wait(10)
+            return dict(profile_id=profile_id, status="ok", connection_state="connected")
+        return dict(profile_id=profile_id, status="error", connection_state="error")
+
+    monkeypatch.setattr("src.trading.service.check_connection", check)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(client.post, url)
+        try:
+            assert started.wait(5)
+            assert client.post(url).json()["connection_state"] == "error"
+        finally:
+            release.set()
+        assert first.result().status_code == 409
+    assert api_server._connector_verify_cache.get(profile)["connection_state"] == "error"
+
+
+@pytest.mark.parametrize(("profile", "expected"), [
+    ("zerodha-live-sdk-readonly", "setup_checked"),
+    ("shoonya-live-sdk-readonly", "setup_checked"),
+    ("mstock-live-rest-readonly", "positions_checked"),
+    ("toss-live-sdk-readonly", "account_checked"),
+])
+def test_verify_reports_only_the_operation_checked(tmp_path, monkeypatch, profile, expected):
+    from src.trading.connectors.zerodha import sdk as kite
+    from src.trading.connectors.shoonya import sdk as shoonya
+    from src.trading.connectors.mstock import sdk as mstock
+    from src.trading.connectors.toss import sdk as toss
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    client = _client(tmp_path, monkeypatch)
+    monkeypatch.setattr(shoonya, "_installed", lambda: True)
+    monkeypatch.setattr(shoonya, "build_config", lambda *a, **kw: shoonya.ShoonyaConfig(
+        user_id="fixture-private", password="fixture-private", vendor_code="fixture-private",
+        api_secret="fixture-private", totp_secret="fixture-private", profile="live-readonly"))
+    monkeypatch.setattr(shoonya, "_login", lambda *a, **kw: pytest.fail("setup only"))
+    monkeypatch.setattr(kite, "_installed", lambda: True)
+    monkeypatch.setattr(kite, "build_config", lambda *a, **kw: kite.ZerodhaConfig(
+        api_key="fixture-private", access_token="fixture-private", profile="live-readonly"))
+    monkeypatch.setattr(kite, "get_positions", lambda *a, **kw: pytest.fail("setup only"))
+    monkeypatch.setattr(mstock, "get_positions", lambda *a, **kw: {"positions": []})
+    monkeypatch.setattr(toss, "build_config", lambda *a, **kw: toss.TossConfig(
+        client_id="fixture-private", client_secret="fixture-private", account_seq="1"))
+    monkeypatch.setattr(toss, "_get", lambda *a, **kw: {
+        "result": {"items": [], "marketValue": {"amount": {"krw": "0"}}}})
+    result = client.post(f"/live/connectors/{profile}/verify?force=true")
+    assert result.status_code == 200, result.text
+    assert "fixture-private" not in result.text
+    assert result.json()["connection_state"] == expected
+    assert result.json()["last_checked_at"].endswith("Z")
+    brokers = client.get("/live/status").json()["brokers"]
+    auth = next(b["auth"] for b in brokers if b["auth"].get("profile_id") == profile)
+    assert auth["connection_state"] == expected
+    assert not auth["oauth_token_present"]
+
+
+@pytest.mark.parametrize(("capability", "expected"), [
+    ("instruments.search", True), ("orders.read.place", None), ("instruments.search.place", None),
+])
+def test_public_search_is_a_read_only_for_the_exact_operation(tmp_path, monkeypatch, capability, expected):
+    from dataclasses import replace
+    from src.trading import profiles
+
+    client = _client(tmp_path, monkeypatch)
+    profile = profiles.profile_by_id("shoonya-live-sdk-readonly")
+    selected = replace(profile, capabilities=("account.read", capability))
+    monkeypatch.setattr(profiles, "list_profiles", lambda: [selected])
+    response = client.get("/live/status", params={"broker": "shoonya"})
+    auth = response.json()["brokers"][0]["auth"]
+    assert auth["readonly"] is expected
+    assert auth["connection_state"] == "ready"
+
+
+def test_force_verify_retires_success_on_opend_environment_conflict(tmp_path, monkeypatch):
+    from src.trading.connectors.futu import sdk
+
+    client = _client(tmp_path, monkeypatch)
+    profile = "futu-live-sdk-readonly"
+    route = f"/live/connectors/{profile}/verify"
+    monkeypatch.setattr(sdk, "tcp_port_open", lambda *args: True)
+    monkeypatch.setattr(sdk, "futu_available", lambda: True)
+    snapshot = dict(status="ok", profile="live-readonly", trd_env="REAL", acc_id=987654321)
+    monkeypatch.setattr(sdk, "get_account_snapshot", lambda cfg: snapshot)
+    assert client.post(route + "?force=true").json()["connection_state"] == "connected"
+    snapshot["trd_env"] = "SIMULATE"
+    failed = client.post(route + "?force=true")
+    assert failed.json()["connection_state"] == "error"
+    assert "987654321" not in failed.text
+    snapshot["trd_env"] = "REAL"
+    assert client.post(route).json()["connection_state"] == "error"
+    assert client.post(route + "?force=true").json()["connection_state"] == "connected"
+
+
+@pytest.mark.parametrize("broker", ["shoonya", "zerodha"])
+@pytest.mark.parametrize("change", [
+    {"connection_state": "connected"}, {"connection_state": "account_checked"},
+    {"connection_state": None}, {"sdk": {}}, {"sdk": {"installed": False}},
+])
+def test_setup_only_verification_never_upgrades_to_account_access(tmp_path, monkeypatch, broker, change):
+    client = _client(tmp_path, monkeypatch)
+    profile = f"{broker}-live-sdk-readonly"
+    route = f"/live/connectors/{profile}/verify"
+    report = dict(profile_id=profile, status="ok", configured=True, sdk={"installed": True},
+                  connection_state="setup_checked", account={"id": "fixture-private"})
+    monkeypatch.setattr("src.trading.service.check_connection", lambda _: report)
+    assert client.post(route + "?force=true").json()["connection_state"] == "setup_checked"
+    report.update(change)
+    for suffix in ("?force=true", ""):
+        response = client.post(route + suffix)
+        assert response.status_code == 200 and "fixture-private" not in response.text
+        assert response.json()["connection_state"] == "error"
+        assert response.json()["status"] == "error"

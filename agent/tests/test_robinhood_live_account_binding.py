@@ -381,3 +381,231 @@ def test_live_accounts_route_says_which_brokers_bind_an_account(tmp_path, monkey
     assert listed.json()["accounts"][0]["account_ref"] == ACCOUNT
     assert unbound.json() == {"status": "ok", "broker": "ibkr", "account_selection_required": False, "accounts": []}
     assert broker.calls == [("get_accounts", {})]
+
+
+@pytest.mark.parametrize("case", ["mismatch", "error", "currency", "display_currency", "overflow", "incomplete_power", "other_power"])
+def test_binding_requires_trustworthy_usd_funding(tmp_path, monkeypatch, case):
+    broker = _CommitBroker([rh.account(ACCOUNT)])
+    client = _commit_client(tmp_path, monkeypatch, broker)
+    read = broker.call_tool
+    reply = {
+        "mismatch": rh.portfolio(account_number="5QR00009"),
+        "error": {"status": "error"},
+        "currency": rh.portfolio(currency="CAD"),
+        "display_currency": rh.portfolio(),
+        "overflow": rh.portfolio(buying_power="1e400"),
+        "incomplete_power": rh.portfolio(),
+        "other_power": rh.portfolio(),
+    }[case]
+    if case == "incomplete_power":
+        reply["structured_content"]["data"]["buying_power"]["complete"] = False
+    if case == "other_power":
+        reply["structured_content"]["data"]["buying_power"]["account_number"] = "5QR00009"
+    if case == "display_currency":
+        reply["structured_content"]["data"]["buying_power"]["display_currency"] = "CAD"
+    broker.call_tool = lambda name, args: reply if name == "get_portfolio" else read(name, args)
+    result = _commit(client, ACCOUNT)
+    assert result.status_code == 503
+    assert "5QR00009" not in result.text
+    assert load_mandate("robinhood") is None
+
+
+@pytest.mark.parametrize("case", ["duplicate", "bad_flag"])
+def test_reject_ambiguous_picker_before_funding_read(tmp_path, monkeypatch, case):
+    accounts = [rh.account(ACCOUNT)]
+    if case == "duplicate":
+        accounts.append(rh.account(ACCOUNT, deactivated=True))
+    else:
+        accounts[0]["deactivated"] = "false"
+    broker = _CommitBroker(accounts)
+    client = _commit_client(tmp_path, monkeypatch, broker)
+    assert _commit(client, ACCOUNT).status_code == 503
+    assert broker.calls == [("get_accounts", {})]
+    assert load_mandate("robinhood") is None
+
+
+@pytest.mark.parametrize("reply", [
+    rh.portfolio(account_number="5QR00009"), rh.portfolio(currency="CAD"), {"status": "error"},
+])
+def test_invalid_live_balance_prevents_dispatch(live_runtime, reply):
+    _write_mandate(live_runtime, _bound_mandate())
+    broker = _GateBroker(portfolio=reply)
+    result = _order(_guard(broker))
+    assert result["status"] == "blocked"
+    assert not broker.order_calls and "5QR00009" not in str(result)
+
+
+@pytest.mark.parametrize(("operation", "reply"), [
+    ("_read_positions", rh.positions([dict(rh.position("AAPL", "1"), account_number="5QR00009")])),
+    ("_read_open_orders", rh.envelope("get_equity_orders", {"orders": [{"account_number": "5QR00009"}]})),
+    ("_read_balance", rh.portfolio(account_number="5QR00009")),
+    ("_read_positions", []),
+])
+def test_runner_refuses_conflicting_and_unmapped_reads(tmp_path, monkeypatch, operation, reply):
+    broker = _RunnerBroker()
+    broker.call_tool = lambda name, args: reply
+    runner = _runner(tmp_path, monkeypatch, broker, {"ref": ACCOUNT})
+    with pytest.raises(RuntimeError) as exc:
+        getattr(runner, operation)()
+    assert "5QR00009" not in str(exc.value)
+
+
+def test_runner_discards_a_reply_after_account_switch(tmp_path, monkeypatch):
+    broker = _RunnerBroker()
+    account = {"ref": ACCOUNT}
+    runner = _runner(tmp_path, monkeypatch, broker, account)
+
+    def switched(name, args):
+        account["ref"] = "5QR00009"
+        return rh.portfolio(account_number=ACCOUNT)
+
+    broker.call_tool = switched
+    with pytest.raises(RuntimeError, match="account changed"):
+        runner._read_balance()
+
+
+def test_commit_refuses_lower_current_funding_even_when_one_order_fits(tmp_path, monkeypatch):
+    broker = _CommitBroker([rh.account(ACCOUNT)])
+    client = _commit_client(tmp_path, monkeypatch, broker)
+    read = broker.call_tool
+    broker.call_tool = lambda name, args: rh.portfolio(buying_power="3000") if name == "get_portfolio" else read(name, args)
+    result = _commit(client, ACCOUNT)
+    assert result.status_code == 400 and "exceeds" in result.text
+    assert load_mandate("robinhood") is None
+
+
+@pytest.mark.parametrize(("equity", "unleveraged", "expected"), [
+    ("1500", "3000", 1500), ("6000", "1700.25", 1700.25), ("0", "100", None),
+    ("6000", "0", None), ("6000", "not available", None), ("1e400", "2000", None),
+])
+def test_ceiling_does_not_count_margin_as_funded_capital(monkeypatch, equity, unleveraged, expected):
+    reply = rh.portfolio(total_value=equity, buying_power="5000")
+    reply["structured_content"]["data"]["buying_power"]["unleveraged_buying_power"] = unleveraged
+    adapter = SimpleNamespace(call_tool=lambda name, args: reply)
+    monkeypatch.setattr(api_server, "_live_broker_adapter", lambda broker: adapter)
+    ceilings = api_server._fetch_broker_ceilings("robinhood", ACCOUNT)
+    if expected is None:
+        assert ceilings is None
+    else:
+        assert set(ceilings.values()) == {expected}
+
+
+def test_halt_does_not_redirect_a_close_after_positions_read(live_runtime, monkeypatch):
+    broker = _RunnerBroker()
+    account = {"ref": ACCOUNT}
+    runner = _runner(live_runtime, monkeypatch, broker, account)
+    mandate = replace(_bound_mandate(), flatten_on_halt=True)
+    monkeypatch.setattr("src.live.runtime.flatten.load_mandate", lambda key: mandate)
+
+    def positions(**kwargs):
+        rows = runner._read_positions(**kwargs)
+        account["ref"] = "5QR77777"
+        return rows
+
+    report = runner._flatten_fn("robinhood", runner._submit_fn, positions, runner._read_open_orders)
+    assert [name for name, _ in broker.calls] == ["get_equity_orders", "get_equity_positions"]
+    assert "account changed" in str(report["errors"])
+    runner._read_balance()
+    assert broker.calls[-1] == ("get_portfolio", {"account_number": account["ref"]})
+
+
+def test_halt_checks_mapped_position_direction_and_unconfirmed_receipt(live_runtime, monkeypatch):
+    class Broker(_RunnerBroker):
+        def call_tool(self, name, args):
+            if name == "get_equity_positions":
+                self.calls.append((name, dict(args)))
+                return rh.positions([rh.position("NVDA", "3", type="short"), rh.position("AAPL", "2")])
+            return super().call_tool(name, args)
+
+    broker = Broker()
+    runner = _runner(live_runtime, monkeypatch, broker, {"ref": ACCOUNT})
+    mandate = replace(_bound_mandate(), flatten_on_halt=True)
+    monkeypatch.setattr("src.live.runtime.flatten.load_mandate", lambda key: mandate)
+    report = runner._flatten_fn("robinhood", runner._submit_fn, runner._read_positions, runner._read_open_orders)
+    assert [args["symbol"] for name, args in broker.calls if name == "place_equity_order"] == ["AAPL"]
+    assert not report["flatten_orders_submitted"]
+    assert report["side_effects_attempted"]
+    assert "Ambiguous position direction" in report["errors"][0]["error"]
+    assert "Unconfirmed" in report["errors"][1]["error"]
+
+
+@pytest.mark.parametrize(("layer", "flags"), [
+    ("payload", {"success": False}),
+    ("balance", {"partial": True}),
+    ("balance", {"status": "FAILED"}),
+    ("balance", {"next": "private-cursor"}),
+    ("power", {"complete": False}),
+    ("power", {"errors": ["private-error"]}),
+    ("power", {"account_number": "5QR77777"}),
+    ("power", {"success": True, "complete": True, "account_number": ACCOUNT}),
+])
+def test_funding_checks_nested_account_evidence(monkeypatch, layer, flags):
+    reply = rh.portfolio()
+    payload = reply["structured_content"]
+    balance = payload["data"]
+    {"payload": payload, "balance": balance, "power": balance["buying_power"]}[layer].update(flags)
+    adapter = SimpleNamespace(call_tool=lambda name, args: reply)
+    monkeypatch.setattr(api_server, "_live_broker_adapter", lambda broker: adapter)
+    result = api_server._fetch_broker_ceilings("robinhood", ACCOUNT)
+    if flags.get("account_number") == ACCOUNT:
+        assert set(result.values()) == {5000}
+    else:
+        assert result is None
+
+
+def test_commit_storage_error_requests_fresh_proposal_without_leaking_details(tmp_path, monkeypatch):
+    from src.live.mandate import commit
+
+    broker = _CommitBroker([rh.account(ACCOUNT)])
+    client = _commit_client(tmp_path, monkeypatch, broker)
+    write = commit._atomic_write_json
+
+    def fail_consent(path, payload):
+        if path.parent.name == "consent":
+            raise OSError("private storage path")
+        write(path, payload)
+
+    monkeypatch.setattr(commit, "_atomic_write_json", fail_consent)
+    response = _commit(client, ACCOUNT)
+    assert response.status_code == 503
+    assert "new proposal" in response.json()["detail"]
+    assert "private storage path" not in response.text
+    assert load_mandate("robinhood") is None
+
+
+@pytest.mark.parametrize("change", ["stable", "switched", "ambiguous", "revoked", "halted"])
+def test_final_mcp_dispatch_rechecks_disk_after_reserving_slot(live_runtime, monkeypatch, change):
+    from src.live.daily_count import read_daily_count
+    from src.live.halt import trip_halt
+
+    _write_mandate(live_runtime, _bound_mandate())
+    path = paths.broker_dir("robinhood") / "mandate.json"
+    reserve = order_guard.reserve_daily_slot
+    permits = []
+
+    def reserve_and_change(broker, limit):
+        slot = reserve(broker, limit)
+        permits.append(slot)
+        assert read_daily_count(broker) == 1
+        if change == "switched":
+            _write_mandate(live_runtime, _bound_mandate("other"))
+        elif change == "ambiguous":
+            text = path.read_text()
+            path.write_text(text.replace('"account_ref":', '"account_ref":"other","account_ref":'))
+        elif change == "revoked":
+            path.unlink()
+        elif change == "halted":
+            trip_halt(by="test", reason="stop", broker=broker)
+        return slot
+
+    monkeypatch.setattr(order_guard, "reserve_daily_slot", reserve_and_change)
+    adapter = _GateBroker()
+    result = _order(_guard(adapter))
+    assert len(permits) == 1
+    if change == "stable":
+        assert result["status"] == "ok"
+        assert len(adapter.order_calls) == read_daily_count("robinhood") == 1
+    else:
+        assert result["status"] == "blocked"
+        assert not adapter.order_calls
+        assert read_daily_count("robinhood") == 0

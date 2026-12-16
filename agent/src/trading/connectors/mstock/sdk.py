@@ -13,6 +13,8 @@ from typing import Any, Mapping
 
 import httpx
 
+from src.trading.connectors.mstock.directory import search_instruments as search_instruments
+
 BASE_URL = "https://api.mstock.trade/openapi/typeb"
 _OVERRIDE_KEYS = ("api_key", "access_token")
 
@@ -50,6 +52,20 @@ def build_config(
     return MStockConfig.from_mapping(values)
 
 
+def _incomplete(section: dict[str, Any]) -> bool:
+    """Reject failures and continuations on single-response Type B books."""
+    return (
+        section.get("complete", True) is not True
+        or section.get("success", True) is not True
+        or section.get("status") in ("error", "failed", "partial", "incomplete", "false", False)
+        or section.get("errorcode") not in (None, "")
+        or any(section.get(key) for key in (
+            "error", "errors", "error_code", "partial", "truncated", "has_more", "hasMore",
+            "next", "next_cursor", "nextCursor", "next_page_token", "nextPageToken",
+        ))
+    )
+
+
 def _read_records(config: MStockConfig, resource: str) -> list[dict[str, Any]]:
     if not config.api_key or not config.access_token:
         raise MStockAPIError("Configure the mStock API key and current session access token in connection settings.")
@@ -83,11 +99,11 @@ def _read_records(config: MStockConfig, resource: str) -> list[dict[str, Any]]:
         ) from exc
     if not isinstance(payload, dict) or not (payload.get("status") is True or payload.get("status") == "true"):
         raise MStockAPIError("mStock rejected the read. Check or renew the session token before retrying.")
-    if payload.get("errorcode") not in (None, ""):
-        raise MStockAPIError("mStock returned an error code for the read; check the session and retry.")
     records = payload.get("data")
-    if not isinstance(records, list) or any(not isinstance(row, dict) for row in records):
+    if not isinstance(records, list) or any(not isinstance(row, dict) or not row for row in records):
         raise MStockAPIError("mStock returned an unmapped data shape; no empty account is inferred.")
+    if _incomplete(payload) or any(_incomplete(row) for row in records):
+        raise MStockAPIError("Incomplete mStock book. Check the session and retry the full read.")
     return records
 
 
@@ -129,7 +145,7 @@ def check_status(config: MStockConfig | None = None) -> dict[str, Any]:
         get_positions(config)
     except MStockAPIError as exc:
         return {"status": "error", "error": str(exc), "portfolio_eligible": False}
-    return {"status": "ok", "portfolio_eligible": False, "read_verified": True}
+    return {"status": "ok", "portfolio_eligible": False, "connection_state": "positions_checked", "read_verified": True}
 
 
 def _unsupported(*args, **kwargs) -> dict[str, Any]:

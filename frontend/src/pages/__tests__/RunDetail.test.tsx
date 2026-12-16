@@ -103,8 +103,8 @@ describe("RunDetail page", () => {
     apiMock.getRun.mockResolvedValue({ status: "unknown", run_id: "old", chart_symbols: [] });
     apiMock.getRunCode.mockResolvedValue({});
     renderRunDetail();
-    expect(await screen.findByText(i18n.t("reports.unknown"))).toBeInTheDocument();
-    expect(screen.queryByText(i18n.t("notices.failed"))).not.toBeInTheDocument();
+    expect(await screen.findByText(i18n.t("deskRun.status.unknown"))).toBeInTheDocument();
+    expect(screen.queryByText(i18n.t("deskRun.status.failed"))).not.toBeInTheDocument();
   });
 
   it("shows first-bar losses in both return charts and the drawdown table", async () => {
@@ -381,7 +381,7 @@ describe("RunDetail page", () => {
     expect(firstRowTime()).toBe(allTrades[0].timestamp);
   });
 
-  it("exports all matching fills beyond both preview limits", async () => {
+  it("reconciles simulated fees and exports all matching fills beyond both preview limits", async () => {
     const trades = Array.from({ length: 603 }, (_, i) => ({
       timestamp: new Date(Date.UTC(2024, 0, 1 + i)).toISOString().slice(0, 10),
       code: i % 3 ? "00005.HK" : "00700.HK",
@@ -391,15 +391,19 @@ describe("RunDetail page", () => {
       fee: i % 2 ? "0.10" : "0.20",
     }));
     apiMock.getRun.mockResolvedValue({
-      status: "success", run_id: "fills-demo", prompt: "Backtest trades",
+      status: "success", run_id: "personal-demo", prompt: "Personal simulation",
+      run_card: { schema_version: "personal-v1", backtest: { market: "hk" } },
       trade_log: trades.slice(0, 500), artifacts_trades_csv: trades,
     });
     apiMock.getRunCode.mockResolvedValue({});
-    renderRunDetail("/runs/fills-demo");
-    await screen.findByText("Backtest trades");
+    renderRunDetail("/runs/personal-demo");
+    await screen.findByText("Personal simulation");
     fireEvent.click(screen.getByRole("tab", { name: "Trades" }));
+    expect(screen.getByText(/Simulated fills.*HKD/)).toBeInTheDocument();
+    expect(screen.getByText("Fees · 90.50")).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "Fee" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: i18n.t("runDetail.sideSell") }));
+    expect(screen.getByText("Fees · 30.10")).toBeInTheDocument();
     fireEvent.change(screen.getByRole("combobox", { name: "Symbol" }), { target: { value: "00005.HK" } });
     const matching = trades.filter(row => row.side === "SELL" && row.code === "00005.HK").reverse();
     expect(matching.length).toBeGreaterThan(100);

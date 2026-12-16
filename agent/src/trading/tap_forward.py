@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -156,24 +157,26 @@ def forward(
     # accept a server-provided path only if it is relative (starts with "/").
     txn = parsed.get("txn_id") if isinstance(parsed, dict) else None
     poll = parsed.get("poll_url") if isinstance(parsed, dict) else None
-    if isinstance(txn, str) and txn:
-        poll_url = f"{base}/agent/approvals/{txn}"
-    elif isinstance(poll, str) and poll.startswith("/") and not poll.startswith("//"):
-        # A single leading "/" only: "//host/path" is protocol-relative and
-        # would resolve to the attacker's host under URL joining.
-        poll_url = f"{base}{poll}"
-    else:
-        return _result(False, decision="pending", status=code, body=parsed,
+    if txn is None and isinstance(poll, str) and poll.startswith("/agent/approvals/"):
+        txn = poll.removeprefix("/agent/approvals/")
+    if not isinstance(txn, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", txn):
+        return _result(False, decision="pending", status=code,
                        error="approval response missing a usable txn_id / relative poll path")
+    poll_url = f"{base}/agent/approvals/{txn}"
 
     deadline = time.time() + timeout
     while time.time() < deadline:
         time.sleep(_POLL_INTERVAL)
-        _, ptext = _http("GET", poll_url, {"X-TAP-Key": key}, None, 30)
+        poll_code, ptext = _http("GET", poll_url, {"X-TAP-Key": key}, None, 30)
         pr = _json(ptext)
-        state = (pr.get("status") if isinstance(pr, dict) else "") or ""
+        if (poll_code != 200 or not isinstance(pr, dict) or pr.get("txn_id", txn) != txn
+                or (pr.get("status") == "denied" and pr.get("response") is not None)):
+            return _result(False, decision="pending", error="Approval result unconfirmed. Check TAP.")
+        state = pr.get("status")
         if state == "forwarded":
-            inner = (pr.get("response") if isinstance(pr, dict) else None) or {}
+            inner = pr.get("response")
+            if not isinstance(inner, dict):
+                return _result(False, decision="pending", error="Forwarding result unconfirmed. Check TAP.")
             up_status = inner.get("status")
             ok = isinstance(up_status, int) and 200 <= up_status < 300
             return _result(ok, decision="forwarded", status=up_status,
@@ -193,13 +196,23 @@ def forward(
 # --------------------------------------------------------------------------- #
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never replay TAP headers or an approval request at a redirect target."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def _http(method: str, url: str, headers: dict[str, str], data: bytes | None, timeout: float):
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.build_opener(_NoRedirect()).open(req, timeout=timeout) as resp:
             return resp.status, resp.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as exc:
-        return exc.code, exc.read().decode("utf-8", "replace")
+        with exc:
+            if 300 <= exc.code < 400:
+                return exc.code, json.dumps({"error": "TAP redirect refused. Check TAP_PROXY_URL and order status."})
+            return exc.code, exc.read().decode("utf-8", "replace")
     except urllib.error.URLError as exc:
         return 0, json.dumps({"error": f"connection failed: {exc.reason}"})
 

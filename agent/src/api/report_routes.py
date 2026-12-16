@@ -28,15 +28,13 @@ def result_path(root, run_id, variant, version, report_sha256=None):
         if variant and not version:
             raise ValueError("Variant requires a pinned report")
         directory = backtest.directory(root, run_id, variant)
-        if (version is not None or report_sha256 is not None) and run_id.startswith("personal-"):
-            raise ValueError("Not a published report")
         if version is not None and backtest.version(directory, variant=variant)[0] != version:
             raise ValueError("Changed result")
         if report_sha256 is not None:
-            from src.reports.integrity import verify_report
+            from src.projects.lifecycle import verify_report
 
             verify_report(directory, report_sha256)
-        elif version is None:
+        elif version is None and not run_id.startswith("personal-"):
             try:
                 backtest.verify_manifest(directory)
             except (ValueError, OSError) as exc:
@@ -61,7 +59,7 @@ def register(app, require_auth, runs_root):
     @app.get("/api/reports", dependencies=read)
     def reports(
         response: Response,
-        source: Literal["", "backtest", "desk", "agent", "portfolio"] = "",
+        source: Literal["", "backtest", "desk", "agent", "portfolio", "research", "review"] = "",
         limit: int = Query(30, ge=1, le=100),
         offset: int = Query(0, ge=0),
         search: str = Query("", max_length=300),

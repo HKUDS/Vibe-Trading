@@ -58,6 +58,31 @@ def test_create_note_list_and_archive(cli, capsys) -> None:
     assert main(["project", "show", "prj_ffffffffffff"]) == 1
 
 
+@pytest.mark.parametrize("kind", ["hypothesis", "strategy", "factor"])
+def test_project_idea_is_user_owned_and_readable_by_agent(cli, capsys, kind):
+    from src.tools.project_tool import ProjectTool
+
+    main, _ = cli
+    assert main(["project", "create", "Costs"]) == 0
+    store = shared.get_store()
+    pid = store.list_projects()[0].project_id
+    args = ["project", "idea", pid, "Test costs", "--thesis", "Costs reduce returns",
+            "--signal-definition", "close > 10", "--stage", "testing", "--universe", "US",
+            "--data-source", "prices", "--data-source", "fees", "--instrument", "AAPL.US"]
+    if kind != "hypothesis":
+        args.extend(["--kind", kind])
+    capsys.readouterr()
+    assert main(args) == 0
+    saved = json.loads(capsys.readouterr().out)["idea"]
+    assert saved["source"] == "user" and saved["kind"] == kind
+    assert saved["stage"] == "testing" and saved["signal_definition"] == "close > 10"
+    assert saved["data_sources"] == ["prices", "fees"] and saved["instruments"] == ["AAPL.US"]
+    assert json.loads(ProjectTool().execute(action="get", id=saved["idea_id"]))["idea"] == saved
+    assert main(["project", "idea", pid, "Invalid", "--thesis", "sk-ant-api03-" + "a" * 90]) == 1
+    assert main(["project", "idea", "prj_ffffffffffff", "Missing"]) == 1
+    assert len(store.list_ideas(project_id=pid)) == 1
+
+
 def test_link_any_run_and_refused_secret(cli, tmp_path: Path) -> None:
     main, _ = cli
     main(["project", "create", "P"])
@@ -152,3 +177,17 @@ def test_refresh_and_scan_run(cli, tmp_path: Path) -> None:
     runs = tmp_path / "runs.json"
     runs.write_text(json.dumps([]))
     assert main(["project", "refresh", "--runs-json", str(runs), "--scope", "strategies"]) in (0, 1)
+
+
+def test_ambiguous_project_files_fail_before_write(cli, tmp_path, capsys, monkeypatch):
+    from cli.commands import project
+
+    main, _ = cli
+    monkeypatch.setattr(project, "_write", lambda **kw: pytest.fail("ambiguous input reached project write"))
+    path = tmp_path / "input.json"
+    path.write_text('[{"run_dir":"one","run_dir":"two"}]')
+    assert main(["project", "refresh", "--runs-json", str(path), "--scope", "strategies"]) == 2
+    path.write_text('{"signal_parameters":{"fraction":0.2,"fraction":1}}')
+    assert main(["project", "adapt", "idea_parent", "--name", "test", "--universe", "US",
+                 "--config-file", str(path)]) == 2
+    assert capsys.readouterr().out.count("Duplicate JSON field") == 2

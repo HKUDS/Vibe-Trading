@@ -927,8 +927,8 @@ def paper_account(action: str, account_id: str | None = None, include_hidden: bo
         action: list, show, history, strategies or compare.
         account_id: Required for show, history and compare.
         include_hidden: Include hidden simulations.
-        offset: Number of rows to skip.
-        limit: Rows per page, from 1 to 500.
+        offset: Rows to skip. Follow next_offset for comparisons and oversized history pages.
+        limit: Rows per page from 1 to 500. Compare returns up to 10 daily gaps per page.
 
     Returns:
         The local account data as JSON.
@@ -1666,14 +1666,24 @@ def _trading_common_args(
 
 
 @mcp.tool
-def trading_connections() -> str:
+def trading_connections(evidence_for: str | None = None, profile_id: str | None = None,
+                        page_cursor: str | None = None) -> str:
     """List selectable trading connector profiles.
 
     The connector is the first-level choice. Paper/live is an attribute of each
     profile under that connector.
+
+    Args:
+        evidence_for: Exact built-in profile ID to inspect local mappings and dated portfolio reads.
+        profile_id: Exact ID for setup details instead of evidence. See profile_ids on the first page.
+        page_cursor: Repeat the lookup with next_page_cursor to read the next page.
+
+    Returns:
+        JSON list or profile evidence without any new broker calls.
     """
     registry = _get_registry()
-    return registry.execute("trading_connections", {})
+    options = dict(evidence_for=evidence_for, profile_id=profile_id, page_cursor=page_cursor)
+    return registry.execute("trading_connections", {k: v for k, v in options.items() if v is not None})
 
 
 @mcp.tool
@@ -1757,6 +1767,17 @@ def trading_account(
     )
 
 
+def _trading_book(name, params, ctx):
+    """Keep private read continuations scoped to one MCP client."""
+    from src.providers.session_context import bind_llm_session_id, reset_llm_session_id
+
+    token = bind_llm_session_id("mcp-read:" + _resolve_session_id(ctx=ctx))
+    try:
+        return _get_registry().execute(name, params)
+    finally:
+        reset_llm_session_id(token)
+
+
 @mcp.tool
 def trading_positions(
     connection: str | None = None,
@@ -1765,6 +1786,8 @@ def trading_positions(
     port: int | None = None,
     client_id: int | None = None,
     account: str | None = None,
+    page_cursor: str | None = None,
+    ctx: Context | None = None,
 ) -> str:
     """Read positions from the selected trading connector profile.
 
@@ -1775,19 +1798,19 @@ def trading_positions(
         port: Optional local socket port override.
         client_id: Optional local client id override.
         account: Optional account code filter.
+        page_cursor: Repeat the same read with next_page_cursor for the rest of the observed positions.
     """
-    registry = _get_registry()
-    return registry.execute(
-        "trading_positions",
-        _trading_common_args(
-            connection=connection,
-            connection_id=connection_id,
-            host=host,
-            port=port,
-            client_id=client_id,
-            account=account,
-        ),
+    params = _trading_common_args(
+        connection=connection,
+        connection_id=connection_id,
+        host=host,
+        port=port,
+        client_id=client_id,
+        account=account,
     )
+    if page_cursor is not None:
+        params["page_cursor"] = page_cursor
+    return _trading_book("trading_positions", params, ctx)
 
 
 @mcp.tool
@@ -1799,25 +1822,43 @@ def trading_orders(
     client_id: int | None = None,
     account: str | None = None,
     include_executions: bool = False,
+    symbol: str | None = None,
+    execution_cursor: str | None = None,
+    page_cursor: str | None = None,
+    ctx: Context | None = None,
 ) -> str:
-    """Read open orders from the selected trading connector profile.
+    """Read orders from the selected trading connector profile.
 
-    Read-only: this tool does not place, cancel, modify, or replace orders.
+    Robinhood returns broker records without confirmed open status or individual
+    fills. Supply the selected account and leave include_executions off.
+    This tool does not place, cancel, modify, or replace orders.
 
     Args:
         connection: Optional profile id. Defaults to the selected profile.
+        connection_id: Optional saved connection binding.
+        page_cursor: Finish next_page_cursor on this observation before advancing execution_cursor.
+        execution_cursor: Trading 212 next_page_path for the same connection with include_executions.
         host: Optional local host override.
         port: Optional local socket port override.
         client_id: Optional local client id override.
         account: Optional account code filter.
-        include_executions: Include recent executions when available.
+        include_executions: Include recent activity. KIS reports cumulative fills per order today
+            in Korea time, including open partials. Count each order once. Upbit reports cumulative
+            filled quantities per order, including open orders and closed
+            orders created in the last seven days.
+        symbol: Binance spot pair filter, required for Binance executions.
     """
     params = _trading_common_args(
         connection=connection, connection_id=connection_id, host=host, port=port, client_id=client_id, account=account
     )
     params["include_executions"] = include_executions
-    registry = _get_registry()
-    return registry.execute("trading_orders", params)
+    if page_cursor is not None:
+        params["page_cursor"] = page_cursor
+    if execution_cursor is not None:
+        params["execution_cursor"] = execution_cursor
+    if symbol is not None:
+        params["symbol"] = symbol
+    return _trading_book("trading_orders", params, ctx)
 
 
 @mcp.tool
@@ -3099,8 +3140,9 @@ def research_lab(action: str, request: dict | None = None) -> str:
     """Run sealed cost/OOS experiments, factor audits, or offline task replay.
 
     Args:
-        action: catalog, show, cost_sensitivity, walk_forward, factor_audit, replay.
-        request: Shared Research Lab request; catalog lists available inputs.
+        action: catalog, show, cost_sensitivity, walk_forward, factor_audit, replay, execution.
+        request: Execution accepts a tape with rolls, settlement or passive orders,
+            or paper_id, through, pinned run and shared funding for simulated accounts.
     """
     return _get_registry().execute("research_lab", {"action": action, "request": request or {}})
 

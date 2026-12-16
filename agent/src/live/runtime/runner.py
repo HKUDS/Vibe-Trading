@@ -42,14 +42,11 @@ from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Mapping, Protocol
 
 from src.live.audit import LiveActionEvent, write_live_action
-from src.live.enforcement import mandate_expired
 from src.live.halt import halt_flag_set, trip_halt
-from src.live.mandate.model import Mandate
+from src.live.mandate.model import MANDATE_SCHEMA_VERSION, Mandate, consent_current, parse_expiry
 from src.live.mandate.store import load_mandate
 from src.live.runtime.flatten import flatten_and_cancel
 from src.live.runtime.jobstore import JobStore
-from src.live.runtime.liveness import write_heartbeat
-from src.live.runtime.scheduler import Job
 from src.live.runtime.sweep_latch import (
     claim_sweep,
     halt_snapshot,
@@ -57,6 +54,8 @@ from src.live.runtime.sweep_latch import (
     release_claim,
     sweep_already_fired,
 )
+from src.live.runtime.liveness import write_heartbeat
+from src.live.runtime.scheduler import Job
 from src.live.runtime.triggers import Trigger, due_now
 
 logger = logging.getLogger(__name__)
@@ -168,6 +167,14 @@ def _report_is_unsafe(report: Any) -> bool:
     return True
 
 
+_parse_expiry = parse_expiry
+
+
+def _mandate_is_expired(mandate: Mandate, now: datetime) -> bool:
+    """Check consent at the injected runner clock."""
+    return not consent_current(mandate.consent, now)
+
+
 def _pin_mandate_prompt(broker: str, mandate: Mandate, now: datetime) -> str:
     """Build the autonomous-turn prompt with the full mandate pinned inline.
 
@@ -206,6 +213,7 @@ def _pin_mandate_prompt(broker: str, mandate: Mandate, now: datetime) -> str:
         f"- Allowed instruments: {instruments}\n"
         f"- Max trades per UTC day: {caps.max_trades_per_day}\n\n"
         "=== DISCOVERY UNIVERSE (pick symbols within these structural filters) ===\n"
+        f"- Allowed order symbols only: {', '.join(universe.allowed_symbols) or '(none, hold)'}\n"
         f"- Asset classes: {asset_classes}\n"
         f"- Min market cap (USD): {universe.min_market_cap_usd}\n"
         f"- Min avg daily volume (USD): {universe.min_avg_daily_volume_usd}\n"
@@ -396,10 +404,13 @@ class LiveRunner:
             return self._halted_result()
 
         mandate = self._load_mandate(self.broker)
-        if mandate is None:
+        if mandate is None or mandate.schema_version != MANDATE_SCHEMA_VERSION:
             return self._no_mandate_result()
-        if mandate_expired(mandate, now):
-            return self._expired_result()
+        if _mandate_is_expired(mandate, now):
+            return self._expired_result(mandate, now)
+
+        if not mandate.universe.allowed_symbols:
+            return self._no_mandate_result("renew the mandate to approve order symbols")
 
         if not self._any_market_open(now):
             logger.info("tick skipped for %s: market closed", self.broker)
@@ -681,19 +692,10 @@ class LiveRunner:
                     )
                 return
             report = report or {}
-            read_errors = [
-                entry
-                for entry in report.get("errors", [])
-                if isinstance(entry, dict)
-                and entry.get("phase") in ("read_open_orders", "read_positions")
-            ]
-            if read_errors:
-                detail = "; ".join(str(entry.get("error")) for entry in read_errors)
-                logger.warning(
-                    "preemptive sweep read failure for %s during execution: %s",
-                    self.broker,
-                    detail,
-                )
+            errors = [entry for entry in report.get("errors", []) if isinstance(entry, dict)]
+            if errors:
+                detail = "; ".join(str(entry.get("error")) for entry in errors)
+                logger.warning("preemptive sweep failure for %s: %s", self.broker, detail)
             if not report.get("side_effects_attempted"):
                 # No cancel or close was attempted → nothing happened that a
                 # later tick (or a restart) must not repeat. Do NOT latch: the
@@ -706,8 +708,7 @@ class LiveRunner:
                 # Every occurrence is still logged. A flat book is also not a
                 # breach — auditing "nothing to act on" as kind=breach/error
                 # made a clean outcome indistinguishable from a real one.
-                if read_errors:
-                    detail = "; ".join(str(e.get("error")) for e in read_errors)
+                if errors:
                     kind, outcome = "breach", "error"
                     intent = "preemptive halt sweep read failed — retrying on next tick"
                 else:
@@ -740,24 +741,33 @@ class LiveRunner:
                     intent="durable sweep latch write failed — restart may replay; verify broker state",
                     error=str(exc),
                 )
+            if errors:
+                # Record incomplete work after the durable latch. Even a
+                # failing audit must not turn an attempted write into a retry.
+                self._audit(
+                    kind="breach",
+                    outcome="error",
+                    intent="halt sweep incomplete — check remaining orders and positions at the broker",
+                    error=detail,
+                )
         finally:
             release_claim(self.broker, episode)
 
-    def _no_mandate_result(self) -> dict[str, Any]:
+    def _no_mandate_result(self, reason: str = "no valid mandate") -> dict[str, Any]:
         """Audit + return the result when no valid mandate is on file."""
         audit_id = self._audit(
             kind="order_rejected",
             outcome="blocked",
-            intent="tick aborted — no valid mandate on file",
+            intent=f"tick aborted — {reason}",
         )
         return TickResult(
             outcome=TICK_NO_MANDATE,
             broker=self.broker,
-            reason="no valid mandate",
+            reason=reason,
             audit_id=audit_id,
         ).to_dict()
 
-    def _expired_result(self) -> dict[str, Any]:
+    def _expired_result(self, mandate, now) -> dict[str, Any]:
         """Trip a stop, clear authority, audit, and return on proactive expiry.
 
         This is the §7.5 component-7 proactive path: expiry is acted on in the
@@ -765,10 +775,12 @@ class LiveRunner:
         reaches the agent invocation. The kill switch is tripped (per-broker) so
         all in-flight live authority for this channel is cut immediately.
         """
+        created = _parse_expiry(mandate.consent.created_at)
+        reason = "mandate expired" if created and created <= now else "invalid consent start — check system clock"
         try:
             self._trip_halt(
                 _RUNNER_TRIP_SOURCE,
-                "mandate expired — proactive runner stop",
+                f"{reason} — proactive runner stop",
                 broker=self.broker,
             )
         except Exception:  # A trip failure must not swallow the expiry outcome.
@@ -776,12 +788,12 @@ class LiveRunner:
         audit_id = self._audit(
             kind="halt_tripped",
             outcome="blocked",
-            intent="mandate expired — proactive stop, authority revoked",
+            intent=f"{reason} — proactive stop, authority revoked",
         )
         return TickResult(
             outcome=TICK_EXPIRED,
             broker=self.broker,
-            reason="mandate expired — proactive stop",
+            reason=f"{reason} — proactive stop",
             audit_id=audit_id,
         ).to_dict()
 
@@ -851,12 +863,12 @@ class LiveRunner:
 
         now = self._clock()
         mandate = self._load_mandate(self.broker)
-        if mandate is None:
-            logger.warning("live runner not starting for %s: no mandate", self.broker)
+        if mandate is None or mandate.schema_version != MANDATE_SCHEMA_VERSION:
+            logger.warning("live runner not starting for %s: no supported mandate", self.broker)
             return
-        if mandate_expired(mandate, now):
-            logger.warning("live runner not starting for %s: mandate expired", self.broker)
-            self._expired_result()
+        if _mandate_is_expired(mandate, now):
+            logger.warning("live runner not starting for %s: inactive mandate", self.broker)
+            self._expired_result(mandate, now)
             return
 
         resolved_jobs = self._resolve_jobs(jobs, now)

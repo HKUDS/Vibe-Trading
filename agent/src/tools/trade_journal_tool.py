@@ -18,7 +18,7 @@ import logging
 import math
 import re
 from collections import defaultdict, deque
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from typing import Any
 
 import pandas as pd
@@ -35,7 +35,41 @@ logger = logging.getLogger(__name__)
 
 # (symbol, from_dt, to_dt) -> factor turning a from_dt price into to_dt's
 # caliber, or None when the symbol has no coverage. See pair_trades_fifo.
-CaliberAdjust = Callable[[str, pd.Timestamp, pd.Timestamp], float | None]
+CaliberAdjust = Any
+
+
+def build_frame_adjust(frames: dict[str, pd.DataFrame]):
+    """Build a :data:`CaliberAdjust` from OHLCV frames with adjusted closes.
+
+    The factor between two dates is ``close(to_dt) / close(from_dt)`` on the
+    frame's (adjusted) close, using the last bar on or before each date when
+    the exact date has no bar. Returns ``None`` for symbols or dates the
+    frames do not cover, which leaves that leg raw in the pairing. The frames
+    the shadow run writes are already split/dividend-adjusted on every loader
+    path, so this restates both legs of a roundtrip to one caliber (#15).
+    """
+
+    def _close_on_or_before(frame: pd.DataFrame, dt: pd.Timestamp) -> float | None:
+        if frame is None or frame.empty or "close" not in frame.columns:
+            return None
+        idx = frame.index
+        pos = idx.searchsorted(dt, side="right") - 1
+        if pos < 0:
+            return None
+        value = frame["close"].iloc[pos]
+        return float(value) if pd.notna(value) and float(value) > 0 else None
+
+    def adjust(symbol: str, from_dt, to_dt) -> float | None:
+        frame = frames.get(symbol)
+        if frame is None:
+            return None
+        start = _close_on_or_before(frame, pd.Timestamp(from_dt))
+        end = _close_on_or_before(frame, pd.Timestamp(to_dt))
+        if start is None or end is None:
+            return None
+        return end / start
+
+    return adjust
 
 
 _ALLOWED_EXT = {".csv", ".xlsx", ".xls"}
@@ -198,6 +232,10 @@ def pair_trades_fifo(
     return roundtrips
 
 
+def _safe_div(a: float, b: float) -> float:
+    return float(a) / float(b) if b else 0.0
+
+
 def _compute_profile(df: pd.DataFrame) -> dict[str, Any]:
     """Build the trading profile dict.
 
@@ -232,8 +270,11 @@ def _compute_profile(df: pd.DataFrame) -> dict[str, Any]:
     div_rows = df[df["side"] == "dividend"]
     dividend_amounts = div_rows["amount"]
     dividends_by_currency: dict[str, float] = {}
-    for symbol, amount in div_rows.groupby("symbol")["amount"].sum().items():
+    dividend_fees: dict[str, float] = {}
+    for symbol, amounts in div_rows.groupby("symbol")[["amount", "fee"]].sum().iterrows():
+        amount = amounts["amount"]
         cur = code_currency(symbol)
+        dividend_fees[cur] = dividend_fees.get(cur, 0.0) + float(amounts["fee"])
         dividends_by_currency[cur] = (
             dividends_by_currency.get(cur, 0.0) + float(amount)
         )
@@ -271,7 +312,7 @@ def _compute_profile(df: pd.DataFrame) -> dict[str, Any]:
             round(avg_win / abs(avg_loss), 2) if avg_loss
             else float("inf") if avg_win else 0.0
         )
-        pnl_by_currency[currency] = round(float(pnl.sum()) + dividends_by_currency.get(currency, 0.0), 2)
+        pnl_by_currency[currency] = round(float(pnl.sum()) + dividends_by_currency.get(currency, 0.0) - dividend_fees.get(currency, 0.0), 2)
         # The realized-PnL curve starts at zero, before the first close.
         # Otherwise a losing first trade becomes the peak and disappears.
         cumulative = pnl.cumsum()

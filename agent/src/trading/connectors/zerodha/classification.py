@@ -17,6 +17,7 @@ ZERODHA_TOOL_CLASS: dict[str, ToolClass] = {
     "kite.positions": ToolClass.READ,
     "kite.holdings": ToolClass.READ,
     "kite.orders": ToolClass.READ,
+    "kite.trades": ToolClass.READ,
     "kite.order_history": ToolClass.READ,
     "kite.margins": ToolClass.READ,
     # order mutation -> WRITE (fails closed under the live gate)

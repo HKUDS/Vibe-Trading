@@ -263,7 +263,7 @@ def _normalize_columns(
 def _read_csv(
     path: str, col_map: dict[str, str], date_fmt: str | None, timestamp_basis: str = "utc",
 ) -> pd.DataFrame | None:
-    df = pd.read_csv(path)
+    df = pd.read_csv(path, float_precision="round_trip")
     return _normalize_columns(df, col_map, date_fmt, timestamp_basis)
 
 
@@ -343,12 +343,14 @@ class DataLoader:
         Returns:
             Mapping clean_symbol -> OHLCV DataFrame.
         """
+        from backtest.engines._market_hooks import strip_local_prefix
+
         validate_date_range(start_date, end_date)
         self._ensure_config()
 
         result: Dict[str, pd.DataFrame] = {}
         for code in codes:
-            clean = code.split(":", 1)[1] if code.startswith("local:") else code
+            clean = strip_local_prefix(code)
             entry = self._source_by_symbol.get(clean)
             if entry is None:
                 logger.warning("local loader: no config entry for symbol %s", clean)

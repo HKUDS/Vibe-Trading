@@ -39,3 +39,13 @@ describe("scheduled proposal email format confirmation", () => {
     expect(screen.queryByText(i18n.t("scheduled.proposalPdfProtection"))).not.toBeInTheDocument();
   });
 });
+
+it("shows the project, cadence and destination on review controls", () => {
+  const review = proposal();
+  review.operation = "resume";
+  review.job.project_id = "prj_123456781234";
+  render(<ScheduledResearchProposalCard proposal={review} />);
+  expect(screen.getByText("prj_123456781234")).toBeVisible();
+  expect(screen.getByText("Research inbox")).toBeVisible();
+  expect(screen.getByText("60000")).toBeVisible();
+});

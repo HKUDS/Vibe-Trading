@@ -1,6 +1,7 @@
 """Reproduce a learned rule in the canonical backtest and explicit transfer variants."""
 
 from copy import deepcopy
+from datetime import datetime, timezone
 import json
 import math
 from hashlib import sha256
@@ -17,6 +18,7 @@ from src.paper.ledger import encode
 from src.paper.prices import normalize
 from src.quantlib.personal import generate
 
+from .report import FILES, VALIDATION, VARIANT_FILES, card_fields
 from .study import RULES, adjusted
 from .validation import strategy_for, replay
 
@@ -73,7 +75,11 @@ def _native(config, data, destination, events, instruments, market, begin):
     equity = pd.Series([float(r["nav_base"]) for r in nav], index=[r["date"] for r in nav], name="equity")
     out = destination / "artifacts"
     out.mkdir(exist_ok=True)
-    equity.to_csv(out / "equity.csv", index_label="date")
+    drawdown = equity / equity.cummax().clip(lower=amount) - 1
+    reference = study.signals[model["benchmark"]].loc[dates[begin:]]
+    pd.DataFrame({"equity": equity, "drawdown": drawdown,
+                  "benchmark_open": reference["open"].to_numpy(),
+                  "benchmark_close": reference["close"].to_numpy()}).to_csv(out / "equity.csv", index_label="timestamp")
     (out / "fills.jsonl").write_text("".join(encode(f) + "\n" for f in fills), encoding="utf-8")
     (out / "skipped.json").write_text(encode(skipped), encoding="utf-8")
     (out / "corporate_actions.json").write_text(encode(events), encoding="utf-8")
@@ -84,7 +90,7 @@ def _native(config, data, destination, events, instruments, market, begin):
             for s in sorted({r["symbol"] for r in skipped})
         },
         "total_return": float(equity.iloc[-1] / amount - 1),
-        "max_drawdown": float((equity / equity.cummax().clip(lower=amount) - 1).min()),
+        "max_drawdown": float(drawdown.min()),
         "total_trades": len(fills),
         "fees": sum(float(f["fee"]) for f in fills),
         "gross_turnover": sum(abs(f["qty"] * float(f["price"])) for f in fills) / amount,
@@ -103,6 +109,7 @@ def experiment(
     hk_lot_sizes=None,
     actions=None,
     instruments=None,
+    version=None,
 ) -> dict:
     """Evaluate a historical window without modifying the source strategy.
 
@@ -113,6 +120,7 @@ def experiment(
         end: Last evaluation date.
         amount: Starting cash in target currency.
         actions: Verified ex-date terms for native execution.
+        version: Frozen journal version resolved by the personal strategy service.
         instruments: Market-specific listing and fund metadata.
         target: Explicit target symbol universe for a derived strategy.
         hk_lot_sizes: Explicit board lots for each mapped Hong Kong instrument.
@@ -194,13 +202,47 @@ def experiment(
         for hold in sorted({max(1, model["hold"] - 1), model["hold"] + 1} - {model["hold"]}):
             variant = deepcopy(config)
             variant["signal_parameters"]["model"]["hold"] = hold
-            with TemporaryDirectory() as tmp:
-                report["variants"].append({"hold": hold, "metrics": run(variant, Path(tmp))})
+            folder = destination / "artifacts" / f"hold-{hold}"
+            folder.mkdir()
+            (folder / "config.json").write_text(encode(variant), encoding="utf-8")
+            report["variants"].append({"hold": hold, "metrics": run(variant, folder)})
         equity = pd.read_csv(destination / "artifacts/equity.csv", index_col=0)
         reference = adjusted(data, events)[model["benchmark"]]
         report["periods"] = _periods(equity, reference, amount)
-    (destination / "artifacts/personal_validation.json").write_text(encode(report), encoding="utf-8")
-    return report
+    if version:
+        report["version"] = version
+    (destination / VALIDATION).write_text(encode(report), encoding="utf-8")
+    return {**report, "report_sha256": _publish_card(destination, report)}
+
+
+def _build_card(destination, report):
+    # Seal only simulator outputs and the executable strategy. The source
+    # journal and its account identifier stay in the personal store.
+    artifacts = []
+    names = list(FILES)
+    for variant in report.get("variants", []):
+        hold = variant["hold"]
+        if type(hold) is not int or hold < 1:
+            raise ValueError("Invalid personal holding period")
+        names.extend(f"artifacts/hold-{hold}/{file}" for file in VARIANT_FILES)
+    for name in names:
+        data = (destination / name).read_bytes()
+        artifacts.append({"path": name, "sha256": sha256(data).hexdigest(), "size_bytes": len(data)})
+    return {
+        **card_fields(report),
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "artifacts": artifacts,
+    }
+
+
+def _publish_card(destination, report):
+    from src.research_lab.provenance import check_artifacts
+
+    card = _build_card(destination, report)
+    check_artifacts(destination, card)
+    raw = encode(card).encode()
+    (destination / "run_card.json").write_bytes(raw)
+    return sha256(raw).hexdigest()
 
 
 def _periods(equity, reference, amount):

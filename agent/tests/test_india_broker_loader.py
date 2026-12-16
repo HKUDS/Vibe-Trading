@@ -27,7 +27,11 @@ class _FakeSDK:
     def __init__(self) -> None:
         self.calls: list[dict] = []
 
-    def get_historical_bars(self, symbol, *, exchange="NSE", period="1d", limit=90):
+    def resolve_equities(self, venue, tickers):
+        return {"RELIANCE": {"native_symbol": "RELIANCE-EQ", "instrument_token": "2885"}}
+
+    def get_historical_bars(self, symbol, *, exchange="NSE", period="1d", limit=90,
+                            start_date=None, end_date=None):
         self.calls.append({"symbol": symbol, "exchange": exchange, "period": period})
         return {
             "status": "ok",
@@ -68,13 +72,16 @@ def test_fetch_parses_and_clips_window(monkeypatch) -> None:
     assert list(df.columns) == ["open", "high", "low", "close", "volume"]
     assert df.index.name == "trade_date"
     assert_loader_contract(df, context="india broker daily")
-    # Broker received the bare symbol on the right exchange.
-    assert fake.calls[0]["symbol"] == "RELIANCE"
+    # Broker received the trading symbol on the right exchange.
+    assert fake.calls[0]["symbol"] == "RELIANCE-EQ"
     assert fake.calls[0]["exchange"] == "NSE"
 
 
 def test_error_envelope_yields_no_data(monkeypatch) -> None:
     class _ErrSDK:
+        def resolve_equity_ids(self, listings):
+            return {("NSE", "TCS"): "11536"}
+
         def get_historical_bars(self, symbol, **kw):
             return {"status": "error", "error": "no session"}
 
@@ -167,3 +174,165 @@ def test_capped_window_warns_with_the_first_date(monkeypatch, caplog) -> None:
     assert first.normalize() > pd.Timestamp("2026-03-02", tz="Asia/Kolkata")
     assert "capped at 2000 bars" in caplog.text
     assert str(first) in caplog.text
+
+
+def test_dhan_master_resolves_exchange_before_request_and_keeps_ist_date(monkeypatch):
+    from types import SimpleNamespace
+
+    import requests
+    from src.trading.connectors.dhan import sdk
+
+    master = b"""SEM_EXM_EXCH_ID,SEM_SEGMENT,SEM_SMST_SECURITY_ID,SEM_INSTRUMENT_NAME,SEM_TRADING_SYMBOL
+NSE,E,1,EQUITY,XYZ
+BSE,E,222222,EQUITY,XYZ
+NSE,D,2,FUTSTK,XYZ
+BSE,E,3,EQUITY,AMBIG
+BSE,E,4,EQUITY,AMBIG
+"""
+    lookups = []
+    calls = []
+
+    def download(url, **kwargs):
+        lookups.append(url)
+        response = requests.Response()
+        response.status_code = 200
+        response._content = master
+        response._content_consumed = True
+        return response
+
+    def fetch(symbol, *, security_id, exchange_segment, period, limit):
+        calls.append((symbol, security_id, exchange_segment))
+        epoch = int(pd.Timestamp("2024-04-01", tz="Asia/Kolkata").timestamp())
+        return {"status": "ok", "bars": [
+            dict(time=epoch, open=2, high=3, low=1, close=2, volume=42)
+        ]}
+
+    monkeypatch.setattr(mod, "_resolve_broker", lambda: ("dhan", sdk))
+    monkeypatch.setattr(sdk, "_require_dhan", lambda: SimpleNamespace(
+        Security=SimpleNamespace(COMPACT_CSV_URL="https://example.invalid/master.csv")))
+    monkeypatch.setattr(requests, "get", download)
+    monkeypatch.setattr(sdk, "get_historical_bars", fetch)
+    result = DataLoader().fetch(["XYZ.NS", "222222.BO", "AMBIG.BO", "MISSING.NS"], "2024-04-01", "2024-04-02")
+    assert list(result) == ["XYZ.NS", "222222.BO"]
+    assert len(lookups) == 1
+    assert calls == [("XYZ", "1", "NSE_EQ"), ("222222", "222222", "BSE_EQ")]
+    for frame in result.values():
+        assert list(frame.index) == [pd.Timestamp("2024-04-01")]
+
+
+def test_loader_skips_unconfigured_sdks(monkeypatch, tmp_path):
+    from src.trading.connectors.dhan import sdk as dhan
+    from src.trading.connectors.shoonya import sdk as shoonya
+    from src.trading.connectors.zerodha import sdk as zerodha
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    monkeypatch.setattr(zerodha, "zerodha_available", lambda: False)
+    monkeypatch.setattr(shoonya, "_installed", lambda: True)
+    monkeypatch.setattr(dhan, "_installed", lambda: True)
+    assert not DataLoader().is_available()
+    monkeypatch.setattr(dhan, "load_config", lambda: dhan.DhanConfig(client_id="demo", access_token="fixture"))
+    assert mod._resolve_broker() == ("dhan", dhan)
+
+
+def test_dhan_directory_discovery_stays_public_and_exchange_scoped(tmp_path, monkeypatch):
+    import json
+    import pytest
+    import requests
+    from src.trading import profiles, service
+    from src.trading.connectors.dhan import sdk
+    from src.tools.symbol_search_tool import SymbolSearchTool
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    monkeypatch.setattr(sdk, "load_config", lambda: pytest.fail("unexpected private configuration"))
+    monkeypatch.setattr(sdk, "_dhan_client", lambda *_: pytest.fail("unexpected broker session"))
+    seen = []
+
+    def directory(client, url, **kwargs):
+        seen.append(url)
+        assert not client.trust_env and kwargs.pop("allow_redirects") is False
+        assert set(kwargs) == {"timeout"}
+        response = requests.Response()
+        response.status_code = 200
+        response._content_consumed = True
+        response._content = b"""EXCH_ID,SEGMENT,SECURITY_ID,INSTRUMENT,UNDERLYING_SYMBOL
+NSE,E,101,EQUITY,XYZ
+BSE,E,102,EQUITY,XYZ
+NSE,D,103,FUTSTK,XYZ
+NSE,E,104,EQUITY,AMB
+NSE,E,105,EQUITY,AMB
+"""
+        return response
+
+    monkeypatch.setattr(requests.Session, "get", directory)
+    for profile in ("dhan-live-sdk-readonly", "dhan-paper-sdk", "dhan-paper-trade"):
+        profiles.save_selected_profile_id(profile)
+        for query, venue, number in (("xyz.ns", "NSE", "101"), ("XYZ.BO", "BSE", "102"), ("102.BO", "BSE", "102")):
+            result = json.loads(SymbolSearchTool().execute(query=query))
+            [row] = result["data"]["candidates"]
+            assert row["source"] == "dhan" and row["profile_id"] == profile
+            assert row["security_id"] == number and row["symbol"] == query.upper()
+            assert row["exchange_segment"] == venue + "_EQ"
+            assert seen[-1] == f"https://api.dhan.co/v2/instrument/{venue}_EQ"
+        assert service.search_instruments("AMB.NS", profile)["instruments"] == []
+        assert service.search_instruments("XYZ.NS", profile, profile="live")["status"] == "error"
+        assert service.search_instruments("XYZ", profile)["instruments"] == []
+    assert len(seen) == 12
+
+
+def test_dhan_equity_directory_follows_only_the_selected_segments_public_file(monkeypatch):
+    import pytest
+    import requests
+    from src.trading.connectors.dhan import sdk
+
+    start = "https://api.dhan.co/v2/instrument/NSE_EQ"
+    expected = "https://s3.ap-south-1.amazonaws.com/dhan-prod-images/api-data/scrip-master_NSE_EQ.csv"
+    seen = []
+
+    def send(client, request, **kwargs):
+        assert not client.trust_env and not kwargs["allow_redirects"]
+        assert "Cookie" not in request.headers and "Authorization" not in request.headers
+        seen.append(request.url)
+        response = requests.Response()
+        response._content_consumed = True
+        response._content = b"EXCH_ID,SEGMENT,SECURITY_ID,INSTRUMENT,UNDERLYING_SYMBOL\nNSE,E,101,EQUITY,XYZ\n"
+        if request.url == start or repeat:
+            response.status_code = 302
+            response.headers["Location"] = destination
+            client.cookies.set("session", "fixture")
+        else:
+            response.status_code = 200
+        return response
+
+    monkeypatch.setattr(requests.Session, "send", send)
+    destination, repeat = expected, False
+    assert sdk.search_instruments("XYZ.NS")["instruments"][0]["security_id"] == "101"
+    assert seen == [start, expected]
+    signed = expected + "?" + "&".join("X-Amz-" + key + "=fixture" for key in (
+        "Algorithm", "Credential", "Date", "Expires", "Security-Token", "Signature", "SignedHeaders",
+    ))
+    seen.clear()
+    destination = signed
+    assert sdk.search_instruments("XYZ.NS")["instruments"][0]["security_id"] == "101"
+    assert seen == [start, signed]
+    for destination in (expected.replace("NSE", "BSE"), expected + "?x=1", signed + "&x=1", "https://example.org/file"):
+        seen.clear()
+        with pytest.raises(ValueError, match="Unexpected Dhan"):
+            sdk.search_instruments("XYZ.NS")
+        assert seen == [start]
+    destination, repeat = expected, True
+    seen.clear()
+    with pytest.raises(ValueError, match="Unexpected Dhan"):
+        sdk.search_instruments("XYZ.NS")
+    assert seen == [start, expected]
+
+
+    def timeout(client, request, **kwargs):
+        if request.url == start:
+            return send(client, request, **kwargs)
+        raise requests.Timeout(request.url)
+
+    destination, repeat = signed, False
+    monkeypatch.setattr(requests.Session, "send", timeout)
+    with pytest.raises(ValueError, match="Check connectivity") as error:
+        sdk.search_instruments("XYZ.NS")
+    assert "fixture" not in str(error.value)

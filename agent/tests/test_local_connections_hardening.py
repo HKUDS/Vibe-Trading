@@ -336,3 +336,27 @@ def test_readonly_broker_sdk_profile_backs_a_portfolio_connection(tmp_path) -> N
 
     assert connection.profile_id == "binance-live-sdk-readonly"
     assert profile.id in {row.get("id") for row in readonly_profile_catalog()}
+
+
+def test_legacy_sdk_vault_lookup_failure_cannot_switch_accounts(tmp_path, monkeypatch):
+    from src.trading import connections, service
+
+    backend = types.SimpleNamespace()
+    store = ConnectionStore(tmp_path / "connections.json", credential_store=CredentialStore(backend))
+    monkeypatch.setattr(connections, "ConnectionStore", lambda: store)
+    connection = store.create("desk", "binance-live-sdk-readonly", "Desk")
+    profile = profile_by_id(connection.profile_id)
+    module = types.SimpleNamespace(build_config=lambda *_: "different-account")
+
+    def locked(*args):
+        raise RuntimeError("private backend detail")
+
+    backend.get_password = locked
+    with pytest.raises(ValueError, match="Unlock") as exc:
+        service._sdk_config(profile, module, {"connection_id": connection.id})
+    assert "private backend detail" not in str(exc.value)
+    backend.get_password = lambda *_: None
+    assert service._sdk_config(profile, module, {"connection_id": connection.id}) == "different-account"
+    store.credentials = CredentialStore()
+    monkeypatch.setitem(sys.modules, "keyring", None)
+    assert service._sdk_config(profile, module, {"connection_id": connection.id}) == "different-account"

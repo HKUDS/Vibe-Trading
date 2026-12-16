@@ -20,25 +20,23 @@ LONGBRIDGE_PROFILES: tuple[TradingProfile, ...] = (
         readonly=True,
         config={"profile": "paper", "region": "global"},
         notes=(
-            "Reads a Longbridge paper account via the official longbridge SDK. "
-            "Paper vs live is operator-declared (the API exposes no runtime "
-            "discriminator); load the paper Access Token for this profile."
+            "Reads the token-selected HK/SG account, which may be live. "
+            "Paper identity is unverified."
         ),
     ),
     TradingProfile(
         id="longbridge-paper-trade",
         connector="longbridge",
-        label="Longbridge Paper · LongPort OpenAPI Trade",
+        label="Longbridge Paper · Local simulation",
         environment="paper",
         transport="broker_sdk",
         capabilities=READ_CAPABILITIES + ("orders.place",),
         readonly=False,
+        local_orders=True,
         config={"profile": "paper", "region": "global"},
         notes=(
-            "Places PAPER orders against a Longbridge paper account via the "
-            "official longbridge SDK. Paper-only by design: Longbridge exposes "
-            "no runtime paper/live discriminator, so live order placement is "
-            "not supported. Load the paper Access Token for this profile."
+            "Local pending orders only. No broker submission, cancellation or fills. "
+            "Balances and positions are read from the account selected by the token, which may be live."
         ),
     ),
     TradingProfile(
@@ -50,6 +48,6 @@ LONGBRIDGE_PROFILES: tuple[TradingProfile, ...] = (
         capabilities=READ_CAPABILITIES,
         readonly=True,
         config={"profile": "live-readonly", "region": "global"},
-        notes="Reads a Longbridge live account only. Order placement is not exposed in this profile.",
+        notes="Reads HK/SG balances, stocks and funds. Account mode depends on the token. Orders disabled.",
     ),
 )

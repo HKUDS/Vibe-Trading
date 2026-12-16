@@ -148,6 +148,41 @@ describe("StrategyResearchDashboard empty state", () => {
   });
 });
 
+it("uses the personal report and simulated fees when no per-fill P&L exists", () => {
+  const setOption = vi.fn();
+  vi.mocked(echarts.init).mockImplementation((() => ({
+    setOption, resize: vi.fn(), dispose: vi.fn(),
+  })) as unknown as typeof echarts.init);
+  render(<StrategyResearchDashboard run={makeRun({
+    run_card: {
+      schema_version: "personal-v1",
+      metrics: { total_return: 0.045, max_drawdown: -0.01, total_trades: 603, fees: 29899.33 },
+      backtest: { market: "hk", start: "2024-02-02", end: "2024-02-05", execution: "native_ledger" },
+    },
+    artifacts_equity_csv: [
+      { timestamp: "2024-02-02", equity: "990", drawdown: "-0.01" },
+      { timestamp: "2024-02-05", equity: "1045", drawdown: "0" },
+    ],
+    artifacts_trades_csv: Array.from({ length: 603 }, (_, i) => ({
+      timestamp: "2024-02-02", code: "00700.HK", price: "20", qty: "10",
+      side: i % 2 ? "BUY" : "SELL", fee: i === 602 ? "51.44" : "2.00",
+    })),
+  })} />);
+  expect(screen.getByRole("heading", { name: /Personal strategies.*HKD/ })).toBeInTheDocument();
+  expect(screen.getByText("4.50%")).toBeInTheDocument();
+  expect(screen.getByText("603")).toBeInTheDocument();
+  expect(screen.getByText("29,899.33")).toBeInTheDocument();
+  expect(screen.getByText("51.44")).toBeInTheDocument();
+  expect(screen.queryByText("Realized trade P&L")).toBeNull();
+  expect(screen.queryByText("Sharpe")).toBeNull();
+  const [nav, risk, fees] = setOption.mock.calls.map(([config]) => config.series);
+  expect(setOption.mock.calls[0][0].yAxis.scale).toBe(true);
+  expect(nav[0].data).toEqual([990, 1045]);
+  expect(risk).toHaveLength(1);
+  expect(fees[0].data).toHaveLength(60);
+  expect(fees[0].data[59].value).toBe(51.44);
+});
+
 it("plots drawdown for option reports with equity and no drawdown column", () => {
   const [, risk] = renderSeries(makeRun({
     run_card: { backtest: { initial_cash: 100 } },

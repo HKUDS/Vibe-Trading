@@ -259,6 +259,11 @@ class SchedulerKernel:
         # is actually running to schedule onto.
         self._loop = asyncio.get_running_loop()
         while not self._stopping:
+            # Consume only the wake that brought us here. A request during
+            # this tick (including a backlog asking for another pass) belongs
+            # to the next tick, even if the current one was itself woken.
+            if self._wakeup is not None:
+                self._wakeup.clear()
             try:
                 if self._on_tick is not None:
                     await self._on_tick(self._now_fn())
@@ -294,11 +299,9 @@ class SchedulerKernel:
             await asyncio.sleep(sleep_ms / 1000.0)
             return
         # Re-check after re-entering: if stop() flipped _stopping and set the
-        # event between the loop's check and here, return at once rather than
-        # clearing the wakeup and blocking for a full tick on shutdown.
+        # event between the loop's check and here, return at once.
         if self._stopping:
             return
-        wakeup.clear()
         try:
             await asyncio.wait_for(wakeup.wait(), timeout=sleep_ms / 1000.0)
         except asyncio.TimeoutError:

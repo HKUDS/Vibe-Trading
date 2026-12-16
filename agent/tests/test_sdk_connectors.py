@@ -481,7 +481,7 @@ def test_tiger_order_ops_classified_write() -> None:
 def test_longbridge_order_ops_classified_write() -> None:
     for name in ("submit_order", "cancel_order", "replace_order"):
         assert LONGBRIDGE_TOOL_CLASS[name] is ToolClass.WRITE
-    for name in ("account_balance", "stock_positions", "candlesticks"):
+    for name in ("account_balance", "stock_positions", "fund_positions", "candlesticks"):
         assert LONGBRIDGE_TOOL_CLASS[name] is ToolClass.READ
 
 
@@ -617,12 +617,22 @@ def test_binance_classification() -> None:
 
 
 def test_binance_quote_uses_public_client_without_credentials(monkeypatch) -> None:
+    import time
+
     captured = {}
 
     class FakeExchange:
+        options = {"adjustForTimeDifference": True}
+
+        def load_markets(self, *, params):
+            assert params == {"symbol": "BTCUSDT"}
+            assert not self.options["adjustForTimeDifference"]
+            captured["loaded"] = True
+
         def fetch_ticker(self, symbol):
+            assert captured["loaded"]
             assert symbol == "BTC/USDT"
-            return {"last": 75000}
+            return {"symbol": symbol, "last": 75000, "timestamp": time.time_ns() // 1_000_000}
 
     def build_exchange(config):
         captured["config"] = config
@@ -644,8 +654,11 @@ def test_binance_quote_uses_public_client_without_credentials(monkeypatch) -> No
 
 def test_binance_search_instruments_resolves_exact_active_spot_pair(monkeypatch) -> None:
     class FakeExchange:
-        def load_markets(self):
-            return {
+        options = {}
+
+        def load_markets(self, *, params):
+            assert params == {"symbol": "ETHUSDT"}
+            self.markets = {
                 "ETH/USDT": {
                     "id": "ETHUSDT",
                     "symbol": "ETH/USDT",
@@ -753,13 +766,19 @@ def test_binance_service_unconfigured(monkeypatch, tmp_path) -> None:
     assert result["connector"] == "binance"
 
 
+def _spot_account(rows):
+    raw = [{"asset": key, "free": str(value["free"]), "locked": str(value["used"])}
+           for key, value in rows.items()]
+    return {**rows, "info": {"uid": 123456, "accountType": "SPOT", "balances": raw}}
+
+
 def test_binance_positions_replace_ld_wrappers_with_simple_earn(monkeypatch) -> None:
     class FakeExchange:
         def fetch_balance(self):
-            return {
+            return _spot_account({
                 "USDT": {"free": 12, "used": 0, "total": 12},
                 "LDBTC": {"free": 0, "used": 0.9, "total": 0.9},
-            }
+            })
 
         def sapi_get_simple_earn_flexible_position(self, params):
             assert params == {"size": 100}
@@ -791,6 +810,7 @@ def test_binance_exchange_adjusts_for_server_time(monkeypatch) -> None:
 
         def set_sandbox_mode(self, enabled):
             captured["sandbox"] = enabled
+            self.urls = {"api": {key: bn.LIVE_HOST + "/api/v3" for key in ("public", "private")}}
 
     monkeypatch.setattr(bn, "_require_ccxt", lambda: SimpleNamespace(binance=FakeExchange))
     monkeypatch.setattr(bn, "getproxies", lambda: {})
@@ -801,6 +821,7 @@ def test_binance_exchange_adjusts_for_server_time(monkeypatch) -> None:
         "adjustForTimeDifference": True,
         "recvWindow": 10_000,
         "fetchOpenOrders": {"warnWithoutSymbol": False},
+        "fetchMarkets": {"types": ["spot"]},
     }
     assert captured["sandbox"] is False
 
@@ -819,7 +840,7 @@ def test_binance_account_read_resyncs_once_when_timestamp_is_ahead(monkeypatch) 
                     'binance {"code":-1021,"msg":"Timestamp for this request was '
                     '1000ms ahead of the server\'s time."}'
                 )
-            return {"USDT": {"free": 12, "used": 0, "total": 12}}
+            return _spot_account({"USDT": {"free": 12, "used": 0, "total": 12}})
 
         def load_time_difference(self):
             self.syncs += 1
@@ -884,7 +905,7 @@ def test_binance_positions_resyncs_simple_earn_read(monkeypatch) -> None:
             self.earn_reads = 0
 
         def fetch_balance(self):
-            return {"LDBTC": {"free": 0, "used": 0.9, "total": 0.9}}
+            return _spot_account({"LDBTC": {"free": 0, "used": 0.9, "total": 0.9}})
 
         def sapi_get_simple_earn_flexible_position(self, params):
             assert params == {"size": 100}
@@ -975,8 +996,10 @@ def test_futu_classification() -> None:
 
 def test_futu_service_unconfigured_gateway_down(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(ft, "get_runtime_root", lambda: tmp_path)
+    # The gateway-down case must never query an operator's running OpenD.
+    monkeypatch.setattr(ft, "tcp_port_open", lambda host, port: False)
     result = service.check_connection("futu-paper-sdk")
-    # OpenD gateway is not running in CI → clean error, not a crash.
+    assert result["error_code"] == "network_unreachable"
     assert result["status"] == "error"
     assert result["connector"] == "futu"
     assert result["transport"] == "broker_sdk"
@@ -1095,7 +1118,7 @@ class _FakeTigerQuote:
 
     def get_bars(self, symbols, period=None, limit=None):
         self.calls.append({"period": period, "limit": limit})
-        return []
+        return [{"symbol": symbols[0], "time": 1, "open": 1, "close": 1, "high": 1, "low": 1}]
 
 
 def test_tiger_history_month_does_not_collapse_to_minute(monkeypatch) -> None:
@@ -1118,7 +1141,7 @@ def test_trading_history_tool_exposes_period_and_limit() -> None:
 
 class _FakeOkxMarket:
     def get_candlesticks(self, instId=None, bar=None, limit=None):
-        return {"code": "0", "data": [["1700000000000", "100", "110", "90", "105", "12", "1200", "1200", "1"]]}
+        return {"code": "0", "data": [["1700006400000", "100", "110", "90", "105", "12", "1200", "1200", "1"]]}
 
 
 def test_okx_history_maps_candles_and_period(monkeypatch) -> None:
@@ -1163,7 +1186,7 @@ def test_in_broker_paper_place_order_simulated_locally(mod, Config) -> None:
     result = mod.place_order(Config(profile="paper"), symbol="RELIANCE", side="buy", quantity=10)
     assert result["status"] == "ok"
     assert result["is_paper"] is True
-    assert result["order_status"] == "simulated_fill"
+    assert result["order_status"] == "simulated_pending"
     assert result["paper_guard"] == "simulated_locally"
 
 
@@ -1293,3 +1316,131 @@ def test_mt5_instrument_search_refuses_executable_override(monkeypatch):
     result = service.search_instruments("XAUUSD", "mt5-paper-sdk", terminal_path="C:/arbitrary.exe")
     assert result["status"] == "error"
     assert result["instruments"] == []
+
+
+@pytest.mark.parametrize("host", [bn.LIVE_HOST, "http://testnet.binance.vision", "https://example.org"])
+def test_binance_paper_override_cannot_define_its_own_boundary(host, monkeypatch):
+    monkeypatch.setattr(bn, "_require_ccxt", lambda: pytest.fail("invalid profile reached SDK"))
+    with pytest.raises(bn.BinanceConfigError, match="testnet_host"):
+        bn.get_quote("BTC-USDT", config=bn.BinanceConfig(profile="paper", testnet_host=host))
+
+
+@pytest.mark.parametrize("profile,route,bad", [
+    ("paper", "private", bn.LIVE_HOST + "/api/v3"),
+    ("paper", "public", "https://testnet.binance.vision.example.org/api/v3"),
+    ("paper", "private", None),
+    ("live-readonly", "public", bn.DEFAULT_TESTNET_HOST + "/api/v3"),
+    ("live", "private", "http://api.binance.com/api/v3"),
+    ("live", "sapi", "https://example.org/sapi/v1"),
+])
+def test_binance_misrouted_client_rejected_before_io(profile, route, bad, monkeypatch):
+    config = bn.BinanceConfig(profile=profile)
+
+    class Exchange:
+        def __init__(self, options):
+            self.urls = {}
+
+        def set_sandbox_mode(self, enabled):
+            assert enabled == config.is_testnet
+            api = {name: config.host + "/api/v3" for name in ("public", "private")}
+            if bad is None:
+                api.pop(route)
+            else:
+                api[route] = bad
+            self.urls["api"] = api
+
+        def create_order(self, *args):
+            pytest.fail("unverified endpoint received an order")
+
+        def cancel_order(self, *args):
+            pytest.fail("unverified endpoint received a cancellation")
+
+    monkeypatch.setattr(bn, "_require_ccxt", lambda: SimpleNamespace(binance=Exchange))
+    with pytest.raises(bn.BinanceConfigError, match="Binance spot"):
+        bn.get_quote("BTC-USDT", config=config)
+    if profile != "live-readonly":
+        for result in (
+            bn.place_order(config=config, symbol="BTC-USDT", side="buy", quantity=1),
+            bn.cancel_order(config=config, symbol="BTC-USDT", order_id="1234"),
+        ):
+            assert result["status"] == "error" and "Binance spot" in result["error"]
+
+
+@pytest.mark.parametrize("profile", ["paper", "live-readonly", "live"])
+def test_binance_installed_ccxt_spot_routes_offline(profile):
+    config = bn.BinanceConfig(profile=profile, api_key="offline", api_secret="offline")
+    exchange = bn._exchange(config)
+    assert exchange.options["fetchMarkets"]["types"] == ["spot"]
+    routes = exchange.urls["api"]
+    assert {"public", "private"} <= routes.keys()
+    assert all(url.startswith(config.host + "/") for url in routes.values())
+    assert not any(key.startswith(("dapi", "fapi", "papi", "eapi")) for key in routes)
+    # Only construct requests in memory. No transport or broker credentials.
+    requests = [("ticker/price", "public", "GET"), ("account", "private", "GET")]
+    if profile != "live-readonly":
+        requests.extend([("order", "private", "POST"), ("order", "private", "DELETE")])
+    for path, api, method in requests:
+        request = exchange.sign(path, [api], method, {"symbol": "BTCUSDT"})
+        assert request["url"].partition("?")[0] == f"{config.host}/api/v3/{path}"
+        assert request["method"] == method
+
+
+def test_longbridge_today_executions_fail_closed(monkeypatch):
+    trade = _FakeLbTrade()
+    monkeypatch.setattr(lb, "_trade_context", lambda cfg: trade)
+    cfg = lb.LongbridgeConfig(app_key="k", app_secret="s", access_token="t")
+
+    def read():
+        return lb.get_open_orders(cfg, include_executions=True)
+
+    with pytest.raises(lb.LongbridgeConfigError, match="today_executions"):
+        read()
+
+    def timeout():
+        raise TimeoutError("private SDK detail")
+
+    trade.today_executions = timeout
+    with pytest.raises(lb.LongbridgeConfigError, match="today_executions") as exc:
+        read()
+    assert "private SDK detail" not in str(exc.value)
+    fill = dict(order_id="1", trade_id="t1", symbol="700.HK", side="OrderSide.Buy",
+                price=300, quantity=2, trade_done_at="2026-12-15T10:00:00+08:00")
+    for invalid in (None, {}, [None], [fill, fill], [dict(fill, price=float("nan"))],
+                    [dict(fill, trade_done_at="")], [dict(fill, side="Unknown")], [dict(fill, quantity=-2)]):
+        trade.today_executions = lambda: invalid
+        with pytest.raises(lb.LongbridgeConfigError, match="today_executions"):
+            read()
+    trade.today_executions = lambda: [fill, dict(fill, trade_id="t2", side="OrderSide.Sell")]
+    result = read()
+    assert result["execution_scope"] == "longbridge_today"
+    assert [item["side"] for item in result["executions"]] == ["Buy", "Sell"]
+    assert result["executions"][0]["trade_id"] == "t1"
+    trade.today_executions = lambda: []
+    trade.today_orders = lambda: []
+    assert read()["executions"] == []
+    for invalid in (None, {}, [None], [{"status": "Filled"}], [dict(fill, status="", quantity=4)], [dict(fill, status="OrderStatus.Unknown")]):
+        trade.today_orders = lambda: invalid
+        with pytest.raises(lb.LongbridgeConfigError, match="today_orders"):
+            lb.get_open_orders(cfg)
+
+
+def test_binance_public_directory_distinguishes_unknown_pair_from_read_failure(monkeypatch):
+    import ccxt
+
+    class Exchange:
+        options = {}
+        failure = ccxt.BadSymbol
+
+        def load_markets(self, *, params):
+            assert params == {"symbol": "ZZZUSDT"}
+            raise self.failure("unknown")
+
+    exchange = Exchange()
+    monkeypatch.setattr(bn, "_exchange", lambda cfg: exchange)
+    cfg = bn.BinanceConfig(profile="live-readonly")
+    assert bn.search_instruments("ZZZ-USDT", config=cfg)["instruments"] == []
+    exchange.failure = ccxt.NetworkError
+    with pytest.raises(ccxt.NetworkError):
+        bn.search_instruments("ZZZ-USDT", config=cfg)
+    for invalid in ("ZZZ-USDT-SWAP", "ZZZ/USDT?x", "ZZZ//USDT"):
+        assert not bn.search_instruments(invalid, config=cfg)["instruments"]

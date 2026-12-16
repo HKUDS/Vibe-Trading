@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { ResearchLab } from "../ResearchLab";
 
-const mock = vi.hoisted(() => ({getResearchLabCatalog:vi.fn(),startResearchLabJob:vi.fn(),getResearchLabJob:vi.fn(),downloadResearchLabOosEquity:vi.fn(),downloadResearchLabFoldSummary:vi.fn()}));
+const mock = vi.hoisted(() => ({getResearchLabCatalog:vi.fn(),startResearchLabJob:vi.fn(),getResearchLabJob:vi.fn(),downloadResearchLabAccounts:vi.fn(),downloadResearchLabReport:vi.fn(),downloadResearchLabOosEquity:vi.fn(),downloadResearchLabFoldSummary:vi.fn()}));
 vi.mock("@/lib/api",()=>({api:mock}));
 const catalog={runs:[{id:"baseline",codes:["AAPL.US"],start_date:"2026-01-01",end_date:"2026-06-01",has_prices:true,has_trace:false,parameters:{fast:10,slow:40}},
   {id:"research-run",codes:[],has_prices:false,has_trace:true,parameters:{}}],
@@ -85,7 +85,8 @@ it("localizes an empty parameter choice", async()=>{
 
 it("downloads restored walk-forward CSV exports and hides them for other reports", async()=>{
   history.replaceState(null,"","/?job=walk-forward");
-  mock.getResearchLabJob.mockResolvedValue({id:"walk-forward",action:"walk_forward",status:"completed",request:{},
+  mock.getResearchLabJob.mockResolvedValue({id:"walk-forward",action:"walk_forward",status:"completed",request:{},report_sha256:"b".repeat(64),
+    evidence_check:{status:"verified",checked_files:92},
     result:{kind:"walk_forward",oos_total_return:0.1,holdout:null,folds:[]}});
   const csv=new Blob(["return,equity\n0.01,101\n"],{type:"text/csv"});
   const foldsCsv=new Blob(["phase,fold\nvalidation,1\n"],{type:"text/csv"});
@@ -97,14 +98,255 @@ it("downloads restored walk-forward CSV exports and hides them for other reports
   render(<ResearchLab/>,{wrapper:MemoryRouter});
 
   fireEvent.click(await screen.findByRole("button",{name:"OOS CSV"}));
-  await waitFor(()=>expect(mock.downloadResearchLabOosEquity).toHaveBeenCalledWith("walk-forward"));
+  await waitFor(()=>expect(mock.downloadResearchLabOosEquity).toHaveBeenCalledWith("walk-forward","b".repeat(64)));
+  expect(screen.getByText("Files checked 92")).toBeInTheDocument();
   expect(createObjectURL).toHaveBeenCalledWith(csv);
   fireEvent.click(screen.getByRole("button",{name:"Folds CSV"}));
-  await waitFor(()=>expect(mock.downloadResearchLabFoldSummary).toHaveBeenCalledWith("walk-forward"));
+  await waitFor(()=>expect(mock.downloadResearchLabFoldSummary).toHaveBeenCalledWith("walk-forward","b".repeat(64)));
   expect(createObjectURL).toHaveBeenCalledWith(foldsCsv);
-  expect(click).toHaveBeenCalledTimes(2);
+  const report = new Blob(["original"]);
+  mock.downloadResearchLabReport.mockResolvedValue(report);
+  fireEvent.click(screen.getByRole("button", { name: "Download JSON" }));
+  await waitFor(() => expect(createObjectURL).toHaveBeenCalledWith(report));
+  expect(mock.downloadResearchLabReport).toHaveBeenCalledWith("walk-forward", "b".repeat(64));
+  expect(click).toHaveBeenCalledTimes(3);
 
   fireEvent.click(screen.getByRole("tab",{name:"Factor contracts"}));
   expect(screen.queryByRole("button",{name:"OOS CSV"})).not.toBeInTheDocument();
   expect(screen.queryByRole("button",{name:"Folds CSV"})).not.toBeInTheDocument();
+});
+
+it("does not restore a different report under the same job ID", async () => {
+  history.replaceState(null, "", "/?job=saved&report_sha256=original");
+  mock.getResearchLabJob.mockResolvedValue({ id: "saved", action: "factor_audit", status: "completed", report_sha256: "replacement" });
+  render(<ResearchLab />, { wrapper: MemoryRouter });
+  expect(await screen.findByText("Evidence unavailable or changed")).toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: "Factor contracts" })).toHaveAttribute("aria-selected", "false");
+});
+
+it("passes the project source digest to the experiment and refuses a replacement", async () => {
+  const digest = "c".repeat(64);
+  mock.getResearchLabCatalog.mockResolvedValue({
+    ...catalog, runs: [{ ...catalog.runs[0], source_card_sha256: digest }],
+  });
+  history.replaceState(null, "", "/?run=baseline&report_sha256=" + digest);
+  const first = render(<ResearchLab />, { wrapper: MemoryRouter });
+  await screen.findByRole("option", { name: /AAPL.US/ });
+  fireEvent.click(screen.getByRole("button", { name: "Run study" }));
+  await waitFor(() => expect(mock.startResearchLabJob).toHaveBeenCalledWith(
+    "cost_sensitivity", expect.objectContaining({ run_dir: "baseline", source_card_sha256: digest }),
+  ));
+  first.unmount();
+  history.replaceState(null, "", "/?run=baseline&report_sha256=" + "d".repeat(64));
+  render(<ResearchLab />, { wrapper: MemoryRouter });
+  expect(await screen.findByText("Evidence unavailable or changed")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Run study" })).toBeDisabled();
+});
+
+it("keeps the archive readable but withholds CSV exports when a trial changed", async () => {
+  history.replaceState(null, "", "/?job=walk-forward");
+  mock.getResearchLabJob.mockResolvedValue({ id: "walk-forward", action: "walk_forward", status: "completed",
+    evidence_check: { status: "unavailable", checked_files: 0 },
+    result: { kind: "walk_forward", oos_total_return: 0.1, holdout: null, folds: [] } });
+  render(<ResearchLab />, { wrapper: MemoryRouter });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Evidence unavailable or changed");
+  expect(screen.getByRole("button", { name: "Download JSON" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "OOS CSV" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Folds CSV" })).toBeNull();
+});
+
+it("keeps the frozen study distinct from a changed parent backtest", async () => {
+  history.replaceState(null, "", "/?job=walk-forward");
+  mock.getResearchLabJob.mockResolvedValue({ id: "walk-forward", action: "walk_forward", status: "completed",
+    request: { run_dir: "baseline" },
+    source_check: { status: "unavailable", checked_files: 0 },
+    evidence_check: { status: "verified", checked_files: 92 },
+    result: { kind: "walk_forward", oos_total_return: 0.1, holdout: null, folds: [] } });
+  render(<ResearchLab />, { wrapper: MemoryRouter });
+  expect((await screen.findByRole("alert")).parentElement).toHaveTextContent("Saved run · Evidence unavailable or changed");
+  expect(screen.getByText(/Files checked 92/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Download JSON" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Run study" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "OOS CSV" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Folds CSV" })).toBeNull();
+});
+
+it("keeps a changed replay readable without treating it as reusable evidence", async () => {
+  history.replaceState(null, "", "/?job=replay");
+  mock.getResearchLabJob.mockResolvedValue({
+    id: "replay", action: "replay", status: "completed", request: { run_dir: "research-run" },
+    input_hashes: { replay_sha256: "a".repeat(64) },
+    source_check: { status: "unavailable", checked_files: 0 },
+    result: { kind: "replay", evaluation_status: "passed", summary: { evaluation_coverage: 1 }, reports: [] },
+  });
+  render(<ResearchLab />, { wrapper: MemoryRouter });
+  expect((await screen.findByRole("alert")).parentElement).toHaveTextContent("Replay inputs · Evidence unavailable or changed");
+  expect(screen.getByRole("button", { name: "Download JSON" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Run study" })).toBeDisabled();
+});
+
+it("shows changed factor inputs separately from the saved findings", async () => {
+  history.replaceState(null, "", "/?job=audit");
+  mock.getResearchLabJob.mockResolvedValue({
+    id: "audit", action: "factor_audit", status: "completed", request: { alpha_ids: ["alpha101_001"] },
+    input_hashes: { audit_sha256: "a".repeat(64) },
+    source_check: { status: "unavailable", checked_files: 0 },
+    evidence_check: { status: "report_only", checked_files: 0 },
+    result: { kind: "factor_audit", count: 1, finding_count: 0,
+      rows: [{id: "alpha101_001", minimum_bars: 20, policy: "full_window", valid: true}] },
+  });
+  render(<ResearchLab />, { wrapper: MemoryRouter });
+  expect((await screen.findByRole("alert")).parentElement).toHaveTextContent("Factor audit inputs · Evidence unavailable or changed");
+  expect(screen.getByRole("link", {name: "alpha101_001"})).toBeVisible();
+  expect(screen.getByRole("button", {name: "Download JSON"})).toBeEnabled();
+});
+
+it("restores measured source cash alongside an explicit capacity scenario", async () => {
+  history.replaceState(null, "", "/research-lab?job=capacity");
+  mock.getResearchLabCatalog.mockResolvedValue({ ...catalog, runs: [{ ...catalog.runs[0], daily_cash: true }] });
+  mock.getResearchLabJob.mockResolvedValue({
+    id: "capacity", status: "completed", action: "cost_sensitivity",
+    request: { run_dir: "baseline", scenarios: [
+      { name: "baseline", fee_multiplier: 1, extra_slippage_bps: 0 },
+      { name: "scaled", fee_multiplier: 1, extra_slippage_bps: 0, initial_cash: 1000000 },
+    ] },
+    result: { kind: "cost_sensitivity", break_even_brackets: [], rows: [
+      { name: "baseline", initial_cash: 100000, replay: { identical: true, changed: [] } },
+      { name: "scaled", initial_cash: 1000000 },
+    ] },
+  });
+  render(<ResearchLab />, { wrapper: MemoryRouter });
+  expect(await screen.findByText("Frozen replay matched")).toBeTruthy();
+  expect(screen.getByLabelText(/Initial cash levels/)).toHaveValue("100000, 1000000");
+});
+
+it("prepares pinned Paper terms without advancing the account until submission", async () => {
+  const us = { ...catalog.runs[0], daily_cash: true, source_card_sha256: "a".repeat(64) };
+  const hk = { ...us, id: "other", codes: ["00700.HK"], source_card_sha256: "b".repeat(64) };
+  mock.getResearchLabCatalog.mockResolvedValue({ ...catalog, runs: [us, hk] });
+  render(<ResearchLab />, { wrapper: MemoryRouter });
+  fireEvent.change(await screen.findByLabelText("Reporting currency"), { target: { value: "USD" } });
+  const accounts = screen.getByLabelText("Additional accounts (fixed)") as HTMLSelectElement;
+  accounts.options[0].selected = true;
+  fireEvent.change(accounts);
+  const terms = { allocations: [.5, .5], fx_spread_bps: 5, settlement_sessions: { us: { "2026-01-01": 1 }, hk: { "2026-01-01": 2 } } };
+  fireEvent.change(screen.getByLabelText(/Shared cash, allocations/), { target: { value: JSON.stringify(terms) } });
+  fireEvent.click(screen.getByText("Prepare shared Paper account"));
+  expect(mock.startResearchLabJob).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Run study" }));
+  await waitFor(() => expect(mock.startResearchLabJob).toHaveBeenCalledWith("execution", {
+    paper_id: expect.stringMatching(/^paper-/), through: us.end_date, run_dir: us.id,
+    source_card_sha256: us.source_card_sha256, fetch_fx: true,
+    reporting: { base: "USD", rates: {}, shared_cash: terms, accounts: [{ run_id: hk.id, report_sha256: hk.source_card_sha256 }] },
+  }));
+});
+
+it("rejects numeric nested trade times before JavaScript can round the queue order", async () => {
+  render(<ResearchLab />, { wrapper: MemoryRouter });
+  await screen.findByRole("option", { name: /AAPL.US/ });
+  fireEvent.click(screen.getByRole("tab", { name: "Execution replay" }));
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: '{"observations":[],"passive":{"trades":[{"at":1715126401489262273}]}}' } });
+  fireEvent.click(screen.getByRole("button", { name: "Run study" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("nanosecond");
+  expect(mock.startResearchLabJob).not.toHaveBeenCalled();
+});
+
+it.each(["verified", "unavailable"])("checks the second account export against %s sources", async (status) => {
+  history.replaceState(null, "", "/research-lab?job=accounts");
+  const digest = "a".repeat(64);
+  mock.getResearchLabJob.mockResolvedValue({
+    id: "accounts", action: "cost_sensitivity", status: "completed", request: {}, report_sha256: digest,
+    source_check: { status, checked_files: 8 }, evidence_check: { status: "verified", checked_files: 9 },
+    result: { kind: "cost_sensitivity", break_even_brackets: [], rows: ["first", "second"].map(name => ({
+      name, fee_multiplier: 1, extra_slippage_bps: 0, consolidated: { base: "USD", total_return: 0.2 },
+    })) },
+  });
+  mock.downloadResearchLabAccounts.mockRejectedValue(new Error("Source changed since opening"));
+  render(<ResearchLab />, { wrapper: MemoryRouter });
+  await screen.findByText("second");
+  const button = screen.queryByRole("button", { name: "Consolidated CSV · second" });
+  if (status === "unavailable") {
+    expect(button).toBeNull();
+    return;
+  }
+  fireEvent.click(button!);
+  expect(mock.downloadResearchLabAccounts).toHaveBeenCalledWith("accounts", digest, 2);
+  expect(await screen.findByText("Source changed since opening")).toBeVisible();
+});
+
+it.each(["shared_paper", "cost_sensitivity"])("separates sale proceeds and undated dividends in %s", async kind => {
+  history.replaceState(null, "", "/research-lab?job=funding");
+  const totals = { base: "USD", mode: "shared_cash", settled_cash: 100, unsettled: 35, fx_cost: 1,
+    pending_sales_base: 20, dividend_receivable_base: 15, undated_dividend_count: 2, undated_dividend_base: 5,
+    quote_date: "2026-01-05", units_per_usd: { USD: "1", HKD: "7.8" }, total_return: 0.05 };
+  mock.getResearchLabJob.mockResolvedValue({
+    id: "funding", status: "completed", request: {}, action: kind === "shared_paper" ? "execution" : kind,
+    result: kind === "shared_paper" ? { ...totals, kind, pending: [], positions: {}, closing: 135, paper_id: "test" }
+      : { kind, break_even_brackets: [], rows: [{ name: "first", consolidated: totals, fee_multiplier: 1, extra_slippage_bps: 0 }] },
+  });
+  render(<ResearchLab />, { wrapper: MemoryRouter });
+  expect((await screen.findByText("Unsettled sale proceeds")).nextElementSibling).toHaveTextContent(/USD.*20.00/);
+  expect(screen.getByText("Still due at close").nextElementSibling).toHaveTextContent(/USD.*15.00/);
+  expect(screen.getByText(/Dividends without a payment date/)).toHaveTextContent(/\(2\).*USD.*5.00/);
+  expect(screen.getByText("HKD 7.8").parentElement).toHaveTextContent(/2026-01-05.*Units per USD/);
+});
+
+it("separates missing broker evidence from matching simulator runs", async () => {
+  history.replaceState(null, "", "/research-lab?job=broker");
+  const journal = { fills: [], orders: [], balance: "100", position: 0,
+    comparison: [{ day: "2024-02-01", submitted: 1, minute_requested: 1, daily_fill: 1, minute_fill: 1,
+      daily_price: "100", minute_price: "100.05", price_difference: { fill_change: "0.05" } }] };
+  mock.getResearchLabJob.mockResolvedValue({
+    id: "broker", status: "completed", request: {}, action: "execution",
+    result: { kind: "execution", feed: "depth", engine: "nautilus_trader", version: "1",
+      identical: false, simulation_identical: true, differences: [], batch: journal, incremental: journal,
+      broker_check: { status: "partial", checked: ["fills"], unchecked: ["fills.fee"], differences: {} } },
+  });
+  render(<ResearchLab />, { wrapper: MemoryRouter });
+  expect(await screen.findByText(/Matched fields only/)).toBeVisible();
+  expect(screen.getByText(/Unchecked.*fills.fee/)).toBeVisible();
+  expect(screen.queryByText(/Record matched/)).toBeNull();
+  expect(screen.getAllByText("Δ 0.05 USD")[0].closest("tr")).toHaveClass("text-destructive");
+});
+
+it("shows the shared account equity and each holding for both minute replays", async () => {
+  history.replaceState(null, "", "/research-lab?job=basket");
+  const journal = { fills: [{ symbol: "0700.HK", at: "1733153400000000000", currency: "HKD", quantity: 100, price: "333.20", fee: "42.87" }],
+    pending_sales: [{ at: "1733153400000000000", amount: "370.40", currency: "HKD" }],
+    receivables: [{ symbol: "BBB", amount: "22.30", currency: "USD", ex_date: "2024-11-25", pay_date: "2024-12-16" }],
+    orders: [], balance: "1.00", positions: { AAA: 0, BBB: 199 }, equity: "996.00" };
+  mock.getResearchLabJob.mockResolvedValue({
+    id: "basket", status: "completed", request: {}, action: "execution",
+    result: { kind: "execution", feed: "bar_open", engine: "paper", version: "minute_basket_v1",
+      identical: true, differences: [], batch: journal, incremental: journal },
+  });
+  render(<ResearchLab />, { wrapper: MemoryRouter });
+  expect(await screen.findAllByText(/AAA × 0 · BBB × 199/)).toHaveLength(2);
+  expect(screen.getAllByText(/370.40 HKD.*2024-12-02/)).toHaveLength(2);
+  expect(screen.getAllByText("333.20 HKD")).toHaveLength(2);
+  expect(screen.getAllByText("42.87 HKD")).toHaveLength(2);
+  expect(screen.getAllByText(/22.30 USD.*2024-12-16/)).toHaveLength(2);
+  expect(screen.getAllByText(/996\.00 USD/)).toHaveLength(2);
+});
+
+it("keeps large tapes available and pages both fill lists together", async () => {
+  history.replaceState(null, "", "/research-lab?job=large");
+  const fills = Array.from({ length: 26 }, (_, i) => ({
+    symbol: "XYZ", at: "1733153400000000000", currency: "USD", quantity: 1, price: String(100 + i), fee: "0.01",
+  }));
+  const journal = { fills, orders: [], balance: "1.00", position: 26 };
+  const request = { bars: Array(3000).fill({ at: "1733153400000000000", open: { XYZ: 20 } }) };
+  mock.getResearchLabJob.mockResolvedValue({
+    id: "large", status: "completed", action: "execution", request,
+    result: { kind: "execution", feed: "bar_open", engine: "paper", version: "1",
+      identical: true, differences: [], batch: journal, incremental: journal },
+  });
+  render(<ResearchLab />, { wrapper: MemoryRouter });
+  expect(await screen.findAllByText("100 USD")).toHaveLength(2);
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.queryByText("125 USD")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  expect(screen.getAllByText("125 USD")).toHaveLength(2);
+  fireEvent.click(screen.getByRole("button", { name: /Expand.*JSON/ }));
+  expect(JSON.parse((screen.getByRole("textbox") as HTMLTextAreaElement).value)).toEqual(request);
 });

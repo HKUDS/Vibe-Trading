@@ -8,6 +8,7 @@ raising, so tools and CLI degrade cleanly when the SDK/terminal is absent.
 
 from __future__ import annotations
 
+import math
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -86,7 +87,7 @@ def check_status(config: MT5Config | None = None) -> dict[str, Any]:
         return report
     try:
         with _client._session(cfg) as mt5:
-            account = mt5.account_info()
+            account = _client._verified_account(cfg, mt5)
             report["account"] = {
                 "login": int(getattr(account, "login", 0) or 0),
                 "server": getattr(account, "server", ""),
@@ -100,6 +101,8 @@ def check_status(config: MT5Config | None = None) -> dict[str, Any]:
     except _MT5_ERRORS as exc:
         report["status"] = "error"
         report["error"] = str(exc)
+    else:
+        report["connection_state"] = "account_checked"
     return report
 
 
@@ -108,7 +111,7 @@ def get_account_snapshot(config: MT5Config | None = None) -> dict[str, Any]:
     cfg = config or _client.load_config()
     try:
         with _client._session(cfg) as mt5:
-            account = mt5.account_info()
+            account = _client._verified_account(cfg, mt5)
             payload = {
                 "login": int(getattr(account, "login", 0) or 0),
                 "name": getattr(account, "name", ""),
@@ -125,7 +128,7 @@ def get_account_snapshot(config: MT5Config | None = None) -> dict[str, Any]:
             }
     except _MT5_ERRORS as exc:
         return _error(cfg, str(exc))
-    return _envelope(cfg, account=payload)
+    return _envelope(cfg, account=payload, account_scope=_client._account_scope(cfg))
 
 
 def get_positions(config: MT5Config | None = None) -> dict[str, Any]:
@@ -138,16 +141,26 @@ def get_positions(config: MT5Config | None = None) -> dict[str, Any]:
     cfg = config or _client.load_config()
     try:
         with _client._session(cfg) as mt5:
+            buy_type = getattr(mt5, "POSITION_TYPE_BUY", 0)
             sell_type = getattr(mt5, "POSITION_TYPE_SELL", 1)
+            tickets = set()
             rows = []
-            for pos in mt5.positions_get() or ():
+            for pos in _client._book(mt5.positions_get(), "positions"):
                 symbol = getattr(pos, "symbol", "")
+                ticket = getattr(pos, "ticket", None)
+                side = getattr(pos, "type", None)
+                volume = getattr(pos, "volume", None)
+                if (not symbol or type(ticket) is not int or ticket <= 0 or ticket in tickets
+                        or type(side) is not int or side not in (buy_type, sell_type)
+                        or type(volume) not in (float, int) or not math.isfinite(volume) or volume <= 0):
+                    raise MT5ConnectionError("Invalid MT5 position. Check open tickets and refresh.")
+                tickets.add(ticket)
                 rows.append(
                     {
-                        "ticket": getattr(pos, "ticket", None),
+                        "ticket": ticket,
                         "symbol": symbol,
-                        "side": "sell" if getattr(pos, "type", 0) == sell_type else "buy",
-                        "volume": getattr(pos, "volume", None),
+                        "side": "sell" if side == sell_type else "buy",
+                        "volume": volume,
                         "price_open": getattr(pos, "price_open", None),
                         "price_current": getattr(pos, "price_current", None),
                         "sl": getattr(pos, "sl", None),
@@ -156,13 +169,35 @@ def get_positions(config: MT5Config | None = None) -> dict[str, Any]:
                         "profit": getattr(pos, "profit", None),
                         "time": getattr(pos, "time", None),
                         "market_value": _usd_contract_value(
-                            mt5, cfg, symbol, float(getattr(pos, "volume", 0.0) or 0.0)
+                            mt5, cfg, symbol, volume
                         ),
                     }
                 )
+            account = _client._verified_account(cfg, mt5)
+            mode = getattr(account, "margin_mode", None)
+            netting = type(mode) is int and mode == getattr(mt5, "ACCOUNT_MARGIN_MODE_RETAIL_NETTING", 0)
     except _MT5_ERRORS as exc:
         return _error(cfg, str(exc))
-    return _envelope(cfg, positions=rows)
+    return _envelope(cfg, positions=rows, account_scope=_client._account_scope(cfg), netting=netting)
+
+
+def _pending_limit_usd(mt5, cfg, order) -> float | None:
+    """Reserve both directions independently until the terminal reports a fill."""
+    kind, state = getattr(order, "type", None), getattr(order, "state", None)
+    if (type(kind) is not int or kind not in (mt5.ORDER_TYPE_BUY_LIMIT, mt5.ORDER_TYPE_SELL_LIMIT)
+            or type(state) is not int or state not in (mt5.ORDER_STATE_PLACED, mt5.ORDER_STATE_PARTIAL)):
+        return None
+    initial = getattr(order, "volume_initial", None)
+    current = getattr(order, "volume_current", None)
+    price = getattr(order, "price_open", None)
+    symbol = getattr(order, "symbol", None)
+    if (not isinstance(symbol, str) or not symbol.strip()
+            or any(type(x) not in (int, float) or not math.isfinite(x) or x <= 0
+                   for x in (initial, current, price))
+            or current > initial or (current < initial and state != mt5.ORDER_STATE_PARTIAL)):
+        return None
+    value = _usd_contract_value(mt5, cfg, symbol, current, limit_price=price)
+    return value if value is not None and math.isfinite(value) and value > 0 else None
 
 
 def get_open_orders(config: MT5Config | None = None, *, include_executions: bool = False) -> dict[str, Any]:
@@ -171,10 +206,19 @@ def get_open_orders(config: MT5Config | None = None, *, include_executions: bool
     try:
         with _client._session(cfg) as mt5:
             rows = []
-            for order in mt5.orders_get() or ():
+            tickets = set()
+            for order in _client._book(mt5.orders_get(), "orders"):
+                ticket = getattr(order, "ticket", None)
+                if type(ticket) is not int or ticket <= 0 or ticket in tickets:
+                    raise MT5ConnectionError("Invalid MT5 order ticket. Refresh pending orders.")
+                tickets.add(ticket)
+                kind = getattr(order, "type", None)
+                labels = {mt5.ORDER_TYPE_BUY_LIMIT: "buy limit", mt5.ORDER_TYPE_SELL_LIMIT: "sell limit"}
                 rows.append(
                     {
-                        "order_id": str(getattr(order, "ticket", "")),
+                        "order_id": str(ticket),
+                        "order_label": labels.get(kind, str(kind)) if type(kind) is int else None,
+                        "reserved_usd": _pending_limit_usd(mt5, cfg, order),
                         "symbol": getattr(order, "symbol", ""),
                         "order_type": getattr(order, "type", None),
                         "volume": getattr(order, "volume_initial", None),
@@ -189,7 +233,7 @@ def get_open_orders(config: MT5Config | None = None, *, include_executions: bool
             executions = None
             if include_executions:
                 now = datetime.now(timezone.utc)
-                deals = mt5.history_deals_get(now - timedelta(days=7), now) or ()
+                deals = _client._book(mt5.history_deals_get(now - timedelta(days=7), now), "deals")
                 executions = [
                     {
                         "deal_id": str(getattr(deal, "ticket", "")),
@@ -202,9 +246,10 @@ def get_open_orders(config: MT5Config | None = None, *, include_executions: bool
                     }
                     for deal in deals
                 ]
+            _client._verified_account(cfg, mt5)
     except _MT5_ERRORS as exc:
         return _error(cfg, str(exc))
-    result = _envelope(cfg, open_orders=rows)
+    result = _envelope(cfg, open_orders=rows, account_scope=_client._account_scope(cfg))
     if include_executions:
         result["executions"] = executions
     return result
@@ -289,13 +334,19 @@ def get_historical_bars(
     """Fetch recent OHLCV bars from the terminal's local history."""
     cfg = config or _client.load_config()
     clean = str(symbol or "").strip().upper()
-    timeframe_name = _TIMEFRAME_MAP.get(period.strip(), "TIMEFRAME_D1")
+    timeframe_name = _TIMEFRAME_MAP.get(str(period).strip())
+    if not timeframe_name:
+        return _error(cfg, f"Unsupported MT5 period. Choose from {', '.join(_TIMEFRAME_MAP)}", symbol=clean)
     try:
         with _client._session(cfg) as mt5:
             name = _resolve_symbol(mt5, cfg, symbol)
-            timeframe = getattr(mt5, timeframe_name)
+            timeframe = getattr(mt5, timeframe_name, None)
+            if timeframe is None:
+                return _error(cfg, f"MT5 lacks {timeframe_name}. Update the terminal package.", symbol=clean)
             rates = mt5.copy_rates_from_pos(name, timeframe, 0, int(limit))
-            bars = [_rate_to_dict(rate) for rate in (rates if rates is not None else ())]
+            if rates is None:
+                return _error(cfg, "MT5 history read failed. Check terminal history and symbol access.", symbol=clean)
+            bars = [_rate_to_dict(rate) for rate in rates]
     except _MT5_ERRORS as exc:
         return _error(cfg, str(exc), symbol=clean)
     return _envelope(

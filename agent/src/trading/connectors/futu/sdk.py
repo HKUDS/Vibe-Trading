@@ -1,10 +1,7 @@
-"""Read-only Futu (moomoo) connector via the official ``futu-api`` SDK.
+"""Futu (moomoo) connector via the official ``futu-api`` SDK.
 
-This module wraps Futu's ``OpenSecTradeContext`` / ``OpenQuoteContext`` for the
-five read operations the trading layer exposes (account / positions / orders /
-quote / history). It holds no order-placement method and never calls
-``unlock_trade`` — writes are introduced in a later layer behind the paper guard
-and, for live, the mandate gate.
+Read-only connections may pin a specific OpenD account. Trade profiles resolve
+their own account separately before unlocking or submitting.
 
 Architecture is a LOCAL OpenD gateway (default ``127.0.0.1:11111``), exactly
 like IBKR's local TWS / IB Gateway: OpenD runs on the operator's machine, holds
@@ -26,16 +23,21 @@ DataFrame which we convert with ``to_dict("records")`` before field mapping.
 
 from __future__ import annotations
 
+from src.trading.connectors._shared import save_private_config
 import json
+import math
+import re
 import socket
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Mapping
 
+from src.trading.order_terms import order_terms_error, write_profile_error
 from src.config.paths import get_runtime_root
-from src.trading.connectors._shared import save_private_config
+from src.trading.equity_orders import limit_commitment
 
 CONFIG_FILENAME = "futu.json"
 
@@ -127,7 +129,7 @@ class FutuConfig:
             profile=profile,
             security_firm=str(payload.get("security_firm") or "FUTUSECURITIES").strip().upper(),
             filter_trdmarket=str(payload.get("filter_trdmarket") or "HK").strip().upper(),
-            acc_id=int(payload.get("acc_id") or 0),
+            acc_id=_account_number(payload.get("acc_id", 0), allow_auto=True),
             timeout=float(payload.get("timeout") or 15.0),
             readonly=bool(payload.get("readonly", True)),
         )
@@ -278,10 +280,19 @@ def check_status(config: FutuConfig | None = None) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001 - health endpoint reports cleanly
         return _status_error(report, "broker_error", str(exc))
 
+    if (not isinstance(snapshot, dict) or snapshot.get("status") != "ok"
+            or snapshot.get("profile") != cfg.profile or snapshot.get("trd_env") != cfg.trd_env_name):
+        return _status_error(report, "broker_error", "Check the OpenD account and trading environment.")
+    try:
+        observed = _account_number(snapshot.get("acc_id"))
+    except FutuConfigError:
+        return _status_error(report, "broker_error", "OpenD account read failed. Check account access.")
+    if cfg.acc_id and observed != cfg.acc_id:
+        return _status_error(report, "broker_error", "Check the selected account in OpenD.")
     report["account"] = {
-        "profile": cfg.profile,
-        "trd_env": cfg.trd_env_name,
-        "acc_id": snapshot.get("acc_id"),
+        "profile": snapshot["profile"],
+        "trd_env": snapshot["trd_env"],
+        "acc_id": observed,
     }
     report["last_checked_at"] = datetime.now(timezone.utc).isoformat()
     return report
@@ -308,15 +319,15 @@ def get_account_snapshot(config: FutuConfig | None = None) -> dict[str, Any]:
         result = trade_ctx.accinfo_query(
             trd_env=trd_env, acc_id=acc_id, currency=ACCOUNT_CURRENCY
         )
-        ret = result[0] if isinstance(result, (list, tuple)) and len(result) >= 2 else None
-        futu = _require_futu()
-        if ret is not None and ret != getattr(futu, "RET_OK", 0):
-            return {
-                "status": "error",
-                "error": f"futu accinfo_query failed: ret={ret} data={result[1]}",
-                "assets": [],
-            }
-        rows = _records(_unwrap(result))
+        if isinstance(result, tuple) and len(result) >= 2 and result[0] != _require_futu().RET_OK:
+            return {"status": "error", "error": _query_failure("accinfo_query", result), "assets": []}
+        # AccInfoQuery returns one consolidated row per requested account.
+        # Cash by currency is already included in that row's total_assets.
+        rows = _table_rows(result)
+        if (not rows or len(rows) != 1 or not _finite(rows[0].get("total_assets"))
+                or str(rows[0].get("acc_id", acc_id)) != str(acc_id)
+                or rows[0].get("trd_env", trd_env) != trd_env):
+            return {"status": "error", "error": "OpenD funds unavailable. Check the selected account and refresh.", "assets": []}
         return {
             "status": "ok",
             "profile": cfg.profile,
@@ -335,7 +346,7 @@ def get_positions(config: FutuConfig | None = None) -> dict[str, Any]:
     try:
         acc_id = _resolve_acc_id(cfg, trade_ctx)
         trd_env = _trd_env_enum(cfg)
-        result = trade_ctx.position_list_query(trd_env=trd_env, acc_id=acc_id)
+        result = trade_ctx.position_list_query(trd_env=trd_env, acc_id=acc_id, refresh_cache=True)
         ret = result[0] if isinstance(result, (list, tuple)) and len(result) >= 2 else None
         futu = _require_futu()
         if ret is not None and ret != getattr(futu, "RET_OK", 0):
@@ -344,10 +355,12 @@ def get_positions(config: FutuConfig | None = None) -> dict[str, Any]:
             # (#1207 Phase 0).
             return {
                 "status": "error",
-                "error": f"futu position_list_query failed: ret={ret} data={result[1]}",
+                "error": _query_failure("position_list_query", result),
                 "positions": [],
             }
-        rows = _records(_unwrap(result))
+        rows = _table_rows(result)
+        if rows is None or any(not _valid_position(row, acc_id) for row in rows):
+            return {"status": "error", "error": "Invalid OpenD positions. Check the account and retry.", "positions": []}
         return {
             "status": "ok",
             "profile": cfg.profile,
@@ -366,16 +379,23 @@ def get_open_orders(config: FutuConfig | None = None, *, include_executions: boo
     try:
         acc_id = _resolve_acc_id(cfg, trade_ctx)
         trd_env = _trd_env_enum(cfg)
-        orders = _records(_unwrap(trade_ctx.order_list_query(trd_env=trd_env, acc_id=acc_id)))
+        orders = _table_rows(trade_ctx.order_list_query(trd_env=trd_env, acc_id=acc_id, refresh_cache=True))
+        if orders is None or any(not row.get("order_id") or not row.get("order_status") for row in orders):
+            return {"status": "error", "error": "OpenD orders unavailable. Check account access."}
+        closed = {"SUBMIT_FAILED", "FILLED_ALL", "CANCELLED_PART", "CANCELLED_ALL",
+                  "FAILED", "DISABLED", "DELETED", "FILL_CANCELLED"}
         result: dict[str, Any] = {
             "status": "ok",
             "profile": cfg.profile,
             "trd_env": cfg.trd_env_name,
             "acc_id": acc_id,
-            "open_orders": [_order_to_dict(row) for row in orders],
+            "open_orders": [_order_to_dict(row) for row in orders if row["order_status"] not in closed],
         }
+        _pending_commitments(cfg, result["open_orders"])
         if include_executions:
-            deals = _records(_unwrap(trade_ctx.deal_list_query(trd_env=trd_env, acc_id=acc_id)))
+            deals = _table_rows(trade_ctx.deal_list_query(trd_env=trd_env, acc_id=acc_id))
+            if deals is None or any(not row.get("deal_id") for row in deals):
+                return {"status": "error", "error": "OpenD fills unavailable. Check account access."}
             result["executions"] = [_deal_to_dict(row) for row in deals]
         return result
     finally:
@@ -389,7 +409,11 @@ def get_quote(symbol: str, *, config: FutuConfig | None = None, **_: Any) -> dic
     try:
         code = symbol.strip().upper()
         rows = _records(_unwrap(quote_ctx.get_market_snapshot([code])))
-        payload = _quote_to_dict(rows[0]) if rows else {}
+        if len(rows) != 1 or rows[0].get("code") != code or not any(
+            _finite(rows[0].get(k)) and float(rows[0][k]) > 0 for k in ("last_price", "bid_price", "ask_price")
+        ):
+            return {"status": "error", "symbol": code, "error": "Check OpenD quote access and symbol."}
+        payload = _quote_to_dict(rows[0])
         return {"status": "ok", "symbol": code, "quote": payload}
     finally:
         _close(quote_ctx)
@@ -431,8 +455,10 @@ def get_historical_bars(
     """
     cfg = config or load_config()
     futu = _require_futu()
-    ktype_name = _KLTYPE_MAP.get(period.strip(), "K_DAY")
-    ktype = getattr(futu.KLType, ktype_name, getattr(futu.KLType, "K_DAY"))
+    ktype_name = _KLTYPE_MAP.get(period.strip())
+    if not ktype_name or not hasattr(futu.KLType, ktype_name):
+        return {"status": "error", "error": "Unsupported Futu interval. Check the period and SDK version."}
+    ktype = getattr(futu.KLType, ktype_name)
     quote_ctx = _quote_ctx(cfg)
     try:
         code = symbol.strip().upper()
@@ -441,6 +467,10 @@ def get_historical_bars(
         if autype is not None:
             request["autype"] = autype
         rows = _records(_unwrap(quote_ctx.request_history_kline(code, **request)))
+        if not rows or any(row.get("code") != code or not row.get("time_key")
+                           or not all(_finite(row.get(k)) for k in ("open", "high", "low", "close")) for row in rows):
+            return {"status": "error", "symbol": code, "period": period, "adjustment": "qfq",
+                    "error": "No complete OpenD bars. Check symbol, interval and data permissions."}
         return {
             "status": "ok",
             "symbol": code,
@@ -666,7 +696,9 @@ def get_financials(
         code = symbol.strip().upper()
         # statement_type token → integer code (Futu SDK uses int enums).
         st_int_map = {"INCOME": 1, "BALANCE": 2, "CASH_FLOW": 3, "KEY_RATIO": 4}
-        st_value = st_int_map.get(statement_type.upper(), 1)
+        st_value = st_int_map.get(statement_type.upper())
+        if st_value is None:
+            return {"status": "error", "error": "Choose INCOME, BALANCE, CASH_FLOW or KEY_RATIO."}
         ret_tuple = quote_ctx.get_financials_statements(
             code=code,
             statement_type=st_value,
@@ -674,12 +706,9 @@ def get_financials(
         )
         # SDK returns (ret_code, dict) where dict carries next_key / structure_list /
         # report_list_*
-        ok_code = ret_tuple[0]
-        payload = (
-            ret_tuple[1]
-            if len(ret_tuple) > 1 and isinstance(ret_tuple[1], dict)
-            else {}
-        )
+        payload = _unwrap(ret_tuple)
+        if not isinstance(payload, dict) or not isinstance(payload.get("report_list"), list):
+            return {"status": "error", "error": "Check OpenD financial report access."}
         structure_list = payload.get("structure_list", [])
         # Pull all reports across pages? For v1 we return the first page only;
         # caller can re-invoke with next_key for more.
@@ -692,9 +721,8 @@ def get_financials(
         for rl in report_lists:
             if rl:
                 merged_reports.extend(rl)
-        futu = _require_futu()
         return {
-            "status": "ok" if ok_code == getattr(futu, "RET_OK", 0) else "error",
+            "status": "ok",
             "symbol": code,
             "statement_type": statement_type.upper(),
             "next_key": payload.get("next_key"),
@@ -730,22 +758,24 @@ def get_earnings_calendar(
     quote_ctx = _quote_ctx(cfg)
     try:
         futu = _require_futu()
-        market_attr = "US" if market.upper() == "US" else "HK"
+        market_attr = market.upper()
+        if market_attr not in ("US", "HK"):
+            return {"status": "error", "error": "Choose US or HK for the OpenD earnings calendar."}
         m = getattr(futu.Market, market_attr)
         ret_tuple = quote_ctx.get_earnings_calendar(
             market=m,
             begin_date=begin_date or None,
             end_date=end_date or None,
         )
-        ok_value = getattr(_require_futu(), "RET_OK", 0)
-        ok = ret_tuple[0]
-        events = ret_tuple[1] if len(ret_tuple) > 1 else []
+        events = _table_rows(ret_tuple)
+        if events is None:
+            return {"status": "error", "error": "Check OpenD earnings calendar access."}
         return {
-            "status": "ok" if ok == ok_value else "error",
+            "status": "ok",
             "market": market.upper(),
             "begin_date": begin_date,
             "end_date": end_date,
-            "events": events if events is not None else [],
+            "events": events,
         }
     finally:
         _close(quote_ctx)
@@ -776,46 +806,52 @@ def place_order(
     Resolves the account by ``trd_env`` (paper = SIMULATE, live = REAL), unlocks
     the trade context for live profiles only, then submits a market or limit
     order. Fails closed: every error path returns ``{"status": "error", ...}``
-    instead of raising. Futu has no notional-based order path, so a notional-only
-    request is rejected.
+    instead of raising. Futu accepts only a share quantity. Any supplied
+    notional is rejected before connecting to OpenD.
 
     Args:
         config: Effective connector config; loaded from disk when omitted.
         symbol: Futu instrument code, e.g. ``HK.00700`` / ``US.AAPL`` (passed
             through uppercased).
         side: ``buy`` or ``sell``.
-        quantity: Share quantity (required; coerced to ``int``).
+        quantity: Positive whole share quantity.
         notional: Cash amount. Unsupported by Futu — present only to satisfy the
-            shared contract; supplying it without ``quantity`` is an error.
+            shared contract. Omit it for every Futu order.
         order_type: ``market`` or ``limit``. ``limit`` requires ``limit_price``.
         limit_price: Limit price; required when ``order_type`` is ``limit``.
-        time_in_force: Accepted for contract parity; Futu's ``place_order`` does
-            not take a TIF on this path, so it is echoed back only.
+        time_in_force: Only day is supported.
 
     Returns:
         On success ``{"status": "ok", "order_id", "symbol", "side", "profile",
         ...}``; on any failure ``{"status": "error", "error": ...}``.
     """
     cfg = config or load_config()
+    if refusal := write_profile_error(cfg.profile):
+        return refusal
 
     side_key = str(side or "").strip().lower()
     if side_key not in _SIDE_TO_TRD_SIDE:
         return _order_error(cfg, "side must be 'buy' or 'sell'")
 
+    error = order_terms_error("futu", cfg.profile, order_type, limit_price, time_in_force)
+    if error:
+        return _order_error(cfg, error)
+
     order_kind = str(order_type or "").strip().lower()
     if order_kind not in ("market", "limit"):
         return _order_error(cfg, "order_type must be 'market' or 'limit'")
 
+    if notional is not None:
+        return _order_error(cfg, "Futu requires an explicit quantity. Omit notional.")
     if quantity is None:
-        if notional is not None:
-            return _order_error(
-                cfg, "Futu requires an explicit quantity; notional-based orders are not supported"
-            )
         return _order_error(cfg, "quantity is required")
 
     try:
-        qty_int = int(quantity)
-    except (TypeError, ValueError):
+        raw_qty = Decimal(str(quantity))
+        if not raw_qty.is_finite() or raw_qty != raw_qty.to_integral_value() or abs(raw_qty) > 2**53 - 1:
+            raise ValueError
+        qty_int = int(raw_qty)
+    except (TypeError, ValueError, InvalidOperation):
         return _order_error(cfg, "quantity must be a whole number of shares")
     if qty_int <= 0:
         return _order_error(cfg, "quantity must be a positive whole number of shares")
@@ -828,7 +864,7 @@ def place_order(
             price = float(limit_price)
         except (TypeError, ValueError):
             return _order_error(cfg, "limit_price must be a number")
-        if price <= 0:
+        if not math.isfinite(price) or price <= 0 or isinstance(limit_price, bool):
             return _order_error(cfg, "limit_price must be a positive number")
 
     code = str(symbol or "").strip().upper()
@@ -857,26 +893,37 @@ def place_order(
         ftu_order_type = (
             futu.OrderType.MARKET if order_kind == "market" else futu.OrderType.NORMAL
         )
-        ret, data = trade_ctx.place_order(
-            price=price,
-            qty=qty_int,
-            code=code,
-            trd_side=trd_side,
-            order_type=ftu_order_type,
-            trd_env=trd_env,
-            acc_id=acc_id,
-        )
-        if ret != getattr(futu, "RET_OK", 0):
-            return _order_error(cfg, f"Futu place_order rejected the order: {data}")
-
-        rows = _records(data)
-        order_id = str(_first(rows[0], ("order_id",), "")) if rows else ""
-        if not order_id:
-            return _order_error(cfg, f"Futu accepted the order but returned no order_id: {data}")
+        unconfirmed = {
+            **_order_error(cfg, "Futu submission unconfirmed. Check orders and fills in the selected account."),
+            "error_code": "order_outcome_unknown", "outcome": "unknown", "retryable": False,
+        }
+        try:
+            ret, data = trade_ctx.place_order(
+                price=price, qty=qty_int, code=code, trd_side=trd_side, order_type=ftu_order_type,
+                time_in_force=futu.TimeInForce.DAY, trd_env=trd_env, acc_id=acc_id,
+            )
+            rows = _records(data) if ret == futu.RET_OK else []
+        except Exception:
+            return unconfirmed
+        # OpenD can return RET_OK with only an ID when the follow-up query
+        # has no record. Never reconstruct accepted terms from the request.
+        if len(rows) != 1:
+            return unconfirmed
+        row = rows[0]
+        order_id = row.get("order_id")
+        if (not isinstance(order_id, str) or order_id.strip().lower() in ("", "0", "none", "null", "n/a")
+                or row.get("order_status") not in ("SUBMITTED", "FILLED_PART", "FILLED_ALL")
+                or row.get("code") != code or row.get("trd_side") != trd_side
+                or row.get("order_type") != ftu_order_type or row.get("time_in_force") != futu.TimeInForce.DAY
+                or row.get("trd_env", trd_env) != trd_env or str(row.get("acc_id", acc_id)) != str(acc_id)
+                or not _finite(row.get("qty")) or Decimal(str(row["qty"])) != qty_int
+                or (order_kind == "limit" and (not _finite(row.get("price")) or Decimal(str(row["price"])) != Decimal(str(price))))):
+            return unconfirmed
 
         return {
             "status": "ok",
             "order_id": order_id,
+            "broker_order_status": row["order_status"],
             "symbol": code,
             "side": side_key,
             "profile": cfg.profile,
@@ -918,10 +965,13 @@ def cancel_order(
         on any failure ``{"status": "error", "error": ...}``.
     """
     cfg = config or load_config()
+    if refusal := write_profile_error(cfg.profile):
+        return refusal
 
-    oid = str(order_id or "").strip()
-    if not oid:
-        return _order_error(cfg, "order_id is required")
+    # OpenD uses the opaque string orderIDEx, including non-numeric ids.
+    if not isinstance(order_id, str) or not order_id or order_id.strip() != order_id:
+        return _order_error(cfg, "Provide the exact Futu order_id string")
+    oid = order_id
 
     code = str(symbol or "").strip().upper() or None
 
@@ -943,20 +993,30 @@ def cancel_order(
         if unlock_error is not None:
             return _order_error(cfg, unlock_error)
 
-        ret, data = trade_ctx.modify_order(
-            futu.ModifyOrderOp.CANCEL,
-            oid,
-            0,
-            0,
-            trd_env=trd_env,
-            acc_id=acc_id,
-        )
-        if ret != getattr(futu, "RET_OK", 0):
-            return _order_error(cfg, f"Futu cancel rejected: {data}")
+        try:
+            ret, data = trade_ctx.modify_order(
+                futu.ModifyOrderOp.CANCEL, oid, 0, 0, trd_env=trd_env, acc_id=acc_id,
+            )
+            rows = _table_rows((ret, data)) if type(ret) is int else None
+            row = rows[0] if rows and len(rows) == 1 else {}
+            matched = (
+                row.get("order_id") == oid
+                and _trd_env_of(row) == cfg.trd_env_name
+                and str(row.get("acc_id", acc_id)) == str(acc_id)
+            )
+        except Exception:
+            matched = False
+        if not matched:
+            return {
+                **_order_error(cfg, "Futu cancellation outcome unknown. Check the broker order before retrying."),
+                "cancel_state": "unknown",
+            }
 
         return {
             "status": "ok",
             "order_id": oid,
+            "cancel_state": "requested",
+            "cancellation_confirmed": False,
             "symbol": code,
             "profile": cfg.profile,
             "trd_env": cfg.trd_env_name,
@@ -1039,17 +1099,14 @@ def _trade_ctx(cfg: FutuConfig):
     """Open an ``OpenSecTradeContext`` against the local OpenD gateway."""
     _assert_gateway(cfg)
     futu = _require_futu()
-    trd_market = getattr(futu.TrdMarket, cfg.filter_trdmarket, getattr(futu.TrdMarket, "HK"))
-    security_firm = getattr(futu.SecurityFirm, cfg.security_firm, getattr(futu.SecurityFirm, "FUTUSECURITIES"))
-    try:
-        return futu.OpenSecTradeContext(
-            filter_trdmarket=trd_market,
-            host=cfg.host,
-            port=cfg.port,
-            security_firm=security_firm,
-        )
-    except TypeError:
-        return futu.OpenSecTradeContext(host=cfg.host, port=cfg.port)
+    if not (futu.TrdMarket.if_has_key(cfg.filter_trdmarket) and futu.SecurityFirm.if_has_key(cfg.security_firm)):
+        raise FutuConfigError("Unknown OpenD market or security firm. Check futu.json and the SDK version.")
+    return futu.OpenSecTradeContext(
+        filter_trdmarket=cfg.filter_trdmarket,
+        host=cfg.host,
+        port=cfg.port,
+        security_firm=cfg.security_firm,
+    )
 
 
 def _quote_ctx(cfg: FutuConfig):
@@ -1062,51 +1119,112 @@ def _quote_ctx(cfg: FutuConfig):
 def _trd_env_enum(cfg: FutuConfig):
     """Return the ``TrdEnv`` enum value for this profile's environment."""
     futu = _require_futu()
-    return getattr(futu.TrdEnv, cfg.trd_env_name, futu.TrdEnv.SIMULATE)
+    if not hasattr(futu.TrdEnv, cfg.trd_env_name):
+        raise FutuConfigError("Requested trade environment unavailable. Check the OpenD SDK version.")
+    return getattr(futu.TrdEnv, cfg.trd_env_name)
+
+
+def _account_number(value, *, allow_auto=False):
+    text = str(value).strip()
+    if allow_auto and text in ("0", ""):
+        return 0
+    if not re.fullmatch(r"[1-9][0-9]{0,19}", text) or int(text) >= 2**64:
+        raise FutuConfigError("Invalid OpenD account ID. Select an account from the gateway list.")
+    return int(text)
+
+
+def _query_failure(operation, result):
+    """Preserve actionable statuses without forwarding account details or raw SDK data."""
+    code = result[0] if type(result[0]) is int else "unknown"
+    message = result[1].strip().lower() if isinstance(result[1], str) else ""
+    if message == "system busy":
+        return f"OpenD {operation} failed ({code}): system busy. Retry later."
+    if message == "permission denied":
+        return f"OpenD {operation} failed ({code}): permission denied. Check account access."
+    return f"OpenD {operation} failed ({code}). Check account access and refresh."
+
+
+def _table_rows(result):
+    """Keep an explicit empty table distinct from errors and unreadable books."""
+    if not isinstance(result, tuple) or len(result) < 2 or result[0] != _require_futu().RET_OK:
+        return None
+    data = result[1]
+    if hasattr(data, "columns"):
+        data = _records(data)
+    if not isinstance(data, list) or not all(isinstance(row, Mapping) for row in data):
+        return None
+    return data
+
+
+def _finite(value):
+    try:
+        return not isinstance(value, bool) and math.isfinite(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def _valid_position(row, acc_id):
+    if not row.get("code") or not _finite(row.get("qty")):
+        return False
+    if row.get("acc_id") not in (None, _NO_DATA) and str(row["acc_id"]) != str(acc_id):
+        return False
+    side = row.get("position_side")
+    return side in ("LONG", "SHORT") and (side == "SHORT" or float(row["qty"]) >= 0)
+
+
+def _accounts(cfg, trade_ctx):
+    rows = _table_rows(trade_ctx.get_acc_list())
+    if rows is None:
+        raise FutuProfileMismatchError("Could not read the OpenD account list. Check the gateway.")
+    accounts = {}
+    for row in rows:
+        if _trd_env_of(row) != cfg.trd_env_name:
+            continue
+        number = _account_number(_first(row, ("acc_id", "accId")))
+        if number in accounts:
+            raise FutuProfileMismatchError("Duplicate account ID in OpenD. Check the selected market.")
+        accounts[number] = row
+    return accounts
+
+
+def account_choices(config: FutuConfig) -> list[dict[str, Any]]:
+    """List accounts from the configured OpenD market and environment.
+
+    Args:
+        config: Effective connection settings.
+
+    Returns:
+        Read-only picker choices with lossless string references and masked labels.
+
+    Raises:
+        FutuProfileMismatchError: The account list cannot be resolved.
+    """
+    ctx = _trade_ctx(config)
+    try:
+        return [
+            {"account_ref": str(number), "label": f"{config.trd_env_name} · {row.get('acc_type', '')} · …{str(number)[-4:]}",
+             "deactivated": row.get("acc_status") == "DISABLED", "is_default": False, "agentic_allowed": False}
+            for number, row in _accounts(config, ctx).items()
+        ]
+    finally:
+        _close(ctx)
 
 
 def _resolve_acc_id(cfg: FutuConfig, trade_ctx: Any) -> int:
-    """Resolve and guard the account id by its ``trd_env``.
-
-    Calls ``get_acc_list()``, keeps rows whose ``trd_env`` matches the profile,
-    and either confirms the configured ``acc_id`` (failing closed on mismatch) or
-    selects the first matching account when ``acc_id`` is ``0``.
-
-    Args:
-        cfg: Effective connector config.
-        trade_ctx: An open ``OpenSecTradeContext``.
-
-    Returns:
-        The resolved Futu account id.
-
-    Raises:
-        FutuProfileMismatchError: If the configured account's ``trd_env`` does
-            not match the profile, or no account matches the profile env.
-    """
-    rows = _records(_unwrap(trade_ctx.get_acc_list()))
-    want = cfg.trd_env_name
-    matching = [row for row in rows if _trd_env_of(row) == want]
-
+    """Resolve a positive account ID without relying on OpenD row order."""
+    accounts = _accounts(cfg, trade_ctx)
     if cfg.acc_id:
-        target = next((row for row in rows if _acc_id_of(row) == cfg.acc_id), None)
-        if target is None:
-            raise FutuProfileMismatchError(
-                f"Configured acc_id {cfg.acc_id} was not found in the OpenD account list."
-            )
-        if _trd_env_of(target) != want:
-            raise FutuProfileMismatchError(
-                f"Configured acc_id {cfg.acc_id} has trd_env {_trd_env_of(target)!r}, "
-                f"but profile {cfg.profile!r} requires {want!r}. "
-                "Select a profile that matches this account's environment."
-            )
-        return cfg.acc_id
-
-    if not matching:
+        number = _account_number(cfg.acc_id)
+        if number not in accounts or accounts[number].get("acc_status") == "DISABLED":
+            raise FutuProfileMismatchError("Selected account is unavailable for this OpenD environment.")
+        return number
+    usable = [number for number, row in accounts.items() if row.get("acc_status") != "DISABLED"]
+    if len(usable) != 1:
         raise FutuProfileMismatchError(
-            f"No Futu account with trd_env {want!r} was found for profile {cfg.profile!r}. "
-            "Confirm OpenD is logged into the expected account."
+            f"Expected one available {cfg.trd_env_name} account. Select an account in Connections "
+            "for read-only access or set acc_id in futu.json for this profile."
         )
-    return _acc_id_of(matching[0])
+    return usable[0]
 
 
 def _close(ctx: Any) -> None:
@@ -1131,23 +1249,22 @@ def _unwrap(result: Any) -> Any:
     """Return the data payload from a Futu ``(ret_code, data[, page_key])`` tuple.
 
     Futu read calls return ``(ret_code, data)``; ``request_history_kline``
-    returns a 3-tuple ``(ret, df, page_key)``. On a non-``RET_OK`` return code we
-    yield ``None`` so the caller degrades to an empty record set rather than
-    surfacing a raw SDK error string.
+    returns a 3-tuple ``(ret, df, page_key)``. An explicit empty table is valid.
+    A rejected query is never evidence of an empty book.
 
     Args:
         result: The raw value returned by an SDK read call.
 
     Returns:
-        The data payload (typically a pandas DataFrame), or ``None`` on error.
+        The data payload (typically a pandas DataFrame).
+
+    Raises:
+        RuntimeError: The query failed or no structured reply was returned.
     """
-    if not isinstance(result, (list, tuple)) or len(result) < 2:
-        return result
-    ret_code, data = result[0], result[1]
-    futu = _require_futu()
-    if ret_code != getattr(futu, "RET_OK", 0):
-        return None
-    return data
+    if (not isinstance(result, tuple) or len(result) < 2 or result[0] != _require_futu().RET_OK
+            or not (isinstance(result[1], (dict, list)) or hasattr(result[1], "columns"))):
+        raise RuntimeError("OpenD read failed. Check the account, market and data permissions.")
+    return result[1]
 
 
 def _records(data: Any) -> list[dict[str, Any]]:
@@ -1167,9 +1284,12 @@ def _records(data: Any) -> list[dict[str, Any]]:
     to_dict = getattr(data, "to_dict", None)
     if callable(to_dict) and hasattr(data, "columns"):
         try:
-            return list(to_dict("records"))
-        except Exception:  # noqa: BLE001 - fall through to generic handling
-            pass
+            return [
+                {k: None if isinstance(v, float) and not math.isfinite(v) else v for k, v in row.items()}
+                for row in to_dict("records")
+            ]
+        except Exception as exc:
+            raise RuntimeError("Unreadable OpenD table. Check the SDK version.") from exc
     if isinstance(data, Mapping):
         return [dict(data)]
     if isinstance(data, (list, tuple)):
@@ -1195,11 +1315,25 @@ def _trd_env_of(row: Mapping[str, Any]) -> str:
     return str(_first(row, ("trd_env", "trdEnv"), "")).upper()
 
 
-def _acc_id_of(row: Mapping[str, Any]) -> int:
-    try:
-        return int(_first(row, ("acc_id", "accId"), 0) or 0)
-    except (TypeError, ValueError):
-        return 0
+# OpenD uses country prefixes for cash and currency prefixes for assets.
+_CASH_CURRENCIES = {
+    "hk": "HKD", "us": "USD", "cn": "CNH", "jp": "JPY",
+    "sg": "SGD", "au": "AUD", "ca": "CAD", "my": "MYR",
+}
+
+
+def _cash_infos(row):
+    amounts = []
+    for prefix, code in _CASH_CURRENCIES.items():
+        cash = row.get(f"{prefix}_cash")
+        withdraw = row.get(f"{prefix}_avl_withdrawal_cash")
+        if _finite(cash) or _finite(withdraw):
+            amounts.append({
+                "currency": code,
+                "balance": cash if _finite(cash) else None,
+                "withdraw_cash": withdraw if _finite(withdraw) else None,
+            })
+    return amounts
 
 
 def _account_to_dict(
@@ -1228,6 +1362,7 @@ def _account_to_dict(
     return {
         "power": _first(row, ("power",)),
         "total_assets": _first(row, ("total_assets",)),
+        "cash_infos": _cash_infos(row),
         "cash": _first(row, ("cash",)),
         "market_val": _first(row, ("market_val",)),
         "available_funds": _first(row, ("available_funds",)),
@@ -1271,9 +1406,12 @@ def _position_to_dict(row: Mapping[str, Any]) -> dict[str, Any]:
     Returns:
         The normalized position mapping.
     """
+    qty = _first(row, ("qty",))
+    if row.get("position_side") == "SHORT" and _finite(qty):
+        qty = -abs(float(qty))
     return {
         "code": _first(row, ("code",)),
-        "qty": _first(row, ("qty",)),
+        "qty": qty,
         "can_sell_qty": _first(row, ("can_sell_qty",)),
         "cost_price": _first(row, ("cost_price",)),
         "average_cost": _reported(row, "average_cost"),
@@ -1289,10 +1427,49 @@ def _position_to_dict(row: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _pending_commitments(cfg: FutuConfig, orders: list[dict]) -> None:
+    """OpenD quantities can represent contracts. Verify each stock separately."""
+    candidates = []
+    for order in orders:
+        order["reserved_usd"] = None
+        if (order["currency"] == "USD" and order["order_market"] == "US"
+                and not order["has_legs"] and not order["cash_order"]
+                and isinstance(order["code"], str) and order["code"].startswith("US.")
+                and order["trd_side"] in ("BUY", "SELL") and order["order_type"] == "NORMAL"
+                and order["order_status"] in ("SUBMITTED", "FILLED_PART")):
+            candidates.append(order)
+    if not candidates:
+        return
+    codes = sorted({order["code"] for order in candidates})
+    ctx = None
+    try:
+        ctx = _quote_ctx(cfg)
+        info = _table_rows(ctx.get_stock_basicinfo("US", code_list=codes))
+        if not info or sorted(row["code"] for row in info) != codes:
+            return
+        stocks = {row["code"] for row in info if row.get("stock_type") == "STOCK"}
+    except Exception:
+        # Keep the order visible for cancellation. Missing metadata blocks new risk.
+        return
+    finally:
+        if ctx is not None:
+            _close(ctx)
+    for order in candidates:
+        if order["code"] in stocks:
+            order.update(limit_commitment(
+                order["trd_side"], order["qty"], order["dealt_qty"], order["price"],
+                partial=order["order_status"] == "FILLED_PART",
+            ))
+
+
 def _order_to_dict(row: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "order_id": _first(row, ("order_id",)),
         "code": _first(row, ("code",)),
+        "currency": row.get("currency"),
+        "order_market": row.get("order_market"),
+        "has_legs": bool(row.get("combo_legs")),
+        "cash_order": row.get("amount") not in (None, "N/A", 0),
         "stock_name": _first(row, ("stock_name",)),
         "trd_side": str(_first(row, ("trd_side",), "")),
         "order_type": str(_first(row, ("order_type",), "")),

@@ -1,8 +1,5 @@
-"""Shoonya (Finvasia) trading connector.
+"""Shoonya account and market reads with local Paper order simulation.
 
-Read-only and paper/live account access via the ``NorenRestApiPy`` SDK.
-A ``broker_sdk`` transport for the Indian equity and F&O markets (NSE/BSE).
-
-Shoonya offers ZERO brokerage and free API access — the cheapest Indian broker
-for algo trading. Supports NSE/BSE equities, F&O, currency, and commodity.
+The Paper and live profiles read the configured broker account.
+Broker order submission is disabled for every profile.
 """

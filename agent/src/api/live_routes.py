@@ -23,15 +23,22 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import math
 import logging
 import sys as _sys
 import time
+import threading
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from src.trading.verification import (
+    _CREDENTIAL_SOURCES, _ENVIRONMENT_IDENTITIES, _CONNECTION_STATES, _ERROR_CODES,
+    _closed_vocabulary, _canonical_utc_timestamp, _verification_scope, diagnostic_summary,
+)
+from src.live.mandate.sdk_accounts import SDK_ACCOUNT_BROKERS, AlpacaAccountUnavailable, sdk_account_choices
 from src.live.runtime.decision_budget import DecisionBudget, DecisionSettings
 
 logger = logging.getLogger(__name__)
@@ -52,12 +59,12 @@ class CommitMandateRequest(BaseModel):
 
     broker: str = Field(..., min_length=1, max_length=64)
     proposal_id: str = Field(..., pattern=r"^mp_[0-9a-f]{32}$")
-    selected_ordinal: int = Field(..., ge=1, le=10)
+    selected_ordinal: int = Field(..., strict=True, ge=1, le=10)
     adjustments: Optional[Dict[str, Any]] = None
-    consent_ack: bool = Field(..., description="Explicit affirmative; must be true")
+    consent_ack: bool = Field(..., strict=True, description="Explicit affirmative; must be true")
     session_id: Optional[str] = None
     account_ref: str = Field("", max_length=128)
-    lifetime_days: int = Field(30, ge=1, le=365)
+    lifetime_days: int = Field(30, strict=True, ge=1, le=365)
 
 
 class LiveHaltRequest(BaseModel):
@@ -103,7 +110,7 @@ class BrokerAuthState(BaseModel):
     oauth_token_present: bool = Field(..., description="Whether an OAuth token cache exists")
     is_live_broker: bool = Field(..., description="Whether this key is a recognized live broker")
     transport: Optional[str] = Field(None, description="Transport type (broker_sdk, remote_mcp, local_tws)")
-    connection_state: Optional[str] = Field(None, description="Broker_sdk connection state (connected, not_configured, error)")
+    connection_state: Optional[str] = Field(None, description="SDK check result for this profile, separate from trading consent")
     profile_id: Optional[str] = Field(None, description="Verified broker_sdk profile id")
     configured: Optional[bool] = Field(None, description="Whether the selected SDK profile is configured")
     credential_source: Optional[str] = Field(None, description="Credential source label; never credential material")
@@ -123,6 +130,7 @@ class MandateLimits(BaseModel):
     max_leverage: float
     max_trades_per_day: int
     allowed_instruments: List[str]
+    allowed_symbols: List[str] = Field(default_factory=list)
     account_funding_usd: float
 
 
@@ -182,98 +190,64 @@ _CACHE_TTL_SECONDS = 15.0
 
 
 class _ConnectorVerifyCache:
-    """A bounded, credential-free cache for connector verify results.
-
-    Each entry stores only the status-level envelope returned by
-    ``service.check_connection`` — stripped of any ``config`` sub-dict that
-    might contain secret material.  The cache is keyed by profile id and
-    expires after ``_CACHE_TTL_SECONDS``.  An explicit ``force=True`` bypass
-    always hits the service.
-
-    The ``_clock`` attribute is a callable returning ``time.time()`` and is
-    monkeypatchable by tests for deterministic TTL assertions.
-    """
+    """Keep only the latest explicit check for unchanged profile settings."""
 
     def __init__(self, ttl: float = _CACHE_TTL_SECONDS) -> None:
         self._ttl = ttl
-        self._store: Dict[str, Dict[str, Any]] = {}
-        self._clock = time.time
+        self._store: dict[str, tuple[tuple, float, dict]] = {}
+        self._active: dict[str, object] = {}
+        self._lock = threading.Lock()
+        self._clock = time.monotonic
 
     def get(self, profile_id: str) -> Optional[Dict[str, Any]]:
-        """Return a cached entry if fresh, else ``None``."""
-        entry = self._store.get(profile_id)
-        if entry is None:
-            return None
-        age = self._clock() - entry["_cached_at"]
-        if age >= self._ttl:
+        """Return a recent, scoped status without opening a broker connection."""
+        with self._lock:
+            entry = self._store.get(profile_id)
+            if entry is None:
+                return None
+            scope, checked_at, payload = entry
+            try:
+                if 0 <= self._clock() - checked_at < self._ttl and scope == _verification_scope(profile_id):
+                    return dict(payload)
+            except (OSError, ValueError, ImportError):
+                pass
             self._store.pop(profile_id, None)
             return None
-        return dict(entry)
 
-    def put(self, profile_id: str, payload: Dict[str, Any]) -> None:
-        """Store a sanitized copy (no ``config`` key, no secrets)."""
-        sanitized = {k: v for k, v in payload.items() if k != "config"}
-        sanitized["_cached_at"] = self._clock()
-        self._store[profile_id] = sanitized
+    def begin(self, profile_id: str) -> tuple:
+        """Retire earlier results before I/O and return this check's token and scope."""
+        with self._lock:
+            self._store.pop(profile_id, None)
+            token = self._active[profile_id] = object()
+            return token, _verification_scope(profile_id)
+
+    def publish(self, profile_id: str, check: tuple, payload: dict) -> bool:
+        """Publish only if this request still owns the original settings."""
+        token, scope = check
+        with self._lock:
+            if self._active.get(profile_id) is not token:
+                return False
+            del self._active[profile_id]
+            if scope != _verification_scope(profile_id):
+                return False
+            self._store[profile_id] = (scope, self._clock(), dict(payload))
+            return True
 
     def clear(self) -> None:
-        """Drop all entries (used in test setup)."""
-        self._store.clear()
+        """Drop entries and revoke any checks in flight."""
+        with self._lock:
+            self._store.clear()
+            self._active.clear()
 
 
 _connector_verify_cache = _ConnectorVerifyCache()
 
 
-_CREDENTIAL_SOURCES = frozenset({"environment", "runtime_file"})
-_ENVIRONMENT_IDENTITIES = frozenset(
-    {
-        "config_declared",
-        "config_declared_live",
-        "config-declared",
-        "header_flag+uid_pin",
-        "host_separated",
-        "read_only_no_runtime_discriminator",
-        "simulated_locally",
-        "path_separated_key_bound",
-        "trd_env_acc_list",
-    }
-)
-_CONNECTION_STATES = frozenset({"connected", "error", "not_configured", "ready"})
-_ERROR_CODES = frozenset(
-    {
-        "authentication_failed",
-        "broker_error",
-        "credentials_conflict",
-        "credentials_missing",
-        "credentials_partial",
-        "network_unreachable",
-        "sdk_missing",
-    }
-)
-
-
-def _closed_vocabulary(value: Any, allowed: frozenset[str]) -> Optional[str]:
-    """Return a known diagnostic label, never arbitrary report-controlled text."""
-    return value if type(value) is str and value in allowed else None
-
-
-def _canonical_utc_timestamp(value: Any) -> Optional[str]:
-    """Validate an ISO-8601 timestamp and emit one canonical UTC representation."""
-    if type(value) is not str:
-        return None
-    try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        if parsed.tzinfo is None or parsed.utcoffset() is None:
-            return None
-        return parsed.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
-    except (OverflowError, ValueError):
-        return None
-
-
-def _check_connector_status(profile_id: str, force: bool = False) -> Dict[str, Any]:
+def _check_connector_status(profile_id: str, force: bool | None = None) -> Dict[str, Any]:
     """Resolve a connector profile and return its verify envelope.
 
-    Uses the bounded cache when ``force`` is ``False`` and the entry is fresh.
+    Default polling is passive. Only the explicit verify endpoint supplies a
+    boolean, with True bypassing the cache and False permitting a cache hit.
     Known broker/SDK exceptions are normalised into a stable envelope; raw
     exception objects and credential-bearing strings never escape.
     """
@@ -281,36 +255,31 @@ def _check_connector_status(profile_id: str, force: bool = False) -> Dict[str, A
         cached = _connector_verify_cache.get(profile_id)
         if cached is not None:
             return cached
+        if force is None:
+            # A local profile can be offered for verification without opening
+            # a gateway or resolving account credentials on every page load.
+            return {"profile_id": profile_id, "connection_state": "ready"}
 
     from src.trading.service import check_connection
 
+    from src.trading.profiles import profile_by_id
+
+    profile = profile_by_id(profile_id)
+    try:
+        check = _connector_verify_cache.begin(profile_id)
+    except (OSError, ValueError, ImportError):
+        raise HTTPException(503, "Cannot inspect connector configuration. Check local settings and retry.") from None
     try:
         report = check_connection(profile_id)
-    except ValueError:
-        report = {
-            "status": "error",
-            "configured": False,
-            "connection_state": "error",
-            "error": f"unknown connector profile: {profile_id}",
-            "connector": None,
-            "transport": None,
-            "profile_id": profile_id,
-        }
-    except Exception as exc:  # noqa: BLE001 - verify must never raise
-        report = {
-            "status": "error",
-            "configured": False,
-            "connection_state": "error",
-            "error": f"unexpected error: {type(exc).__name__}",
-            "connector": None,
-            "transport": None,
-            "profile_id": profile_id,
-        }
-
-    # Sanitize: strip any ``config`` sub-dict that may hold secrets
-    sanitized = {k: v for k, v in report.items() if k != "config"}
-
-    _connector_verify_cache.put(profile_id, sanitized)
+    except Exception:
+        report = {}
+    sanitized = diagnostic_summary(profile, report)
+    try:
+        published = _connector_verify_cache.publish(profile_id, check, sanitized)
+    except (OSError, ValueError, ImportError):
+        published = False
+    if not published:
+        raise HTTPException(409, "Connector settings or verification changed. Refresh status and verify again.")
     return sanitized
 
 
@@ -405,6 +374,11 @@ def _live_account_choices(broker: str) -> List[Dict[str, Any]]:
     """
     from src.trading.service import runner_account_choices, runner_tool_name
 
+    if broker in SDK_ACCOUNT_BROKERS:
+        try:
+            return sdk_account_choices(broker)
+        except AlpacaAccountUnavailable as exc:
+            raise HTTPException(status_code=409, detail={"code": exc.code, "message": exc.message}) from exc
     accounts_tool = runner_tool_name(broker, "accounts")
     if accounts_tool is None:
         raise ValueError(f"{broker} does not list accounts")
@@ -418,17 +392,21 @@ def _live_account_choices(broker: str) -> List[Dict[str, Any]]:
 def _fetch_broker_ceilings(broker: str, account_ref: str = "") -> Optional[Dict[str, Any]]:
     """Best-effort fetch of broker-side account ceilings for the commit re-check.
 
-    The read is scoped to the account the mandate is being bound to. Returns
-    ``None`` on any failure so the caller falls back to the proposal's own
-    snapshot — a commit is never blocked on a broker read.
+    Returns None on failure. A scoped MCP commit requires fresh ceilings
+    from the selected account. Other channels retain their existing checks.
     """
+    # An MCP server sharing an SDK broker's name may use another login.
+    # Its account summary cannot attest to the selected SDK account.
+    if broker in SDK_ACCOUNT_BROKERS:
+        return None
     h = _host()
     try:
         adapter = h._live_broker_adapter(broker)
     except LiveRunnerUnavailable:
         return None
     try:
-        from src.trading.service import runner_account_summary, runner_arguments, runner_tool_name
+        from src.trading.accounts import mapped_live_read
+        from src.trading.service import runner_arguments, runner_tool_name
 
         account_tool = runner_tool_name(broker, "account") or "get_account"
         result = adapter.call_tool(account_tool, runner_arguments(broker, "account", account_ref))
@@ -438,7 +416,11 @@ def _fetch_broker_ceilings(broker: str, account_ref: str = "") -> Optional[Dict[
     if not isinstance(result, dict) or result.get("status") == "error":
         return None
     try:
-        summary = runner_account_summary(broker, result)
+        summary = mapped_live_read(broker, "account", result, account_ref)
+        if broker == "robinhood":
+            from src.trading.connectors.robinhood.mcp import funding_ceiling
+
+            summary = {"account_funding_usd": funding_ceiling(result)}
     except ValueError:
         logger.debug("broker ceiling reply for %s could not be mapped", broker, exc_info=True)
         return None
@@ -455,7 +437,7 @@ def _fetch_broker_ceilings(broker: str, account_ref: str = "") -> Optional[Dict[
                 break
         except (TypeError, ValueError):
             continue
-    if funding is None or funding <= 0:
+    if funding is None or not math.isfinite(funding) or funding <= 0:
         return None
     return {
         "account_funding_usd": funding,
@@ -504,28 +486,22 @@ def _oauth_token_present(broker: str) -> bool:
 
 def _active_mandate_state(broker: str) -> Optional[ActiveMandateState]:
     """Build the active-mandate snapshot for a broker, or ``None`` when absent."""
+    from src.live.mandate.model import MANDATE_SCHEMA_VERSION, consent_current, parse_expiry
     from src.live.mandate.store import load_mandate
 
     mandate = load_mandate(broker)
-    if mandate is None:
+    if mandate is None or mandate.schema_version != MANDATE_SCHEMA_VERSION:
         return None
 
     consent = mandate.consent
     caps = mandate.hard_caps
-    expires_in: Optional[int] = None
-    expired = False
-    try:
-        expires_dt = datetime.fromisoformat(consent.expires_at.replace("Z", "+00:00"))
-        from datetime import timezone
-
-        now = datetime.now(timezone.utc)
-        if expires_dt.tzinfo is None:
-            expires_dt = expires_dt.replace(tzinfo=timezone.utc)
-        delta = expires_dt - now
-        expires_in = int(delta.total_seconds())
-        expired = expires_in <= 0
-    except (ValueError, AttributeError):
-        logger.debug("could not parse expires_at for %s mandate", broker, exc_info=True)
+    now = datetime.now(timezone.utc)
+    created = parse_expiry(consent.created_at)
+    if created is None or created > now:
+        return None
+    expires_dt = parse_expiry(consent.expires_at)
+    expires_in = int((expires_dt - now).total_seconds()) if expires_dt else None
+    expired = not consent_current(consent, now)
 
     return ActiveMandateState(
         broker=broker,
@@ -540,6 +516,7 @@ def _active_mandate_state(broker: str) -> Optional[ActiveMandateState]:
             max_leverage=caps.max_leverage,
             max_trades_per_day=caps.max_trades_per_day,
             allowed_instruments=[str(getattr(i, "value", i)) for i in caps.allowed_instruments],
+            allowed_symbols=list(mandate.universe.allowed_symbols),
             account_funding_usd=caps.account_funding_usd,
         ),
     )
@@ -673,15 +650,17 @@ def _build_live_runner(broker: str) -> Any:
     if factory is not None:
         return factory(broker)
 
+    from functools import partial
+
     from src.live.audit import write_live_action
+    from src.live.runtime.flatten import flatten_and_cancel
     from src.live.runtime.reconcile import reconcile
     from src.live.runtime.runner import LiveRunner
     from src.live.runtime.scheduler import Scheduler
     from src.live.runtime.triggers import Trigger
+    from src.trading.accounts import mapped_live_read
     from src.trading.service import (
-        runner_account_summary,
         runner_arguments,
-        runner_records,
         runner_requires_account,
         runner_tool_name,
     )
@@ -692,7 +671,7 @@ def _build_live_runner(broker: str) -> Any:
             f"the {broker} mandate is not bound to an account; commit it again with an account"
         )
 
-    def _account() -> str:
+    def _account(expected_account: str | None = None) -> str:
         """Resolve the mandate's account on every broker call.
 
         Re-reading it per call means a mandate re-committed to another account
@@ -704,6 +683,8 @@ def _build_live_runner(broker: str) -> Any:
         account_ref = h._mandate_account_ref(broker)
         if not account_ref:
             raise RuntimeError(f"the {broker} mandate is not bound to an account")
+        if expected_account is not None and expected_account != account_ref:
+            raise RuntimeError("Mandate account changed during halt. Check the original account.")
         return account_ref
 
     def _tool(operation: str) -> str:
@@ -737,18 +718,17 @@ def _build_live_runner(broker: str) -> Any:
         whose records sit under ``data.data``) is unwrapped by that mapping
         instead, and a reply that does not match it raises.
         """
-        def read() -> Any:
-            payload = adapter.call_tool(remote_tool, runner_arguments(broker, operation, _account()))
-            if isinstance(payload, list):
+        def read(*, expected_account: str | None = None) -> Any:
+            selected = _account(expected_account)
+            payload = adapter.call_tool(remote_tool, runner_arguments(broker, operation, selected))
+            if selected and selected != _account():
+                raise RuntimeError("Mandate account changed during broker read. Retry with the current mandate.")
+            if isinstance(payload, list) and not requires_account:
                 return payload  # injected/legacy bare response
             if isinstance(payload, dict) and payload.get("status") == "error":
                 raise RuntimeError(str(payload.get("error") or "broker read failed"))
             try:
-                mapped = (
-                    runner_records(broker, operation, payload)
-                    if record_key is not None
-                    else runner_account_summary(broker, payload)
-                )
+                mapped = mapped_live_read(broker, operation, payload, selected)
             except ValueError as exc:
                 raise RuntimeError(f"{remote_tool}: {exc}") from exc
             if mapped is not None:
@@ -770,12 +750,23 @@ def _build_live_runner(broker: str) -> Any:
             raise RuntimeError("broker read response has no data payload")
         return read
 
-    def _submit(order: Dict[str, Any]) -> Dict[str, Any]:
+    def _submit(order: Dict[str, Any], *, expected_account: str | None = None) -> Dict[str, Any]:
         # The mandate's account wins over anything the order dict carries.
-        bound = {**order, **runner_arguments(broker, "orders", _account())}
+        bound = {**order, **runner_arguments(broker, "orders", _account(expected_account))}
         if order.get("action") == "cancel":
             return adapter.call_tool(cancel_order_tool, bound)
         return adapter.call_tool(submit_order_tool, bound)
+
+    def _sweep(key, submit, read_positions, read_open_orders):
+        # An independent tick may follow a new account. A sweep must never
+        # redirect previously read orders or positions to that account.
+        selected = h._mandate_account_ref(key) if requires_account else ""
+        return flatten_and_cancel(
+            key,
+            partial(submit, expected_account=selected or ""),
+            partial(read_positions, expected_account=selected or ""),
+            partial(read_open_orders, expected_account=selected or ""),
+        )
 
     svc = h._get_session_service()
     session = svc.create_session(title=f"live-runner:{broker}")
@@ -846,6 +837,7 @@ def _build_live_runner(broker: str) -> Any:
         read_balance=_read(balance_tool, "account"),
         read_open_orders=_read(open_orders_tool, "orders", "orders"),
         submit_fn=_submit,
+        flatten_fn=_sweep,
         write_audit_fn=_audit_with_bus,
         scheduler=scheduler,
         triggers=[Trigger.market("us_equity")],
@@ -1007,7 +999,11 @@ def register_live_routes(
         from src.trading.service import runner_requires_account
 
         account_ref = payload.account_ref.strip()
-        if runner_requires_account(payload.broker):
+        if payload.broker != payload.broker.strip().lower():
+            raise HTTPException(status_code=400, detail="Use the canonical lowercase broker key.")
+        sdk_binding = payload.broker in SDK_ACCOUNT_BROKERS
+        scoped_mcp = not sdk_binding and runner_requires_account(payload.broker)
+        if sdk_binding or scoped_mcp:
             # A live broker whose login reaches several accounts trades only the
             # one the user picked here, checked against the broker's own list.
             if not account_ref:
@@ -1016,7 +1012,7 @@ def register_live_routes(
                     detail=f"choose the {payload.broker} account this mandate may trade",
                 )
             try:
-                choices = _host()._live_account_choices(payload.broker)
+                choices = await asyncio.to_thread(_host()._live_account_choices, payload.broker)
             except LiveRunnerUnavailable as exc:
                 raise HTTPException(status_code=503, detail=str(exc)) from exc
             except (RuntimeError, ValueError) as exc:
@@ -1025,11 +1021,18 @@ def register_live_routes(
                     detail=f"the {payload.broker} account list could not be read: {exc}",
                 ) from exc
             try:
-                choose_account(choices, account_ref, require_agentic=True)
+                chosen = choose_account(choices, account_ref, require_agentic=not sdk_binding)
+                if sdk_binding and chosen.get("sdk_binding_available") is not True:
+                    raise ValueError("Account is unavailable for SDK binding.")
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-        broker_ceilings = _host()._fetch_broker_ceilings(payload.broker, account_ref)
+        broker_ceilings = await asyncio.to_thread(_host()._fetch_broker_ceilings, payload.broker, account_ref)
+        if scoped_mcp and broker_ceilings is None:
+            raise HTTPException(
+                status_code=503,
+                detail="Cannot verify funding for the selected account. Check the account and USD balance, then retry.",
+            )
 
         try:
             result = commit_mandate(
@@ -1043,6 +1046,12 @@ def register_live_routes(
                 ceilings_ref=broker_ceilings,
                 lifetime_days=payload.lifetime_days,
             )
+        except OSError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Cannot save consent or mandate. Check live storage and the active mandate, "
+                       "then request a new proposal.",
+            ) from exc
         except CommitError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except ValueError as exc:
@@ -1062,7 +1071,7 @@ def register_live_routes(
         from src.trading.service import runner_requires_account
 
         key = broker.strip().lower()
-        if not runner_requires_account(key):
+        if key not in SDK_ACCOUNT_BROKERS and not runner_requires_account(key):
             return {"status": "ok", "broker": key, "account_selection_required": False, "accounts": []}
         try:
             choices = await asyncio.get_running_loop().run_in_executor(
@@ -1121,7 +1130,7 @@ def register_live_routes(
 
         Includes both OAuth/mandate live brokers (robinhood, ibkr) and
         broker_sdk connectors (longbridge, etc.) discovered from the profile
-        registry.
+        registry. Polling never starts an SDK account check.
         """
         from src.live.halt import halt_flag_set
 
@@ -1211,7 +1220,7 @@ def register_live_routes(
                             or any(
                                 not (
                                     capability.endswith(".read")
-                                    or ".read." in capability
+                                    or capability == "instruments.search"
                                 )
                                 for capability in registry_capabilities
                             )
@@ -1323,8 +1332,8 @@ def register_live_routes(
         """Read-only idempotent verify for a connector profile (transport-neutral).
 
         Never requires a mandate.  Never writes or mutates broker state.
-        Longbridge and other broker_sdk profiles use this endpoint for a
-        credential-free connectivity check.  The result is cached for at most
+        This explicit check may contact the broker using configured credentials
+        and read account data. Only status metadata is returned.  The result is cached for at most
         15 seconds to avoid hammering the SDK; ``force=true`` bypasses the cache.
         """
         h = _host()
@@ -1352,7 +1361,7 @@ def register_live_routes(
                 ),
             )
 
-        report = h._check_connector_status(profile_id, force=force)
+        report = await asyncio.to_thread(h._check_connector_status, profile_id, force=force)
         return report
 
     def runner_settings_store(broker: str) -> DecisionBudget:
@@ -1408,6 +1417,8 @@ def register_live_routes(
             raise HTTPException(status_code=409, detail=f"no committed mandate for {broker}")
         if mandate.expired:
             raise HTTPException(status_code=409, detail=f"mandate for {broker} has expired; re-authorize first")
+        if not mandate.limits.allowed_symbols:
+            raise HTTPException(status_code=409, detail=f"No approved symbols for {broker}. Renew the mandate first.")
         if halt_flag_set(broker=broker) or halt_flag_set(broker=None):
             raise HTTPException(status_code=409, detail="kill switch is tripped; resume before starting the runner")
 

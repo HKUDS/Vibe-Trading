@@ -70,6 +70,13 @@ class _FakeKite:
              "quantity": 5, "filled_quantity": 5, "price": 4200.0, "product": "CNC"},
         ]
 
+    def trades(self):
+        return [
+            {"order_id": "1002", "trade_id": "fill-1", "tradingsymbol": "TCS", "exchange": "NSE",
+             "transaction_type": "SELL", "quantity": 5, "average_price": 4199.5,
+             "fill_timestamp": "2024-04-01 10:00:00"},
+        ]
+
     def historical_data(self, instrument_token, from_date, to_date, interval):
         self.historical_calls.append({
             "instrument_token": instrument_token,
@@ -255,8 +262,14 @@ def test_get_open_orders_filters_and_optional_executions(monkeypatch) -> None:
     assert "executions" not in out
 
     out2 = zsdk.get_open_orders(_cfg(), include_executions=True)
+    assert out2["status"] == "ok"
     assert [o["order_id"] for o in out2["executions"]] == ["1002"]
     assert out2["executions"][0]["side"] == "sell"
+    assert out2["executions"][0]["price"] == 4199.5
+    assert out2["executions"][0]["trade_id"] == "fill-1"
+    monkeypatch.setattr(fake, "trades", lambda: [])
+    missing = zsdk.get_open_orders(_cfg(), include_executions=True)
+    assert missing["status"] == "error" and "executions" not in missing
 
 
 def test_read_ops_error_envelope_on_broker_failure(monkeypatch) -> None:
@@ -275,14 +288,15 @@ def test_read_ops_error_envelope_on_broker_failure(monkeypatch) -> None:
                 zsdk.get_positions(_cfg()),
                 zsdk.get_open_orders(_cfg())):
         assert out["status"] == "error"
-        assert out["error"] == "kite down"
+        assert "kite down" not in out["error"]
+        assert "Check account access" in out["error"]
 
 
 def test_place_order_accepts_service_surface_kwargs() -> None:
     # service.py passes notional/time_in_force for every broker_sdk connector.
     out = zsdk.place_order(
         _cfg(), symbol="RELIANCE", side="buy", quantity=10,
-        notional=15000.0, time_in_force="day",
+        notional=None, time_in_force="day",
     )
     assert out["status"] == "ok"
     assert out["is_paper"] is True
@@ -296,7 +310,9 @@ def test_place_order_rejects_non_whole_quantity(quantity) -> None:
 
 
 def test_cancel_order_paper_only_and_validation() -> None:
-    out = zsdk.cancel_order(_cfg(), "PAPER-RELIANCE-B-10")
+    assert zsdk.cancel_order(_cfg(), "PAPER-RELIANCE-B-10")["status"] == "error"
+    placed = zsdk.place_order(_cfg(), symbol="RELIANCE", side="buy", quantity=10)
+    out = zsdk.cancel_order(_cfg(), placed["order_id"])
     assert out["status"] == "ok"
     assert out["cancelled"] is True
 
@@ -321,3 +337,124 @@ def test_service_dispatch_reaches_zerodha_sdk(monkeypatch) -> None:
     assert "not configured" in out["error"]
     assert out["connector"] == "zerodha"
     assert out["profile_id"] == "zerodha-paper-sdk"
+
+
+def test_hourly_pages_cover_every_exchange_second(monkeypatch):
+    fake = _FakeKite()
+    _patch_kite(monkeypatch, fake)
+    zsdk.get_historical_bars("RELIANCE", config=_cfg(), period="1h", limit=450)
+    assert len(fake.historical_calls) == 3
+    for first, second in zip(fake.historical_calls, fake.historical_calls[1:]):
+        assert first["to_date"].utcoffset() == timedelta(hours=5, minutes=30)
+        assert first["to_date"].microsecond == 0
+        assert second["from_date"] == first["to_date"] + timedelta(seconds=1)
+
+
+@pytest.mark.parametrize("bad", [None, [None], [{}], [{"close": float("nan")}], [{"volume": 0.5}], [{"date": None}]])
+def test_incomplete_candles_fail_the_whole_read(monkeypatch, bad):
+    fake = _FakeKite()
+    _patch_kite(monkeypatch, fake)
+    valid = dict(date=_ist(2024, 4, 1), open=1, high=2, low=1, close=2, volume=0)
+    rows = bad
+    if bad and isinstance(bad[0], dict):
+        rows = [valid, valid | bad[0] if bad[0] else {}]
+    monkeypatch.setattr(fake, "historical_data", lambda **kwargs: rows)
+    result = zsdk.get_historical_bars("RELIANCE", config=_cfg())
+    assert result["status"] == "error" and "bars" not in result
+
+
+def test_kite_sdk_serialized_hourly_window(monkeypatch):
+    """Exercise real SDK serialization and parsing with offline transport."""
+    import requests
+    from urllib.parse import parse_qs, urlsplit
+
+    pytest.importorskip("kiteconnect")
+    monkeypatch.setattr(zsdk, "_INSTRUMENT_CACHE", {
+        "NSE": ({"tradingsymbol": "RELIANCE", "instrument_token": 12345},),
+    })
+    queries = []
+
+    def replay(self, request, **kwargs):
+        url = urlsplit(request.url)
+        assert request.method == "GET" and url.path.endswith("/12345/60minute")
+        queries.append(parse_qs(url.query))
+        response = requests.Response()
+        response.status_code = 200
+        response.headers["Content-Type"] = "application/json"
+        response._content = (
+            b'{"status":"success","data":{"candles":[]}}' if len(queries) == 1 else
+            b'{"status":"success","data":{"candles":[["2024-04-01T09:15:00+0530",1,2,1,2,0]]}}'
+        )
+        return response
+
+    monkeypatch.setattr(requests.Session, "send", replay)
+    before = datetime.now(zsdk._IST).replace(microsecond=0, tzinfo=None)
+    result = zsdk.get_historical_bars("RELIANCE", config=_cfg(), period="1h", limit=250)
+    assert result["status"] == "ok"
+    assert len(queries) == 2
+    assert before <= datetime.fromisoformat(queries[-1]["to"][0]) <= datetime.now(zsdk._IST).replace(tzinfo=None)
+    assert datetime.fromisoformat(queries[1]["from"][0]) - datetime.fromisoformat(queries[0]["to"][0]) == timedelta(seconds=1)
+    assert result["bars"][0]["time"] == _ist(2024, 4, 1, 9, 15).timestamp()
+
+
+def test_missing_values_are_distinct_from_reported_zero(monkeypatch):
+    fake = _FakeKite()
+    _patch_kite(monkeypatch, fake)
+    fake.margins = lambda: {"equity": {"net": 40, "available": {"cash": 0}}}
+    fake.positions = lambda: {"net": [{"tradingsymbol": "XYZ", "quantity": -2, "realised": 0}]}
+    account = zsdk.get_account_snapshot(_cfg())["account"]
+    assert account["cash"] == 0
+    assert account["margin_used"] is account["collateral"] is account["payin"] is None
+    row = zsdk.get_positions(_cfg())["positions"][0]
+    assert row["quantity"] == -2 and row["realized_pnl"] == 0
+    for key in ("average_cost", "ltp", "unrealized_pnl", "overnight_quantity", "multiplier"):
+        assert row[key] is None
+
+
+@pytest.mark.parametrize("bad", [
+    {"partial": True}, {"error": "private"}, {"complete": False},
+    {"overnight_quantity": 1.5}, {"multiplier": 0}, {"last_price": "nan"},
+    {"unrealised": True}, {"realised": "private"}, {"average_price": "inf"},
+])
+def test_invalid_second_position_rejects_whole_book(monkeypatch, bad):
+    fake = _FakeKite()
+    _patch_kite(monkeypatch, fake)
+    first = fake.positions()["net"][0]
+    fake.positions = lambda: {"net": [first, dict(first, tradingsymbol="XYZ", **bad)]}
+    result = zsdk.get_positions(_cfg())
+    assert result["status"] == "error" and "positions" not in result and "private" not in str(result)
+
+
+@pytest.mark.parametrize("bad", [
+    {"quantity": 0}, {"filled_quantity": -1}, {"filled_quantity": 11},
+    {"status": "COMPLETE", "filled_quantity": 3}, {"price": "nan"}, {"order_id": " "},
+])
+def test_invalid_order_never_reported_as_clean_book(monkeypatch, bad):
+    fake = _FakeKite()
+    _patch_kite(monkeypatch, fake)
+    order = fake.orders()[0] | bad
+    fake.orders = lambda: [order]
+    assert zsdk.get_open_orders(_cfg())["status"] == "error"
+
+
+def test_unknown_fill_count_cannot_reconcile_as_zero(monkeypatch):
+    fake = _FakeKite()
+    _patch_kite(monkeypatch, fake)
+    order = fake.orders()[0]
+    del order["filled_quantity"]
+    fake.orders = lambda: [order]
+    fake.trades = lambda: []
+    assert zsdk.get_open_orders(_cfg())["open_orders"][0]["filled_qty"] is None
+    result = zsdk.get_open_orders(_cfg(), include_executions=True)
+    assert result["status"] == "error" and "executions" not in result
+    order["filled_quantity"] = 0
+    assert zsdk.get_open_orders(_cfg(), include_executions=True)["executions"] == []
+
+
+@pytest.mark.parametrize("flags", [{"status": "PARTIAL"}, {"nextPageToken": "private"}, {"error": "private"}])
+def test_incomplete_net_book_is_not_flat(monkeypatch, flags):
+    fake = _FakeKite()
+    _patch_kite(monkeypatch, fake)
+    fake.positions = lambda: {"net": [], **flags}
+    result = zsdk.get_positions(_cfg())
+    assert result["status"] == "error" and "positions" not in result and "private" not in str(result)

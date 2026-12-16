@@ -8,6 +8,26 @@ async function loadApiModule() {
 
 describe("generated report download", () => {
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+  it("keeps the report digest on every lazy analysis and localizes stale results", async () => {
+    const fetch = vi.fn(async () => Response.json({ detail: "stale report" }, { status: 409 }));
+    vi.stubGlobal("fetch", fetch);
+    const { api, fetchRunSectorMap } = await loadApiModule();
+    const { default: i18n } = await import("@/i18n");
+    const scope = { report_sha256: "original" };
+    for (const read of [
+      () => api.getRunFactor("sample", scope),
+      () => api.getRunAttribution("sample", scope),
+      () => fetchRunSectorMap("sample", true, scope),
+    ]) {
+      await expect(read()).rejects.toMatchObject({ status: 409, message: i18n.t("projects.changedEvidence") });
+    }
+    expect(fetch.mock.calls.map(call => call[0])).toEqual([
+      "/runs/sample/factor?report_sha256=original",
+      "/runs/sample/attribution?report_sha256=original",
+      "/runs/sample/positions/sectors?report_sha256=original&refresh=1",
+    ]);
+  });
+
   it("downloads OOS equity CSV with bearer authentication", async () => {
     vi.stubGlobal("localStorage", { getItem: vi.fn((key) => key === "vibe_trading_api_auth_key" ? "research-key" : "en"), setItem: vi.fn(), removeItem: vi.fn() });
     const fetch = vi.fn().mockResolvedValue(new Response("return,equity\n0.01,101\n", { headers: { "content-type": "text/csv" } }));
@@ -303,5 +323,20 @@ describe("NIFTY 100 Alpha Zoo requests", () => {
     else await api.createAlphaCompare({ ...common, alpha_ids: ["alpha101_001", "alpha101_002"], sort: "ir" });
     expect(fetch).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`/alpha/${kind}$`)), expect.objectContaining({ method: "POST" }));
     expect(JSON.parse(fetch.mock.calls[0][1].body as string)).toMatchObject(common);
+  });
+});
+
+describe("Paper account directory", () => {
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+  it("keeps older accounts accessible and rejects overlapping pages", async () => {
+    const page = Array.from({ length: 500 }, (_, i) => ({ id: String(i) }));
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json(page))
+      .mockResolvedValueOnce(Response.json([{ id: "older" }]))
+      .mockResolvedValueOnce(Response.json(page)).mockResolvedValueOnce(Response.json([page[499]]));
+    vi.stubGlobal("fetch", fetch);
+    const { paperApi } = await loadApiModule();
+    expect((await paperApi.list(true))[500].id).toBe("older");
+    expect(fetch.mock.calls[1][0]).toBe("/api/paper-accounts?include_hidden=true&limit=500&offset=500");
+    await expect(paperApi.list()).rejects.toThrow();
   });
 });

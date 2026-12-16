@@ -86,6 +86,7 @@ async def _dispatch_scheduled_research_job(job) -> Optional[str]:
         try:
             svc.set_project(session.session_id, job.project_id)
         except Exception:  # noqa: BLE001 - the job's research run matters more than the attach
+            job.project_attachment_failed = True
             logger.warning("Scheduled job %s could not attach project %s", job.id, job.project_id, exc_info=True)
     logger.info(
         "dispatching scheduled research job %s via session %s",
@@ -927,6 +928,13 @@ def register_scheduled_routes(
         if "project_id" in fields and request.project_id != job.project_id:
             job.project_id = _checked_project_target(request.project_id)
             job.project_note_id = None
+            # A queued briefing belongs to the old attachment. Changing back
+            # before it completes must not re-enable writing that old result.
+            job.delivery.project_id = None
+            if job.run_history and job.run_history[0].get("project_filing") == "pending":
+                entry = job.run_history[0]
+                entry["project_filing"] = "cancelled"
+                entry.pop("filing_retry_at", None)
         if delivery_changed:
             job.delivery_revision += 1
             job.delivery_format = delivery_format
@@ -939,7 +947,7 @@ def register_scheduled_routes(
             # it rather than presenting that receipt as if it belonged to the
             # newly-authored delivery configuration.
             job.delivery = DeliveryRecord(
-                session_id=job.delivery.session_id,
+                session_id=job.delivery.session_id, project_id=job.delivery.project_id,
                 briefing_sha256=job.delivery.briefing_sha256,
             )
 

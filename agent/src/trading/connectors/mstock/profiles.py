@@ -6,7 +6,7 @@ from src.trading.types import TradingProfile
 
 # Holdings/net positions can be read, but no canonical cash/net-equity account
 # summary is known. Withhold account.read so portfolio eligibility stays false.
-MSTOCK_READ_CAPABILITIES = ("positions.read",)
+MSTOCK_READ_CAPABILITIES = ("positions.read", "instruments.search")
 
 MSTOCK_PROFILES: tuple[TradingProfile, ...] = (
     TradingProfile(

@@ -110,6 +110,7 @@ def build_job_from_playbook(
     timezone: Any = _KEEP_TZ,
     variables: Optional[Dict[str, str]] = None,
     job_id: Optional[str] = None,
+    project_id: Optional[str] = None,
     delivery_target_ref: Optional[str] = None,
     delivery_format: Optional[str] = None,
     protect_pdf: bool = False,
@@ -123,6 +124,7 @@ def build_job_from_playbook(
             force UTC.
         variables: Placeholder overrides.
         job_id: Explicit authorable job ID, or None for a generated ID.
+        project_id: Optional project for each briefing and its note revisions.
         delivery_target_ref: Configured delivery destination reference.
         delivery_format: Email format, html or pdf. None keeps plain text.
         protect_pdf: Whether to encrypt a PDF email report. Requires a configured email PDF
@@ -173,18 +175,28 @@ def build_job_from_playbook(
 
             if not email_pdf_password_configured():
                 raise ValueError("PDF protection requested but no PDF password is configured")
-        return build_job(slug, **kwargs), None
+        from src.scheduled_research.service import check_review_project
+
+        check_review_project(project_id)
+        job = build_job(slug, **kwargs)
+        job.project_id = project_id
+        return job, None
     except (ValueError, OSError) as exc:
         # PlaybookError and PlaybookNotFoundError both subclass ValueError.
         return None, str(exc)
 
 
 def _persist(job: Any) -> Optional[str]:
-    """Upsert ``job`` into the shared store. Returns an error message or None."""
+    """Save a job, refusing to replace an existing task when attaching a project."""
     from src.scheduled_research.store import ScheduledResearchJobStore
 
     try:
-        ScheduledResearchJobStore().upsert(job)
+        store = ScheduledResearchJobStore()
+        if job.project_id:
+            if not store.insert_new(job):
+                return "Task ID already exists. Choose a new ID or edit the existing task in Automations."
+        else:
+            store.upsert(job)
     except Exception as exc:  # noqa: BLE001 — surfaced as one line, never a traceback
         return f"{type(exc).__name__}: {exc}"
     return None
@@ -299,6 +311,7 @@ def _job_summary(job: Any, slug: str) -> str:
         f"Scheduled [cyan]{slug}[/cyan] as [bold]{job.id}[/bold] — "
         f"{_describe_schedule(job.schedule, job.timezone)}, "
         f"first run {when.strftime('%Y-%m-%d %H:%M')}Z"
+        + (f" · Project {job.project_id}" if job.project_id else "")
     )
 
 
@@ -471,6 +484,7 @@ def add_subparser(subparsers: Any) -> argparse.ArgumentParser:
         metavar="KEY=VALUE",
         help="Set a declared template variable (repeatable)",
     )
+    p_create.add_argument("--project-id", help="Attach each run and save its briefing to this research project")
     p_create.add_argument("--id", dest="playbook_id", default=None, help="Explicit job id")
     p_create.add_argument("--delivery-target-ref", default=None, help="Configured delivery destination reference")
     p_create.add_argument("--delivery-format", choices=("html", "pdf"), default=None, help="Email format; omit for plain text")
@@ -550,6 +564,7 @@ def _cmd_create(args: argparse.Namespace) -> int:
         timezone=timezone,
         variables=variables,
         job_id=getattr(args, "playbook_id", None),
+        project_id=getattr(args, "project_id", None),
         delivery_target_ref=getattr(args, "delivery_target_ref", None),
         delivery_format=getattr(args, "delivery_format", None),
         protect_pdf=getattr(args, "protect_pdf", False),

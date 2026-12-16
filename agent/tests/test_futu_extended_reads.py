@@ -249,14 +249,14 @@ def test_get_financials_maps_statement_type_tokens_to_int_codes(base_futu_cfg, p
     assert quote_ctx.calls[0][1][1] == 2
 
 
-def test_get_financials_unknown_statement_type_defaults_to_income(base_futu_cfg, patched_futu, monkeypatch) -> None:
+def test_get_financials_unknown_statement_type_is_not_income(base_futu_cfg, patched_futu, monkeypatch) -> None:
     quote_ctx = _FakeQuoteCtx(handlers={("get_financials_statements", "HK.00700"): (0, {"structure_list": [], "report_list": []})})
     monkeypatch.setattr(futu_sdk, "_quote_ctx", lambda cfg: quote_ctx)
     monkeypatch.setattr(futu_sdk, "_close", lambda ctx: None)
 
-    futu_sdk.get_financials("HK.00700", config=base_futu_cfg, statement_type="BOGUS")
-
-    assert quote_ctx.calls[0][1][1] == 1  # INCOME default
+    result = futu_sdk.get_financials("HK.00700", config=base_futu_cfg, statement_type="BOGUS")
+    assert result["status"] == "error"
+    assert not quote_ctx.calls
 
 
 # ---------------------------------------------------------------------------

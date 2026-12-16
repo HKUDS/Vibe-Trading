@@ -41,8 +41,8 @@ def _service(tmp_path, account: dict, position: dict) -> PortfolioService:
     return PortfolioService(
         PortfolioStore(tmp_path / "portfolio.sqlite3"),
         settings_store=_settings_store(tmp_path),
-        get_account=lambda profile_id: {"assets": [account]},
-        get_positions=lambda profile_id: {"positions": [position]},
+        get_account=lambda profile_id: {"acc_id": 17, "assets": [account]},
+        get_positions=lambda profile_id: {"acc_id": 17, "positions": [position]},
         get_quote=lambda *args, **kwargs: {},
         fx_fetcher=lambda: (USD_CNY, USD_HKD, SNAPSHOT_AT),
     )
@@ -165,3 +165,133 @@ def test_legacy_valuation_snapshots_do_not_mix_with_current_history(tmp_path) ->
         "legacy-v1",
         current["snapshot_id"],
     ]
+
+
+@pytest.mark.parametrize("qty", [2, -2])
+def test_short_position_retains_signed_exposure(tmp_path, qty):
+    account = {"currency": "HKD", "cash": 1700, "total_assets": 1600}
+    position = futu_sdk._position_to_dict({
+        "code": "HK.00700", "position_side": "SHORT", "qty": qty, "market_val": -100,
+        "average_cost": 49, "currency": "HKD", "position_market": "HK",
+    })
+    row = _service(tmp_path, account, position).refresh()["positions"][0]
+    assert row["quantity"] == -2
+    assert row["market_value_usd"] == -12.5
+    assert row["unrealized_pnl_usd"] == -0.25
+
+
+def test_mixed_futu_accounts_are_excluded(tmp_path):
+    service = _service(tmp_path, {}, {})
+    service._get_account = lambda profile: {"acc_id": 1, "assets": [{"currency": "HKD", "total_assets": 1600}]}
+    service._get_positions = lambda profile: {"acc_id": 2, "positions": []}
+    snapshot = service.refresh()
+    assert not snapshot["complete"] and not snapshot["totals"]["usd"]
+    assert snapshot["accounts"][0]["status"] == "error"
+
+
+def test_different_opend_logins_do_not_join_history(tmp_path):
+    from src.portfolio.changes import explain_changes
+
+    service = _service(tmp_path, {}, {})
+    current = 9007199254740993
+    service._get_account = lambda profile: {"acc_id": current, "assets": [{"currency": "HKD", "total_assets": 1600}]}
+    service._get_positions = lambda profile: {"acc_id": current, "positions": []}
+    first = service.refresh()
+    current += 1
+    second = service.refresh()
+    assert first["complete"] and second["complete"]
+    assert str(current) not in str(second)
+    assert explain_changes(first, second)["reason"] == "incompatible_snapshots"
+    assert len(service.history()) == 1
+    assert len(service.store.account_history(second, 10)["futu-test"]) == 1
+    settings = service.settings_store
+    settings.connection_store.ensure("other", "futu-live-sdk-readonly", "Duplicate")
+    settings.save({"sources": [{"connection_id": key, "label": key} for key in ("futu-test", "other")]})
+    duplicate = service.refresh()
+    assert not duplicate["complete"] and duplicate["totals"]["usd"] == 200
+
+
+def test_unknown_opend_identity_cannot_restore_previous_login(tmp_path):
+    service = _service(tmp_path, {}, {})
+    login = 17
+    service._get_account = lambda profile: {"acc_id": login, "assets": [{"currency": "HKD", "total_assets": 1600}]}
+    service._get_positions = lambda profile: {"acc_id": login, "positions": []}
+    first = service.refresh()
+    assert first["complete"]
+    login = None
+    failed = service.refresh()
+    assert not failed["complete"]
+    assert service.latest()["accounts"][0]["status"] == "error"
+    assert service.history() == []
+    assert service.snapshot_by_id(first["snapshot_id"]) is None
+    login = 17
+    assert service.refresh()["complete"]
+    assert service.snapshot_by_id(first["snapshot_id"])
+    assert len(service.history()) == 2
+
+
+@pytest.mark.parametrize("total", [0, -80, 1600])
+def test_futu_equity_is_signed_and_cash_is_not_counted_twice(tmp_path, total):
+    account = futu_sdk._account_to_dict({
+        "currency": "HKD", "total_assets": total, "cash": total - 800,
+        "hk_cash": total, "us_cash": -100, "us_avl_withdrawal_cash": 0, "sg_cash": "N/A",
+    })
+    service = _service(tmp_path, account, {"code": "HK.SYNTH", "qty": 100, "market_val": 800, "currency": "HKD"})
+    snap = service.refresh()
+    assert snap["complete"] and snap["totals"]["usd"] == total / 8
+    row = snap["accounts"][0]
+    assert row["priced_value_usd"] == 100
+    assert row["reported_cash"] == {"HKD": str(total), "USD": "-100"}
+    assert service.analysis_context()["account_allocation"][0]["balance_details"][0]["cash_infos"] == [
+        {"currency": "HKD", "balance": total, "withdraw_cash": None},
+        {"currency": "USD", "balance": -100, "withdraw_cash": 0},
+    ]
+    row["portfolio_compatibility"]["contract_version"] = 1
+    service.store.save_snapshot({**snap, "snapshot_id": "legacy-opend"})
+    assert service.snapshot_by_id("legacy-opend") is None
+    assert [r["id"] for r in service.history()] == [snap["snapshot_id"]]
+
+
+@pytest.mark.parametrize("bad", [None, "N/A", "nan", "Infinity"])
+def test_missing_futu_total_cannot_be_replaced_by_priced_positions(tmp_path, bad):
+    service = _service(tmp_path, {"currency": "HKD", "total_assets": bad},
+                       {"code": "HK.SYNTH", "qty": 100, "market_val": 800, "currency": "HKD"})
+    snapshot = service.refresh()
+    assert not snapshot["complete"] and snapshot["accounts"][0]["status"] == "error"
+    assert service.history() == []
+
+
+def test_futu_cash_fx_requires_reconciling_native_balances(tmp_path):
+    from src.portfolio.changes import explain_changes
+
+    # HKD 800 and USD -50 are unchanged. The HKD value of the USD debt moves.
+    funds = {"currency": "HKD", "total_assets": 400, "cash": 400, "hk_cash": 800, "us_cash": -50}
+    rate = Decimal(8)
+    service = _service(tmp_path, {}, {})
+    service._get_account = lambda profile: {"acc_id": 17, "assets": [futu_sdk._account_to_dict(funds)]}
+    service._get_positions = lambda profile: {"acc_id": 17, "positions": []}
+    service._fx_fetcher = lambda: (USD_CNY, rate, SNAPSHOT_AT)
+    first = service.refresh()
+    rate = Decimal(10)
+    funds.update(total_assets=300, cash=300)
+    second = service.refresh()
+    bridge = explain_changes(first, second)
+    assert bridge["change_usd"] == -20 and bridge["residual_usd"] == 0
+    assert bridge["accounts"][0]["cash_effects"] == {"fx_usd": -20, "balance_usd": 0}
+    for value in (None, -49):
+        funds["us_cash"] = value
+        assert explain_changes(first, service.refresh())["accounts"][0]["cash_effects"] is None
+
+
+@pytest.mark.parametrize("field", ["observed_account_key", "read_origin", "binding_key", "environment", "profile_id"])
+def test_legacy_valuation_cannot_reopen_another_login(tmp_path, field):
+    service = _service(tmp_path, {"currency": "HKD", "total_assets": 1600},
+                       {"code": "HK.SYNTH", "qty": 100, "market_val": 800, "currency": "HKD"})
+    snapshot = service.refresh()
+    assert len(service.history()) == 1
+    account = snapshot["accounts"][0]
+    account["portfolio_compatibility"]["contract_version"] = 1
+    account[field] = "different"
+    service.store.save_snapshot({**snapshot, "snapshot_id": "legacy-changed"})
+    assert service.history() == []
+    assert service.snapshot_by_id(snapshot["snapshot_id"]) is None

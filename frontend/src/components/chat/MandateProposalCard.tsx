@@ -2,7 +2,7 @@ import i18n from '@/i18n';
 import { memo, useCallback, useEffect, useState } from "react";
 import { ShieldCheck, ShieldAlert, Wallet, OctagonX, SlidersHorizontal, Check, X, Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { api, type BrokerAccountChoice, type MandateProfile, type MandateProposal } from "@/lib/api";
+import { api, ApiError, type BrokerAccountChoice, type MandateProfile, type MandateProposal } from "@/lib/api";
 import { AgentAvatar } from "./AgentAvatar";
 import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 
@@ -22,9 +22,9 @@ interface Props {
   onAdjust: (message: string) => void;
 }
 
-function formatUsd(value: number): string {
-  if (!Number.isFinite(value)) return "—";
-  return `$${value.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
+function formatUsd(value?: number): string {
+  if (value == null || !Number.isFinite(value)) return "—";
+  return `$${value.toLocaleString("en-US", { maximumSignificantDigits: 17 })}`;
 }
 
 function translateManifestKey(key: string, values: Record<string, string | number>): string {
@@ -33,10 +33,11 @@ function translateManifestKey(key: string, values: Record<string, string | numbe
 
 function formatLeverage(leverage: MandateProfile["leverage"]): string {
   if (typeof leverage === "number") {
-    return leverage <= 1
+    return leverage === 1
       ? i18n.t("mandate.noLeverage")
       : i18n.t("mandate.leverageValue", { value: leverage });
   }
+  if (typeof leverage !== "string") return "—";
   const lowered = leverage.toLowerCase();
   return lowered === "none" || lowered === "" ? i18n.t("mandate.noLeverage") : leverage;
 }
@@ -44,6 +45,41 @@ function formatLeverage(leverage: MandateProfile["leverage"]): string {
 function formatUniverse(universe: MandateProfile["universe"]): string {
   if (Array.isArray(universe)) return universe.join(" / ");
   return universe.replace(/_/g, " ");
+}
+
+function ProfileLimits({ profile }: { profile: MandateProfile }) {
+  return <>
+    <div className="col-span-2">
+      <dt className="text-muted-foreground">{i18n.t("mandate.universe")}</dt>
+      <dd className="font-medium text-foreground">{formatUniverse(profile.universe)}</dd>
+    </div>
+    <div>
+      <dt className="text-muted-foreground">{i18n.t("mandate.maxOrder")}</dt>
+      <dd className="font-mono font-medium text-foreground">{formatUsd(profile.max_order_usd)}</dd>
+    </div>
+    <div>
+      <dt className="text-muted-foreground">{i18n.t("mandate.dailyCap")}</dt>
+      <dd className="font-mono font-medium text-foreground">
+        {i18n.t("mandate.tradesPerDay", { count: profile.daily_trade_cap })}
+      </dd>
+    </div>
+    <div>
+      <dt className="text-muted-foreground">{i18n.t("mandate.leverage")}</dt>
+      <dd className="font-medium text-foreground">{formatLeverage(profile.leverage)}</dd>
+    </div>
+    <div>
+      <dt className="text-muted-foreground">{i18n.t("mandate.instruments")}</dt>
+      <dd className="font-medium text-foreground">{profile.instruments.join(", ") || "—"}</dd>
+    </div>
+    <div>
+      <dt className="text-muted-foreground">{i18n.t("mandate.fundingBasis")}</dt>
+      <dd className="font-mono font-medium text-foreground">{formatUsd(profile.account_funding_usd)}</dd>
+    </div>
+    <div>
+      <dt className="text-muted-foreground">{i18n.t("mandate.maxExposure")}</dt>
+      <dd className="font-mono font-medium text-foreground">{formatUsd(profile.max_total_exposure_usd)}</dd>
+    </div>
+  </>;
 }
 
 function ProfileTile({
@@ -105,28 +141,7 @@ function ProfileTile({
       </div>
 
       <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px]">
-        <div className="col-span-2">
-          <dt className="text-muted-foreground">{i18n.t("mandate.universe")}</dt>
-          <dd className="font-medium text-foreground">{formatUniverse(profile.universe)}</dd>
-        </div>
-        <div>
-          <dt className="text-muted-foreground">{i18n.t("mandate.maxOrder")}</dt>
-          <dd className="font-mono font-medium text-foreground">{formatUsd(profile.max_order_usd)}</dd>
-        </div>
-        <div>
-          <dt className="text-muted-foreground">{i18n.t("mandate.dailyCap")}</dt>
-          <dd className="font-mono font-medium text-foreground">
-            {i18n.t("mandate.tradesPerDay", { count: profile.daily_trade_cap })}
-          </dd>
-        </div>
-        <div>
-          <dt className="text-muted-foreground">{i18n.t("mandate.leverage")}</dt>
-          <dd className="font-medium text-foreground">{formatLeverage(profile.leverage)}</dd>
-        </div>
-        <div>
-          <dt className="text-muted-foreground">{i18n.t("mandate.instruments")}</dt>
-          <dd className="font-medium text-foreground">{profile.instruments.join(", ") || "—"}</dd>
-        </div>
+        <ProfileLimits profile={profile} />
       </dl>
 
       {profile.notes && (
@@ -200,6 +215,20 @@ type AccountOptions =
   | { status: "ready"; required: boolean; accounts: BrokerAccountChoice[] }
   | { status: "error"; error: string };
 
+function mandateError(error: unknown, stage: "accounts" | "commit") {
+  if (error instanceof ApiError && error.code === "alpaca_account_unavailable") {
+    return i18n.t("mandate.alpacaUnavailable");
+  }
+  if (stage === "accounts") {
+    return i18n.t("mandate.accountLoadFailed", { error: error instanceof Error ? error.message : String(error) });
+  }
+  return error instanceof Error ? error.message : i18n.t("mandate.failedToCommit");
+}
+
+function canBind(account: BrokerAccountChoice) {
+  return !account.deactivated && (account.agentic_allowed === true || account.sdk_binding_available === true);
+}
+
 export const MandateProposalCard = memo(function MandateProposalCard({ proposal, committed, onAdjust }: Props) {
   const [busyOrdinal, setBusyOrdinal] = useState<number | null>(null);
   const [adjustingOrdinal, setAdjustingOrdinal] = useState<number | null>(null);
@@ -212,22 +241,30 @@ export const MandateProposalCard = memo(function MandateProposalCard({ proposal,
   // list. The proposal (written by the agent) never carries one, and nothing is
   // preselected: a mandate must not silently bind to the broker's default account.
   useEffect(() => {
-    if (pendingOrdinal == null || !broker || accountOptions.status !== "idle") return;
+    if (pendingOrdinal == null || !broker) return;
+    let cancelled = false;
+    setAccountRef("");
     setAccountOptions({ status: "loading" });
     api.getLiveAccounts(broker)
-      .then((result) => setAccountOptions({
-        status: "ready",
-        required: result.account_selection_required,
-        accounts: result.accounts,
-      }))
-      .catch((error) => setAccountOptions({
-        status: "error",
-        error: error instanceof Error ? error.message : String(error),
-      }));
-  }, [pendingOrdinal, broker, accountOptions.status]);
+      .then((result) => {
+        if (!cancelled) setAccountOptions({
+          status: "ready",
+          required: result.account_selection_required,
+          accounts: result.accounts,
+        });
+      })
+      .catch((error) => {
+        if (!cancelled) setAccountOptions({
+          status: "error",
+          error: mandateError(error, "accounts"),
+        });
+      });
+    return () => { cancelled = true; };
+  }, [pendingOrdinal, broker, proposal.proposal_id]);
 
   const accountRequired = accountOptions.status === "ready" && accountOptions.required;
-  const accountReady = accountOptions.status === "ready" && (!accountOptions.required || Boolean(accountRef));
+  const accountReady = accountOptions.status === "ready" && (!accountOptions.required ||
+    accountOptions.accounts.some((account) => account.account_ref === accountRef && canBind(account)));
 
   const handleCommit = useCallback(
     async (ordinal: number, selectedAccount: string) => {
@@ -251,7 +288,7 @@ export const MandateProposalCard = memo(function MandateProposalCard({ proposal,
         // SSE event arrives; no optimistic state-write here.
       } catch (error) {
         setBusyOrdinal(null);
-        toast.error(error instanceof Error ? error.message : i18n.t("mandate.failedToCommit"));
+        toast.error(mandateError(error, "commit"));
       }
     },
     [busyOrdinal, broker, proposal.proposal_id, proposal.session_id],
@@ -339,7 +376,11 @@ export const MandateProposalCard = memo(function MandateProposalCard({ proposal,
               busy={busyOrdinal === profile.ordinal}
               disabled={busyOrdinal != null}
               adjusting={adjustingOrdinal === profile.ordinal}
-              onCommit={() => setPendingOrdinal(profile.ordinal)}
+              onCommit={() => {
+                setAccountRef("");
+                setAccountOptions({ status: "idle" });
+                setPendingOrdinal(profile.ordinal);
+              }}
               onAdjustToggle={() =>
                 setAdjustingOrdinal((cur) => (cur === profile.ordinal ? null : profile.ordinal))
               }
@@ -380,11 +421,7 @@ export const MandateProposalCard = memo(function MandateProposalCard({ proposal,
         cancelLabel={i18n.t("mandate.cancel")}
         tone="destructive"
         confirmDisabled={!accountReady}
-        onCancel={() => {
-          setPendingOrdinal(null);
-          // A failed account read is retried the next time the dialog opens.
-          if (accountOptions.status === "error") setAccountOptions({ status: "idle" });
-        }}
+        onCancel={() => setPendingOrdinal(null)}
         onConfirm={() => {
           const ordinal = pendingOrdinal;
           if (ordinal == null || !accountReady) return;
@@ -400,7 +437,7 @@ export const MandateProposalCard = memo(function MandateProposalCard({ proposal,
         )}
         {accountOptions.status === "error" && (
           <p role="alert" className="mb-2 break-words text-[11px] text-destructive">
-            {i18n.t("mandate.accountLoadFailed", { error: accountOptions.error })}
+            {accountOptions.error}
           </p>
         )}
         {accountOptions.status === "ready" && accountOptions.required && (
@@ -413,14 +450,14 @@ export const MandateProposalCard = memo(function MandateProposalCard({ proposal,
             >
               <option value="">{i18n.t("mandate.accountChoose")}</option>
               {accountOptions.accounts.map((account) => {
-                const unusable = account.deactivated || !account.agentic_allowed;
+                const unusable = !canBind(account);
                 return (
                   <option key={account.account_ref} value={account.account_ref} disabled={unusable}>
                     {account.label}
                     {account.is_default ? i18n.t("mandate.accountDefault") : ""}
                     {account.deactivated
                       ? i18n.t("mandate.accountDeactivated")
-                      : !account.agentic_allowed
+                      : unusable
                         ? i18n.t("mandate.accountNotAgentic")
                         : ""}
                   </option>
@@ -432,24 +469,7 @@ export const MandateProposalCard = memo(function MandateProposalCard({ proposal,
         )}
         {pendingProfile && (
           <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 rounded-lg border bg-muted/20 p-2.5 text-[11px]">
-            <div className="col-span-2">
-              <dt className="text-muted-foreground">{i18n.t("mandate.universe")}</dt>
-              <dd className="font-medium text-foreground">{formatUniverse(pendingProfile.universe)}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{i18n.t("mandate.maxOrder")}</dt>
-              <dd className="font-mono font-medium text-foreground">{formatUsd(pendingProfile.max_order_usd)}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{i18n.t("mandate.dailyCap")}</dt>
-              <dd className="font-mono font-medium text-foreground">
-                {i18n.t("mandate.tradesPerDay", { count: pendingProfile.daily_trade_cap })}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">{i18n.t("mandate.leverage")}</dt>
-              <dd className="font-medium text-foreground">{formatLeverage(pendingProfile.leverage)}</dd>
-            </div>
+            <ProfileLimits profile={pendingProfile} />
           </dl>
         )}
       </ConfirmDialog>

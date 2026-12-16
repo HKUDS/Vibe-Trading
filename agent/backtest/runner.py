@@ -257,6 +257,9 @@ class BacktestConfigSchema(BaseModel):
 
     @model_validator(mode="after")
     def validate_run_configuration(self) -> "BacktestConfigSchema":
+        if (("action_reference" in self.model_fields_set or getattr(self, "corporate_actions", None)) and not getattr(self, "alpha_portfolio", None)
+                and not getattr(self, "cash_execution", None)):
+            raise ValueError("Supply action_reference through an Alpha portfolio with native bars or use cash_execution for corporate actions")
         if self.engine == "daily" and source_interval(self.interval) != "1D":
             restricted = [
                 code for code in self.codes
@@ -297,11 +300,19 @@ def _load_module_from_file(file_path: Path, module_name: str):
     Returns:
         Loaded module object.
     """
-    _validate_signal_engine_source(file_path)
+    tree = _validate_signal_engine_source(file_path)
+    # Run precisely the validated tree, even when the path has stale bytecode.
+    code = compile(tree, str(file_path), "exec", dont_inherit=True)
     spec = importlib.util.spec_from_file_location(module_name, file_path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[module_name] = module
-    spec.loader.exec_module(module)
+
+    def instantiate():
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[module_name] = module
+        exec(code, module.__dict__)
+        return module
+
+    module = instantiate()
+    module._fresh_strategy_module = instantiate
     return module
 
 
@@ -813,6 +824,158 @@ def _module_level_forbidden_aliases(tree: ast.Module) -> dict[str, str]:
     return aliases
 
 
+def _strategy_imports(nodes):
+    names = {}
+    for node in nodes:
+        if isinstance(node, ast.ImportFrom):
+            for item in node.names:
+                names[item.asname or item.name] = f"{node.module}.{item.name}"
+        elif isinstance(node, ast.Import):
+            for item in node.names:
+                root = item.name.split(".")[0]
+                names[item.asname or root] = item.name if item.asname else root
+    return names
+
+
+_CLOCK_READS = frozenset({
+    "datetime.datetime.now", "datetime.datetime.utcnow", "datetime.datetime.today",
+    "datetime.date.today", "pandas.Timestamp.today", "pandas.Timestamp.now",
+    "pandas.Period.now", "pandas.Timestamp.utcnow", "time.time", "time.time_ns", "time.monotonic", "time.perf_counter",
+})
+
+
+def _replay_path(expr, imports):
+    if isinstance(expr, ast.Name):
+        return imports.get(expr.id, expr.id)
+    if isinstance(expr, ast.Attribute):
+        root = _replay_path(expr.value, imports)
+        return f"{root}.{expr.attr}" if root else ""
+    if (isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name) and expr.func.id == "getattr"
+            and len(expr.args) >= 2 and isinstance(expr.args[1], ast.Constant)):
+        root = _replay_path(expr.args[0], imports)
+        return f"{root}.{expr.args[1].value}" if root else ""
+    return ""
+
+
+def _literal_text(node, texts):
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.Name):
+        return texts.get(node.id)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _literal_text(node.left, texts), _literal_text(node.right, texts)
+        if left is not None and right is not None and len(left) + len(right) <= 4096:
+            return left + right
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "join":
+        if len(node.args) == 1 and isinstance(node.args[0], (ast.Tuple, ast.List)):
+            sep = _literal_text(node.func.value, texts)
+            parts = [_literal_text(item, texts) for item in node.args[0].elts]
+            if sep is not None and all(v is not None for v in parts):
+                if sum(map(len, parts)) + max(len(parts) - 1, 0) * len(sep) <= 4096:
+                    return sep.join(parts)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and not (node.args or node.keywords):
+        transform = {"strip": str.strip, "lower": str.lower, "upper": str.upper, "casefold": str.casefold}
+        text = _literal_text(node.func.value, texts)
+        if text is not None and node.func.attr in transform:
+            return transform[node.func.attr](text)
+    return None
+
+
+def _clock_input(node, texts, clock_names):
+    if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+        return any(_clock_input(item, texts, clock_names) for item in node.elts)
+    if isinstance(node, ast.Dict):
+        return any(_clock_input(item, texts, clock_names) for item in node.values)
+    if isinstance(node, ast.Call) and isinstance(node.func, (ast.Name, ast.Attribute)):
+        kind = node.func.id if isinstance(node.func, ast.Name) else node.func.attr
+        if kind in {"array", "asarray", "Series", "Index"}:
+            return any(_clock_input(x, texts, clock_names) for x in [
+                *node.args[:1], *(kw.value for kw in node.keywords if kw.arg in {"object", "a", "data"})
+            ])
+    if isinstance(node, ast.Name) and node.id in clock_names:
+        return True
+    return (_literal_text(node, texts) or "").strip().lower() in {"now", "today"}
+
+
+def _missing_seed(node, nulls):
+    return (node is None or isinstance(node, ast.Constant) and node.value is None
+            or isinstance(node, ast.Name) and node.id in nulls)
+
+
+def _process_hash(node, imports, texts):
+    # Hashing a symbol or tuple of strings is reproducible with CHILD_ENV.
+    if isinstance(node, ast.Constant):
+        return node.value is None
+    if isinstance(node, (ast.List, ast.Tuple)):
+        return any(_process_hash(item, imports, texts) for item in node.elts)
+    if isinstance(node, ast.Call):
+        target = _replay_path(node.func, imports)
+        if target == "object":
+            return True
+        return (target in {"float", "numpy.float16", "numpy.float32", "numpy.float64"} and bool(node.args)
+                and (_literal_text(node.args[0], texts) or "").strip().lower().lstrip("+-") == "nan")
+    return _replay_path(node, imports) in {"self", "numpy.nan", "math.nan"}
+
+
+def _is_datetime_dtype(dtype, imports, texts):
+    return (_replay_path(dtype, imports) == "numpy.datetime64"
+            or (_literal_text(dtype, texts) or "").startswith(("datetime64", "M8")))
+
+
+def _check_replay_input(call, imports, texts, clock_names, nulls):
+    from backtest.strategy_replay import SKLEARN_IMPORTS
+
+    func = call.func
+    path = _replay_path(func, imports)
+    method = func.attr if isinstance(func, ast.Attribute) else path.rsplit(".", 1)[-1]
+    if (isinstance(func, ast.Attribute) and method in {"sample", "rvs"}
+            or path.startswith(("scipy.", "pandas.")) and method in {"sample", "rvs"}
+            or path in SKLEARN_IMPORTS and method != "StandardScaler"):
+        seed = next((kw.value for kw in call.keywords if kw.arg == "random_state"), None)
+        if method == "sample" and len(call.args) > 4:
+            seed = call.args[4]
+        if _missing_seed(seed, nulls):
+            raise ValueError(f"Strategy uses ambient randomness. Supply random_state to {method}.")
+    if method == "astype" and isinstance(func, ast.Attribute):
+        dtype = call.args[0] if call.args else next((kw.value for kw in call.keywords if kw.arg == "dtype"), None)
+        if (_is_datetime_dtype(dtype, imports, texts) and _clock_input(func.value, texts, clock_names)):
+            raise ValueError("Strategy reads the wall clock. Use the last completed bar timestamp.")
+    if not path:
+        return
+    if path == "id" or (path == "hash" and call.args and _process_hash(call.args[0], imports, texts)):
+        raise ValueError("Strategy uses process identity. Use a stable symbol or a fixed seed.")
+    datetime_array = False
+    if path in {"numpy.array", "numpy.asarray"}:
+        dtype = next((kw.value for kw in call.keywords if kw.arg == "dtype"), None)
+        if len(call.args) > 1:
+            dtype = call.args[1]
+        datetime_array = _is_datetime_dtype(dtype, imports, texts)
+    if path in _CLOCK_READS or ((datetime_array or path in {
+        "pandas.Timestamp", "pandas.to_datetime", "pandas.DatetimeIndex", "numpy.datetime64",
+        "pandas.date_range", "pandas.bdate_range",
+    }) and any(_clock_input(arg, texts, clock_names) for arg in [
+        *call.args[:2], *(kw.value for kw in call.keywords if kw.arg in {None, "arg", "data", "start", "end", "ts_input", "object", "a"}),
+    ])):
+        raise ValueError("Strategy reads the wall clock. Use the last completed bar timestamp.")
+    if path.startswith(("random.", "numpy.random.")):
+        if path in {"random.Random", "numpy.random.default_rng", "numpy.random.RandomState"}:
+            seed = call.args[0] if call.args else next(
+                (kw.value for kw in call.keywords if kw.arg in {"seed", "x"}), None
+            )
+            if not _missing_seed(seed, nulls):
+                return
+        raise ValueError("Strategy uses ambient randomness. Use a local generator with an explicit seed.")
+    if path.startswith("pandas.read_") or path in {"numpy.load", "numpy.loadtxt", "numpy.genfromtxt"}:
+        source = call.args[0] if call.args else next(
+            (kw.value for kw in call.keywords if kw.arg in {"filepath_or_buffer", "path", "file", "fname",
+                                                           "path_or_buf", "io", "url"}), None
+        )
+        if (_literal_text(source, texts) is not None or isinstance(source, (ast.Constant, ast.JoinedStr))) and not (
+            isinstance(source, ast.Constant) and source.value is None
+        ):
+            raise ValueError("Strategy reads an external dataset. Supply versioned history through data_map.")
+
+
 def _scan_runtime_reachable(tree: ast.Module) -> None:
     """Reject forbidden ops in ``SignalEngine`` methods + their transitive callees.
 
@@ -830,35 +993,70 @@ def _scan_runtime_reachable(tree: ast.Module) -> None:
     if engine_cls is None:
         return
 
-    module_funcs = {
+    # Constructors, static methods and aliases can reach module classes
+    # without a bare function call. Follow references, including callbacks.
+    module_helpers = {
         n.name: n
         for n in tree.body
-        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
     }
     worklist: list[ast.AST] = [
         m for m in engine_cls.body if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef))
     ]
     aliases = _module_level_forbidden_aliases(tree)
+    imports = _strategy_imports(tree.body)
     visited: set[int] = set()
     while worklist:
         fn = worklist.pop()
         if id(fn) in visited:
             continue
         visited.add(id(fn))
-        for node in ast.walk(fn):
+        local = imports | _strategy_imports(ast.walk(fn))
+        texts, clock_names, nulls = {}, set(), set()
+
+        def bind(stmt):
+            if not isinstance(stmt, (ast.Assign, ast.AnnAssign)) or stmt.value is None:
+                return
+            value = stmt.value
+            path = _replay_path(value, local)
+            text = _literal_text(value, texts)
+            clock = _clock_input(value, texts, clock_names)
+            null = _missing_seed(value, nulls)
+            for target in stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]:
+                if isinstance(target, ast.Name):
+                    if path:
+                        local[target.id] = path
+                    texts[target.id] = text
+                    if clock:
+                        clock_names.add(target.id)
+                    if null:
+                        nulls.add(target.id)
+
+        for stmt in tree.body:
+            bind(stmt)
+        # Walk expressions before later reassignments can hide the values
+        # supplied at a call site. Keep potential clock/null inputs across branches.
+        for node in sorted(ast.walk(fn), key=lambda n: getattr(n, "lineno", 0)):
+            bind(node)
             _reject_forbidden_node(node)
+            if isinstance(node, (ast.Attribute, ast.Call)) and _replay_path(node, local) in _CLOCK_READS:
+                raise ValueError("Strategy reads the wall clock. Use the last completed bar timestamp.")
+            if isinstance(node, ast.Call):
+                _check_replay_input(node, local, texts, clock_names, nulls)
+            elif isinstance(node, (ast.Global, ast.Nonlocal)):
+                raise ValueError("Strategy state cannot depend on earlier invocations. Use the supplied history.")
             if isinstance(node, ast.Name) and node.id in aliases:
                 raise ValueError(
                     f"Use of {node.id!r}, bound at module level to "
                     f"{aliases[node.id]!r}, {_SCRUB_MSG}"
                 )
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-                target = module_funcs.get(node.func.id)
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+                target = module_helpers.get(_replay_path(node, local))
                 if target is not None:
                     worklist.append(target)
 
 
-def _validate_signal_engine_source(file_path: Path) -> None:
+def _validate_signal_engine_source(file_path: Path) -> ast.Module:
     """Reject import-time executable statements before loading signal_engine.py."""
     try:
         tree = ast.parse(file_path.read_text(encoding="utf-8"), filename=str(file_path))
@@ -890,6 +1088,7 @@ def _validate_signal_engine_source(file_path: Path) -> None:
     # Deep pass: the structural loop above only guards import-time execution;
     # this walks the code that runs on SignalEngine().generate() (VT-001).
     _scan_runtime_reachable(tree)
+    return tree
 
 
 def _validate_signal_engine_class(engine_cls) -> None:
@@ -917,7 +1116,7 @@ def _validate_signal_engine_class(engine_cls) -> None:
 # ``_detect_submarket`` are imported from ``_market_hooks`` above and
 # re-exported here for back-compat (swarm/grounding.py, tests).
 
-# Source labels for metadata only. Only the registry may choose a loader.
+# Back-compat: market type -> legacy source name (for engine selection & metrics)
 _MARKET_TO_SOURCE = {
     "a_share": "tushare",
     "us_equity": "yfinance",
@@ -1424,6 +1623,26 @@ def _known_config_keys() -> frozenset:
     return _KNOWN_CONFIG_KEYS
 
 
+def _cash_fee_keys(config: dict) -> set[str]:
+    """Mirror the market-specific schedule read dynamically by Paper binding."""
+    recipe = config.get("alpha_portfolio", config)
+    if not isinstance(recipe, dict) or not recipe.get("codes"):
+        return set()
+    from src.paper.fees import schedule_defaults
+    from src.paper.prices import normalize
+
+    try:
+        if config.get("cash_execution"):
+            _, market = normalize(strip_local_prefix(recipe["codes"][0]))
+            return set(schedule_defaults("engine", market))
+        if any(matched_market(c) == "us_equity" for c in recipe["codes"]):
+            return set(schedule_defaults("engine", "us"))
+        return set()
+    except (KeyError, TypeError, ValueError, AttributeError):
+        # Malformed recipes are rejected by the portfolio validator.
+        return set()
+
+
 def _unrecognized_config_keys(config: dict) -> list[str]:
     """Config keys nothing on the path reads (misspellings included).
 
@@ -1432,7 +1651,7 @@ def _unrecognized_config_keys(config: dict) -> list[str]:
     ``initial_cash``) is silently dropped and the run proceeds on defaults.
     Underscore-prefixed keys are runner internals, not user input.
     """
-    known = _known_config_keys()
+    known = _known_config_keys() | _cash_fee_keys(config)
     return sorted(k for k in config if not k.startswith("_") and k not in known)
 
 
@@ -1442,7 +1661,7 @@ def _unrecognized_config_warning(config: dict) -> str | None:
     unknown = _unrecognized_config_keys(config)
     if not unknown:
         return None
-    known = sorted(_known_config_keys())
+    known = sorted(_known_config_keys() | _cash_fee_keys(config))
     parts = []
     for key in unknown:
         guesses = difflib.get_close_matches(key, known, n=2, cutoff=0.6)
@@ -1472,7 +1691,7 @@ def _engine_specific_config_keys() -> frozenset[str]:
 
 def _unused_engine_config_warning(config: dict, engine: Any) -> str | None:
     """Warn about known engine-only keys with no reader in the selected rules."""
-    selected = set()
+    selected = _cash_fee_keys(config)
     pending = [engine]
     seen = set()
     while pending:
@@ -1565,7 +1784,26 @@ def main(run_dir: Path) -> None:
         print(json.dumps({"error": "code/signal_engine.py not found"}))
         sys.exit(1)
 
+    if config.get("frozen_data_manifest") and not config.get("alpha_portfolio"):
+        # Keep the trial's full on-disk snapshot away from the strategy
+        # module's adjacent files. Only the price loader needs that snapshot.
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory(prefix="daily-signal-") as folder:
+            isolated = Path(folder) / "code" / "signal_engine.py"
+            isolated.parent.mkdir()
+            isolated.write_bytes(signal_path.read_bytes())
+            _run_signal_module(config, run_dir, roots, isolated)
+    else:
+        _run_signal_module(config, run_dir, roots, signal_path)
+
+
+def _run_signal_module(config, run_dir, roots, signal_path):
     try:
+        if "cash_execution" in config and "alpha_portfolio" not in config:
+            from backtest.paper_replay import prepare_python_cash
+
+            prepare_python_cash(config, signal_path.read_text(encoding="utf-8"))
         if config.get("engine", "daily") == "daily":
             from backtest.signal_timing import validate_signal_timing
 
@@ -1595,7 +1833,19 @@ def main(run_dir: Path) -> None:
             inspect.signature(engine_cls).bind(**parameters)
         except TypeError as exc:
             raise ValueError(f"SignalEngine parameters do not match its constructor: {exc}") from exc
-        return engine_cls(**parameters)
+        fresh = getattr(signal_module, "_fresh_strategy_module", None)
+        if fresh is None or config.get("alpha_portfolio"):
+            return engine_cls(**copy.deepcopy(parameters))
+        from backtest.strategy_replay import strategy_inputs
+
+        with strategy_inputs():
+            prototype = engine_cls(**copy.deepcopy(parameters))
+        from backtest.signal_timing import ReplayStrategy
+
+        return ReplayStrategy(
+            prototype, lambda: fresh().SignalEngine(**copy.deepcopy(parameters)),
+            require_all_symbols="cash_execution" in config,
+        )
 
     _run_with_signal(config, run_dir, roots, make_signal)
 

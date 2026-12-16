@@ -54,6 +54,14 @@ it("approves a single receipt and reloads", async () => {
     ),
   );
 });
+it("explains why a revoked portfolio review cannot be approved", async () => {
+  mount();
+  const approve = await screen.findByRole("button", { name: "Confirm" });
+  api.mockRejectedValueOnce(new Error("weight_revoked"));
+  fireEvent.click(approve);
+  expect((await screen.findByRole("alert")).textContent).toContain("Check the portfolio and subscription");
+  expect(approve.isConnected).toBe(true);
+});
 it("defaults to review and supports external observations", async () => {
   mount();
   fireEvent.click(await screen.findByRole("button", { name: /Event rules/ }));
@@ -165,4 +173,139 @@ it("shows measured progress, opens variants and submits instructions", async () 
       body: JSON.stringify({ message: "Stress volatility" }),
     }),
   );
+});
+
+it.each([false, true])("shares weight drivers only on explicit opt-in (%s)", async (share) => {
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: /Event rules/ }));
+  for (const value of ["agent", "portfolio_weight_pp"]) {
+    const option = document.querySelector(`option[value="${value}"]`)!;
+    fireEvent.change(option.closest("select")!, { target: { value } });
+  }
+  const checkbox = screen.getByRole("checkbox", { name: /Share price, FX/ });
+  expect(checkbox).not.toBeChecked();
+  if (share) fireEvent.click(checkbox);
+  fireEvent.change(screen.getByRole("textbox", { name: /objective|research|question/i }), {
+    target: { value: "Explain the move" },
+  });
+  fireEvent.submit(checkbox.closest("form")!);
+  await waitFor(() => expect(api).toHaveBeenCalledWith("/api/inbox/rules", expect.anything()));
+  const body = api.mock.calls.find(([url]) => url === "/api/inbox/rules")![1]?.body;
+  expect(JSON.parse(String(body)).include_weight_effects).toBe(share || undefined);
+});
+
+it("displays signed drivers and allows linking completed variants", async () => {
+  api.mockResolvedValueOnce({
+    worker: false, counts: { active: 0, history: 1, attention: 0 }, rules: [], total: 1,
+    items: [{
+      id: "done", kind: "agent", state: "completed", updated: 1, symbol: "AAPL.US",
+      event: { source: "local", topic: "portfolio_weight_pp", value: -1.2500015 },
+      weight_effects: { price: 1.75, fx: 0, inventory: -1, denominator: -2 },
+      result: { variants: [{ fast: 10, slow: 40, run_id: "variant" }] },
+    }],
+  });
+  mount();
+  expect(await screen.findByText("Weight drivers (percentage points)")).toBeVisible();
+  expect(screen.getByText("+1.75")).toBeVisible();
+  expect(screen.getByText("-1.25")).toBeVisible();
+  expect(screen.getByText("-125.00015")).toBeVisible();
+  expect(screen.getByText("-1.2500015")).toBeVisible();
+  expect(screen.getByRole("alert")).toHaveTextContent("The contributions do not add up");
+  expect(screen.getByText("-2")).toBeVisible();
+  expect(screen.getAllByRole("definition").map(row => row.textContent)).toEqual(["-2", "+1.75", "-1", "0"]);
+  expect(screen.getByRole("button", { name: "Link to project" })).toBeVisible();
+});
+
+it.each(["agent", "research", "backtest"])("keeps paused %s weight reviews visible without approval or follow-up controls", async (kind) => {
+  api.mockResolvedValue({
+    worker: false, counts: { active: 0, history: 1, attention: 1 }, total: 2,
+    rules: [{ id: "policy", kind, topic: "portfolio_weight_pp", source: "local", enabled: false,
+      mode: "review", symbol: "AAPL.US", threshold: 1, cooldown: 60, days: 30, daily_limit: 2 }],
+    items: ["review", "completed"].map(state => ({
+      id: state, kind, state, updated: 1, tries: 0, symbol: "AAPL.US", rule: "policy",
+    })),
+  });
+  mount();
+  expect(await screen.findAllByText("Paused")).toHaveLength(2);
+  expect(screen.getByRole("button", { name: "Event rules · 1 · Paused 1" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /Event rules/ }));
+  expect(screen.getByText(/Pausing cancels queued investigations/)).toBeVisible();
+});
+
+it("offers project filing for the completed investigation even without a backtest", async () => {
+  api.mockResolvedValueOnce({
+    worker: false, counts: { active: 0, history: 1, attention: 0 }, rules: [], total: 1,
+    items: [{ id: "file", kind: "agent", state: "completed", updated: 1, symbol: "AAPL.US",
+      receipt_sha256: "current", result: { summary: "Question answered", evidence: ["financial_rigor"] } }],
+  });
+  mount();
+  fireEvent.click(await screen.findByText(/View findings/));
+  expect(screen.getByRole("button", { name: "Link to project" })).toBeVisible();
+});
+
+it.each([
+  ["model_truncated", /Increase the output limit/],
+  ["tool_call_as_text", /chat template support tool calls/],
+] as const)("explains how to recover from %s", async (reason, recovery) => {
+  api.mockResolvedValue({
+    worker: false,
+    counts: { active: 0, attention: 1, history: 0 },
+    total: 1,
+    rules: [],
+    items: [{ id: "short", state: "failed", kind: "agent", reason,
+      symbol: "AAPL.US", updated: 1, tries: 1 }],
+  });
+  mount();
+  expect(await screen.findByText(recovery)).toBeVisible();
+  expect(screen.queryByText(new RegExp(reason))).toBeNull();
+});
+
+it.each(["portfolio_opposing", "portfolio_units"])("subscribes to %s without treating the flag as a percentage", async (topic) => {
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: /Event rules/ }));
+  for (const value of ["agent", "portfolio_weight_pp", topic]) {
+    const option = document.querySelector(`option[value="${value}"]`)!;
+    fireEvent.change(option.closest("select")!, { target: { value } });
+    if (value === "portfolio_weight_pp") fireEvent.click(screen.getByRole("checkbox", { name: /Share price, FX/ }));
+  }
+  expect(document.querySelector('input[name="threshold"]')).toBeNull();
+  const objective = screen.getByRole("textbox", { name: /objective|research|question/i });
+  fireEvent.change(objective, { target: { value: "Study opposing changes" } });
+  fireEvent.submit(objective.closest("form")!);
+  await waitFor(() => expect(api).toHaveBeenCalledWith("/api/inbox/rules", expect.anything()));
+  const body = JSON.parse(String(api.mock.calls.find(([url]) => url === "/api/inbox/rules")![1]?.body));
+  expect(body).toMatchObject({ mode: "review", threshold: 1, operator: "abs_gte", topic });
+  expect(body.include_weight_effects).toBeUndefined();
+});
+
+it("keeps cancellation available for damaged inputs without offering approval or follow-up", async () => {
+  api.mockResolvedValueOnce({
+    worker: true, counts: { active: 0, attention: 1, history: 1 }, total: 2, rules: [],
+    items: ["review", "completed"].map(state => ({
+      id: state, state, kind: "agent", symbol: "0700.HK", updated: 1, tries: 1, evidence_unavailable: true,
+    })),
+  });
+  mount();
+  expect(await screen.findAllByText(/Task inputs could not be verified/)).toHaveLength(2);
+  expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+  expect(screen.queryByText(/Follow up/i)).toBeNull();
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeVisible();
+});
+
+it("allows a damaged rule to be paused but never resumed", async () => {
+  api.mockResolvedValue({
+    worker: false, counts: { active: 0, attention: 0, history: 0 }, total: 0, items: [],
+    rules: [
+      { id: "damaged-active", enabled: true, evidence_unavailable: true },
+      { id: "damaged-paused", enabled: false, evidence_unavailable: true },
+    ],
+  });
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: /Event rules · 2/ }));
+  expect(screen.getAllByText(/cannot trigger research/)).toHaveLength(2);
+  expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+  await waitFor(() => expect(api).toHaveBeenCalledWith("/api/inbox/items/damaged-active/pause", expect.anything()));
 });

@@ -70,12 +70,13 @@ def _rules(x, y):
     return sorted(result, key=lambda leaf: (-leaf["rate"], leaf["id"]))
 
 
-def fit(study: Study, end: int) -> tuple[dict, int]:
+def fit(study: Study, end: int, *, version=RULES["version"]) -> tuple[dict, int]:
     """Fit only on the training section of a quarterly prefix.
 
     Args:
         study: Reconstructed real observations with prehistory.
         end: Exclusive validation boundary in sessions.
+        version: Saved learning rule version for a historical review.
 
     Returns:
         Portable rules and the index of the first validation session.
@@ -89,6 +90,11 @@ def fit(study: Study, end: int) -> tuple[dict, int]:
     if train <= 0 or end > len(dates):
         raise ValueError("insufficient_sessions")
     x = study.x[study.x.index.get_level_values(0) < dates[train]]
+    if version not in (2, 3):
+        raise ValueError("unsupported_learning_version")
+    excluded = study.unfunded if version >= 3 else frozenset()
+    if excluded:
+        x = x[~x.index.get_level_values(0).isin(excluded)]
     y = study.y.loc[x.index]
     leaves = _rules(x, y)
     if not leaves:
@@ -98,12 +104,13 @@ def fit(study: Study, end: int) -> tuple[dict, int]:
     stops, exposure, peaks = [], [], []
     next_available = {}
     count = 0
+    funded = ~dates[:train].isin(excluded)
     close = {c: frame.close.reindex(dates[:train]).to_numpy() for c, frame in study.signals.items()}
     for day, c in hits.index:
         i = dates.get_loc(day)
         if i >= next_available.get(c, 0):
             next_available[c] = i + hold + 1
-            count += min(hold, train - i)
+            count += int(funded[i : i + hold].sum())
         prices = close[c][i : i + hold]
         prices = prices[~np.isnan(prices)]
         if len(prices):
@@ -111,6 +118,8 @@ def fit(study: Study, end: int) -> tuple[dict, int]:
     active = {}
     caps = []
     for day in dates[:train]:
+        if day in excluded:
+            continue
         row = study.ledger[day.date().isoformat()]
         caps.append(len(row["entries"]))
         if row["nav"] <= 0:
@@ -124,10 +133,10 @@ def fit(study: Study, end: int) -> tuple[dict, int]:
     peaks.extend(active.values())
     if not peaks or not stops or not exposure:
         raise ValueError("insufficient_exposure")
-    weight = min(np.mean(exposure) / max(count / train, 0.1), np.quantile(peaks, RULES["weight_quantile"]), 1)
+    weight = min(np.mean(exposure) / max(count / int(funded.sum()), 0.1), np.quantile(peaks, RULES["weight_quantile"]), 1)
     cutoff = dates[train - 1].date().isoformat()
     return {
-        "version": RULES["version"],
+        "version": version,
         "leaves": leaves,
         "hold": int(hold),
         "censored": censored,

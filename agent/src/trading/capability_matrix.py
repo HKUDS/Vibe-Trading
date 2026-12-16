@@ -48,15 +48,15 @@ def render() -> str:
     """Render each built-in profile without merging its permissions with others."""
     lines = [_HEADER]
     for profile in sorted(BUILTIN_PROFILES, key=lambda p: (p.connector, p.id)):
-        reads = [cap for cap in profile.capabilities if cap.endswith(".read")]
-        other = [cap for cap in profile.capabilities if not cap.endswith(".read")]
+        reads = [cap for cap in profile.capabilities if cap.endswith(".read") or cap == "instruments.search"]
+        other = [cap for cap in profile.capabilities if cap not in reads]
         quote = profile.transport if "quotes.read" in profile.capabilities else "none declared"
         if profile.readonly:
             placement = "disabled (read-only)"
         elif "orders.place.requires_mandate" in profile.capabilities:
             placement = "mandate required"
         elif "orders.place" in profile.capabilities:
-            placement = "no mandate declared"
+            placement = "local simulation" if profile.local_orders else "broker sandbox (declared)"
         else:
             placement = "no placement declared"
         mode = "read-only" if profile.readonly else "write-enabled"

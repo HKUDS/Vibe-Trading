@@ -104,11 +104,32 @@ class ScheduledResearchJobStore:
 
     @staticmethod
     def _decode(raw: str) -> ScheduledResearchJob:
-        job = ScheduledResearchJob.from_dict(json.loads(raw))
+        data = json.loads(raw)
+        job = ScheduledResearchJob.from_dict(data)
+        job._review_snapshot = data.get("_review_snapshot")
+        if job.project_id and job.project_note_id:
+            job._last_project_revision = data.get("_last_project_revision")
+            if job._last_project_revision is None:
+                # Existing jobs may still have an exact receipt in their short history.
+                job._last_project_revision = next((
+                    entry["project_revision"] for entry in job.run_history
+                    if isinstance(entry, dict) and entry.get("filed_project_id") == job.project_id
+                    and str(entry.get("project_revision")).startswith(job.project_note_id + "_r")
+                ), None)
         # Transient compare-and-swap token. Never include it in the job schema
         # or compare reserialized JSON from a different application version.
         job._stored_row = raw
         return job
+
+    @staticmethod
+    def _encode(job: ScheduledResearchJob) -> str:
+        data = job.to_dict()
+        if job.project_id and job.project_note_id and job._last_project_revision is not None:
+            data["_last_project_revision"] = job._last_project_revision
+        if (job._review_snapshot is not None and job.project_id and job.project_id == job.delivery.project_id
+                and job.run_history and job.run_history[0].get("project_filing") == "pending"):
+            data["_review_snapshot"] = job._review_snapshot
+        return json.dumps(data, ensure_ascii=False)
 
     def update_current(self, job: ScheduledResearchJob, *, validate: bool = True, notification=None) -> bool:
         """Update a loaded job only if another writer has not changed it.
@@ -124,7 +145,7 @@ class ScheduledResearchJobStore:
         if validate:
             validate_schedule(job.schedule)
             validate_timezone_shape(job.timezone)
-        raw = json.dumps(job.to_dict(), ensure_ascii=False)
+        raw = self._encode(job)
         with self._connection() as db:
             changed = db.execute(
                 "UPDATE jobs SET row=? WHERE id=? AND row=?",
@@ -146,7 +167,7 @@ class ScheduledResearchJobStore:
     @staticmethod
     def _put(db, job):
         db.execute("INSERT OR REPLACE INTO jobs VALUES(?,?)",
-                   (job.id, json.dumps(job.to_dict(), ensure_ascii=False)))
+                   (job.id, ScheduledResearchJobStore._encode(job)))
 
     # ------------------------------------------------------------------
     # Public API
@@ -258,15 +279,39 @@ class ScheduledResearchJobStore:
         jobs.sort(key=lambda j: j.created_at, reverse=True)
         return jobs[:limit]
 
-    def delete(self, job_id: str) -> bool:
+    def insert_new(self, job: ScheduledResearchJob) -> bool:
+        """Create a job without replacing a task authored after the preview.
+
+        Args:
+            job: Newly confirmed task.
+
+        Returns:
+            False if the ID is already in use.
+
+        Raises:
+            ValueError: Schedule or timezone is malformed.
+        """
+        validate_schedule(job.schedule)
+        validate_timezone_shape(job.timezone)
+        with self._connection() as db:
+            return bool(db.execute(
+                "INSERT INTO jobs(id,row) VALUES(?,?) ON CONFLICT(id) DO NOTHING",
+                (job.id, self._encode(job)),
+            ).rowcount)
+
+    def delete(self, job_id: str, *, expected: ScheduledResearchJob | None = None) -> bool:
         """Remove a job by id.
 
         Args:
             job_id: Identifier of the job to remove.
+            expected: If provided, delete only the exact inspected version.
 
         Returns:
             ``True`` when the job was found and removed; ``False`` when it was
-            not in the store.
+            missing or had changed.
         """
         with self._connection() as db:
+            if expected is not None:
+                return bool(db.execute("DELETE FROM jobs WHERE id=? AND row=?",
+                                       (job_id, getattr(expected, "_stored_row", None))).rowcount)
             return bool(db.execute("DELETE FROM jobs WHERE id=?", (job_id,)).rowcount)

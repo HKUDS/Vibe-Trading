@@ -3,13 +3,18 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router";
 import { Inbox, RefreshCw } from "lucide-react";
+import { WeightBreakdown, WeightChange } from "@/components/portfolio/WeightBreakdown";
+import { LinkResearch } from "@/components/projects/LinkResearch";
 import { DeskMarkdown } from "@/components/desk/DeskMarkdown";
 import { NotificationHistory } from "@/components/settings/NotificationPanel";
 import { request } from "@/lib/api";
 
+type InvalidRule = { id: string; enabled: boolean; evidence_unavailable: true };
 type Rule = {
+  evidence_unavailable?: false;
   id: string;
   enabled: boolean;
+  include_weight_effects?: boolean;
   symbol: string;
   kind: string;
   topic: string;
@@ -39,6 +44,7 @@ type Study = {
 };
 type Step = { tool: string; status: string; seconds?: number };
 type Variant = {
+  report_sha256?: string;
   fast: number;
   slow: number;
   run_id: string;
@@ -46,6 +52,8 @@ type Variant = {
   max_drawdown?: number;
 };
 type Item = {
+  receipt_sha256?: string;
+  evidence_unavailable?: boolean;
   pending?: number;
   id: string;
   session?: string;
@@ -56,6 +64,7 @@ type Item = {
   updated: number;
   reason?: string;
   event?: Observation;
+  weight_effects?: Record<"price" | "fx" | "inventory" | "denominator", number>;
   rule?: string;
   objective?: string;
   result?: Record<
@@ -69,7 +78,7 @@ type Item = {
 };
 type Feed = {
   items: Item[];
-  rules: Rule[];
+  rules: (Rule | InvalidRule)[];
   worker: boolean;
   managed?: boolean;
   stopping: boolean;
@@ -135,25 +144,27 @@ function Result({ item }: { item: Item }) {
         </details>
       )}
       {variants.map((v) => (
-        <Link
-          key={v.run_id}
-          to={"/runs/" + encodeURIComponent(v.run_id)}
-          className="w-full underline underline-offset-2"
-        >
-          <bdi>
-            MA {v.fast}/{v.slow}
-          </bdi>{" "}
-          {v.total_return != null && (
-            <>
-              {t(labels.total_return)} {fmt(v.total_return * 100)}%
-            </>
-          )}{" "}
-          {v.max_drawdown != null && (
-            <>
-              {t(labels.max_drawdown)} {fmt(v.max_drawdown * 100)}%
-            </>
-          )}
-        </Link>
+        <div key={v.run_id} className="flex w-full flex-wrap items-center gap-2">
+          <Link
+            to={"/runs/" + encodeURIComponent(v.run_id) + (v.report_sha256 ? "?report_sha256=" + encodeURIComponent(v.report_sha256) : "")}
+            className="underline underline-offset-2"
+          >
+            <bdi>
+              MA {v.fast}/{v.slow}
+            </bdi>{" "}
+            {v.total_return != null && (
+              <>
+                {t(labels.total_return)} {fmt(v.total_return * 100)}%
+              </>
+            )}{" "}
+            {v.max_drawdown != null && (
+              <>
+                {t(labels.max_drawdown)} {fmt(v.max_drawdown * 100)}%
+              </>
+            )}
+          </Link>
+          {item.state === "completed" && <LinkResearch evidence={{ run_id: v.run_id, report_sha256: v.report_sha256 }} />}
+        </div>
       ))}
       {Object.entries(metrics).map(([k, v]) =>
         v == null ||
@@ -192,6 +203,10 @@ function Result({ item }: { item: Item }) {
               <pre className="whitespace-pre-wrap">{metrics.summary}</pre>
             )}
           </div>
+          {item.kind === "agent" && item.state === "completed" && item.receipt_sha256 &&
+            <div className="mt-2">
+              <LinkResearch key={item.receipt_sha256} canShareWeights={!!item.weight_effects} evidence={{ investigation_id: item.id, receipt_sha256: item.receipt_sha256 }} />
+            </div>}
         </details>
       )}
     </div>
@@ -228,8 +243,10 @@ export function TaskInbox() {
   const [kind, setKind] = useState("research");
   const [source, setSource] = useState("local");
   const [topic, setTopic] = useState("return_pct");
+  const unitSignal = (key: string) => key === "portfolio_opposing" || key === "portfolio_units";
+  const binarySignal = source === "local" && unitSignal(topic);
   const [workerChange, changing] = useState("");
-  const [actionError, setActionError] = useState(false);
+  const [actionError, setActionError] = useState<"inbox.error" | "inbox.weight_revoked" | null>(null);
   const [highlight, mark] = useState("");
   useEffect(() => {
     let live = true,
@@ -288,14 +305,14 @@ export function TaskInbox() {
     if (!workerChange || (workerChange === "stop" && feed?.stopping)) return;
     const id = window.setTimeout(() => {
       changing("");
-      setActionError(true);
+      setActionError("inbox.error");
     }, 20000);
     return () => window.clearTimeout(id);
   }, [workerChange, feed?.stopping]);
   async function post(path: string, data?: object) {
     if (busy) return;
     setBusy(true);
-    setActionError(false);
+    setActionError(null);
     try {
       const res = await request<{ id?: string; requested?: string }>(
         "/api/inbox/" + path,
@@ -311,8 +328,10 @@ export function TaskInbox() {
       }
       refresh((n) => n + 1);
       return true;
-    } catch {
-      setActionError(true);
+    } catch (err) {
+      setActionError(err instanceof Error && err.message === "weight_revoked"
+        ? "inbox.weight_revoked"
+        : "inbox.error");
     } finally {
       setBusy(false);
     }
@@ -346,6 +365,9 @@ export function TaskInbox() {
       )[k] || "inbox.session",
     );
   const signal = (k: string) =>
+    k === "portfolio_units" ? t("portfolio.changes.unitsSignal") :
+    k === "portfolio_opposing" ? t("portfolio.changes.opposing") :
+    k === "portfolio_weight_pp" ? t("portfolio.changes.weight") :
     k === "return_pct"
       ? t("reports.return") + " %"
       : k === "drawdown_pct"
@@ -356,14 +378,17 @@ export function TaskInbox() {
       r.symbol,
       r.source,
       signal(r.topic),
-      r.operator === "lte" ? "≤" : r.operator === "gte" ? "≥" : "|x| ≥",
-      r.threshold,
+      ...(unitSignal(r.topic) ? [] : [
+        r.operator === "lte" ? "≤" : r.operator === "gte" ? "≥" : "|x| ≥", r.threshold,
+      ]),
       "→",
       name(r.kind),
+      ...(r.include_weight_effects ? [t("portfolio.changes.effects")] : []),
       ...(compact
         ? []
         : [t(r.mode === "auto" ? "automation.on" : "inbox.review")]),
     ].join(" ");
+  const pausedCount = feed?.rules.filter((rule) => !rule.enabled).length ?? 0;
   const today = new Date().toISOString().slice(0, 10);
   const prior = new Date(Date.now() - 365 * 86400000)
     .toISOString()
@@ -388,8 +413,8 @@ export function TaskInbox() {
           aria-expanded={form === "rules"}
           onClick={() => show(form === "rules" ? "" : "rules")}
         >
-          {t("inbox.rules")} ·{" "}
-          {feed?.rules.filter((r) => r.enabled).length ?? 0}
+          {t("inbox.rules")} · {feed?.rules.length ?? 0}
+          {pausedCount > 0 && <> · {t("automation.paused")} {pausedCount}</>}
         </button>
         <button
           className={
@@ -439,7 +464,7 @@ export function TaskInbox() {
           role={actionError ? "alert" : "status"}
           className="text-sm text-destructive"
         >
-          {t("inbox.error")}
+          {t(actionError ?? "inbox.error")}
         </p>
       )}
       {form && (
@@ -460,11 +485,12 @@ export function TaskInbox() {
                 : {
                     ...spec,
                     source,
+                    ...(values.weightEffects ? { include_weight_effects: true } : {}),
                     cooldown: Number(values.cooldown),
                     topic: source === "local" ? topic : values.customTopic,
                     mode: values.mode,
-                    threshold: Number(values.threshold),
-                    operator: values.operator,
+                    threshold: binarySignal ? 1 : Number(values.threshold),
+                    operator: binarySignal ? "abs_gte" : values.operator,
                     days: Number(values.days),
                     daily_limit: Number(values.limit),
                   },
@@ -482,7 +508,7 @@ export function TaskInbox() {
                 value={symbol}
                 required
                 onChange={(e) => setSymbol(e.target.value)}
-                placeholder="AAPL.US"
+                placeholder={form === "rules" && kind === "agent" && source === "local" && (binarySignal || topic === "portfolio_weight_pp") ? "AAPL.US / 0700.HK / 600000.SH" : "AAPL.US"}
               />
             </label>
             <label>
@@ -490,7 +516,10 @@ export function TaskInbox() {
               <select
                 className={field}
                 value={kind}
-                onChange={(e) => setKind(e.target.value)}
+                onChange={(e) => {
+                  if (unitSignal(topic) && e.target.value !== "agent") setTopic("return_pct");
+                  setKind(e.target.value);
+                }}
               >
                 <option value="agent">{t("inbox.agent")}</option>
                 <option value="research">{t("reports.return")}</option>
@@ -509,6 +538,12 @@ export function TaskInbox() {
                 <span className="text-muted-foreground">
                   {t("inbox.agentCost")}
                 </span>
+              </label>
+            )}
+            {form === "rules" && kind === "agent" && source === "local" && topic === "portfolio_weight_pp" && (
+              <label className="col-span-full flex items-start gap-2">
+                <input type="checkbox" name="weightEffects" />
+                {t("portfolio.changes.shareEffects")}
               </label>
             )}
             {form === "tasks" ? (
@@ -564,6 +599,9 @@ export function TaskInbox() {
                       value={topic}
                       onChange={(e) => setTopic(e.target.value)}
                     >
+                      {kind === "agent" && <option value="portfolio_units">{signal("portfolio_units")}</option>}
+                      {kind === "agent" && <option value="portfolio_opposing">{signal("portfolio_opposing")}</option>}
+                      <option value="portfolio_weight_pp">{signal("portfolio_weight_pp")}</option>
                       <option value="return_pct">{signal("return_pct")}</option>
                       <option value="drawdown_pct">
                         {signal("drawdown_pct")}
@@ -578,6 +616,8 @@ export function TaskInbox() {
                     <option value="auto">{t("automation.on")}</option>
                   </select>
                 </label>
+                {binarySignal ? <p className="sm:col-span-2 text-muted-foreground">
+                  {t(topic === "portfolio_units" ? "portfolio.changes.unitsHint" : "portfolio.changes.opposingHint")}</p> : <>
                 <label>
                   {t("inbox.topic")}
                   <select className={field} name="operator">
@@ -587,7 +627,7 @@ export function TaskInbox() {
                   </select>
                 </label>
                 <label>
-                  {t("inbox.value")} {source === "local" && "%"}
+                  {t("inbox.value")} {source === "local" && topic !== "portfolio_weight_pp" && "%"}
                   <input
                     className={field}
                     type="number"
@@ -597,6 +637,7 @@ export function TaskInbox() {
                     required
                   />
                 </label>
+                </>}
                 <label>
                   {t("inbox.interval")}
                   <input
@@ -638,7 +679,7 @@ export function TaskInbox() {
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span>
-              yfinance · 1D · USD{" "}
+              {/\.HK$/i.test(symbol.trim()) ? "1D · HKD" : /\.(SH|SZ)$/i.test(symbol.trim()) ? "1D · CNY" : "yfinance · 1D · USD"}{" "}
               {kind === "backtest" && "100,000 · MA20/60 · 5 bps"}
             </span>
             <button className={btn} disabled={busy}>
@@ -646,7 +687,14 @@ export function TaskInbox() {
             </button>
           </div>
           {form === "rules" &&
-            feed?.rules.map((r) => (
+            feed?.rules.map((r) => r.evidence_unavailable ? (
+              <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
+                <span className="min-w-40 flex-1 text-warning">
+                  {t("inbox.invalidRule")} <bdi className="font-mono text-xs">{r.id}</bdi>
+                </span>
+                {r.enabled ? act(r.id, "pause", "automation.pause") : t("automation.paused")}
+              </div>
+            ) : (
               <div
                 key={r.id}
                 className={
@@ -658,6 +706,8 @@ export function TaskInbox() {
                   {ruleText(r)} · {t("inbox.days")} {r.days} ·{" "}
                   {t("inbox.limit")} {r.daily_limit} · {t("inbox.interval")}{" "}
                   {r.cooldown}
+                  {r.source === "local" && ["portfolio_weight_pp", "portfolio_opposing", "portfolio_units"].includes(r.topic) &&
+                    <small className="block text-muted-foreground">{t("inbox.weightPause")}</small>}
                 </span>
                 {act(
                   r.id,
@@ -698,7 +748,11 @@ export function TaskInbox() {
       )}
       <div className="divide-y">
         {feed?.items.map((item) => {
-          const rule = feed.rules.find((r) => r.id === item.rule);
+          const subscription = feed.rules.find((r) => r.id === item.rule);
+          const rule = subscription?.evidence_unavailable ? undefined : subscription;
+          const paused = rule && !rule.enabled &&
+            rule.source === "local" && ["portfolio_weight_pp", "portfolio_opposing", "portfolio_units"].includes(rule.topic);
+          const actionable = !paused && !subscription?.evidence_unavailable && !item.evidence_unavailable;
           const bt =
             item.kind.endsWith("backtest") ||
             (item.kind === "agent" &&
@@ -744,19 +798,24 @@ export function TaskInbox() {
                     {t("runDetail.trust.tools.backtest")}
                   </Link>
                 )}
-                {item.state === "review" &&
+                {item.kind === "backtest" && item.state === "completed" && item.run_id &&
+                  <LinkResearch evidence={{ run_id: item.run_id }} />}
+                {paused && <span className="text-warning">{t("automation.paused")}</span>}
+                {actionable && item.state === "review" &&
                   act(item.id, "approve", "layout.confirm")}
                 {item.tries != null &&
                   (["queued", "review"].includes(item.state) ||
                     (item.kind === "agent" && item.state === "running")) &&
                   act(item.id, "cancel", "layout.cancel")}
                 {item.tries != null &&
-                  !item.recovering &&
+                  actionable && !item.recovering &&
                   !item.kind.startsWith("chat_") &&
                   ["failed", "interrupted"].includes(item.state) &&
                   act(item.id, "retry", "runtime.retry")}
               </div>
-              {(item.start || item.event || item.state === "failed") && (
+              {item.evidence_unavailable ? (
+                <p className="mt-1 text-xs text-warning">{t("inbox.evidenceUnavailable")}</p>
+              ) : (item.start || item.event || item.state === "failed") && (
                 <p className="mt-1 break-words text-xs text-muted-foreground">
                   {item.objective && (
                     <span className="block">{item.objective}</span>
@@ -769,7 +828,10 @@ export function TaskInbox() {
                   {item.event && (
                     <>
                       {item.event.source} · {signal(item.event.topic)}{" "}
-                      {item.event.value.toFixed(3)}{" "}
+                      {unitSignal(item.event.topic) && item.event.source === "local" ? null :
+                        item.event.topic === "portfolio_weight_pp" && item.event.source === "local"
+                        ? <WeightChange value={item.event.value} />
+                        : <bdi>{item.event.value.toFixed(3)}</bdi>}{" "}
                       {rule && " · " + ruleText(rule, true)}
                       {item.reason &&
                         item.state !== "failed" &&
@@ -783,13 +845,16 @@ export function TaskInbox() {
                   {item.state === "failed" && (
                     <>
                       {" "}
-                      {t("inbox.error")} {item.reason}
+                      {item.reason === "model_truncated" || item.reason === "tool_call_as_text"
+                        ? t(`inbox.${item.reason}`)
+                        : <>{t("inbox.error")} {item.reason}</>}
                     </>
                   )}
                 </p>
               )}
+              <WeightBreakdown effects={item.weight_effects} observed={item.event?.value} />
               <Result item={item} />
-              {item.kind === "agent" &&
+              {actionable && item.kind === "agent" &&
                 ["running", "queued", "completed"].includes(item.state) && (
                   <details className="mt-2 text-xs">
                     <summary className="cursor-pointer font-medium">

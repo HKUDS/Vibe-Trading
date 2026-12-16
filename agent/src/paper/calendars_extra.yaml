@@ -25,6 +25,8 @@ markets:
       - [2027-10-01, 2027-10-07]
   hk:
     exchange: XHKG
+    # https://www.hkex.com.hk/News/Market-Communications/2026/261127news?sc_lang=en
+    half_day_settlement_from: 2027-01-29
     timezone: Asia/Hong_Kong
     probe: 02800.HK
     close_cutoff_minutes: 0

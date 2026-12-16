@@ -1,6 +1,6 @@
 """Which session produced a run directory (#2518, run linking).
 
-A model may link a run to a project only when its own session produced it:
+A run may be linked across sessions. These sources identify its producer for provenance:
 
 * a turn's root run directory, whose ``req.json`` names the session;
 * any directory at any depth under such a root (backtests sit in

@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS strategy_regime_evidence (
     evidence_stage         TEXT NOT NULL DEFAULT 'backtest',
     provenance             TEXT NOT NULL DEFAULT '',
     regime_definition      TEXT NOT NULL DEFAULT '',
+    definition_sha256      TEXT,
     PRIMARY KEY (strategy_id, regime)
 )
 """
@@ -96,8 +97,8 @@ INSERT OR REPLACE INTO strategy_regime_evidence (
     return_in_regime, benchmark_in_regime, excess_in_regime,
     sharpe_in_regime, max_drawdown_in_regime, date_ranges,
     breakeven_fee_bps, cost_sensitive, evidence_quality, warnings,
-    last_verified, evidence_stage, provenance, regime_definition
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    last_verified, evidence_stage, provenance, regime_definition, definition_sha256
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
 
 
@@ -152,6 +153,7 @@ class EvidenceStore:
         self.db_path = Path(db_path).expanduser() if db_path is not None else default_db_path()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             conn.execute(_SCHEMA)
             self._migrate_stale_schema(conn)
 
@@ -172,6 +174,9 @@ class EvidenceStore:
         }
         missing = [c for c in _REQUIRED_COLUMNS if c not in present]
         if not missing:
+            # Keep pre-version rows readable without claiming a known definition.
+            if "definition_sha256" not in present:
+                conn.execute(f"ALTER TABLE {EvidenceStore.TABLE} ADD COLUMN definition_sha256 TEXT")
             return
         logger.warning(
             "strategy_discovery cache %s predates columns %s; dropping the "
@@ -238,6 +243,7 @@ class EvidenceStore:
                         row.evidence_stage,
                         row.provenance,
                         row.regime_definition,
+                        row.definition_sha256,
                     ),
                 )
                 count += 1
@@ -301,6 +307,7 @@ class EvidenceStore:
                         row.evidence_stage,
                         row.provenance,
                         row.regime_definition,
+                        row.definition_sha256,
                     ),
                 )
                 count += 1
@@ -417,6 +424,7 @@ class EvidenceStore:
             last_verified=record["last_verified"] or "",
             evidence_stage=stage,
             provenance=(record["provenance"] if "provenance" in keys else "") or "",
+            definition_sha256=record["definition_sha256"] if "definition_sha256" in keys else None,
             regime_definition=(
                 record["regime_definition"] if "regime_definition" in keys else ""
             )

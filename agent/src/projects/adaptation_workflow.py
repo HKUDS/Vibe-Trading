@@ -5,11 +5,13 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from contextlib import ExitStack
 from dataclasses import asdict
 from datetime import date
 from pathlib import Path
 from typing import Any
 
+from src.research_lab.provenance import evidence_json
 from src.projects.adaptation import AdaptationPatch, register_adaptation
 
 _DESCRIPTION_FIELDS = ("signal_definition", "entry_rules", "exit_rules", "position_sizing")
@@ -76,26 +78,37 @@ def prepare_adaptation(
     store = store if store is not None else IdeaArtifacts(get_store())
     evidence_store = evidence_store if evidence_store is not None else EvidenceStore()
     parent_id = strategy_id
-    parent = store.get_artifact(parent_id)
-    if parent is None or not parent.signal_definition:
-        raise ValueError("parent strategy must have an explicit signal_definition")
-    token = uuid.uuid4().hex
-    run_dir = (get_runtime_root() / "runs" / f"adaptation-{token}").resolve()
-    config["strategy_adaptation"] = {"token": token, "parent_id": strategy_id}
-    description = {key: getattr(parent, key) for key in _DESCRIPTION_FIELDS}
-    if position_sizing is not None:
-        description["position_sizing"] = position_sizing
-    binding = {
-        "run_dir": str(run_dir), "parent_id": parent_id,
-        "codes": codes, "start_date": config["start_date"], "end_date": config["end_date"],
-        "strategy_adaptation": config["strategy_adaptation"], "description": description,
-        "universe": universe.strip(),
-    }
-    child_id = register_adaptation(
-        store, parent_id, AdaptationPatch(name=name.strip(), universe=universe.strip(), position_sizing=position_sizing),
-        parent_evidence=evidence_store.get_rows(strategy_id=strategy_id),
-        today=today or date.today(), run_binding=binding,
-    )
+    # Keep the generation contract, evidence gate and child on one parent
+    # revision. Project writes take the root lock before the project lock.
+    with ExitStack() as locks:
+        if isinstance(store, IdeaArtifacts):
+            projects = store.store
+            locks.enter_context(projects._root_lock())
+            idea = projects.get_idea(parent_id)
+            if idea is None:
+                raise ValueError("parent strategy must have an explicit signal_definition")
+            locks.enter_context(projects._project_lock(idea.project_id))
+        parent = store.get_artifact(parent_id)
+        if parent is None or not parent.signal_definition:
+            raise ValueError("parent strategy must have an explicit signal_definition")
+        token = uuid.uuid4().hex
+        run_dir = (get_runtime_root() / "runs" / f"adaptation-{token}").resolve()
+        config["strategy_adaptation"] = {"token": token, "parent_id": strategy_id}
+        description = {key: getattr(parent, key) for key in _DESCRIPTION_FIELDS}
+        if position_sizing is not None:
+            description["position_sizing"] = position_sizing
+        binding = {
+            "run_dir": str(run_dir), "parent_id": parent_id,
+            "codes": codes, "start_date": config["start_date"], "end_date": config["end_date"],
+            "strategy_adaptation": config["strategy_adaptation"], "description": description,
+            "universe": universe.strip(),
+        }
+        parent_rows = evidence_store.get_rows(strategy_id=strategy_id)
+        child_id = register_adaptation(
+            store, parent_id, AdaptationPatch(name=name.strip(), universe=universe.strip(), position_sizing=position_sizing),
+            parent_evidence=parent_rows,
+            today=today or date.today(), run_binding=binding,
+        )
     # The child's id goes into the bound run's config, so its backtest records
     # the child's first bench: evidence the child earns on its own.
     # ``validate_adapted_run`` compares only the bound fields, never this one.
@@ -108,7 +121,7 @@ def prepare_adaptation(
     return {
         "status": "ok", "idea_id": child_id, "derived_from": strategy_id,
         "artifact": asdict(store.get_artifact(child_id)), "run_dir": str(run_dir),
-        "parent_evidence": [asdict(row) for row in evidence_store.get_rows(strategy_id=strategy_id)],
+        "parent_evidence": [asdict(row) for row in parent_rows],
         "next_steps": [
             "Load strategy-generate. Generate code/signal_engine.py in the assigned run_dir from the child's description; preserve signal_definition, entry_rules and exit_rules.",
             "Run backtest with this run_dir. Do not reuse a parent's artifacts or alter the bound codes/date window/strategy_adaptation token.",
@@ -176,11 +189,11 @@ def validate_adapted_run(strategy_id: str, run_dir: str | Path, *, store=None) -
                 raise ValueError("adaptation artifact escapes its run directory")
             return path.read_bytes()
 
-        config = json.loads(read("config.json"))
+        config = evidence_json(read("config.json"))
         for key in ("codes", "start_date", "end_date", "strategy_adaptation"):
             if config.get(key) != binding[key]:
                 raise ValueError(f"adaptation config changed: {key}")
-        card = json.loads(read("run_card.json"))
+        card = evidence_json(read("run_card.json"))
         manifest = {item["path"]: item["sha256"] for item in card["artifacts"]}
         required = ("config.json", "code/signal_engine.py", "artifacts/metrics.csv",
                     "artifacts/equity.csv", "artifacts/trades.csv")

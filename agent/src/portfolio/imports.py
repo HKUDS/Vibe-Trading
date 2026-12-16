@@ -100,6 +100,7 @@ class PortfolioImportStore:
             "imported_at": now.isoformat(), "expires_at": expires.isoformat(),
             "max_age_days": max_age_days, "expected_positions": expected_positions,
             "sha256": hashlib.sha256(csv_text.encode("utf-8")).hexdigest(),
+            "currency_units_checked": True,
             "valuation_basis": "exported_quantity_times_price", "cash_included": False,
             "positions": positions,
         }
@@ -134,6 +135,9 @@ class PortfolioImportStore:
         """Produce a holdings-only source; never read a broker or request a quote."""
         payload = self.get(source.id, require_fresh=True)
         positions = payload.pop("positions")
+        # Older imports folded GBp into GBP before storing, and have no raw CSV.
+        if not payload.get("currency_units_checked") and any(row["currency"] == "GBP" for row in positions):
+            raise ValueError("Reimport the original Investments export to confirm pounds versus pence.")
         for row in positions:
             row.update(source_id=source.id, source_kind="extraetf", source_label=source.label,
                        profile_id=None)

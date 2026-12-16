@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import csv
 import json
+import re
 import sqlite3
 from datetime import datetime
 
@@ -14,7 +15,7 @@ from src.reports.index import MetadataIndex
 from src.session.input_rules import SAFE_ID_RE
 from src.tools.report_artifacts import report_path, reports_root
 
-SOURCES = ("backtest", "portfolio", "desk", "agent")
+SOURCES = ("backtest", "portfolio", "desk", "agent", "research", "review")
 _ERRORS = (OSError, ValueError, TypeError, AttributeError, KeyError, sqlite3.Error, csv.Error)
 _INDEX = MetadataIndex()
 
@@ -78,7 +79,7 @@ def _directories(root):
 
 def _backtests(root, errors, *, reuse_index):
     parents = [p for p in _directories(root)
-               if not p.name.startswith("personal-") and not (p.name.startswith("study-") and (p / "study.json").exists())]
+               if not (p.name.startswith("study-") and (p / "study.json").exists())]
     if not root.is_dir() or root.is_symlink():
         return
     if not reuse_index:
@@ -133,7 +134,10 @@ def _backtest_parent(root, parent, index, errors):
             backtest.directory(root, parent.name, variant)
             if (path / "artifacts" / "metrics.csv").is_symlink():
                 raise ValueError("Redirected metrics")
-            row = backtest.summary(path, catalog_time=True, strict=True)
+            personal = backtest.personal_summary(path) if not variant and parent.name.startswith("personal-") else None
+            if personal == {}:
+                raise ValueError("Invalid personal report")
+            row = backtest.summary(path, personal, catalog_time=True, strict=True)
             if variant and archived and not duplicate:
                 duplicate = _archive_is_a_listed_child(parent, [path], count_index=index)
                 if duplicate and row["prompt"] == "Manual Analysis":
@@ -186,7 +190,80 @@ def _portfolio():
         yield row
 
 
+def _active_project(directory):
+    from src.projects.files import read_entry
+
+    path = directory / "project.md"
+    if directory.is_symlink() or path.is_symlink() or not path.is_file():
+        raise ValueError("Missing project")
+    meta, _ = read_entry(path)
+    if meta["project_id"] != directory.name:
+        raise ValueError("Project ID mismatch")
+    return meta["status"] == "active"
+
+
+def _review(path):
+    """Check a single filed revision without opening an index or running a review."""
+    from src.projects.store import ProjectStore, read_note_revision
+
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Invalid note path")
+    rev = read_note_revision(path)
+    if rev.review_links is None:
+        return None
+    if (not isinstance(rev.review_links, list) or not rev.filed_reference
+            or not ProjectStore._intact_revision(rev, path.parents[2].name, path.parent.name, path)):
+        raise ValueError("Invalid filed review")
+    return rev
+
+
+def _reviews(errors):
+    from src.projects.ids import kind_of
+    from src.projects.store import default_root
+
+    for project in _directories(default_root()):
+        if kind_of(project.name) != "prj":
+            continue
+        try:
+            if not _active_project(project):
+                continue
+            for note in _directories(project / "notes"):
+                if kind_of(note.name) != "note":
+                    continue
+                for path in note.glob("r*.md"):
+                    if not re.fullmatch(r"r[0-9]{4,}\.md", path.name):
+                        continue
+                    try:
+                        rev = _review(path)
+                        if rev:
+                            yield _row("review", f"{project.name}_{rev.revision_id}", rev.created_at,
+                                       ["markdown"], rev.identity_hash, project_id=project.name,
+                                       project_revision=rev.filed_reference, prompt=rev.subject)
+                    except _ERRORS:
+                        errors.add("review")
+        except _ERRORS:
+            errors.add("review")
+
+
 def _other(source, errors, root):
+    if source == "review":
+        yield from _reviews(errors)
+        return
+    if source == "research":
+        from src.research_lab.service import archived_study
+
+        for path in _directories(root):
+            if not re.fullmatch(r"study-[a-f0-9]{32}", path.name):
+                continue
+            try:
+                archive = archived_study(path)
+                if archive is not None:
+                    info = archive[0]
+                    created = info.pop("created_at")
+                    yield _row(source, path.name[6:], created, ["analysis"], info["report_sha256"], **info)
+            except _ERRORS:
+                errors.add(source)
+        return
     if source == "portfolio":
         yield from _portfolio()
         return
@@ -231,7 +308,10 @@ def _resolve_row(row, root, *, selected, index):
             backtest.verify_manifest(path, count_index=index)
             return
         version, pin, parts = backtest.version(path, variant=row["variant"])
-        latest = backtest.summary(path, catalog_time=True)
+        personal = backtest.personal_summary(path) if not row["variant"] and row["run_id"].startswith("personal-") else None
+        if personal is not None and (not personal or personal["report_sha256"] != pin):
+            raise Changed()
+        latest = backtest.summary(path, personal, catalog_time=True)
         if any(
             latest.get(k) != row.get(k)
             for k in (
@@ -300,6 +380,8 @@ def catalog(
                         str(row.get(k) or "")
                         for k in (
                             "source",
+                            "study_action",
+                            "project_revision",
                             "run_id",
                             "variant",
                             "prompt",
@@ -368,6 +450,36 @@ def export(source, key, version, part, *, variant="", root=None):
     """
     if not SAFE_ID_RE.fullmatch(key) or not version or (variant and source != "backtest"):
         raise ValueError("Invalid report")
+    if source == "review" and part == "markdown":
+        from src.projects.store import default_root
+
+        match = re.fullmatch(r"(prj_[0-9a-f]{12})_(note_[0-9a-f]{12})_r([1-9][0-9]*)", key)
+        if not match:
+            raise ValueError("Invalid review")
+        project_id, note_id, number = match.groups()
+        base = default_root()
+        project = base / project_id
+        notes = project / "notes"
+        note = notes / note_id
+        try:
+            if (base.is_symlink() or not _active_project(project) or notes.is_symlink() or note.is_symlink()):
+                raise Changed()
+            rev = _review(note / f"r{int(number):04d}.md")
+            if not rev or rev.identity_hash != version:
+                raise Changed()
+        except _ERRORS as exc:
+            raise Changed() from exc
+        return rev.content.encode("utf-8"), "text/markdown", f"{key}.md"
+    if source == "research" and part == "analysis":
+        from src.research_lab.service import archived_study
+
+        try:
+            archive = archived_study((root or get_runs_dir()) / f"study-{key}")
+            if not archive or archive[0]["report_sha256"] != version:
+                raise Changed()
+        except _ERRORS as exc:
+            raise Changed() from exc
+        return archive[1], "application/json", f"research-{key}.json"
     if source == "portfolio" and part in ("positions", "analysis") and version == key:
         service = _portfolio_service()
         if service is None:

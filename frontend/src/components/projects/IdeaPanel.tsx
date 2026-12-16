@@ -117,13 +117,20 @@ export function IdeaPanel({ ideaId, onClose, onChanged }: { ideaId: string; onCl
                 {detail.runs.map((link, index) => {
                   const ref = runReference(link.run);
                   const metrics = numericMetrics(link.metrics);
+                  const base = link.study_id ? `/research-lab?job=${encodeURIComponent(link.study_id)}`
+                    : ref.runId ? `/runs/${encodeURIComponent(ref.runId)}` : null;
+                  const target = base && link.report_sha256
+                    ? base + (link.study_id ? "&" : "?") + "report_sha256=" + encodeURIComponent(link.report_sha256)
+                    : base;
                   return (
                     <li key={`${ref.label}-${index}`} className="space-y-2 rounded-md border p-3">
-                      {ref.runId ? <Link className="font-mono text-xs text-primary underline" to={`/runs/${encodeURIComponent(ref.runId)}`}>{ref.label}</Link>
+                      {target && link.available !== false ? <Link className="font-mono text-xs text-primary underline" to={target}>{ref.label}</Link>
                         : <span className="font-mono text-xs">{ref.label}</span>}
-                      {Object.keys(metrics).length > 0 && <MetricsCard metrics={metrics} compact />}
+                      {link.launch_matches === false && <p className="text-xs text-warning">{t("projects.launchChanged")}</p>}
+                      {link.available === false && <p className="text-xs text-warning">{t("projects.changedEvidence")}</p>}
+                      {link.available !== false && Object.keys(metrics).length > 0 && <MetricsCard metrics={metrics} compact />}
                       {link.notes && <p className="text-xs text-muted-foreground">{link.notes}</p>}
-                      {link.validation && (
+                      {link.available !== false && link.validation && (
                         <details className="text-xs">
                           <summary className="cursor-pointer text-muted-foreground">{t("projects.validation")}</summary>
                           <pre className="mt-1 overflow-auto whitespace-pre-wrap rounded bg-muted/40 p-2">{JSON.stringify(link.validation, null, 2)}</pre>
@@ -152,7 +159,9 @@ export function IdeaPanel({ ideaId, onClose, onChanged }: { ideaId: string; onCl
               <Table
                 head={[t("projects.col_date"), t("projects.col_type"), t("projects.col_category"), t("projects.col_sharpe"), t("projects.col_return"), t("projects.col_drawdown"), t("projects.col_ic"), t("projects.col_ir")]}
                 rows={detail.bench_history.map((bench) => [
-                  text(bench.created_at), text(bench.bench_type), text(bench.category), decimal(bench.sharpe),
+                  <>{text(bench.created_at)}{bench.launch_matches === false &&
+                    <span className="block text-warning">{t("projects.launchChanged")}</span>}</>,
+                  text(bench.bench_type), text(bench.category), decimal(bench.sharpe),
                   percent(bench.annual_return), percent(bench.max_drawdown), decimal(bench.ic_mean), decimal(bench.ir),
                 ])}
               />
@@ -164,7 +173,9 @@ export function IdeaPanel({ ideaId, onClose, onChanged }: { ideaId: string; onCl
               <Table
                 head={[t("projects.col_date"), t("projects.col_signal"), t("projects.col_icRatio"), t("projects.col_ir"), t("projects.col_warnings"), t("projects.col_detail")]}
                 rows={detail.decay_history.map((snapshot) => [
-                  text(snapshot.created_at), text(snapshot.decay_signal), decimal(snapshot.ic_ratio), decimal(snapshot.rolling_ir),
+                  <>{text(snapshot.created_at)}{snapshot.definition_matches !== true &&
+                    <p className="text-xs text-warning">{t(snapshot.definition_matches === false
+                      ? "projects.scanChanged" : "projects.scanUnknown")}</p>}</>, text(snapshot.decay_signal), decimal(snapshot.ic_ratio), decimal(snapshot.rolling_ir),
                   String(snapshot.consecutive_warnings ?? 0), text(snapshot.detail),
                 ])}
               />
@@ -178,7 +189,8 @@ export function IdeaPanel({ ideaId, onClose, onChanged }: { ideaId: string; onCl
                 <Table
                   head={[t("projects.col_regime"), t("projects.col_trades"), t("projects.col_return"), t("projects.col_excess"), t("projects.col_sharpe"), t("projects.col_drawdown"), t("projects.col_quality"), t("projects.col_decay"), t("projects.col_warnings")]}
                   rows={evidenceRows.map((row) => [
-                    text(row.regime), String(row.trades_in_regime ?? "—"), percent(row.return_in_regime), percent(row.excess_in_regime),
+                    <>{text(row.regime)}{row.definition_matches === false &&
+                      <p className="text-xs text-warning">{t("projects.scanChanged")}</p>}</>, String(row.trades_in_regime ?? "—"), percent(row.return_in_regime), percent(row.excess_in_regime),
                     decimal(row.sharpe_in_regime), percent(row.max_drawdown_in_regime), text(row.evidence_quality), text(row.decay_status),
                     (row.warnings ?? []).length ? <ul className="space-y-1">{row.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul> : "—",
                   ])}

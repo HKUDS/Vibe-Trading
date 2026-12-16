@@ -17,6 +17,8 @@ from __future__ import annotations
 
 from src.trading.types import READ_CAPABILITIES, TradingProfile
 
+_READS = READ_CAPABILITIES + ("instruments.search",)
+
 UPBIT_PROFILES: tuple[TradingProfile, ...] = (
     TradingProfile(
         id="upbit-paper-sdk",
@@ -24,7 +26,7 @@ UPBIT_PROFILES: tuple[TradingProfile, ...] = (
         label="Upbit Paper · REST (Korea)",
         environment="paper",
         transport="broker_sdk",
-        capabilities=READ_CAPABILITIES,
+        capabilities=_READS,
         readonly=True,
         config={"profile": "paper"},
         notes=(
@@ -39,12 +41,13 @@ UPBIT_PROFILES: tuple[TradingProfile, ...] = (
         label="Upbit Paper · REST Trade (Korea)",
         environment="paper",
         transport="broker_sdk",
-        capabilities=READ_CAPABILITIES + ("orders.place",),
+        capabilities=_READS + ("orders.place",),
         readonly=False,
+        local_orders=True,
         config={"profile": "paper"},
         notes=(
             "Places PAPER orders simulated locally using a live Upbit quote "
-            "— no real money at risk. Paper-only by design: Upbit exposes no "
+            "with immediate fill or refusal. No cancellation. Order reads use the broker account. Upbit exposes no "
             "runtime paper/live discriminator, so live order placement is "
             "not supported."
         ),
@@ -55,7 +58,7 @@ UPBIT_PROFILES: tuple[TradingProfile, ...] = (
         label="Upbit Live · REST Read-Only (Korea)",
         environment="live",
         transport="broker_sdk",
-        capabilities=READ_CAPABILITIES,
+        capabilities=_READS,
         readonly=True,
         config={"profile": "live-readonly"},
         notes=(

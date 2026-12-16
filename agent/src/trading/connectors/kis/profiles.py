@@ -26,9 +26,9 @@ KIS_PROFILES: tuple[TradingProfile, ...] = (
         label="KIS Paper · REST (Korea)",
         environment="paper",
         transport="broker_sdk",
-        capabilities=READ_CAPABILITIES,
+        capabilities=READ_CAPABILITIES + ("instruments.search",),
         readonly=True,
-        config={"profile": "paper"},
+        config={"profile": "paper", "readonly": True},
         notes=(
             "Reads a genuine KIS 모의투자 (paper) account via KIS's own paper "
             "host — a real sandbox, not local simulation."
@@ -42,7 +42,7 @@ KIS_PROFILES: tuple[TradingProfile, ...] = (
         transport="broker_sdk",
         capabilities=READ_CAPABILITIES + ("orders.place",),
         readonly=False,
-        config={"profile": "paper"},
+        config={"profile": "paper", "readonly": False},
         notes=(
             "Places orders against KIS's own 모의투자 (paper) trading server — "
             "a real broker-side sandbox account, not a local simulation. No "
@@ -56,7 +56,7 @@ KIS_PROFILES: tuple[TradingProfile, ...] = (
         label="KIS Live · REST Read-Only (Korea)",
         environment="live",
         transport="broker_sdk",
-        capabilities=READ_CAPABILITIES,
+        capabilities=READ_CAPABILITIES + ("instruments.search",),
         readonly=True,
         config={"profile": "live-readonly"},
         notes=(

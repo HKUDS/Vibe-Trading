@@ -77,7 +77,8 @@ class DeliveryRecord:
     Attributes:
         status: Outbox state for this firing.
         session_id: The session whose terminal result is to be delivered.
-        briefing_sha256: Digest of the first completed reply, for local replay checks.
+        briefing_sha256: Digest of the first completed project reply, for local replay checks.
+        project_id: Project selected at dispatch. Never infer from a later job edit.
         key: Idempotency key. A send is refused when a record with the same
             key is already ``SENT``, so a restarted poller, a retried sweep and
             an event arriving twice cannot produce a second message.
@@ -96,6 +97,7 @@ class DeliveryRecord:
     attempts: int = 0
     updated_at: Optional[int] = None
     provider_message_id: Optional[str] = None
+    project_id: Optional[str] = None
     briefing_sha256: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
@@ -108,6 +110,7 @@ class DeliveryRecord:
             "attempts": self.attempts,
             "updated_at": self.updated_at,
             "provider_message_id": self.provider_message_id,
+            **({"project_id": self.project_id} if self.project_id else {}),
             **({"briefing_sha256": self.briefing_sha256} if self.briefing_sha256 else {}),
         }
 
@@ -130,6 +133,7 @@ class DeliveryRecord:
             return cls()
         if not isinstance(data, dict):
             raise TypeError("'delivery' must be an object or null")
+        validate_project_target(data.get("project_id"))
         raw_status = data.get("status", DeliveryStatus.NONE.value)
         try:
             status = DeliveryStatus(raw_status)
@@ -153,6 +157,7 @@ class DeliveryRecord:
             attempts=attempts,
             updated_at=updated_at,
             provider_message_id=data.get("provider_message_id"),
+            project_id=data.get("project_id"),
             briefing_sha256=data.get("briefing_sha256"),
         )
 
@@ -298,6 +303,12 @@ class ScheduledResearchJob:
     execution_result: Optional[str] = None
     run_history: list[dict[str, Any]] = field(default_factory=list)
     delivery_revision: int = 0
+    # Private SQLite state while filing. Never include in API, tool or notification projections.
+    _review_snapshot: Optional[dict] = field(default=None, init=False, repr=False, compare=False)
+    # Retain the last filing even after failures push it out of run_history.
+    _last_project_revision: Optional[str] = field(default=None, init=False, repr=False, compare=False)
+    # One dispatch only. The stored schedule keeps its project for the next attempt.
+    project_attachment_failed: bool = field(default=False, init=False, repr=False, compare=False)
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialize to a plain JSON-serializable dict.

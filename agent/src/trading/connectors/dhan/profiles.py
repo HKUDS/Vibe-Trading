@@ -1,8 +1,6 @@
 """Built-in Dhan connector profiles.
 
-Dhan (https://dhan.co) is an Indian discount broker with free API access.
-Supports NSE/BSE equities, F&O (NIFTY/BANKNIFTY options), currency, and
-commodity segments.
+The shared quote and history entry points take a numeric NSE equity security ID.
 
 Paper-only by design: Dhan exposes no sandbox and no runtime paper/live
 discriminator — a single Access Token reads the same account whether the
@@ -17,6 +15,8 @@ from __future__ import annotations
 
 from src.trading.types import READ_CAPABILITIES, TradingProfile
 
+_READS = READ_CAPABILITIES + ("instruments.search",)
+
 DHAN_PROFILES: tuple[TradingProfile, ...] = (
     TradingProfile(
         id="dhan-paper-sdk",
@@ -24,14 +24,12 @@ DHAN_PROFILES: tuple[TradingProfile, ...] = (
         label="Dhan Paper · dhanhq (India)",
         environment="paper",
         transport="broker_sdk",
-        capabilities=READ_CAPABILITIES,
+        capabilities=_READS,
         readonly=True,
         config={"profile": "paper"},
         notes=(
-            "Reads real-time Indian market data (NSE/BSE) via Dhan's free API. "
-            "Paper vs live is operator-declared (the API exposes no runtime "
-            "discriminator). Supports equities, F&O (NIFTY/BANKNIFTY options), "
-            "currency, commodity."
+            "Reads the configured account, including day positions and broker orders. "
+            "Paper and live reads share credentials. Use numeric NSE equity IDs for quotes and history."
         ),
     ),
     TradingProfile(
@@ -40,15 +38,11 @@ DHAN_PROFILES: tuple[TradingProfile, ...] = (
         label="Dhan Paper · dhanhq Trade (India)",
         environment="paper",
         transport="broker_sdk",
-        capabilities=READ_CAPABILITIES + ("orders.place",),
+        capabilities=_READS + ("orders.place",),
         readonly=False,
+        local_orders=True,
         config={"profile": "paper"},
-        notes=(
-            "Places PAPER orders simulated locally using real Dhan market data "
-            "— no real money at risk. Paper-only by design: Dhan exposes no "
-            "runtime paper/live discriminator, so live order placement is not "
-            "supported. Supports NSE equities and F&O (NIFTY/BANKNIFTY options)."
-        ),
+        notes="Local pending orders only. No matching engine. Account and position reads use the broker account.",
     ),
     TradingProfile(
         id="dhan-live-sdk-readonly",
@@ -56,12 +50,12 @@ DHAN_PROFILES: tuple[TradingProfile, ...] = (
         label="Dhan Live · dhanhq Read-Only (India)",
         environment="live",
         transport="broker_sdk",
-        capabilities=READ_CAPABILITIES,
+        capabilities=_READS,
         readonly=True,
         config={"profile": "live-readonly"},
         notes=(
-            "Reads a live Dhan account (account, positions, orders, quotes, "
-            "history). Order placement is not exposed in this profile."
+            "Read-only account, day positions and broker orders. Use numeric NSE equity IDs for "
+            "quotes and history. Day positions exclude the separate holdings book."
         ),
     ),
 )

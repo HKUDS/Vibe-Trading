@@ -37,6 +37,16 @@ describe("report evidence", () => {
     expect(episode.recoveryTime).toBe("2026-01-02");
   });
 
+  it("uses the personal ledger's final close and total return without a ret column", () => {
+    const cash = initialCapital({
+      ...run,
+      run_card: {schema_version: "personal-v1", metrics: {total_return: 0.08}},
+      artifacts_equity_csv: rows.map(({timestamp, equity}) => ({timestamp, equity})),
+    });
+    expect(cash).toBeCloseTo(100);
+    expect(computeMonthlyReturns(normalizeEquitySeries(rows), cash)[0].ret).toBeCloseTo(-0.1);
+  });
+
   it("prefers recorded funding, keeps zero balances and never treats blank balances or returns as zero", () => {
     const cash = initialCapital({...run, run_card: {backtest: {initial_cash: 200}}, artifacts_equity_csv: rows});
     expect(cash).toBe(200);

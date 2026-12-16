@@ -321,6 +321,7 @@ def _post_trade_gross_exposure(
     *,
     symbol: str,
     signed_order_notional: float,
+    separate_tickets: bool = False,
 ) -> float | None:
     """Return gross exposure after applying one signed order to its symbol.
 
@@ -331,6 +332,17 @@ def _post_trade_gross_exposure(
     rows = _coerce_position_rows(positions)
     if rows is None:
         return None
+
+    # An opposing MT5 deal can open a second ticket. Never credit a
+    # reduction against an existing position without confirmed netting.
+    if separate_tickets:
+        gross = abs(signed_order_notional)
+        for row in rows:
+            value = _position_market_value(row)
+            if not _position_symbol(row) or value is None or value <= 0:
+                return None
+            gross += value
+        return gross if math.isfinite(gross) else None
 
     by_symbol: dict[str, float] = {}
     for row in rows:
@@ -528,6 +540,14 @@ def check_mandate(
             detail=f"{symbol} is on the mandate exclude list",
         )
 
+    if symbol not in universe.allowed_symbols:
+        return _breach(
+            broker=broker, remote_tool=remote_tool, intent=intent,
+            kind=BREACH_KIND_UNIVERSE, limit="allowed_symbols",
+            limit_value=0.0, attempted_value=0.0,
+            detail=f"{symbol} is outside the approved symbols. Review a new mandate.",
+        )
+
     # 2. Instrument-type allowance (empty == deny all, fail-closed).
     if intent.instrument_type not in caps.allowed_instruments:
         return _breach(
@@ -583,7 +603,16 @@ def check_mandate(
         positions,
         symbol=symbol,
         signed_order_notional=signed_order,
+        separate_tickets=broker == "mt5" and not (
+            isinstance(positions, dict) and positions.get("netting") is True
+            and intent.limit_price is None and intent.quantity is not None
+        ),
     )
+    # A pending order may never fill. Never net it against existing or
+    # proposed trades, even on retail netting accounts.
+    if broker in {"mt5", "tiger", "futu", "alpaca"} and post_exposure is not None and isinstance(positions, dict):
+        reserve = _as_float(positions.get("pending_usd", 0))
+        post_exposure = post_exposure + reserve if reserve is not None and reserve >= 0 else None
     if post_exposure is None:
         return _breach(
             broker=broker, remote_tool=remote_tool, intent=intent,
@@ -830,52 +859,3 @@ def market_cap_usd(symbol: str, asset_class: AssetClass) -> float | None:
 account_balance_market_value = _account_balance_market_value
 coerce_position_rows = _coerce_position_rows
 positions_market_value = _positions_market_value
-
-
-def describe_intent(intent: OrderIntent | None) -> str | None:
-    """Summarize the order for both transports.
-
-    Args:
-        intent: Parsed order, if available.
-
-    Returns:
-        Side, size, symbol and instrument type, or None without an intent.
-    """
-    if intent is None:
-        return None
-    size = (
-        f"${intent.notional_usd:g}"
-        if intent.notional_usd is not None
-        else f"{intent.quantity:g} units"
-        if intent.quantity is not None
-        else "?"
-    )
-    return f"{intent.side} {size} {intent.symbol} ({intent.instrument_type.value})"
-
-
-def _parse_expiry(raw: str) -> datetime | None:
-    """Use the same strict ISO parser at the runner and both order gates."""
-    try:
-        expires = datetime.fromisoformat(raw)
-    except (TypeError, ValueError):
-        return None
-    if expires.tzinfo is None:
-        return expires.replace(tzinfo=timezone.utc)
-    return expires
-
-
-def mandate_expired(mandate: Mandate, now: datetime | None = None) -> bool:
-    """Return whether the mandate is past its ``expires_at`` (fail-closed).
-
-    An unparseable ``expires_at`` is treated as expired (fail-closed): a
-    live mandate with a malformed expiry must not keep trading.
-
-    Args:
-        mandate: Current trading mandate.
-        now: Optional aware runner clock, defaulting to the current UTC time.
-
-    Returns:
-        True for expired or malformed consent.
-    """
-    expires = _parse_expiry(mandate.consent.expires_at)
-    return expires is None or (now or datetime.now(timezone.utc)) >= expires

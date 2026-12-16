@@ -170,7 +170,11 @@ def replay(study: Study, model, begin, end, *, instruments=None, matched=False, 
             for c in study.ledger[d.isoformat()]["entries"]
             if study.universe[c] < d.isoformat()
         ]
-        nav = [dict(r) for r in db.execute("SELECT * FROM nav ORDER BY date")]
+        query = "SELECT * FROM nav ORDER BY date"
+        if matched:
+            query = """SELECT n.*, h.marks AS closing_marks FROM nav n
+                       LEFT JOIN nav_holdings h USING(account_id,date) ORDER BY n.date"""
+        nav = [dict(r) for r in db.execute(query)]
         fills = [
             dict(r)
             for r in db.execute("""SELECT f.session_date, symbol, side, f.qty, price, fee
@@ -190,6 +194,10 @@ def learn(study: Study, *, instruments=None, hk_lot_sizes=None) -> dict:
     Returns:
         Diagnostics on both quarters. A strategy is published only on success.
     """
+    # A refresh can append trades after both completed quarters. Keep the
+    # evidence for reconciliation, but never publish from an unfunded journal.
+    invalid = next((day.date().isoformat() for day in sorted(study.unfunded)
+                    if study.ledger[day.date().isoformat()]["entries"]), None)
     periods = study.dates.to_period("Q")
     reports = []
     model = None
@@ -200,6 +208,8 @@ def learn(study: Study, *, instruments=None, hk_lot_sizes=None) -> dict:
         end = int((periods <= quarter).sum())
         report = {"quarter": str(quarter), "passed": False}
         try:
+            if invalid:
+                raise ValueError(f"journal_nonpositive_capital: {invalid}")
             if not (periods == quarter).any():
                 raise ValueError("missing_quarter")
             candidate, valid = fit(study, end)

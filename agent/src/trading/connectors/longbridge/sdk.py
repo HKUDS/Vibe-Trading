@@ -1,8 +1,8 @@
 """Read-only Longbridge (LongPort OpenAPI) connector via the official SDK.
 
 Wraps ``TradeContext`` / ``QuoteContext`` for the five read operations the
-trading layer exposes (account / positions / orders / quote / history). No
-order-placement method is exposed here.
+trading layer exposes (account / positions / orders / quote / history). Order submission and
+cancellation operate only on local simulated receipts.
 
 Auth is static-key (App Key + App Secret + Access Token). The SDK was renamed
 from ``longport`` to ``longbridge``; this module imports whichever is installed.
@@ -17,16 +17,19 @@ environment.
 
 from __future__ import annotations
 
+from src.trading.connectors._shared import save_private_config
 import json
-from dataclasses import asdict, dataclass, field
+import math
 from datetime import datetime, timezone
 from decimal import Decimal
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Mapping
 
 from src.config.paths import get_runtime_root
-from src.trading.connectors._shared import save_private_config
+from src.trading.local_orders import LocalOrders
+from src.trading.connectors._book_reads import numeric
 from src.trading.connectors.longbridge.credentials import (
     LongbridgeCredentialError,
     resolve_longbridge_credentials,
@@ -318,8 +321,7 @@ def get_account_snapshot(config: LongbridgeConfig | None = None) -> dict[str, An
     """Fetch account balances for the configured account."""
     cfg = config or build_config()
     trade = _trade_context(cfg)
-    balances = _call(trade, "account_balance")
-    rows = [_balance_to_dict(item) for item in _as_iter(balances)]
+    rows = _read_balances(trade)
     return {
         "status": "ok",
         "profile": cfg.profile,
@@ -329,11 +331,10 @@ def get_account_snapshot(config: LongbridgeConfig | None = None) -> dict[str, An
 
 
 def get_positions(config: LongbridgeConfig | None = None) -> dict[str, Any]:
-    """Fetch current stock positions for the configured account."""
+    """Fetch stock and fund positions for the configured account."""
     cfg = config or build_config()
     trade = _trade_context(cfg)
-    response = _call(trade, "stock_positions")
-    rows = [_position_to_dict(item) for item in _iter_positions(response)]
+    rows = _read_positions(trade)
     return {"status": "ok", "profile": cfg.profile, "paper_guard": "config_declared", "positions": rows}
 
 
@@ -341,11 +342,8 @@ def get_account_and_positions(config: LongbridgeConfig | None = None) -> dict[st
     """Fetch account balances and positions through one native trade context."""
     cfg = config or build_config()
     trade = _trade_context(cfg)
-    balances = [_balance_to_dict(item) for item in _as_iter(_call(trade, "account_balance"))]
-    positions = [
-        _position_to_dict(item)
-        for item in _iter_positions(_call(trade, "stock_positions"))
-    ]
+    balances = _read_balances(trade)
+    positions = _read_positions(trade)
     common = {
         "status": "ok",
         "profile": cfg.profile,
@@ -382,6 +380,40 @@ def _is_open_order(row: dict[str, Any]) -> bool:
     return _normalize_status(row.get("status")) not in _TERMINAL_ORDER_STATUSES
 
 
+def _today_rows(trade, *, executions=False):
+    method = "today_executions" if executions else "today_orders"
+    try:
+        rows = _call(trade, method)
+    except Exception:
+        raise LongbridgeConfigError(f"Longbridge {method} failed. Check SDK access and retry.") from None
+    error = f"Invalid Longbridge {method} response. Check SDK version and retry."
+    if not isinstance(rows, (list, tuple)):
+        raise LongbridgeConfigError(error)
+    seen = set()
+    result = []
+    for raw in rows:
+        row = _execution_to_dict(raw) if executions else _order_to_dict(raw)
+        key = row["trade_id" if executions else "order_id"]
+        required = (key, row["symbol"], row["order_id"], row["side"] if executions else row["status"])
+        if (not all(isinstance(field, str) and field.strip() for field in required)
+                or key in seen or not numeric(row["quantity"]) or float(row["quantity"]) <= 0):
+            raise LongbridgeConfigError(error)
+        seen.add(key)
+        if executions:
+            if row["side"] not in ("Buy", "Sell") or not numeric(row["price"]) or float(row["price"]) <= 0:
+                raise LongbridgeConfigError(error)
+            try:
+                datetime.fromisoformat(row["trade_done_at"])
+            except ValueError:
+                raise LongbridgeConfigError(error) from None
+        elif (_normalize_status(row["status"]) in {"", "unknown"}
+              or isinstance(_obj_get(raw, "status"), (int, float, list, dict))
+              or any(row[k] is not None and not numeric(row[k]) for k in ("price", "executed_price", "executed_quantity"))):
+            raise LongbridgeConfigError(error)
+        result.append(row)
+    return result
+
+
 def get_open_orders(config: LongbridgeConfig | None = None, *, include_executions: bool = False) -> dict[str, Any]:
     """Fetch today's still-open orders and, optionally, today's executions.
 
@@ -391,17 +423,16 @@ def get_open_orders(config: LongbridgeConfig | None = None, *, include_execution
     """
     cfg = config or build_config()
     trade = _trade_context(cfg)
-    orders = _call(trade, "today_orders")
-    mapped = [_order_to_dict(item) for item in _as_iter(orders)]
+    mapped = _today_rows(trade)
     result: dict[str, Any] = {
         "status": "ok",
         "profile": cfg.profile,
         "paper_guard": "config_declared",
+        "execution_scope": "longbridge_today",
         "open_orders": [row for row in mapped if _is_open_order(row)],
     }
     if include_executions:
-        execs = _safe_call(trade, "today_executions")
-        result["executions"] = [_execution_to_dict(item) for item in _as_iter(execs)]
+        result["executions"] = _today_rows(trade, executions=True)
     return result
 
 
@@ -442,10 +473,10 @@ def get_historical_bars(
     **_: Any,
 ) -> dict[str, Any]:
     """Fetch historical OHLCV candlesticks for ``symbol`` (``period`` canonical)."""
+    period_enum, adjust_enum = _candlestick_enums(period)
     cfg = config or build_config()
     quote_ctx = _quote_context(cfg)
     clean = symbol.strip().upper()
-    period_enum, adjust_enum = _candlestick_enums(period)
     bars = _call(quote_ctx, "candlesticks", clean, period_enum, int(limit), adjust_enum)
     return {
         "status": "ok",
@@ -459,18 +490,11 @@ def get_historical_bars(
 # Order placement — PAPER ONLY (no runtime paper/live discriminator exists)
 # ---------------------------------------------------------------------------
 
-#: Message used by both order entry points when the config is not a paper
-#: profile. Longbridge exposes no API field that distinguishes paper from live,
-#: so we structurally refuse anything that is not the declared paper profile —
-#: this connector can never place a live order by design.
-_PAPER_ONLY_ERROR = (
-    "Longbridge order placement is paper-only (no runtime paper/live "
-    "discriminator); live orders are not supported."
-)
+_PAPER_ONLY_ERROR = "Longbridge orders are paper-only local simulations. Broker writes are disabled."
 
-_SIDE_MAP = {"buy": "Buy", "sell": "Sell"}
-_ORDER_TYPE_MAP = {"market": "MO", "limit": "LO"}
-_TIF_MAP = {"day": "Day"}
+
+_local = LocalOrders("longbridge")
+simulated_orders = _local.simulated_orders
 
 
 def place_order(
@@ -484,16 +508,7 @@ def place_order(
     limit_price: float | None = None,
     time_in_force: str = "day",
 ) -> dict[str, Any]:
-    """Place a PAPER-ONLY stock order via the Longbridge ``TradeContext``.
-
-    Longbridge exposes no runtime paper/live discriminator (paper vs live is
-    only the loaded Access Token), so this connector is structurally capped at
-    paper: the very first check refuses any config whose ``environment`` is not
-    ``paper``. There is therefore no live order path here, by design.
-
-    The order is submitted against whatever account the loaded paper Access
-    Token points at. The connector only executes; authorization (mandate gate,
-    kill switch) is the caller's responsibility.
+    """Record a local pending order. Never submit it through TradeContext.
 
     Args:
         config: Resolved :class:`LongbridgeConfig`. Must be a paper profile.
@@ -520,8 +535,7 @@ def place_order(
 
     # ---- input validation (fail closed before touching the SDK) ----
     side_key = str(side or "").strip().lower()
-    side_attr = _SIDE_MAP.get(side_key)
-    if side_attr is None:
+    if side_key not in {"buy", "sell"}:
         return {"status": "error", "error": "side must be 'buy' or 'sell'"}
 
     if (quantity is None) == (notional is None):
@@ -533,15 +547,16 @@ def place_order(
         qty = float(quantity)
     except (TypeError, ValueError):
         return {"status": "error", "error": "quantity must be a number"}
-    if qty <= 0:
+    if not math.isfinite(qty) or qty <= 0:
         return {"status": "error", "error": "quantity must be positive"}
 
     type_key = str(order_type or "").strip().lower()
-    type_attr = _ORDER_TYPE_MAP.get(type_key)
-    if type_attr is None:
+    if type_key not in {"market", "limit"}:
         return {"status": "error", "error": "order_type must be 'market' or 'limit'"}
 
     px: float | None = None
+    if type_key == "market" and limit_price is not None:
+        return {"status": "error", "error": "market order cannot specify limit_price"}
     if type_key == "limit":
         if limit_price is None:
             return {"status": "error", "error": "limit order requires limit_price"}
@@ -549,101 +564,35 @@ def place_order(
             px = float(limit_price)
         except (TypeError, ValueError):
             return {"status": "error", "error": "limit_price must be a number"}
-        if px <= 0:
+        if not math.isfinite(px) or px <= 0:
             return {"status": "error", "error": "limit_price must be positive"}
 
     tif_key = str(time_in_force or "").strip().lower()
-    tif_attr = _TIF_MAP.get(tif_key)
-    if tif_attr is None:
+    if tif_key != "day":
         return {"status": "error", "error": "time_in_force must be 'day'"}
 
     clean_symbol = str(symbol or "").strip().upper()
     if not clean_symbol:
         return {"status": "error", "error": "symbol is required"}
 
-    # ---- resolve SDK enums + build + submit ----
-    try:
-        from decimal import Decimal
-
-        openapi = _require_openapi()
-        order_type_enum = getattr(getattr(openapi, "OrderType"), type_attr)
-        order_side_enum = getattr(getattr(openapi, "OrderSide"), side_attr)
-        tif_enum = getattr(getattr(openapi, "TimeInForceType"), tif_attr)
-
-        kwargs: dict[str, Any] = {
-            "symbol": clean_symbol,
-            "order_type": order_type_enum,
-            "side": order_side_enum,
-            "submitted_quantity": Decimal(str(qty)),
-            "time_in_force": tif_enum,
-        }
-        if type_key == "limit":
-            kwargs["submitted_price"] = Decimal(str(px))
-
-        trade = _trade_context(config)
-        response = _call(trade, "submit_order", **kwargs)
-        order_id = _obj_get(response, "order_id", None)
-    except Exception as exc:  # noqa: BLE001 - fail closed, never raise to caller
-        return {"status": "error", "error": str(exc)}
-
-    if order_id is None:
-        return {"status": "error", "error": "Longbridge did not return an order id"}
-
-    return {
-        "status": "ok",
-        "order_id": str(order_id),
-        "symbol": clean_symbol,
-        "side": side_key,
-        "profile": config.profile,
-        "paper_guard": "config_declared",
-        "order_type": type_key,
-        "quantity": qty,
-        "limit_price": px,
-        "time_in_force": tif_key,
-    }
+    return _local.place(config, notional=notional, symbol=clean_symbol, side=side_key,
+                        quantity=qty, order_type=type_key, limit_price=px, time_in_force=tif_key)
 
 
 def cancel_order(config: LongbridgeConfig, order_id: Any, *, symbol: str | None = None) -> dict[str, Any]:
-    """Cancel a PAPER-ONLY order via the Longbridge ``TradeContext``.
-
-    Like :func:`place_order`, the very first check refuses any config whose
-    ``environment`` is not ``paper`` — this connector never cancels a live
-    order. Longbridge cancels by order id; ``symbol`` is echoed back only for
-    caller convenience. Never raises: every failure is returned in the envelope.
+    """Cancel exactly one outstanding simulation receipt.
 
     Args:
-        config: Resolved :class:`LongbridgeConfig`. Must be a paper profile.
-        order_id: The order id returned by :func:`place_order`.
-        symbol: Optional symbol, echoed back; Longbridge cancels by id and does
-            not require it.
+        config: Selected paper configuration.
+        order_id: Locally issued receipt.
+        symbol: Optional listing to match in addition to the receipt.
 
     Returns:
-        ``{"status": "ok", "order_id": str, "profile", ...}`` on success,
-        otherwise ``{"status": "error", "error": str}``.
+        Local cancellation result. Never acknowledges broker orders.
     """
-    # ---- HARD GUARD: structurally paper-only (must run before anything) ----
     if config.environment != "paper":
         return {"status": "error", "error": _PAPER_ONLY_ERROR}
-
-    if order_id is None or str(order_id).strip() == "":
-        return {"status": "error", "error": "order_id is required"}
-
-    clean_id = str(order_id).strip()
-    try:
-        trade = _trade_context(config)
-        _call(trade, "cancel_order", clean_id)
-    except Exception as exc:  # noqa: BLE001 - fail closed, never raise to caller
-        return {"status": "error", "error": str(exc)}
-
-    result: dict[str, Any] = {
-        "status": "ok",
-        "order_id": clean_id,
-        "profile": config.profile,
-        "paper_guard": "config_declared",
-    }
-    if symbol is not None:
-        result["symbol"] = str(symbol).strip().upper()
-    return result
+    return _local.cancel(config, order_id, symbol)
 
 
 # ---------------------------------------------------------------------------
@@ -726,8 +675,8 @@ _PERIOD_MAP = {
     "30m": "Min_30",
     "1h": "Min_60",
     "1H": "Min_60",
-    "4h": "Min_60",
-    "4H": "Min_60",
+    "4h": "Min_240",
+    "4H": "Min_240",
     "1d": "Day",
     "1D": "Day",
     "1w": "Week",
@@ -738,12 +687,16 @@ _PERIOD_MAP = {
 
 def _candlestick_enums(period: str):
     """Map a period string to the SDK ``Period`` and ``AdjustType`` enums."""
+    attr = _PERIOD_MAP.get(str(period).strip())
+    if not attr:
+        raise LongbridgeConfigError(f"Unsupported Longbridge period. Choose from {', '.join(_PERIOD_MAP)}")
     openapi = _require_openapi()
-    period_cls = getattr(openapi, "Period")
-    adjust_cls = getattr(openapi, "AdjustType")
-    attr = _PERIOD_MAP.get(period.strip(), "Day")
-    period_enum = getattr(period_cls, attr, getattr(period_cls, "Day"))
-    adjust_enum = getattr(adjust_cls, "NoAdjust", getattr(adjust_cls, "ForwardAdjust", None))
+    period_enum = getattr(openapi.Period, attr, None)
+    if period_enum is None:
+        raise LongbridgeConfigError(f"Installed Longbridge SDK lacks Period.{attr}. Update the SDK.")
+    adjust_enum = getattr(openapi.AdjustType, "NoAdjust", None)
+    if adjust_enum is None:
+        raise LongbridgeConfigError("Installed Longbridge SDK lacks AdjustType.NoAdjust. Update the SDK.")
     return period_enum, adjust_enum
 
 
@@ -817,13 +770,56 @@ def _float_or_none(value: Any) -> float | None:
 
 
 def _iter_positions(response: Any) -> list[Any]:
-    """Flatten ``stock_positions`` channels into a flat position list."""
+    """Flatten explicit SDK channels without treating missing lists as empty."""
     channels = _obj_get(response, "channels")
-    if channels is None:
-        return _as_iter(response)
+    if not isinstance(channels, (list, tuple)):
+        raise LongbridgeConfigError("Check Longbridge position channels and SDK version.")
     rows: list[Any] = []
-    for channel in _as_iter(channels):
-        rows.extend(_as_iter(_obj_get(channel, "positions")))
+    for channel in channels:
+        positions = _obj_get(channel, "positions")
+        if not isinstance(positions, (list, tuple)):
+            raise LongbridgeConfigError("Incomplete Longbridge positions. Check account permissions.")
+        rows.extend(positions)
+    return rows
+
+
+def _read_balances(trade):
+    balances = _call(trade, "account_balance")
+    if not isinstance(balances, (list, tuple)) or not balances:
+        raise LongbridgeConfigError("No Longbridge balance. Check HK or SG account access.")
+    rows = [_balance_to_dict(item) for item in balances]
+    seen = set()
+    for row in rows:
+        currency = str(row["currency"] or "").strip().upper()
+        if (not currency or currency in seen or not numeric(row["net_assets"])
+                or not numeric(row["total_cash"])):
+            raise LongbridgeConfigError("Check Longbridge balance currencies, cash and net assets.")
+        seen.add(currency)
+    return rows
+
+
+def _read_positions(trade):
+    rows = [_position_to_dict(item) for item in _iter_positions(_call(trade, "stock_positions"))]
+    for item in _iter_positions(_call(trade, "fund_positions")):
+        nav = _obj_get(item, "current_net_asset_value")
+        day = _obj_get(item, "net_asset_value_day")
+        if not numeric(nav) or float(nav) < 0 or not isinstance(day, datetime):
+            raise LongbridgeConfigError("Check Longbridge fund NAV and valuation date.")
+        rows.append({
+            "symbol": _obj_get(item, "counter_id"),
+            "symbol_name": _obj_get(item, "symbol_name"),
+            "asset_type": "fund",
+            "market": "FUND",
+            "quantity": _float_or_none(_obj_get(item, "holding_units")),
+            "currency": _obj_get(item, "currency"),
+            "cost_price": _float_or_none(_obj_get(item, "cost_net_asset_value")),
+            "market_price": float(nav) if float(nav) > 0 else None,
+            "price_as_of": day.astimezone(timezone.utc).isoformat() if float(nav) > 0 else None,
+        })
+    for row in rows:
+        if (not str(row["symbol"] or "").strip() or not str(row["currency"] or "").strip()
+                or not numeric(row["quantity"]) or not numeric(row["cost_price"])):
+            raise LongbridgeConfigError("Check Longbridge position symbols, currencies, units and costs.")
     return rows
 
 
@@ -876,7 +872,7 @@ def _position_to_dict(item: Any) -> dict[str, Any]:
         "available_quantity": _float_or_none(_first(item, ("available_quantity",))),
         "cost_price": _float_or_none(_first(item, ("cost_price",))),
         "currency": _first(item, ("currency",)),
-        "market": str(_first(item, ("market",), "")),
+        "market": str(_first(item, ("market",), "")).removeprefix("Market."),
     }
 
 
@@ -901,6 +897,7 @@ def _execution_to_dict(item: Any) -> dict[str, Any]:
     return {
         "order_id": _first(item, ("order_id",)),
         "trade_id": _first(item, ("trade_id",)),
+        "side": str(_obj_get(item, "side", "")).removeprefix("OrderSide."),
         "symbol": _first(item, ("symbol",)),
         "quantity": _float_or_none(_first(item, ("quantity",))),
         "price": _float_or_none(_first(item, ("price",))),

@@ -1773,6 +1773,7 @@
    {
     "choices": [
      "list",
+     "lookup",
      "init",
      "validate",
      "install",
@@ -2748,6 +2749,21 @@
     ],
     "required": false,
     "type": null
+   },
+   {
+    "choices": null,
+    "const": "True",
+    "default": "False",
+    "dest": "evidence",
+    "help": "Show per-profile handler checks and portfolio reads as JSON",
+    "kind": "_StoreTrueAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "--evidence"
+    ],
+    "required": false,
+    "type": null
    }
   ],
   "description": null,
@@ -2762,12 +2778,80 @@
    {
     "description": null,
     "dests": [
-     "help"
+     "help",
+     "evidence"
     ],
     "title": "options"
    }
   ],
   "help": "List selectable connector profiles"
+ },
+ "/connector/lookup": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "profile",
+    "help": "Read-only Binance, OKX, Upbit, KIS, Zerodha, Shoonya, mStock or Dhan profile ID",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [],
+    "required": null,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "symbol",
+    "help": "BTC-USDT, KRW-BTC, 005930.KS, 247540.KQ, RELIANCE.NS or 500325.BO",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [],
+    "required": null,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [
+     "profile",
+     "symbol"
+    ],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Look up an exact public listing without account access"
  },
  "/connector/orders": {
   "arguments": [
@@ -2874,6 +2958,51 @@
     ],
     "required": false,
     "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "execution_cursor",
+    "help": "Trading 212 next_page_path from the previous --include-executions read",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--execution-cursor"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "symbol",
+    "help": "Binance spot pair filter, required for Binance executions",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--symbol"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "connection_id",
+    "help": null,
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--connection-id"
+    ],
+    "required": false,
+    "type": null
    }
   ],
   "description": null,
@@ -2895,7 +3024,10 @@
      "port",
      "client_id",
      "account",
-     "include_executions"
+     "include_executions",
+     "execution_cursor",
+     "symbol",
+     "connection_id"
     ],
     "title": "options"
    }
@@ -3585,7 +3717,7 @@
     "const": "None",
     "default": "None",
     "dest": "account",
-    "help": "Account to scope an account-scoped connection (Robinhood) to; prompts when omitted",
+    "help": "Read account for Robinhood (prompted if omitted) or IBKR TWS / Futu OpenD (optional, requires a check)",
     "kind": "_StoreAction",
     "metavar": null,
     "nargs": null,
@@ -5785,6 +5917,21 @@
     "choices": null,
     "const": "None",
     "default": "None",
+    "dest": "report_sha256",
+    "help": "Require this exact local report and strategy files",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--report-sha256"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
     "dest": "strategy_ref",
     "help": null,
     "kind": "_StoreAction",
@@ -5813,6 +5960,7 @@
     "dests": [
      "help",
      "request_id",
+     "report_sha256",
      "strategy_ref"
     ],
     "title": "options"
@@ -6269,6 +6417,21 @@
     "choices": null,
     "const": "None",
     "default": "None",
+    "dest": "report_sha256",
+    "help": "Require this exact local report and strategy files",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--report-sha256"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
     "dest": "strategy_ref",
     "help": "Backtest run directory",
     "kind": "_StoreAction",
@@ -6330,6 +6493,7 @@
      "interval",
      "positions",
      "snapshot",
+     "report_sha256",
      "strategy_ref",
      "request_id",
      "automatic"
@@ -6778,7 +6942,7 @@
     "const": "None",
     "default": "None",
     "dest": "journal_path",
-    "help": null,
+    "help": "Single-market export. For foreign amounts supply currency and fx_CODE per row in market units per foreign unit.",
     "kind": "_StoreAction",
     "metavar": null,
     "nargs": null,
@@ -6823,7 +6987,7 @@
     "const": "None",
     "default": "None",
     "dest": "flows",
-    "help": null,
+    "help": "Signed opening cash by session date, at most two decimal places.",
     "kind": "_StoreAction",
     "metavar": null,
     "nargs": null,
@@ -6831,7 +6995,7 @@
      "--flows"
     ],
     "required": false,
-    "type": "loads"
+    "type": "_movements"
    },
    {
     "choices": null,
@@ -6846,7 +7010,7 @@
      "--transfers"
     ],
     "required": false,
-    "type": "loads"
+    "type": "_movements"
    },
    {
     "choices": null,
@@ -7655,7 +7819,7 @@
     "const": "None",
     "default": "None",
     "dest": "portfolio_source",
-    "help": null,
+    "help": "Live connector source with settled cash. Pair with --snapshot-id and reuse both values on retries.",
     "kind": "_StoreAction",
     "metavar": null,
     "nargs": null,
@@ -7873,6 +8037,21 @@
     "choices": null,
     "const": "None",
     "default": "None",
+    "dest": "project_id",
+    "help": "Attach each run and save its briefing to this research project",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--project-id"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
     "dest": "playbook_id",
     "help": "Explicit job id",
     "kind": "_StoreAction",
@@ -7982,6 +8161,7 @@
      "playbook_timezone",
      "playbook_utc",
      "playbook_vars",
+     "project_id",
      "playbook_id",
      "delivery_target_ref",
      "delivery_format",
@@ -8155,6 +8335,11 @@
     "choices": [
      "show",
      "recover",
+     "history",
+     "attribution",
+     "combine",
+     "accounts",
+     "changes",
      "refresh",
      "import-extraetf",
      "rebalance",
@@ -8192,6 +8377,483 @@
    }
   ],
   "help": "Read-only multi-broker portfolio (the Web UI /portfolio page, in the terminal)"
+ },
+ "/portfolio/accounts": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "snapshot_id",
+    "help": "Pin the broker observation, keeping the latest simulation close",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--snapshot-id"
+    ],
+    "required": false,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help",
+     "snapshot_id"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Compare separate broker, Paper and Shadow balances"
+ },
+ "/portfolio/attribution": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "version",
+    "help": "Exact personal journal version",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--version"
+    ],
+    "required": true,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "start",
+    "help": "First included trading session (YYYY-MM-DD)",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--start"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "fx_csv",
+    "help": "Translate journal returns using a UTF-8 native,target pair and date,rate rows",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--fx-csv"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "statement",
+    "help": "Check UTF-8 statement totals and optional daily balances, holdings, trade groups, individual fills or dividend credits for every session. Fail on differences",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--statement"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "end",
+    "help": "Last included trading session (YYYY-MM-DD)",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--end"
+    ],
+    "required": false,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help",
+     "version",
+     "start",
+     "fx_csv",
+     "statement",
+     "end"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Reconcile investment results from an imported journal"
+ },
+ "/portfolio/changes": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": [
+     "USD",
+     "CNY",
+     "HKD",
+     "EUR",
+     "GBP",
+     "JPY",
+     "SGD",
+     "CAD",
+     "AUD",
+     "CHF",
+     "NZD",
+     "MYR",
+     "KRW",
+     "BRL",
+     "CZK",
+     "DKK",
+     "HUF",
+     "IDR",
+     "ILS",
+     "INR",
+     "ISK",
+     "MXN",
+     "NOK",
+     "PHP",
+     "PLN",
+     "RON",
+     "SEK",
+     "THB",
+     "TRY",
+     "ZAR"
+    ],
+    "const": "None",
+    "default": "'USD'",
+    "dest": "currency",
+    "help": null,
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--currency"
+    ],
+    "required": false,
+    "type": "upper"
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "snapshot_id",
+    "help": "Ending observation (default: latest)",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--snapshot-id"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "baseline_id",
+    "help": "Starting observation (default: previous complete)",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--baseline-id"
+    ],
+    "required": false,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help",
+     "currency",
+     "snapshot_id",
+     "baseline_id"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Explain portfolio value changes between stored snapshots"
+ },
+ "/portfolio/combine": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "versions",
+    "help": "Distinct journal versions from paper strategies",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": "+",
+    "option_strings": [
+     "--versions"
+    ],
+    "required": true,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "currency",
+    "help": "Reporting currency, e.g. USD",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--currency"
+    ],
+    "required": true,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "anchor",
+    "help": "Common opening close, excluded from returns",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--anchor"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "through",
+    "help": "Final common close, inclusive",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--through"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "detail_date",
+    "help": "Show account attribution for one session after the opening close",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--detail-date"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "fx_csv",
+    "help": "Reporting units per foreign unit. Omit to obtain a dated template",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--fx-csv"
+    ],
+    "required": false,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help",
+     "versions",
+     "currency",
+     "anchor",
+     "through",
+     "detail_date",
+     "fx_csv"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Combine independent imported journals in one currency"
+ },
+ "/portfolio/history": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "180",
+    "dest": "limit",
+    "help": "Recent complete snapshots (1–2000, default 180)",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--limit"
+    ],
+    "required": false,
+    "type": "int"
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help",
+     "limit"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Read the selected portfolio's historical balances as JSON"
  },
  "/portfolio/import-extraetf": {
   "arguments": [
@@ -8570,8 +9232,11 @@
     "choices": [
      "list",
      "show",
+     "compare",
+     "export",
      "search",
      "create",
+     "idea",
      "archive",
      "note",
      "link",
@@ -8869,6 +9534,142 @@
   ],
   "help": "Attach a project to an idle session (pinned)"
  },
+ "/project/compare": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "id",
+    "help": "Note ID",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [],
+    "required": null,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "from_revision",
+    "help": "Starting revision number (default previous)",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--from-revision"
+    ],
+    "required": false,
+    "type": "int"
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "to_revision",
+    "help": "Ending revision number (default latest)",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--to-revision"
+    ],
+    "required": false,
+    "type": "int"
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "from_identity",
+    "help": "Expected identity_hash of the starting revision",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--from-identity"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "to_identity",
+    "help": "Expected identity_hash of the ending revision",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--to-identity"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": [
+     "markdown",
+     "json"
+    ],
+    "const": "None",
+    "default": "'json'",
+    "dest": "format",
+    "help": null,
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--format"
+    ],
+    "required": false,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [
+     "id"
+    ],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help",
+     "from_revision",
+     "to_revision",
+     "from_identity",
+     "to_identity",
+     "format"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Compare two note revisions and their filed Paper evidence"
+ },
  "/project/create": {
   "arguments": [
    {
@@ -9113,6 +9914,267 @@
   ],
   "help": "Set an idea's lifecycle to active"
  },
+ "/project/export": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "id",
+    "help": null,
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [],
+    "required": null,
+    "type": null
+   },
+   {
+    "choices": [
+     "markdown",
+     "json"
+    ],
+    "const": "None",
+    "default": "'markdown'",
+    "dest": "format",
+    "help": null,
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--format"
+    ],
+    "required": false,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [
+     "id"
+    ],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help",
+     "format"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Write a note series or an exact filed project_revision to stdout"
+ },
+ "/project/idea": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "project_id",
+    "help": null,
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [],
+    "required": null,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "title",
+    "help": null,
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [],
+    "required": null,
+    "type": null
+   },
+   {
+    "choices": [
+     "hypothesis",
+     "strategy",
+     "factor"
+    ],
+    "const": "None",
+    "default": "'hypothesis'",
+    "dest": "kind",
+    "help": null,
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--kind"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "thesis",
+    "help": "Claim to test",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--thesis"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "universe",
+    "help": "Target universe",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--universe"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "signal_definition",
+    "help": "Signal or rule to evaluate",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--signal-definition"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": [
+     "exploring",
+     "testing",
+     "validated",
+     "rejected",
+     "monitoring"
+    ],
+    "const": "None",
+    "default": "'exploring'",
+    "dest": "stage",
+    "help": null,
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--stage"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "data_sources",
+    "help": "Dataset or source (repeatable)",
+    "kind": "_AppendAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--data-source"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "instruments",
+    "help": "Instrument under study (repeatable)",
+    "kind": "_AppendAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--instrument"
+    ],
+    "required": false,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [
+     "project_id",
+     "title"
+    ],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help",
+     "kind",
+     "thesis",
+     "universe",
+     "signal_definition",
+     "stage",
+     "data_sources",
+     "instruments"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Save a new research hypothesis, strategy or factor in a project"
+ },
  "/project/link": {
   "arguments": [
    {
@@ -9155,6 +10217,126 @@
     "nargs": null,
     "option_strings": [
      "--run-dir"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "[]",
+    "dest": "run_id",
+    "help": "Local report ID",
+    "kind": "_AppendAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--run-id"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "[]",
+    "dest": "study_id",
+    "help": "Completed Research Lab job ID",
+    "kind": "_AppendAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--study-id"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "report_sha256",
+    "help": "Require the observed digest with one --study-id or --run-id",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--report-sha256"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "[]",
+    "dest": "investigation_id",
+    "help": "Completed Agent investigation to save as a project note",
+    "kind": "_AppendAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--investigation-id"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "True",
+    "default": "False",
+    "dest": "include_weight_effects",
+    "help": "Share rechecked weight contributions with project Agents for one --investigation-id",
+    "kind": "_StoreTrueAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "--include-weight-effects"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "[]",
+    "dest": "paper_account_id",
+    "help": "Paper account bound to a linked report",
+    "kind": "_AppendAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--paper-account-id"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "binding_id",
+    "help": "Require this Paper attachment with --strategy-version",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--binding-id"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "strategy_version",
+    "help": "Require this strategy SHA-256 with --binding-id",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--strategy-version"
     ],
     "required": false,
     "type": null
@@ -9206,6 +10388,14 @@
     "dests": [
      "help",
      "run_dir",
+     "run_id",
+     "study_id",
+     "report_sha256",
+     "investigation_id",
+     "include_weight_effects",
+     "paper_account_id",
+     "binding_id",
+     "strategy_version",
      "thesis_symbol",
      "goal_id"
     ],
@@ -9814,7 +11004,7 @@
     "title": "options"
    }
   ],
-  "help": "Show a project, idea or note (prj_, idea_ or note_ id)"
+  "help": "Show a project, idea, note or exact project_revision from a review or investigation"
  },
  "/provider": {
   "arguments": [
@@ -10276,7 +11466,9 @@
      "agent",
      "desk",
      "backtest",
-     "portfolio"
+     "portfolio",
+     "research",
+     "review"
     ],
     "const": "None",
     "default": "None",
@@ -10462,6 +11654,7 @@
     "choices": [
      "costs",
      "walk-forward",
+     "execution",
      "audit",
      "replay",
      "cases",
@@ -10673,6 +11866,36 @@
    {
     "choices": null,
     "const": "None",
+    "default": "None",
+    "dest": "reporting",
+    "help": "JSON with base, pinned accounts and dated currency units per USD",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--reporting"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "initial_cash",
+    "help": "Cash portfolio capacity scenarios",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": "+",
+    "option_strings": [
+     "--initial-cash"
+    ],
+    "required": false,
+    "type": "float"
+   },
+   {
+    "choices": null,
+    "const": "None",
     "default": "[0, 5]",
     "dest": "slippage_bps",
     "help": null,
@@ -10684,6 +11907,21 @@
     ],
     "required": false,
     "type": "float"
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "source_card_sha256",
+    "help": "Require the original backtest report digest",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--source-card-sha256"
+    ],
+    "required": false,
+    "type": null
    },
    {
     "choices": null,
@@ -10717,13 +11955,85 @@
     "dests": [
      "help",
      "fee_multipliers",
+     "reporting",
+     "initial_cash",
      "slippage_bps",
+     "source_card_sha256",
      "json"
     ],
     "title": "options"
    }
   ],
   "help": "Re-run a saved price snapshot under different execution costs"
+ },
+ "/research-lab/execution": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "spec",
+    "help": "JSON tape or funded Paper request with paper_id and through",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [],
+    "required": null,
+    "type": "Path"
+   },
+   {
+    "choices": null,
+    "const": "True",
+    "default": "False",
+    "dest": "json",
+    "help": "Emit the complete machine-readable result",
+    "kind": "_StoreTrueAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "--json"
+    ],
+    "required": false,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [
+     "spec"
+    ],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help",
+     "json"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Advance shared Paper or compare batch and streaming fills"
  },
  "/research-lab/replay": {
   "arguments": [
@@ -10803,6 +12113,21 @@
    },
    {
     "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "source_card_sha256",
+    "help": "Require the original backtest report digest",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--source-card-sha256"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
     "const": "True",
     "default": "False",
     "dest": "json",
@@ -10835,6 +12160,7 @@
      "case_ids",
      "trace_dir",
      "bindings",
+     "source_card_sha256",
      "json"
     ],
     "title": "options"
@@ -10875,6 +12201,36 @@
    },
    {
     "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "report_sha256",
+    "help": "Require this saved report and its declared evidence files",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--report-sha256"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "accounts_csv",
+    "help": "Write verified account CSV to stdout (1-based, requires --report-sha256)",
+    "kind": "_StoreAction",
+    "metavar": "SCENARIO",
+    "nargs": null,
+    "option_strings": [
+     "--accounts-csv"
+    ],
+    "required": false,
+    "type": "int"
+   },
+   {
+    "choices": null,
     "const": "True",
     "default": "False",
     "dest": "json",
@@ -10904,6 +12260,8 @@
     "description": null,
     "dests": [
      "help",
+     "report_sha256",
+     "accounts_csv",
      "json"
     ],
     "title": "options"
@@ -11055,6 +12413,21 @@
    },
    {
     "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "source_card_sha256",
+    "help": "Require the original backtest report digest",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--source-card-sha256"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
     "const": "True",
     "default": "False",
     "dest": "json",
@@ -11091,6 +12464,7 @@
      "max_folds",
      "objective",
      "training",
+     "source_card_sha256",
      "json"
     ],
     "title": "options"

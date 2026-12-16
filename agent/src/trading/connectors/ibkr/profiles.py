@@ -37,8 +37,8 @@ IBKR_PROFILES: tuple[TradingProfile, ...] = (
         readonly=True,
         config={"server": "ibkr"},
         notes=(
-            "Requires IBKR official MCP OAuth approval. Uses the verified "
-            "get_account_summary and get_account_positions read-only tools."
+            "Requires IBKR official MCP OAuth approval. Maps reads to "
+            "get_account_summary and get_account_positions. Check access with a read-only Portfolio refresh."
         ),
     ),
 )

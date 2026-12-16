@@ -111,7 +111,7 @@ def parse_orders(raw, day):
 
 
 class StrategyExecutor:
-    """One strategy instance per child, reused for consecutive execution days."""
+    """One strategy instance for a decision with the current ledger and prior history."""
 
     def __init__(self, engine_cls, *, orders: bool, parameters=None):
         method = "generate_signals" if orders else "generate"

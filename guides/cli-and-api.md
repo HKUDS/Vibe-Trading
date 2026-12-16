@@ -382,11 +382,17 @@ A permanent refusal (5xx) stops automatic retries. If the connection drops
 during submission before the server confirms acceptance, the receipt stays
 `unknown`. A failed sign-off after acceptance leaves the receipt `accepted`.
 
+The sender rechecks portfolio weight alerts against the authorized sources
+before sending. Removing a required source revokes the pending alert. Other
+eligible items in the same digest can still be sent.
+
 ## Research task inbox
 
 Open **Automations → Task inbox** to review outstanding decisions first, check the worker, and follow a task back to its conversation or backtest report. Scheduled research, tracking receipts and chat background activity keep their original owners. The Agent can inspect the feed with `scheduled_research(action="inbox")`. Use the UI, CLI or settings-authorized HTTP client to make changes.
 
-Start the worker on the same awake computer and with the same absolute `VIBE_TRADING_HOME` as the API. **Start worker** launches it separately. For a foreground process use `vibe-trading inbox worker`. Only one worker owns this queue, with two execution slots. **Finish and stop** or `vibe-trading inbox stop` drains running jobs and preserves the queue. Neither installs a login service. Sleep suspends execution. After a reboot start the worker again. It marks abandoned jobs interrupted and takes queued jobs. Inspect any existing report before manually retrying a standalone task. A chat tool should be reconsidered in its conversation.
+For [portfolio weight rules](portfolio-and-brokers.md#research-a-change-in-portfolio-weight), sharing the breakdown with the Agent is optional. When a backtest completes, choose **Link to project** beside the result or a specific completed variant. Select the project and optionally a hypothesis. Each link points to that run, so you can compare alternatives without replacing the original evidence.
+
+Start the worker on the same awake computer and with the same absolute `VIBE_TRADING_HOME` as the API. **Start worker** launches it separately. For a foreground process use `vibe-trading inbox worker`. Only one worker owns this queue, with two execution slots. **Finish and stop** or `vibe-trading inbox stop` drains running jobs and preserves the queue. During shutdown the worker continues to forward cancellation requests to active investigations. Neither installs a login service. Sleep suspends execution. After a reboot start the worker again. It marks abandoned jobs interrupted and takes queued jobs. Inspect any existing report before manually retrying a standalone task. A chat tool should be reconsidered in its conversation.
 
 While online the worker also takes eligible duplex calls to stateless built-in research tools and backtests in session run directories. Closing the API leaves accepted jobs and their receipts intact. It can interrupt the conversation waiting for them. Check the inbox after reconnecting. The worker applies its own tool policy again. The worker can also take non-broker MCP tools explicitly listed in the operator's `readonlyTools` in `agent.json`. The worker resolves the server locally, checks the configuration fingerprint and rediscovers the matching tool schema without an interactive sign-in. Server hints alone do not qualify. Session-bound tools, broker calls, other writes and the recurring scheduler retain their original execution paths. A lost worker leaves interrupted work for inspection. It cannot resume an in-flight model call.
 
@@ -398,7 +404,9 @@ vibe-trading inbox submit '{"kind":"research","symbol":"AAPL.US","start":"2025-0
 vibe-trading inbox status
 ```
 
-Local rules evaluate completed research (first-to-last close return in percentage points) or single-symbol backtests (signed drawdown in percentage points, topic `drawdown_pct`). They do not poll markets. Generated jobs cannot trigger another job. The standalone actions use yfinance US daily bars, with a fixed long/cash MA20/60 backtest, 150 calendar days of warm-up, USD 100,000 and 5 bps slippage. No order tools are available to an event.
+Local rules evaluate completed research (first-to-last close return in percentage points), single-symbol backtests (signed drawdown in percentage points, topic `drawdown_pct`) or [weight changes on Portfolio refresh](portfolio-and-brokers.md#research-a-change-in-portfolio-weight) (`portfolio_weight_pp`). They do not poll markets. Generated jobs cannot trigger another job. The standalone actions use yfinance US daily bars, with a fixed long/cash MA20/60 backtest, 150 calendar days of warm-up, USD 100,000 and 5 bps slippage. No order tools are available to an event.
+
+Inbox research keeps the original start and end dates even when a worker runs later. Daily prices and Agent indicators use the selected instrument and source. Before computing indicators or saving a CSV, the tools require ordered, unique dates within the inclusive window and positive, finite closes. A weekend cutoff uses the last available bar without filling missing days. A short window can leave longer indicators unavailable. These checks do not establish that every session is present or that historical data has never been revised. The separate strategy backtest still uses its warm-up period.
 
 For external observations, subscribe with your own source and topic, for example `daily` and `return_pct`. Send `vibe-trading inbox event '<JSON>'` with source, topic, symbol, a stable key, numeric value, observed (Unix seconds), and optional as_of (YYYY-MM-DD). Repeat the identical payload to retrieve the same decision IDs. A changed payload under that key conflicts. The observation must be within the last 24 hours with at most 60 seconds of forward clock skew. The research window ends no later than the observation date, today or the supplied historical cutoff. Match operators are gte, lte and abs_gte. Rules default to review, one hour cooldown and two decisions per rolling 24 hours. Select auto explicitly for unattended research. Pausing affects future decisions.
 
@@ -429,7 +437,7 @@ Select **Agent research** in New task or Event rules, enter a question and choos
 vibe-trading inbox submit '{"kind":"agent","symbol":"MSFT.US","start":"2024-01-02","end":"2025-12-31","objective":"Did MA20/60 outperform the benchmark? Check the data basis and explain the main limitation."}'
 ```
 
-For an event rule, set `kind` to `agent` and include the same `objective` in the subscription. Incoming events provide observations only. Rules determine eligibility and approval. The model chooses its next analysis after each observation. It can compare MA crossover periods, review daily prices and trailing indicators, price options, study payoff scenarios, evaluate cash flows, check financial calculations and call the quantitative library. Repeated tools can use different inputs. Identical normalized requests are suppressed within the same task. The configured `VIBE_TRADING_AGENT_MAX_ITERATIONS` (default 50) limits both model rounds and distinct tool calls per investigation. Model fees may apply. The built-in market tools use the requested US ticker and cutoff. MA runs use a warm-up window and separate reports. Inspect each linked report before relying on a generated summary.
+For an event rule, set `kind` to `agent` and include the same `objective` in the subscription. Incoming events provide observations only. Rules determine eligibility and approval. The model chooses its next analysis after each observation. It can compare MA crossover periods, review daily prices and trailing indicators, price options, study payoff scenarios, evaluate cash flows, check financial calculations and call the quantitative library. Repeated tools can use different inputs. Identical normalized requests are suppressed within the same task. The configured `VIBE_TRADING_AGENT_MAX_ITERATIONS` (default 50) limits both model rounds and distinct tool calls per investigation. Model fees may apply. The built-in market tools use the requested ticker and cutoff. Local portfolio weight Agent rules also accept HKD listings and mainland SH/SZ equities. These use automatic market routing and the market’s native currency and costs. MA runs use a warm-up window and separate reports. Inspect each linked report before relying on a generated summary.
 
 For extra research calculators, set `VIBE_TRADING_RESEARCH_MCP_TOOLS=risk/realized_vol` on the worker. Use a comma-separated list of exact server/remote names already enabled and declared read-only in `agent.json`. Only add trusted services suitable for unattended use. Each service can receive model-selected arguments including research data and must enforce its own input and data-access boundaries. Misconfigured entries block the investigation. No shell or order tool is offered.
 
@@ -601,8 +609,27 @@ only persist a short-lived confirmation proposal. They never mutate the job
 store. Web renders a deterministic confirmation card, CLI asks `y/N`, and IM
 conversations require an exact `confirm` (`确认`) or `cancel` (`取消`); only
 that surface action calls the commit endpoint. Create drafts carry `title`, `source`, `schedule`,
-`end_at`, and `delivery`. Once `end_at` passes, the retained job becomes
+`end_at`, and `delivery`, plus an optional `project_id` for review notes. Once `end_at` passes, the retained job becomes
 `expired` and is not dispatched again.
+
+A scheduled research proposal shows the selected project ID when present.
+Confirm the project, cadence and destination before accepting. A create
+proposal cannot replace an existing job. Pause, resume and cancel proposals
+identify the task as it was previewed, including its creation time, prompt,
+project and delivery settings. New history entries alone do not invalidate
+the preview. If those settings change, or the proposal predates these checks,
+request a fresh proposal. The commit endpoint returns HTTP 409 on a conflict.
+
+For a playbook, preview the project attachment without scheduling a run.
+
+```bash
+vibe-trading playbook create premarket-brief --project-id <project-id> --dry-run --json
+```
+
+Replace the placeholder with the project ID. Omit `--dry-run` to store the
+job. The project receives each completed briefing as a note revision.
+A project-bound CLI create requires an unused job ID. Edit an existing
+job in Automations to keep its history.
 
 Scheduled delivery is channel-agnostic. Configure reusable opaque target refs
 under `channels.deliveryTargets`; the agent tool and its confirmation surfaces
@@ -641,10 +668,13 @@ compatibility:
 Use a saved destination in Automations or supply a legacy admin target.
 The SQLite scheduler records each completed briefing before releasing that
 delivery to the [notification sender](#task-notifications). A channel outage
-does not hold up later research once the handoff is durable. The sender verifies the
+does not hold up later research once the handoff is durable. Project filing
+and active research keep their own completion checks. The sender verifies the
 original reply against its fingerprint and rechecks the destination and PDF
 settings before sending. If the content changed, delivery stops. A protected
 report cannot fall back to plaintext.
+
+For a project review, the SQLite scheduler captures linked reports, studies and confirmed Paper history when it first observes the completed reply. Pausing or retrying the local note write preserves that evidence. Links added later and subsequent Paper closes belong to the next review. Open the filed revision to compare its original evidence with the current files. If the original links could not be captured, or a legacy pending job has no snapshot, the note has no link baseline. A mismatched snapshot stops filing. The pending evidence stays in local scheduler storage and is omitted from job listings and notifications.
 
 Existing adapters remain available for scheduled briefings. An adapter that
 returns without positive evidence can leave a send unconfirmed. Old SQLite
@@ -673,6 +703,16 @@ curl -X POST http://localhost:8899/scheduled-runs/playbooks/premarket-brief \
 Posting `{}` schedules a template on its own suggested cadence with its declared defaults. The rendered body becomes the job prompt verbatim, and an undeclared variable is rejected rather than silently ignored.
 
 ### Research projects
+
+Start with `vibe-trading project create "Trading costs" --question "Does the signal survive slippage?"`. Use the returned project ID for both ideas.
+
+```bash
+vibe-trading project idea "$PROJECT_ID" "Slippage reduces returns" --stage testing
+vibe-trading project idea "$PROJECT_ID" "Price threshold" --kind strategy \
+  --signal-definition "close > 10" --universe US --instrument AAPL.US --data-source bars.csv
+```
+
+Each call creates a user-owned record. The default kind is hypothesis. Use `--kind strategy` or `--kind factor` for a definition that can receive backtest metrics. Repeat `--instrument` and `--data-source` for multiple entries. These fields describe inputs without reading files or starting a run. Use the strategy ID as `idea_id` in the backtest configuration. To record the experiment against the hypothesis as well, run `vibe-trading project link "$HYPOTHESIS_ID" --study-id "$STUDY_ID" --report-sha256 "$DIGEST"` with the completed Lab report digest. Only the strategy that launched the run inherits its launch evidence.
 
 [Research projects](research.md#research-projects) keep ideas, versioned notes and the runs behind them across sessions. Every route goes through the agent's `project` / `project_write` tools, so validation, the evidence gates and size limits are the same; a write over REST is the user's and the agent may read but not overwrite it. Reads need the API key; writes need the settings-write auth, which also rejects cross-site browser requests.
 

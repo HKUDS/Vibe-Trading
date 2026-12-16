@@ -1,7 +1,7 @@
 """Read-only + locally-simulated-paper Upbit connector via the public REST API.
 
 Wraps Upbit's JWT-authenticated Exchange API (accounts, orders) and the public
-Quotation API (ticker, candles) for the five read operations plus paper order
+Quotation API (pairs, ticker, candles) for read operations plus paper order
 simulation. No third-party SDK is required — requests + PyJWT only.
 
 Paper-vs-live: Upbit has no sandbox environment and no runtime paper/live
@@ -13,10 +13,14 @@ simulated locally against a live ticker price and never reaches Upbit.
 
 from __future__ import annotations
 
+from src.trading.connectors._shared import save_private_config
 import hashlib
 import json
+import re
+import time
 import uuid
 from dataclasses import asdict, dataclass
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Mapping
@@ -25,7 +29,7 @@ from urllib.parse import urlencode
 import requests
 
 from src.config.paths import get_runtime_root
-from src.trading.connectors._shared import save_private_config
+from src.trading.crypto_reads import valid_bars, valid_price, valid_spot_quote, valid_ticker_time
 
 CONFIG_FILENAME = "upbit.json"
 
@@ -209,61 +213,127 @@ def check_status(config: UpbitConfig | None = None) -> dict[str, Any]:
         return report
 
     report["account"] = {"profile": cfg.profile, "is_paper": cfg.is_paper}
+    report["connection_state"] = "account_checked"
     return report
 
 
-def get_account_snapshot(config: UpbitConfig | None = None) -> dict[str, Any]:
-    """Fetch the KRW cash balance (account summary) for the configured account."""
-    cfg = config or load_config()
-    accounts = _accounts(cfg)
-    krw = next((row for row in accounts if str(row.get("currency")) == "KRW"), None)
+def _balance_amount(value: Any) -> Decimal:
+    try:
+        amount = Decimal(str(value))
+    except InvalidOperation:
+        raise UpbitAPIError("Invalid Upbit balance. Check the account response.") from None
+    if not amount.is_finite() or amount < 0 or amount >= 10**18 or amount != amount.quantize(Decimal("1e-8")):
+        raise UpbitAPIError("Unsupported Upbit balance or precision. Check the account response.")
+    if Decimal(str(float(amount))) != amount:
+        raise UpbitAPIError("Upbit balance exceeds supported precision.")
+    return amount
 
-    return {
-        "status": "ok",
-        "profile": cfg.profile,
-        "is_paper": cfg.is_paper,
-        "host": UPBIT_API_URL,
-        "account": {
-            "currency": "KRW",
-            "balance": _as_float(krw.get("balance")) if krw else 0.0,
-            "locked": _as_float(krw.get("locked")) if krw else 0.0,
-        },
+
+def _book(cfg: UpbitConfig):
+    rows = _accounts(cfg)
+    if not isinstance(rows, list) or not rows:
+        raise UpbitAPIError("Missing Upbit balances. Check asset read permission.")
+    balances = {}
+    for row in rows:
+        code = row.get("currency") if isinstance(row, Mapping) else None
+        if not isinstance(code, str) or not re.fullmatch("[A-Z0-9]+", code) or code in balances:
+            raise UpbitAPIError("Missing or duplicate Upbit asset. Refresh the account.")
+        free = _balance_amount(row.get("balance"))
+        locked = _balance_amount(row.get("locked"))
+        quantity = _balance_amount(free + locked)
+        balances[code] = (free, locked, quantity, row)
+
+    # The API key scopes a pocket. A different key starts a fresh series.
+    scope = hashlib.sha256(cfg.access_key.encode()).hexdigest()
+    amounts = [(code, str(free.normalize()), str(locked.normalize()))
+               for code, (free, locked, _, _) in sorted(balances.items())]
+    return balances, {
+        "status": "ok", "profile": cfg.profile, "is_paper": cfg.is_paper,
+        "account_scope": scope, "balance_digest": hashlib.sha256(json.dumps(amounts).encode()).hexdigest(),
     }
 
 
-def get_positions(config: UpbitConfig | None = None) -> dict[str, Any]:
-    """Fetch current crypto holdings (every non-KRW balance).
+def get_account_snapshot(config: UpbitConfig | None = None) -> dict[str, Any]:
+    """Read available and locked KRW for one pocket.
 
-    ``currency`` here is the currency ``average_cost`` (and a market price,
-    were one attached) is quoted in -- Upbit's own ``unit_currency`` -- not
-    the coin itself, which is ``symbol``. ``normalize_position`` in
-    ``src/portfolio/normalization.py`` reads exactly these two fields as the
-    quote currency and the traded symbol respectively, so getting them
-    backwards here would price a BTC position in BTC.
+    Args:
+        config: Selected Upbit connection.
+
+    Returns:
+        Cash including locked funds and a digest for comparing position reads.
+
+    Raises:
+        UpbitAPIError: If balances cannot be established.
     """
-    cfg = config or load_config()
-    accounts = _accounts(cfg)
+    balances, metadata = _book(config or load_config())
+    if "KRW" not in balances:
+        raise UpbitAPIError("No explicit Upbit KRW balance. Check the selected pocket.")
+    free, locked, cash, _ = balances["KRW"]
+    return {**metadata, "host": UPBIT_API_URL, "account": {
+        "currency": "KRW", "balance": float(free), "locked": float(locked), "cash": float(cash),
+    }}
 
+
+def get_positions(config: UpbitConfig | None = None) -> dict[str, Any]:
+    """Read all nonzero coin balances including locked units.
+
+    Args:
+        config: Selected Upbit connection.
+
+    Returns:
+        Positions with costs in the reported unit currency.
+
+    Raises:
+        UpbitAPIError: If balances or cost currency are ambiguous.
+    """
+    balances, metadata = _book(config or load_config())
     rows = []
-    for item in accounts:
-        currency = str(item.get("currency") or "")
-        if not currency or currency == "KRW":
+    for currency, (free, locked, quantity, item) in balances.items():
+        if currency == "KRW" or not quantity:
             continue
-        quantity = _as_float(item.get("balance")) + _as_float(item.get("locked"))
-        if quantity <= 0:
-            continue
-        unit_currency = str(item.get("unit_currency") or "KRW")
+        unit = item.get("unit_currency")
+        if not isinstance(unit, str) or not re.fullmatch("[A-Z0-9]+", unit):
+            raise UpbitAPIError("Missing Upbit cost currency. Check the selected pocket.")
+        cost = item.get("avg_buy_price")
         rows.append({
-            "symbol": currency,
-            "asset_type": "crypto",
-            "currency": unit_currency,
-            "quantity": quantity,
-            "available": _as_float(item.get("balance")),
-            "locked": _as_float(item.get("locked")),
-            "average_cost": _as_float(item.get("avg_buy_price")),
+            "symbol": currency, "asset_type": "crypto", "currency": unit,
+            "quantity": float(quantity), "available": float(free), "locked": float(locked),
+            "average_cost": float(_balance_amount(cost)) if cost is not None else None,
         })
+    return {**metadata, "positions": rows}
 
-    return {"status": "ok", "profile": cfg.profile, "is_paper": cfg.is_paper, "positions": rows}
+
+_OPEN_LIMIT = 100
+_CLOSED_LIMIT = 1000
+_MAX_ORDER_REQUESTS = 100
+
+
+def _order_page(cfg, path, params):
+    raw = _request(cfg, "GET", path, params=params)
+    if not isinstance(raw, list) or len(raw) > params["limit"] or not all(isinstance(row, dict) for row in raw):
+        raise UpbitAPIError("Malformed Upbit orders page. Retry the entire inquiry.")
+    return raw
+
+
+def _closed_orders(cfg, start, end):
+    # The closed endpoint has no page parameter. Split saturated creation
+    # windows to millisecond boundaries, never infer that a full page is final.
+    pending = [(start, end)]
+    for _ in range(_MAX_ORDER_REQUESTS):
+        left, right = pending.pop()
+        rows = _order_page(cfg, "/orders/closed", {
+            "start_time": left, "end_time": right, "limit": _CLOSED_LIMIT, "order_by": "desc",
+        })
+        if len(rows) < _CLOSED_LIMIT:
+            yield from rows
+        else:
+            if right <= left:
+                break
+            middle = (left + right) // 2
+            pending.extend([(left, middle), (middle + 1, right)])
+        if not pending:
+            return
+    raise UpbitAPIError("Upbit closed orders exceeded the read limit. Check the exchange export.")
 
 
 def get_open_orders(
@@ -271,19 +341,99 @@ def get_open_orders(
     *,
     include_executions: bool = False,
 ) -> dict[str, Any]:
-    """Fetch open (waiting) orders and optionally recently closed ones."""
+    """Read waiting and reserved orders with optional cumulative execution totals.
+
+    Args:
+        config: Upbit connection for this pocket.
+        include_executions: Include positive fills on open orders and orders
+            closed with creation times in the trailing seven days.
+
+    Returns:
+        Order rows with cumulative executed units, never individual trades.
+
+    Raises:
+        UpbitAPIError: If the inquiry is malformed, inconsistent or truncated.
+    """
     cfg = config or load_config()
-    open_rows = _as_list(_request(cfg, "GET", "/orders/open"))
-    result: dict[str, Any] = {
-        "status": "ok",
-        "profile": cfg.profile,
-        "is_paper": cfg.is_paper,
-        "open_orders": [_order_to_dict(item) for item in open_rows],
-    }
+    seen = set()
+    orders = []
+    executions = []
+
+    def collect(item, states):
+        row = _order_to_dict(item)
+        if row["status"] not in states or row["order_id"] in seen:
+            raise UpbitAPIError("Upbit orders changed during pagination. Retry the entire inquiry.")
+        seen.add(row["order_id"])
+        if row["status"] in ("wait", "watch"):
+            orders.append(row)
+        if include_executions and row["executed_quantity"] > 0:
+            executions.append(row)
+
+    for state in ("wait", "watch"):
+        for page in range(1, _MAX_ORDER_REQUESTS + 1):
+            rows = _order_page(cfg, "/orders/open", {
+                "state": state, "page": page, "limit": _OPEN_LIMIT, "order_by": "asc",
+            })
+            for item in rows:
+                collect(item, (state,))
+            if len(rows) < _OPEN_LIMIT:
+                break
+        else:
+            raise UpbitAPIError("Upbit open order pagination exceeded the limit. Retry the entire inquiry.")
+
+    result = {"status": "ok", "profile": cfg.profile, "is_paper": cfg.is_paper, "open_orders": orders}
     if include_executions:
-        closed_rows = _as_list(_request(cfg, "GET", "/orders/closed"))
-        result["executions"] = [_order_to_dict(item) for item in closed_rows]
+        end = time.time_ns() // 1_000_000
+        start = end - 7 * 86_400_000
+        for item in _closed_orders(cfg, start, end):
+            collect(item, ("done", "cancel"))
+        result.update(execution_scope="upbit_order_totals", execution_unit="cumulative_per_order",
+                      includes_open_partial_fills=True, closed_created_from_ms=start,
+                      closed_created_to_ms=end, executions=executions)
     return result
+
+
+def search_instruments(query: str, *, limit: int = 10) -> dict[str, Any]:
+    """Look up one exact KRW market in the public Korean pair directory.
+
+    Args:
+        query: Upbit quote-first market, such as KRW-BTC.
+        limit: Positive result cap. Exact lookup returns at most one row.
+
+    Returns:
+        Public listing metadata or a bounded error. A listing cannot establish
+        account eligibility, trading status or order permissions.
+    """
+    market = _normalize_market(query)
+    if not re.fullmatch(r"KRW-[A-Z0-9]{1,20}", market) or type(limit) is not int or limit < 1:
+        return {"status": "error", "error": "Use a KRW pair such as KRW-BTC and a positive limit.", "instruments": []}
+    try:
+        rows = _request(UpbitConfig(), "GET", "/market/all", params={"is_details": "true"}, authed=False)
+        if not isinstance(rows, list) or not rows:
+            raise ValueError
+        matches = []
+        for row in rows:
+            if not isinstance(row, dict) or not isinstance(row.get("market"), str) or not row["market"].strip():
+                raise ValueError
+            if row["market"] != market:
+                continue
+            event = row.get("market_event")
+            if not isinstance(event, dict) or type(event.get("warning")) is not bool:
+                raise ValueError
+            caution = event.get("caution")
+            if (not isinstance(caution, dict) or not caution
+                    or any(type(flag) is not bool for flag in caution.values())):
+                raise ValueError
+            matches.append({
+                "symbol": market, "native_symbol": market, "market": "crypto", "exchange": "UPBIT",
+                "base_currency": market[4:], "quote_currency": "KRW",
+                "warning": event["warning"], "caution": any(caution.values()),
+            })
+        if len(matches) > 1:
+            raise ValueError
+    except (UpbitAPIError, ValueError):
+        return {"status": "error", "error": "Cannot verify the public Upbit pair directory. Retry later.", "instruments": []}
+    return {"status": "ok", "query": market, "instruments": matches}
 
 
 def get_quote(symbol: str, *, config: UpbitConfig | None = None, **_: Any) -> dict[str, Any]:
@@ -296,12 +446,23 @@ def get_quote(symbol: str, *, config: UpbitConfig | None = None, **_: Any) -> di
     except UpbitAPIError as exc:
         return {"status": "error", "error": str(exc), "symbol": symbol}
 
-    row = _as_list(rows)[0] if _as_list(rows) else {}
-    return {
+    if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], Mapping):
+        return {"status": "error", "error": "Missing Upbit ticker", "symbol": market, "quote": {}}
+    row = rows[0]
+    last = row.get("trade_price")
+    if row.get("market") != market or not valid_price(last):
+        return {"status": "error", "error": "Invalid Upbit ticker", "symbol": market, "quote": {}}
+    # Use the last trade, not the server response time, as in the public probe.
+    stamp = row.get("trade_timestamp")
+    if not valid_ticker_time(stamp):
+        return {"status": "error", "symbol": market, "quote": {},
+                "error": "Upbit needs a trade timestamp within the past day. Check the clock and refresh the ticker."}
+    result = {
         "status": "ok",
         "symbol": market,
         "quote": {
             "last": row.get("trade_price"),
+            "time": str(stamp),
             "open": row.get("opening_price"),
             "high": row.get("high_price"),
             "low": row.get("low_price"),
@@ -310,6 +471,9 @@ def get_quote(symbol: str, *, config: UpbitConfig | None = None, **_: Any) -> di
             "volume_24h": row.get("acc_trade_volume_24h"),
         },
     }
+    if not valid_spot_quote(result["quote"]):
+        return {"status": "error", "error": "Inconsistent spot ticker. Refresh the quote.", "symbol": result["symbol"], "quote": {}}
+    return result
 
 
 #: Minute candle units Upbit serves without remapping to a different bar size.
@@ -333,6 +497,8 @@ def get_historical_bars(
     cfg = config or load_config()
     market = _normalize_market(symbol)
     token = period.strip()
+    if int(limit) < 1:
+        return {"status": "error", "error": "Invalid Upbit bar limit", "bars": []}
     capped_limit = min(int(limit), 200)  # Upbit caps a single call at 200 candles.
 
     if token in _MINUTE_UNITS:
@@ -360,8 +526,22 @@ def get_historical_bars(
     except UpbitAPIError as exc:
         return {"status": "error", "error": str(exc), "symbol": market}
 
-    bars = [_candle_to_dict(item) for item in reversed(_as_list(rows))]
-    return {"status": "ok", "symbol": market, "period": period, "bars": bars}
+    if not isinstance(rows, list) or any(not isinstance(item, Mapping) or item.get("market") != market for item in rows):
+        return {"status": "error", "error": "Invalid Upbit candle market", "bars": []}
+    unit = _MINUTE_UNITS.get(token)
+    if any(
+        (type(item.get("unit")) is not int or item["unit"] != unit) if unit else "unit" in item
+        for item in rows
+    ):
+        return {"status": "error", "error": "Unexpected Upbit candle period or UTC open. Retry the query.", "bars": []}
+    bars = [_candle_to_dict(item) for item in reversed(rows)]
+    if not valid_bars(bars, period=token, utc_strings=True):
+        return {"status": "error", "error": "Missing or invalid Upbit candles", "bars": []}
+    return {
+        "status": "ok", "symbol": market, "period": period,
+        "requested_limit": int(limit), "returned_count": len(bars),
+        "bars": bars,
+    }
 
 
 def place_order(
@@ -491,7 +671,7 @@ def cancel_order(
     *,
     symbol: str | None = None,
 ) -> dict[str, Any]:
-    """Cancel a PAPER-ONLY order on Upbit (simulated locally).
+    """Refuse cancellation because Upbit simulation has no pending orders.
 
     Like :func:`place_order`, the first check refuses any non-paper config —
     this connector never reaches a live order, so it never cancels one.
@@ -517,14 +697,8 @@ def cancel_order(
             ),
         }
 
-    return {
-        "status": "ok",
-        "order_id": clean_id,
-        "symbol": _normalize_market(symbol) if symbol else None,
-        "profile": cfg.profile,
-        "is_paper": True,
-        "cancelled": True,
-    }
+    return {"status": "error", "error_code": "no_pending_order",
+            "error": "Upbit paper orders fill immediately or are refused. No pending order can be cancelled."}
 
 
 # ---------------------------------------------------------------------------
@@ -543,7 +717,7 @@ def _require_jwt() -> ModuleType:
 
 
 def _accounts(cfg: UpbitConfig) -> list[Any]:
-    return _as_list(_request(cfg, "GET", "/accounts"))
+    return _request(cfg, "GET", "/accounts")
 
 
 def _auth_headers(cfg: UpbitConfig, params: Mapping[str, Any] | None) -> dict[str, str]:
@@ -558,7 +732,7 @@ def _auth_headers(cfg: UpbitConfig, params: Mapping[str, Any] | None) -> dict[st
         query_string = urlencode(list(params.items()), doseq=True)
         payload["query_hash"] = hashlib.sha512(query_string.encode("utf-8")).hexdigest()
         payload["query_hash_alg"] = "SHA512"
-    token = jwt.encode(payload, cfg.secret_key, algorithm="HS256")
+    token = jwt.encode(payload, cfg.secret_key, algorithm="HS512")
     if isinstance(token, bytes):  # PyJWT < 2.0 returned bytes
         token = token.decode("utf-8")
     return {"Authorization": f"Bearer {token}"}
@@ -588,10 +762,13 @@ def _request(
             headers=headers,
             params=dict(params or {}),
             timeout=cfg.timeout,
+            allow_redirects=False,
         )
     except requests.RequestException as exc:
-        raise UpbitAPIError(f"Upbit request failed: {exc}") from exc
+        raise UpbitAPIError(f"Upbit request failed ({type(exc).__name__}). Check connectivity.") from None
 
+    if 300 <= response.status_code < 400:
+        raise UpbitAPIError("Upbit redirect refused. Check the configured endpoint.")
     if response.status_code in (401, 403):
         raise UpbitAPIError("Upbit API authentication failed: check access_key/secret_key.")
     if response.status_code >= 400:
@@ -639,14 +816,6 @@ def _normalize_market(symbol: str | None) -> str:
     return str(symbol or "").strip().upper().replace("/", "-")
 
 
-def _as_list(value: Any) -> list[Any]:
-    if value is None:
-        return []
-    if isinstance(value, (list, tuple)):
-        return list(value)
-    return [value]
-
-
 def _as_float(value: Any) -> float:
     try:
         return float(value)
@@ -654,22 +823,51 @@ def _as_float(value: Any) -> float:
         return 0.0
 
 
-def _order_to_dict(item: Any) -> dict[str, Any]:
+def _order_to_dict(item: dict[str, Any]) -> dict[str, Any]:
+    identifier, market = item.get("uuid"), item.get("market")
+    side, kind = item.get("side"), item.get("ord_type")
+    if (not isinstance(identifier, str) or not identifier.strip()
+            or not isinstance(market, str) or not re.fullmatch("[A-Z0-9]+-[A-Z0-9]+", market)
+            or side not in ("bid", "ask") or kind not in ("limit", "market", "price", "best")
+            or (kind == "price" and side != "bid") or (kind == "market" and side != "ask")):
+        raise UpbitAPIError("Invalid Upbit order identity or type. Check the broker response.")
+
+    def amount(key, required=False):
+        if item.get(key) is None and not required:
+            return None
+        try:
+            value = Decimal(str(item.get(key)))
+        except InvalidOperation:
+            raise UpbitAPIError(f"Missing or invalid Upbit {key}. Retry the inquiry.") from None
+        if not value.is_finite() or value < 0 or Decimal(str(float(value))) != value:
+            raise UpbitAPIError(f"Invalid Upbit {key}. Check the order precision.")
+        return value
+
+    # A market or best bid specifies funds to spend, not a unit price.
+    spend = side == "bid" and kind in ("price", "best")
+    quantity = amount("volume", required=not spend)
+    remaining = amount("remaining_volume")
+    filled = amount("executed_volume", required=True)
+    price = amount("price", required=spend or kind == "limit")
+    funds = amount("executed_funds")
+    fee = amount("paid_fee")
+    if (quantity is not None and (quantity <= 0 or filled + (remaining or 0) > quantity)
+            or price is not None and price <= 0
+            or item.get("state") == "done" and (not filled or (remaining or 0) > 0)
+            or funds is not None and bool(funds) != bool(filled)):
+        raise UpbitAPIError("Inconsistent Upbit order quantities or price. Retry the inquiry.")
     return {
-        "order_id": str(item.get("uuid", "")),
-        "symbol": item.get("market", ""),
-        "side": item.get("side", ""),
-        "order_type": item.get("ord_type", ""),
-        "price": _as_float(item.get("price")) if item.get("price") is not None else None,
-        "quantity": _as_float(item.get("volume")) if item.get("volume") is not None else None,
-        "remaining_quantity": (
-            _as_float(item.get("remaining_volume")) if item.get("remaining_volume") is not None else None
-        ),
-        "executed_quantity": (
-            _as_float(item.get("executed_volume")) if item.get("executed_volume") is not None else None
-        ),
-        "status": item.get("state", ""),
-        "created_at": item.get("created_at", ""),
+        "order_id": identifier.strip(), "symbol": market, "side": side, "order_type": kind,
+        "price": float(price) if kind == "limit" else None,
+        "limit_price": float(price) if kind == "limit" else None,
+        "requested_funds": float(price) if spend else None,
+        "currency": market.split("-")[0],
+        "quantity": float(quantity) if quantity is not None else None,
+        "remaining_quantity": float(remaining) if remaining is not None else None,
+        "executed_quantity": float(filled),
+        "executed_funds": float(funds) if funds is not None else None,
+        "fee": float(fee) if fee is not None else None,
+        "status": item.get("state"), "created_at": item.get("created_at"),
     }
 
 

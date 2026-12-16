@@ -30,6 +30,19 @@ vibe-trading paper history ACCOUNT_ID
 vibe-trading paper create --label 'Strategy' --cash 100000 --base-currency USD --strategy-ref RUN_ID
 ```
 
+The account detail returned by `paper show`, the API and the Agent includes
+a `report.gap` date and reason when a close is pending, a balance fails
+reconciliation, an excluded date interrupts the series or the adjusted
+opening balance is nonpositive. Total return and maximum drawdown remain
+unavailable until the series can be reconciled. An applied transfer counts
+at the start of its own day. A missing close on that date cannot turn a
+deposit into a gain. The chart leaves a gap and current ledger cash remains
+visible separately. When the close discloses currency balances, their
+converted sum must match recorded cash. Pending FX reservations stay in
+that sum once and cannot exceed the original currency balance. Check
+the frozen amounts, reservation and quote date with `paper history` to
+inspect the original stored rows.
+
 ## API
 
 Read with `GET /api/paper-accounts`, `GET /api/paper-accounts/{id}` or
@@ -415,7 +428,11 @@ Only accepted personal versions can start tracking. Check the latest cash and
 inventory before activation. A backtest is optional. Use a stable request ID for
 retries. Settlement is explicit and can require multiple passes. Comparison
 waits for a shared close and reports the shadow return minus the source return
-in percentage points. The residual can include market exposure and timing.
+in percentage points. The closing equity gap in account currency includes
+fee savings, overlapping execution price differences, unmatched trade cash,
+closing position values, dividend differences and cash for fractional shares.
+Read the cash and position terms together. The residual retains any remaining
+difference, including rounding. See the [portfolio guide](../../../guides/portfolio-and-brokers.md).
 Stopping preserves history. Legacy shadow reports remain historical research.
 
 For an ordinary manual account, queue an explicit conversion with

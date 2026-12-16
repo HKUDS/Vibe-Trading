@@ -1,10 +1,5 @@
 """Built-in Zerodha (Kite Connect) connector profiles.
 
-Zerodha (https://zerodha.com) is India's largest retail broker. Kite Connect
-offers historical OHLCV, quotes, positions, and order placement via a clean
-REST SDK (``kiteconnect`` on PyPI). Free API access for personal use; equity
-delivery is ₹0 brokerage, intraday is 0.03% / ₹20 flat.
-
 Paper-only by design: Kite exposes no sandbox and no runtime paper/live
 discriminator — an access token reaches the real account whether the profile is
 declared ``paper`` or ``live``. Following the Shoonya/Longbridge precedent, this
@@ -20,18 +15,13 @@ ZERODHA_PROFILES: tuple[TradingProfile, ...] = (
     TradingProfile(
         id="zerodha-paper-sdk",
         connector="zerodha",
-        label="Zerodha Paper · KiteConnect (India, ₹0 delivery)",
+        label="Zerodha Paper · KiteConnect (India)",
         environment="paper",
         transport="broker_sdk",
-        capabilities=READ_CAPABILITIES,
+        capabilities=READ_CAPABILITIES + ("instruments.search",),
         readonly=True,
         config={"profile": "paper"},
-        notes=(
-            "Reads Indian market data (NSE/BSE equities, F&O) via Kite Connect. "
-            "Paper vs live is operator-declared (the API exposes no runtime "
-            "discriminator). Equity delivery ₹0 brokerage; intraday 0.03%/₹20 flat. "
-            "Historical data capped at 2000 days/request (connector paginates)."
-        ),
+        notes="Paper reads use the configured broker account, including positions and broker orders. No broker sandbox is selected.",
     ),
     TradingProfile(
         id="zerodha-paper-trade",
@@ -41,13 +31,9 @@ ZERODHA_PROFILES: tuple[TradingProfile, ...] = (
         transport="broker_sdk",
         capabilities=READ_CAPABILITIES + ("orders.place",),
         readonly=False,
+        local_orders=True,
         config={"profile": "paper"},
-        notes=(
-            "Places PAPER orders simulated locally using real Zerodha market "
-            "data — no real money at risk. Paper-only by design: Kite exposes no "
-            "runtime paper/live discriminator, so live order placement is not "
-            "supported."
-        ),
+        notes="Local pending orders only. No matching engine. Account and position reads use the broker account.",
     ),
     TradingProfile(
         id="zerodha-live-sdk-readonly",
@@ -55,12 +41,9 @@ ZERODHA_PROFILES: tuple[TradingProfile, ...] = (
         label="Zerodha Live · KiteConnect Read-Only (India)",
         environment="live",
         transport="broker_sdk",
-        capabilities=READ_CAPABILITIES,
+        capabilities=READ_CAPABILITIES + ("instruments.search",),
         readonly=True,
         config={"profile": "live-readonly"},
-        notes=(
-            "Reads a live Zerodha account (positions, holdings, orders, quotes, "
-            "history). No order placement. Equity delivery ₹0 brokerage."
-        ),
+        notes="Read-only broker account, positions, orders and market data. No live order placement.",
     ),
 )

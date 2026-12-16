@@ -1,14 +1,17 @@
 """Convert strategy targets to exchange-sized orders using the opening portfolio."""
 
+from dataclasses import replace
 from decimal import Decimal
-import json
 from uuid import uuid4
 
-from backtest.engines.base import fit_basket, within_rebalance_band
+from src.research_lab.provenance import evidence_json
+
+from backtest.engines.base import fit_basket, target_exposure, within_rebalance_band
 from backtest.engines.china_a import _order_grid
 
-from .corporate import reference_close
+from .corporate import receivables, reference_close
 from .fees import calculate, decimal
+from .matching.execution import cash_after_fill
 from .fill import HK_DEFAULT_LOT, decide
 from .ledger import encode, timestamp
 from .prices import instrument_from_row, previous_close
@@ -22,6 +25,22 @@ def _round(item, qty, lots):
     else:
         minimum = step = 1
     return int(qty // step) * step if qty >= minimum else 0
+
+
+def _prior_volume(db, series, symbol, day, history, window):
+    # Signals know terms through yesterday. At the open, size in today's shares
+    # including any split effective this morning, without using today's volume.
+    if len(history) != window:
+        return Decimal(0)
+    volumes = {d.isoformat(): series[d].volume for d in history}
+    for ex, ratio in db.execute(
+        "SELECT ex_date,ratio FROM corporate_events WHERE symbol=? AND ex_date>? AND ex_date<=? ORDER BY ex_date",
+        (symbol, history[0].isoformat(), day.isoformat()),
+    ):
+        for key in volumes:
+            if key < ex:
+                volumes[key] *= decimal(ratio)
+    return sum(volumes.values()) / window
 
 
 def enqueue(ledger, account, current, data, target):
@@ -41,11 +60,16 @@ def enqueue(ledger, account, current, data, target):
     aid = account["id"]
     stamp = timestamp(current.opens)
     key = [aid, "basket", account["binding_id"] + ":" + current.day.isoformat()]
-    if db.execute("SELECT 1 FROM requests WHERE account_id=? AND kind=? AND request_id=?", key).fetchone():
+    receipt = db.execute(
+        "SELECT request_hash,result_ref FROM requests WHERE account_id=? AND kind=? AND request_id=?", key
+    ).fetchone()
+    if receipt is not None:
+        if tuple(receipt) != (target["version_sha256"], stamp):
+            raise ValueError("strategy_digest_mismatch")
         return None
-    config = json.loads(account["strategy_config"])
-    lots = json.loads(account["hk_lot_sizes"])
-    payload = json.loads(target["targets"])
+    config = evidence_json(account["strategy_config"])
+    lots = evidence_json(account["hk_lot_sizes"])
+    payload = evidence_json(target["targets"])
     if "orders" in payload:
         from .fill import size_allowed
 
@@ -85,7 +109,19 @@ def enqueue(ledger, account, current, data, target):
         db.execute("INSERT INTO requests VALUES(?,?,?,?,?)", (*key, target["version_sha256"], stamp))
         return None
     weights = payload["weights"]
-    fees = json.loads(target["fee_params"])
+    fees = evidence_json(target["fee_params"])
+    policy = config.get("cash_execution")
+    if policy:
+        fees["execution_cost_multiplier"] = config.get("execution_cost_multiplier", 1)
+        if not weights:
+            raise ValueError("Missing daily portfolio targets")
+        prior_days = [d for s in weights for d in data[s] if d < current.day]
+        if prior_days:
+            prior_day = max(prior_days)
+            cadence = policy["rebalance"]
+            if (cadence == "monthly" and prior_day.month == current.day.month and prior_day.year == current.day.year
+                or cadence == "weekly" and prior_day.isocalendar()[:2] == current.day.isocalendar()[:2]):
+                return None
     held = {
         r["symbol"]: r["qty"]
         for r in db.execute(
@@ -93,9 +129,12 @@ def enqueue(ledger, account, current, data, target):
         )
     }
     cash = ledger.cash(aid, account["base_currency"])
-    equity = cash
+    equity = cash + receivables(db, aid).get(account["base_currency"], 0)
     items = {}
     for symbol in sorted(set(held) | set(weights)):
+        retirement = config.get("alpha_portfolio", {}).get("retired", {}).get(symbol)
+        if retirement and current.day.isoformat() >= retirement:
+            continue
         item = instrument_from_row(db.execute("SELECT * FROM symbols WHERE symbol=?", (symbol,)).fetchone())
         series = data[symbol]
         bar = series.get(current.day)
@@ -108,14 +147,33 @@ def enqueue(ledger, account, current, data, target):
             continue
         equity += held.get(symbol, 0) * bar.open
         items[symbol] = item, bar, prior
+    # A cross-market replay sets a target allocation separately from settled buying power.
+    if "funding_other" in target.keys():
+        equity = (target["funding_other"] + equity) * target["funding_weight"]
     buys, sells, blocked = {}, {}, {}
+    adv = {}
+
+    def fill_price(symbol, side, qty):
+        price = items[symbol][1].open
+        if not policy:
+            return price
+        from src.quantlib.impact import fixed_slippage, linear_impact
+        direction = 1 if side == "buy" else -1
+        slipped = fixed_slippage(float(price), direction,
+                                 policy["slippage_bps"] + config.get("extra_slippage_bps", 0))
+        matched = linear_impact(slipped, direction, qty, float(adv[symbol]), policy["impact_coefficient"])
+        if matched <= 0:
+            raise ValueError("Slippage and impact must leave a positive execution price")
+        return decimal(matched)
+
     tolerance = decimal(config.get("rebalance_tolerance", 0))
     for symbol, (item, bar, prior) in items.items():
         weight = decimal(weights.get(symbol, 0))
         before = held.get(symbol, 0)
         if weight > 0 and before and config.get("position_adjustment", "hold") == "hold":
             continue
-        desired = _round(item, equity * weight / bar.open, lots)
+        budget = target_exposure(weight, equity, decimal(config.get("leverage", 1)))
+        desired = _round(item, budget / bar.open, lots)
         if weight > 0 and not before and not desired and account["strategy_interface"] == "personal":
             minimum = (
                 lots[symbol]
@@ -132,7 +190,7 @@ def enqueue(ledger, account, current, data, target):
                 {
                     "symbol": symbol,
                     "day": current.day.isoformat(),
-                    "budget": str(equity * weight),
+                    "budget": str(budget),
                     "minimum": str(minimum * bar.open),
                 },
             )
@@ -144,12 +202,27 @@ def enqueue(ledger, account, current, data, target):
             qty = _round(item, qty, lots)
         if not qty:
             continue
+        if policy:
+            from .matching.volume_policy import market_cap
+
+            window = policy["adv_window"]
+            history = sorted(d for d in data[symbol] if d < current.day)[-window:]
+            adv[symbol] = _prior_volume(db, data[symbol], symbol, current.day, history, window)
+            cap = market_cap(adv[symbol], policy["max_participation"], 1)
+            allowed = qty if qty <= cap else _round(item, cap, lots)
+            ledger.event(aid, current.opens, "strategy", "capacity", {
+                "day": current.day.isoformat(), "symbol": symbol, "side": side, "requested": qty,
+                "allowed": allowed, "adv": str(adv[symbol]), "open": str(bar.open),
+            })
+            qty = allowed
+            if not qty:
+                continue
         decision = decide(
             item,
             side,
             "open",
             None,
-            bar,
+            replace(bar, open=fill_price(symbol, side, qty)) if policy else bar,
             prior,
             reference_close=reference_close(db, symbol, current.day, prior),
         )
@@ -159,22 +232,22 @@ def enqueue(ledger, account, current, data, target):
             blocked[symbol] = (side, qty)
         elif side == "sell":
             sells[symbol] = qty
-            cash += (
-                qty * bar.open
-                - calculate(fees, item.market, current.day, side, qty, bar.open, is_etf=item.is_etf).total
-            )
+            if "defer_sales" in target.keys() and target["defer_sales"]:
+                continue
+            price = fill_price(symbol, side, qty)
+            fee = calculate(fees, item.market, current.day, side, qty, price, is_etf=item.is_etf)
+            cash = cash_after_fill(cash, side, qty, price, fee.total)
         else:
             buys[symbol] = qty
 
     def fits(basket):
-        total = Decimal(0)
+        balance = cash
         for symbol, qty in basket.items():
             item, bar, _ = items[symbol]
-            total += (
-                qty * bar.open
-                + calculate(fees, item.market, current.day, "buy", qty, bar.open, is_etf=item.is_etf).total
-            )
-        return total <= cash
+            price = fill_price(symbol, "buy", qty)
+            fee = calculate(fees, item.market, current.day, "buy", qty, price, is_etf=item.is_etf)
+            balance = cash_after_fill(balance, "buy", qty, price, fee.total)
+        return balance >= 0
 
     if not fits(buys):
 
@@ -192,12 +265,15 @@ def enqueue(ledger, account, current, data, target):
         **{s: ("buy", q) for s, q in buys.items()},
     }
     for symbol, (side, qty) in orders.items():
+        params = target["fee_params"]
+        if policy:
+            params = encode({**fees, "execution_price": str(fill_price(symbol, side, qty))})
         db.execute(
             """INSERT INTO orders(fee_params,id,account_id,client_order_id,request_hash,symbol,side,qty,
                       type,submitted_at,next_fill_instant,session_date,phase,commitment_utc,status,source)
                       VALUES (?,?,?,?,?,?,?,?,'market',?,?,?,'open',?,'open','strategy')""",
             (
-                target["fee_params"],
+                params,
                 uuid4().hex,
                 aid,
                 key[-1] + ":" + symbol,

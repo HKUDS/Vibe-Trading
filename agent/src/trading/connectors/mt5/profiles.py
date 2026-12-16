@@ -56,7 +56,7 @@ MT5_PROFILES: tuple[TradingProfile, ...] = (
             "Places orders on a DEMO MT5 account (e.g. Exness demo). Connector "
             "size guards (max_order_volume / max_order_notional_usd in mt5.json) "
             "apply even on demo. Note: MT5 hedging accounts OPEN a hedge on an "
-            "opposite-side order; close positions by ticket via cancel."
+            "opposite-side order. Cancellation only removes pending orders."
         ),
     ),
     TradingProfile(
@@ -72,7 +72,7 @@ MT5_PROFILES: tuple[TradingProfile, ...] = (
             "Places orders on a REAL MT5 account. Live order placement is gated "
             "behind a user-defined mandate (forex/cfd instrument allowances, "
             "lot-aware USD notional caps) and the kill switch, plus the "
-            "connector's own size guards."
+            "connector's own size guards. Cancellation only removes pending orders."
         ),
     ),
 )

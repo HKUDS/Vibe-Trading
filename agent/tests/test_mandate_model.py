@@ -191,3 +191,36 @@ def test_broker_dir_rejects_path_traversal() -> None:
             broker_dir(bad)
     with pytest.raises(ValueError):
         broker_dir("  ")
+
+
+def test_mandate_copied_to_another_broker_is_not_consent(live_runtime: Path) -> None:
+    from src.live.paths import broker_dir
+
+    _write_mandate(broker_dir("alpaca"), _sample_mandate("2999-01-01T00:00:00Z"))
+    assert load_mandate("alpaca") is None
+
+
+@pytest.mark.parametrize(("section", "key", "value"), [
+    ("", "flatten_on_halt", "false"),
+    ("", "schema_version", True),
+    ("hard_caps", "account_funding_usd", float("inf")),
+    ("hard_caps", "max_order_notional_usd", "NaN"),
+    ("hard_caps", "max_total_exposure_usd", float("nan")),
+    ("hard_caps", "max_leverage", False),
+    ("hard_caps", "max_order_notional_usd", -1),
+    ("hard_caps", "max_trades_per_day", 1.5),
+    ("hard_caps", "max_trades_per_day", 10**400),
+    ("universe", "exclude_symbols", "AAPL"),
+    ("universe", "min_market_cap_usd", float("nan")),
+    ("consent", "account_ref", None),
+    ("consent", "created_at", "broken"),
+    ("consent", "expires_at", "broken"),
+])
+def test_invalid_stored_permission_denied(live_runtime, section, key, value):
+    directory = paths.broker_dir("robinhood")
+    _write_mandate(directory, _sample_mandate("2099-01-01T00:00:00Z"))
+    path = directory / "mandate.json"
+    raw = json.loads(path.read_text())
+    (raw[section] if section else raw)[key] = value
+    path.write_text(json.dumps(raw))
+    assert load_mandate("robinhood") is None

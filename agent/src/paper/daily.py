@@ -33,8 +33,9 @@ def _diagnose(reason):
     from src.providers.chat import ChatLLM
 
     facts = {
-        "strategy_digest_mismatch": "Stored strategy code/configuration failed the saved digest check. Keep execution paused and verify the original artifact.",
+        "strategy_digest_mismatch": "Stored Paper strategy version, configuration, execution mode, target or basket receipt is inconsistent. Keep execution paused and verify the original binding.",
         "journal_outdated": "Simulated closes have outpaced the uploaded real journal. Only a complete same-source update can extend the comparison.",
+        "ledger_evidence_break": "Check Shadow currency, transfers, execution fees and closing balances. Open the comparison for the affected date when available.",
         "cashflow_break": "Unreconciled cash or share transfer in an already settled period. Do not rewrite past balances.",
         "valuation_pending": "A completed daily valuation still lacks a verified closing price.",
         "not_ready": "Completed daily market data is still missing after retries.",
@@ -58,12 +59,14 @@ def _diagnose(reason):
 
 
 def _markets(ledger, account):
+    from backtest.engines._market_hooks import strip_local_prefix
+
     from .prices import normalize
     from .settle import _symbols
 
     markets = set(_symbols(ledger.connection, account["id"]).values())
     if account["mode"] == "strategy":
-        markets.update(normalize(c.removeprefix("local:"))[1] for c in json.loads(account["strategy_config"])["codes"])
+        markets.update(normalize(strip_local_prefix(c))[1] for c in json.loads(account["strategy_config"])["codes"])
     if not markets:
         markets.add({"USD": "us", "CNY": "cn_a", "HKD": "hk"}[account["base_currency"]])
     return markets
@@ -80,7 +83,7 @@ def next_close(ledger, account, after):
     Returns:
         First eligible UTC settlement time.
     """
-    from .calendar import READY_DELAY, next_session, session
+    from .calendar import READY_DELAY, session, next_session
 
     markets = _markets(ledger, account)
     day = after.date()
@@ -125,7 +128,7 @@ def _advance(ledger, account, cutoff, prices):
         from src.personal.comparison import compare
 
         report = compare(ledger, aid)
-        if report["reason"] in ("cashflow_break", "nonpositive_base"):
+        if report["reason"] in ("cashflow_break", "nonpositive_base", "ledger_evidence_break"):
             return report["reason"]
         count = db.execute(
             "SELECT count(*) FROM nav WHERE account_id=? AND date>? AND provisional=0 AND hindsight=0",
@@ -208,6 +211,7 @@ def _check(ledger, account, now, prices):
             "journal_outdated",
             "cashflow_break",
             "nonpositive_base",
+            "ledger_evidence_break",
             "strategy_digest_mismatch",
             "cashflow_shortfall",
             "transfer_reconciliation_required",

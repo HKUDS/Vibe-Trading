@@ -1,27 +1,25 @@
 """HTTP transport and path builders for the eToro Public API.
 
-Paper-vs-live is structural: ``profile == "paper"`` routes to ``/demo`` API
-paths; live profiles use production paths on the same host. eToro uses one API
-key pair for both environments — the configured profile selects paths, not
-different credentials.
+Paper profiles route trading requests to demo paths. Live profiles use
+production paths on the same host. Each environment needs its own user key.
 """
 
 from __future__ import annotations
 
+from src.trading.connectors._shared import save_private_config
 import json
 import logging
+import re
 import time
 import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping
-from urllib.parse import urljoin
 
 import requests
 
 from src.config.accessor import get_env_config
 from src.config.paths import get_runtime_root
-from src.trading.connectors._shared import save_private_config
 
 logger = logging.getLogger(__name__)
 
@@ -61,8 +59,8 @@ class EtoroConfig:
     """eToro connector connection settings.
 
     Args:
-        api_key: eToro Public API key (shared across demo and real paths).
-        user_key: eToro user key (shared across demo and real paths).
+        api_key: eToro application key.
+        user_key: eToro user key for the selected environment.
         profile: ``paper``, ``live-readonly`` or ``live``.
         timeout: Network timeout in seconds.
         readonly: Not consulted by the order methods. Whether a profile may place or
@@ -264,6 +262,35 @@ def copy_root(cfg: EtoroConfig) -> str:
     return "/api/v2/trading/copy"
 
 
+def _route_allowed(cfg: EtoroConfig, method: str, path: str) -> bool:
+    """Enforce the configured environment independently of API credentials."""
+    if cfg.profile not in PROFILE_ENVIRONMENTS:
+        return False
+    root, _, identifier = path.rpartition("/")
+    single = bool(re.fullmatch(r"[A-Za-z0-9._~-]+", identifier)) and identifier not in (".", "..")
+    if method == "GET":
+        if path in ("/api/v1/me", f"{info_root(cfg)}/portfolio", aggregate_portfolio_path(cfg),
+                    f"{trade_history_root(cfg)}/history", MARKET_DATA_INSTRUMENTS_PATH,
+                    MARKET_DATA_INSTRUMENT_TYPES_PATH, MARKET_DATA_RATES_PATH, MARKET_DATA_SEARCH_PATH):
+            return True
+        if re.fullmatch(r"/api/v1/market-data/instruments/[0-9]+/history/candles/desc/[A-Za-z0-9]+/[0-9]+", path):
+            return True
+        return not cfg.is_paper and root == copy_root(cfg) and single
+    # Eligibility is a read-only dry run despite its HTTP verb.
+    if method == "POST" and not cfg.is_paper and path == f"{copy_root(cfg)}/eligibility":
+        return True
+    if cfg.profile == "live-readonly":
+        return False
+    if method == "POST":
+        return (path == f"{execution_root(cfg)}/orders"
+                or (root == f"{execution_v1_root(cfg)}/market-close-orders/positions" and single)
+                or (not cfg.is_paper and path in (copy_root(cfg), f"{copy_root(cfg)}/close")))
+    if method == "DELETE" and single:
+        return (root == f"{execution_root(cfg)}/orders"
+                or (cfg.is_paper and root == f"{execution_v1_root(cfg)}/market-close-orders"))
+    return method == "PATCH" and cfg.is_paper and root == f"{positions_root(cfg)}/positions" and single
+
+
 class EtoroClient:
     """Thin REST client for eToro Public API."""
 
@@ -281,12 +308,16 @@ class EtoroClient:
         request_id: str | None = None,
         allow_retry: bool = False,
     ) -> Any:
+        method = method.upper()
+        if not _route_allowed(self.cfg, method, path):
+            raise EtoroAPIError("Unsupported eToro operation for this profile. Check the account and identifier.")
+        allow_retry = allow_retry and method == "GET"
         missing = _missing_fields(self.cfg)
         if missing:
             raise EtoroConfigError(f"missing {', '.join(missing)}")
 
         req_id = (request_id or str(uuid.uuid4())).strip()
-        url = urljoin(BASE_URL + "/", path.lstrip("/"))
+        url = BASE_URL + path
         headers = {
             "x-api-key": self.cfg.api_key,
             "x-user-key": self.cfg.user_key,
@@ -303,12 +334,13 @@ class EtoroClient:
         for attempt in range(attempts):
             try:
                 response = self._transport(
-                    method.upper(),
+                    method,
                     url,
                     headers=headers,
                     params=dict(params or {}),
                     json=json_body,
                     timeout=self.cfg.timeout,
+                    allow_redirects=False,
                 )
             except requests.RequestException as exc:
                 last_exc = exc
@@ -323,6 +355,8 @@ class EtoroClient:
                 time.sleep(delay)
                 continue
 
+            if 300 <= response.status_code < 400:
+                raise EtoroAPIError("Unexpected eToro redirect. Verify the broker status before retrying.")
             if response.status_code >= 400:
                 detail = _response_error_body(response)
                 raise EtoroAPIError(f"HTTP {response.status_code}: {detail}")

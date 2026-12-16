@@ -1,6 +1,5 @@
 """eToro Public API connector (demo + real read/write).
 
-Demo and real share one API key pair; profiles select ``/demo`` vs production
-API paths. Live write profiles require mandate enforcement via the live action
-gate.
+Use separate user keys for demo and real accounts.
+The selected profile controls the trading path. Live writes require a mandate.
 """

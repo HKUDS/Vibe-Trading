@@ -46,6 +46,8 @@ def add_subparser(subparsers):
     costs = commands.add_parser("costs", help="Re-run a saved price snapshot under different execution costs")
     costs.add_argument("run_dir")
     costs.add_argument("--fee-multipliers", nargs="+", type=float, default=[1, 2, 3])
+    costs.add_argument("--reporting", help="JSON with base, pinned accounts and dated currency units per USD")
+    costs.add_argument("--initial-cash", nargs="+", type=float, help="Cash portfolio capacity scenarios")
     costs.add_argument("--slippage-bps", nargs="+", type=float, default=[0, 5])
     wf = commands.add_parser("walk-forward", help="Train, select and freeze parameters before OOS execution")
     wf.add_argument("run_dir")
@@ -56,6 +58,8 @@ def add_subparser(subparsers):
     wf.add_argument("--max-folds", default=5, type=int)
     wf.add_argument("--objective", choices=["sharpe", "total_return"], default="sharpe")
     wf.add_argument("--training", choices=["rolling", "expanding"], default="rolling")
+    execution = commands.add_parser("execution", help="Advance shared Paper or compare batch and streaming fills")
+    execution.add_argument("spec", type=Path, help="JSON tape or funded Paper request with paper_id and through")
     audit = commands.add_parser("audit", help="Check formula and minimum-history contracts across the Alpha Zoo")
     audit.add_argument("--alpha-id", action="append")
     replay = commands.add_parser("replay", help="Verify saved run artifacts without an LLM or network")
@@ -66,7 +70,12 @@ def add_subparser(subparsers):
     cases = commands.add_parser("cases", help="List bundled task prompts and their evaluation contracts")
     show = commands.add_parser("show", help="Recover a persisted job and its report")
     show.add_argument("job_id")
-    for command in (costs, wf, audit, replay, cases, show):
+    show.add_argument("--report-sha256", help="Require this saved report and its declared evidence files")
+    show.add_argument("--accounts-csv", type=int, metavar="SCENARIO",
+                      help="Write verified account CSV to stdout (1-based, requires --report-sha256)")
+    for command in (costs, wf, replay):
+        command.add_argument("--source-card-sha256", help="Require the original backtest report digest")
+    for command in (costs, wf, audit, replay, execution, cases, show):
         command.add_argument("--json", action="store_true", help="Emit the complete machine-readable result")
     return parser
 
@@ -74,26 +83,49 @@ def add_subparser(subparsers):
 def dispatch(args: argparse.Namespace) -> int:
     """Execute the requested operation and print its durable job/report envelope."""
     from src.research_lab import service
+    from src.research_lab.provenance import evidence_json
 
     try:
+        expected = getattr(args, "source_card_sha256", None)
+        pin = {"source_card_sha256": expected} if expected is not None else {}
         if args.lab_command == "cases":
             from evals.harness.suite import list_cases
 
             result = {"cases": list_cases()}
+        elif args.lab_command == "execution":
+            result = service.run("execution", evidence_json(args.spec.read_text(encoding="utf-8")))
         elif args.lab_command == "show":
-            result = service.get_job(args.job_id)
+            digest = getattr(args, "report_sha256", None)
+            if getattr(args, "accounts_csv", None) is not None:
+                import sys
+
+                try:
+                    if getattr(args, "json", False):
+                        raise ValueError("Choose either --accounts-csv or --json.")
+                    sys.stdout.buffer.write(service.consolidated_csv(args.job_id, digest, args.accounts_csv))
+                    return 0
+                except (ValueError, OSError) as exc:
+                    print(str(exc), file=sys.stderr)
+                    return 2
+            result = service.review_job(args.job_id, digest)
         elif args.lab_command == "costs":
             scenarios = [
-                {"name": f"fees-{fee:g}-slippage-{bps:g}", "fee_multiplier": fee, "extra_slippage_bps": bps}
-                for fee, bps in itertools.product(args.fee_multipliers, args.slippage_bps)
+                {
+                    "name": f"fees-{fee:g}-slippage-{bps:g}" + (f"-cash-{cash:g}" if cash is not None else ""),
+                    "fee_multiplier": fee, "extra_slippage_bps": bps,
+                    **({"initial_cash": cash} if cash is not None else {}),
+                }
+                for fee, bps, cash in itertools.product(args.fee_multipliers, args.slippage_bps, args.initial_cash or [None])
             ]
-            result = service.run("cost_sensitivity", {"run_dir": args.run_dir, "scenarios": scenarios})
+            reporting = {"reporting": evidence_json(args.reporting)} if args.reporting else {}
+            result = service.run("cost_sensitivity", {"run_dir": args.run_dir, "scenarios": scenarios, **pin, **reporting})
         elif args.lab_command == "walk-forward":
             result = service.run(
                 "walk_forward",
                 {
                     "run_dir": args.run_dir,
                     "candidates": parameter_candidates(args.parameter),
+                    **pin,
                     **{
                         name: getattr(args, name)
                         for name in ("train_bars", "test_bars", "holdout_bars", "max_folds", "objective", "training")
@@ -103,19 +135,31 @@ def dispatch(args: argparse.Namespace) -> int:
         elif args.lab_command == "audit":
             result = service.run("factor_audit", {"alpha_ids": args.alpha_id})
         elif args.bindings:
+            if pin:
+                raise ValueError("--source-card-sha256 requires a single replay run")
             from evals.harness.suite import replay_suite
 
-            result = replay_suite(json.loads(args.bindings.read_text(encoding="utf-8")))
+            result = replay_suite(evidence_json(args.bindings.read_text(encoding="utf-8")))
         else:
             if not args.run_dir:
                 raise ValueError("replay requires a run directory or --bindings")
             result = service.run(
-                "replay", {"run_dir": args.run_dir, "case_ids": args.case_ids, "trace_dir": args.trace_dir}
+                "replay", {"run_dir": args.run_dir, "case_ids": args.case_ids, "trace_dir": args.trace_dir, **pin}
             )
         print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
         report = result.get("result", result)
+        if any(result.get(key, {}).get("status") == "unavailable" for key in ("evidence_check", "source_check")):
+            return 2
         if result.get("status") == "failed":
             return 1
+        if report.get("kind") == "execution":
+            coverage = report.get("broker_check", {}).get("status")
+            if report.get("simulation_identical") is False or coverage == "mismatch":
+                return 1
+            if coverage == "partial":
+                return 2
+            if report.get("identical") is False:
+                return 1
         status = report.get("evaluation_status")
         if status in {"failed", "invalid_artifact"} or report.get("finding_count", 0) > 0:
             return 1

@@ -1,9 +1,7 @@
 """Per-broker daily order counter (UTC calendar day, atomic write).
 
-Shared by every live order path (the MCP ``LiveOrderGuardTool`` keeps its own
-in-class copy for now; the direct-SDK gate uses these helpers). The counter is
-advisory defense-in-depth — the broker enforces the real ceiling — so any
-read failure reads as ``0`` (fail-open on the count only, never on the order).
+Both MCP and direct SDK gates reject unreadable, invalid or future-dated
+counters. Missing counters and valid earlier UTC dates start at zero.
 """
 
 from __future__ import annotations
@@ -11,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import uuid
 from contextlib import contextmanager
 from datetime import date as calendar_date
 from datetime import datetime, timezone
@@ -27,6 +26,7 @@ except ImportError:  # pragma: no cover - POSIX
     msvcrt = None  # type: ignore[assignment]
 
 from src.live.paths import broker_dir
+from src.live.state_json import decode_state
 
 _COUNTER_FILENAME = "trade_counter.json"
 _LOCK_FILENAME = ".order_submit.lock"
@@ -106,20 +106,18 @@ def daily_order_lock(broker: str) -> Iterator[None]:
 
 
 def read_daily_count(broker: str) -> int:
-    """Return today's order count for ``broker`` (UTC rollover; 0 on any miss)."""
-    path = _counter_path(broker)
-    if not path.is_file():
-        return 0
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return 0
-    if not isinstance(raw, dict) or raw.get("date") != _utc_today():
-        return 0
-    try:
-        return int(raw.get("count", 0))
-    except (TypeError, ValueError):
-        return 0
+    """Read the number of orders counted today.
+
+    Args:
+        broker: Broker key.
+
+    Returns:
+        The current UTC day's count, zero on the first day or after rollover.
+
+    Raises:
+        DailyCountError: The stored counter cannot be trusted.
+    """
+    return _read_counter(broker, _utc_today())[1]
 
 
 def increment_daily_count(broker: str, action_id: str | None = None) -> int:
@@ -127,16 +125,7 @@ def increment_daily_count(broker: str, action_id: str | None = None) -> int:
     today = _utc_today()
     if action_id is not None and not (1 <= len(action_id) <= 128):
         raise DailyCountError("action_id must contain 1-128 characters")
-    try:
-        counter_date, action_ids = _read_action_ids(broker)
-    except DailyCountError:
-        if action_id is not None:
-            raise
-        counter_date = None
-        action_ids = []
-    if action_id is not None and counter_date is not None and counter_date > today:
-        raise DailyCountError("daily order count date is in the future")
-    count = read_daily_count(broker)
+    counter_date, count, action_ids = _read_counter(broker, today)
     if action_id is not None and action_id in action_ids:
         return count
     if counter_date != today:
@@ -144,6 +133,59 @@ def increment_daily_count(broker: str, action_id: str | None = None) -> int:
     count += 1
     if action_id is not None:
         action_ids.append(action_id)
+    _write_counter(broker, today, count, action_ids)
+    return count
+
+
+def reserve_daily_slot(broker: str, limit: int) -> str:
+    """Persist a permit under the caller's daily order lock before dispatch.
+
+    Args:
+        broker: Broker key.
+        limit: Authorized UTC daily count.
+
+    Returns:
+        Unique permit identifier for releasing a confirmed refusal.
+
+    Raises:
+        DailyCountError: The permit cannot be safely reserved.
+    """
+    today = _utc_today()
+    date, count, ids = _read_counter(broker, today)
+    if count >= limit:
+        raise DailyCountError("daily order limit reached")
+    slot = f"slot-{uuid.uuid4().hex}"
+    _write_counter(broker, today, count + 1, [*ids, slot] if date == today else [slot])
+    return slot
+
+
+def release_daily_slot(broker: str, slot: str) -> None:
+    """Release only this attempt's permit while still holding the broker lock.
+
+    Args:
+        broker: Broker key.
+        slot: Permit for a known refusal or an order never dispatched.
+
+    Raises:
+        DailyCountError: The release could not be confirmed.
+    """
+    today = _utc_today()
+    date, count, ids = _read_counter(broker, today)
+    if date != today:
+        return
+    if slot not in ids:
+        raise DailyCountError("missing daily order permit")
+    ids.remove(slot)
+    if count == 1:
+        try:
+            _counter_path(broker).unlink()
+        except OSError as exc:
+            raise DailyCountError("could not release daily order permit") from exc
+    else:
+        _write_counter(broker, today, count - 1, ids)
+
+
+def _write_counter(broker: str, today: str, count: int, action_ids: list[str]) -> None:
     path = _counter_path(broker)
     tmp = path.with_name(
         f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
@@ -168,15 +210,14 @@ def increment_daily_count(broker: str, action_id: str | None = None) -> int:
         except OSError as cleanup_exc:
             exc.add_note(f"temporary count cleanup also failed: {cleanup_exc}")
         raise DailyCountError("daily order count could not be persisted") from exc
-    return count
 
 
-def _read_action_ids(broker: str) -> tuple[str | None, list[str]]:
+def _read_counter(broker: str, today: str) -> tuple[str | None, int, list[str]]:
     path = _counter_path(broker)
-    if not path.is_file():
-        return None, []
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = decode_state(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None, 0, []
     except (OSError, ValueError) as exc:
         raise DailyCountError("daily order count cannot be read") from exc
     if not isinstance(raw, dict):
@@ -201,4 +242,7 @@ def _read_action_ids(broker: str) -> tuple[str | None, list[str]]:
         or len(values) > count
     ):
         raise DailyCountError("daily order count has an invalid schema")
-    return date, values
+    if date > today:
+        raise DailyCountError("daily order count date is in the future")
+    # Keep previous action IDs until the first new write for recovery deduplication.
+    return date, count if date == today else 0, values

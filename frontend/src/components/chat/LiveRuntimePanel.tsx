@@ -44,6 +44,8 @@ function haltScopeStillActive(halt: LiveHalted, status: LiveStatus): boolean {
 
 function liveActionStyle(kind: string): { icon: typeof Activity; tone: string } {
   switch (kind) {
+    case "order_submit_unconfirmed":
+    case "order_cancel_unconfirmed":
     case "order_rejected":
     case "breach":
       return { icon: Ban, tone: "border-amber-500/40 bg-amber-500/5 text-amber-600 dark:text-amber-400" };
@@ -57,13 +59,14 @@ function liveActionStyle(kind: string): { icon: typeof Activity; tone: string } 
   }
 }
 
-function liveActionLabel(action: LiveAction): string {
-  return action.kind.replace(/_/g, " ");
-}
-
 export const LiveActionChip = memo(function LiveActionChip({ action }: { action: LiveAction }) {
   const { t } = useTranslation();
   const { icon: Icon, tone } = liveActionStyle(action.kind);
+  const label = action.kind === "order_submit_unconfirmed"
+    ? t("agent.submitUnconfirmed")
+    : action.kind === "order_cancel_unconfirmed"
+      ? t("agent.cancelUnconfirmed")
+      : action.kind.replace(/_/g, " ");
   return (
     <div className="flex gap-3">
       <AgentAvatar />
@@ -71,7 +74,7 @@ export const LiveActionChip = memo(function LiveActionChip({ action }: { action:
         <div className={["inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs", tone].join(" ")}>
           <Icon className="h-3 w-3 shrink-0" />
           <span className="shrink-0 font-medium uppercase tracking-wide text-[10px]">{t("agent.runtimeBadge")}</span>
-          <span className="shrink-0 font-medium">{liveActionLabel(action)}</span>
+          <span className="shrink-0 font-medium">{label}</span>
           {action.intent_normalized && (
             <span className="truncate text-foreground/80">· {action.intent_normalized}</span>
           )}

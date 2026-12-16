@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import csv
-import json
 import math
 from pathlib import PurePosixPath
 
-from .artifacts import ArtifactBundle, JSON_LIMIT_BYTES
+from .artifacts import ArtifactBundle, JSON_LIMIT_BYTES, _read_json, _safe_known_path
 from .schema import HarnessCase, Verdict, VerdictStatus
 
 OPERATORS = {"approx", "equals", "gte", "lte", "finite"}
@@ -58,26 +57,31 @@ def measurement_verdicts(case: HarnessCase, bundle: ArtifactBundle) -> list[Verd
     for index, entry in enumerate(case.expect.get("measurements", [])):
         code = f"financial.measurement.{index}"
         relative = entry["artifact"]
-        path = (bundle.run_dir / relative).resolve()
         observed = None
         detail = None
         try:
-            if not path.is_relative_to(bundle.run_dir):
-                raise ValueError("measurement path escapes the run")
+            path = _safe_known_path(bundle.run_dir, relative)
             if not path.exists():
                 status = VerdictStatus.NOT_EVALUABLE
                 detail = "required measurement artifact was not persisted"
             else:
+                if not path.is_file():
+                    raise ValueError("measurement must be a regular file")
                 if path.stat().st_size > JSON_LIMIT_BYTES:
                     raise ValueError("measurement artifact exceeds the read limit")
                 if path.suffix == ".json":
-                    value = json.loads(path.read_text(encoding="utf-8"))
+                    value = _read_json(path)
                 else:
                     with path.open(encoding="utf-8-sig", newline="") as stream:
-                        reader = csv.DictReader(stream)
+                        reader = csv.DictReader(stream, strict=True)
+                        headers = reader.fieldnames
+                        if not headers or len(headers) != len(set(headers)):
+                            raise ValueError("missing or duplicate CSV measurement headers")
                         value = next((row for i, row in enumerate(reader) if i == entry.get("row", 0)), None)
                     if value is None:
                         raise ValueError("measurement row is missing")
+                    if None in value or None in value.values():
+                        raise ValueError("measurement row does not match the CSV headers")
                 observed = _lookup(value, entry["field"])
                 operator = entry["operator"]
                 expected = entry.get("expected")
@@ -104,7 +108,7 @@ def measurement_verdicts(case: HarnessCase, bundle: ArtifactBundle) -> list[Verd
                     else:
                         passed = number <= float(expected)
                 status = VerdictStatus.PASS if passed else VerdictStatus.FAIL
-        except (OSError, ValueError, TypeError, KeyError, IndexError) as exc:
+        except (OSError, ValueError, TypeError, KeyError, IndexError, OverflowError, csv.Error) as exc:
             status = VerdictStatus.INVALID_ARTIFACT
             detail = str(exc)
         if type(observed) is float and not math.isfinite(observed):

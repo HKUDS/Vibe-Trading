@@ -14,6 +14,7 @@ def run(operation, payload):
     Returns:
         Process status.
     """
+    from src.research_lab.provenance import evidence_json
     from src.scheduling import inbox
     from src.scheduling.inbox_worker import control_worker, serve
 
@@ -27,16 +28,16 @@ def run(operation, payload):
         elif not payload:
             raise ValueError("Supply the item ID or JSON specification. See guides/cli-and-api.md.")
         elif operation == "submit":
-            result = inbox.submit(inbox.Request.model_validate_json(payload))
+            result = inbox.submit(inbox.Request.model_validate(evidence_json(payload)))
         elif operation == "subscribe":
-            result = inbox.subscribe(inbox.Rule.model_validate_json(payload))
+            result = inbox.subscribe(inbox.Rule.model_validate(evidence_json(payload)))
         elif operation == "steer":
-            data = json.loads(payload)
+            data = evidence_json(payload)
             if not isinstance(data, dict) or not isinstance(data.get("id"), str):
                 raise ValueError("Supply id and message.")
             result = inbox.steer(data.pop("id"), inbox.Direction.model_validate(data))
         elif operation == "event":
-            result = inbox.ingest(inbox.Event.model_validate_json(payload))
+            result = inbox.ingest(inbox.Event.model_validate(evidence_json(payload)))
         else:
             inbox.change(payload, operation)
             result = {"accepted": True}

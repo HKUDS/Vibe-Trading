@@ -7,7 +7,7 @@ from pathlib import Path
 import stat
 from threading import RLock
 
-from src.reports.integrity import evidence_json
+from src.research_lab.provenance import evidence_json
 from src.reports import backtest
 
 

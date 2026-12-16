@@ -47,13 +47,14 @@ from __future__ import annotations
 import json
 import logging
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 from src.live.mandate.store import load_mandate
 from src.live.paths import broker_dir
+from src.live.state_json import decode_state
 
 logger = logging.getLogger(__name__)
 
@@ -555,7 +556,7 @@ def _load_state(broker: str) -> dict[str, Any] | None:
     if not path.is_file():
         return None
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = decode_state(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise CorruptRuntimeState(
             f"reconcile({broker}): runtime_state.json is unreadable; repair is required"

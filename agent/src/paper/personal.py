@@ -1,10 +1,9 @@
 """Translate trusted personal rules into targets from actual paper inventory."""
 
-import json
-
 import pandas as pd
 
 from src.quantlib.personal import features, score
+from src.research_lab.provenance import evidence_json
 
 from .ledger import encode
 
@@ -65,12 +64,12 @@ def plan(ledger, account, day, observation):
         Weights and tentative rule state for post-fill reconciliation.
     """
     db = ledger.connection
-    model = json.loads(account["strategy_config"])["signal_parameters"]["model"]
+    model = evidence_json(account["strategy_config"])["signal_parameters"]["model"]
     key = (account["id"], account["binding_id"])
     row = db.execute(
         """SELECT state FROM personal_state WHERE account_id=? AND binding_id=?""", key
     ).fetchone()
-    state = json.loads(row[0]) if row else {"tokens": 0, "active": {}}
+    state = evidence_json(row[0]) if row else {"tokens": 0, "active": {}}
     held = {p[0] for p in db.execute("SELECT symbol FROM positions WHERE account_id=?", (key[0],))}
     pool = sorted(set(observation["pool"]) - held)
     state["tokens"] += model["rate"] * len(pool)
@@ -147,8 +146,8 @@ def transfer(ledger, account, current, moves):
     db = ledger.connection
     aid = account["id"]
     key = (aid, account["binding_id"])
-    model = json.loads(account["strategy_config"])["signal_parameters"]["model"]
-    state = json.loads(
+    model = evidence_json(account["strategy_config"])["signal_parameters"]["model"]
+    state = evidence_json(
         db.execute("SELECT state FROM personal_state WHERE account_id=? AND binding_id=?", key).fetchone()[0]
     )
     pending = []

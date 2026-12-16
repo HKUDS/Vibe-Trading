@@ -64,4 +64,19 @@ def test_shared_path_config_is_not_reported_as_ignored() -> None:
     assert _unrecognized_config_warning({
         "constraints": [{"type": "turnover_aware", "max_turnover": 0.1}],
         "model_training_cutoff": "2023-12-31",
+        "idea_id": "idea_sample",
+        "action_reference": {"source": "exchange"},
     }) is None
+
+
+def test_alpha_fee_warnings_follow_the_selected_paper_market():
+    from backtest.runner import _unused_engine_config_warning
+
+    config = dict(alpha_portfolio={"codes": ["AAPL.US"]}, cash_execution={"rebalance": "weekly"},
+                  commission_per_share=0.005, commission_min=1, sec_fee_rate=0.00002)
+    assert _unrecognized_config_warning(config) is None
+    assert _unused_engine_config_warning(config, object()) is None
+    assert "sec_fee_rae" in _unrecognized_config_warning(dict(config, sec_fee_rae=1))
+    config["alpha_portfolio"]["codes"] = ["00700.HK"]
+    assert "sec_fee_rate" in _unrecognized_config_warning(config)
+    assert "commission_min" in _unused_engine_config_warning(config, object())

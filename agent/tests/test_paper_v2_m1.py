@@ -438,6 +438,7 @@ def test_split_dividend_and_fractional_cash_only_once_at_close():
                 (aid,),
             )
             db.execute("INSERT INTO corporate_events VALUES('AAPL.US',?,'0.5','1','fixture','')", (str(day),))
+            db.execute("INSERT INTO dividend_dates VALUES('AAPL.US',?,?)", (str(day), str(day)))
             series = {day: _bar(str(day), ("38", "42", "37", "40"))}
             data = {"AAPL.US": series, PROBES["us"]: series}
             when = _time("2026-01-05T23:00:00")
@@ -453,6 +454,17 @@ def test_split_dividend_and_fractional_cash_only_once_at_close():
             assert ledger.cash(aid, "USD") == 125
             assert db.execute("SELECT qty FROM positions").fetchone()[0] == 2
             assert Decimal(db.execute("SELECT nav_base FROM nav").fetchone()[0]) == 205
+            from collections import defaultdict
+            from src.personal.comparison import _corporate_cash, _inventory_close
+
+            splits = defaultdict(dict)
+            assert _corporate_cash(db, aid, "us", "2026-01-02", str(day), splits=splits) == (5, 20)
+            units = {"AAPL.US": 5}
+            marks = db.execute("SELECT marks FROM nav_holdings WHERE account_id=?", (aid,)).fetchone()[0]
+            _inventory_close(units, "us", splits[str(day)], {}, [], marks, Decimal(80))
+            assert units == {"AAPL.US": 2}
+            assert _corporate_cash(db, aid, "us", str(day), "2026-01-06") == (0, 0)
+            assert _corporate_cash(db, aid, "us", "2026-01-01", "2026-01-02") == (0, 0)
 
 
 def test_native_history_reverses_subsequent_splits(monkeypatch):
@@ -490,3 +502,240 @@ def test_partial_hk_chart_recovers_missing_session_without_replacing_valid_quote
             {symbol: "hk"}, dates[0], dates[-1], _time("2025-11-01T00:00"), required={symbol: set(dates)}
         )[symbol]
         assert [bars[d].source for d in dates] == ["yahoo_native", "tencent", "yahoo_native"]
+
+
+def test_portfolio_uses_cash_at_capture_not_current_balances(tmp_path, monkeypatch):
+    import json
+    from src.paper import fx
+    from src.paper.service import PaperAction
+    from src.paper.settle import _capture_nav, _write_nav
+    from src.portfolio.accounts import account_overview
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    (tmp_path / "paper").mkdir()
+    with Ledger.open(tmp_path / "paper" / "paper.db") as ledger:
+        mark = _time("2026-01-07T12:00:00")
+        aid = ledger.create("Private", "HKD", 780, mark, request_id="cash")
+        account = ledger.account(aid)
+        with ledger.transaction() as db:
+            ledger.set_cash(aid, "USD", Decimal(100))
+            db.execute("INSERT INTO fx_rates VALUES('HKD','2026-01-05','7.8')")
+        fx.submit(ledger, account, PaperAction(action="fx", account_id=aid, from_ccy="USD",
+                  to_ccy="HKD", cash=20, request_id="reserve"), mark)
+        with ledger.transaction() as db:
+            assert _capture_nav(ledger, account, mark.date(), mark)
+            ledger.set_cash(aid, "USD", Decimal(250))
+            db.execute("UPDATE fx_rates SET rate='8'")
+            assert not _capture_nav(ledger, account, mark.date(), mark)
+            _write_nav(ledger, account, {}, _time("2026-01-08T00:00:00"))
+        row, = account_overview(None, anonymize=True)["accounts"]
+        assert row["label"] == "account_1" and row["cash"] == 1560
+        assert row["history"][0]["cash_by_currency"] == {"USD": 100, "HKD": 780}
+        assert row["cash_breakdown"] == {
+            "basis": "ledger", "rate_date": "2026-01-05", "legs": [
+                dict(currency="HKD", amount=780, value=780, rate=1, reserved_fx=0),
+                dict(currency="USD", amount=100, value=780, rate=7.8, reserved_fx=20),
+            ],
+        }
+        frozen = json.loads(db.execute("SELECT fx FROM nav").fetchone()[0])
+        assert frozen["cash"]["USD"] == "100.00"
+        from src.paper.service import read
+
+        for changes in (
+            {"cash": {**frozen["cash"], "USD": "101"}},
+            {"cash": {"HKD": "780.001", "USD": "100"}},
+            {"cash": {}},
+            {"reserved_fx": {"USD": "101"}},
+            {"reserved_fx": {"USD": "-1"}},
+            {"reserved_fx": {"USD": "0.001"}},
+            {"reserved_fx": {"CNY": "1"}},
+            {"rates": {**frozen["rates"], "USD": "NaN"}},
+            {"day": "2026-01-06"},
+            {"day": "2025-12-25"},
+            {"day": None},
+        ):
+            changed = {**frozen, **changes}
+            with ledger.transaction():
+                db.execute("UPDATE nav SET fx=?", (json.dumps(changed),))
+            broken, = account_overview(None)["accounts"]
+            assert broken["cash_breakdown"] is None
+            assert broken["status"] == "error" and broken["nav"] is broken["cash"] is None
+            assert broken["history"] == [{"at": "2026-01-07", "nav": None, "invalid": True}]
+            assert read("show", aid)["report"]["gap"] == {"date": "2026-01-07", "reason": "invalid"}
+        for legacy in ("{}", "bad json", "null"):
+            with ledger.transaction():
+                db.execute("UPDATE nav SET fx=?", (legacy,))
+            row, = account_overview(None)["accounts"]
+            assert row["cash_breakdown"] is None and row["cash"] == 1560
+            assert "cash_by_currency" not in row["history"][0]
+
+
+def test_shadow_report_waits_for_transfer_day_close(tmp_path, monkeypatch):
+    import json
+
+    from src.paper.service import read
+    from src.paper.settle import _write_nav
+    from src.tools.paper_account_tool import PaperAccountTool
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    path = tmp_path / "paper" / "paper.db"
+    path.parent.mkdir()
+    with Ledger.open(path) as ledger:
+        aid = ledger.create("Transfers", "USD", 100, datetime(2026, 12, 1, tzinfo=UTC), request_id="flow")
+        with ledger.transaction() as db:
+            for day, cash in [(7, "100"), (9, "200")]:
+                db.execute("""INSERT INTO nav(account_id,date,nav_base,cash_base,market_value_base,fx,hindsight,provisional)
+                              VALUES(?,?,?,?,'0','{}',0,0)""", (aid, f"2026-12-{day:02}", cash, cash))
+            db.execute("INSERT INTO nav_pending VALUES(?,'2026-12-08','2026-12-09','200','[]')", (aid,))
+            db.execute("INSERT INTO shadow_flows VALUES(?,'2026-12-08','100',1)", (aid,))
+        detail = read("show", aid)
+        assert detail["report"]["total_return"] is None
+        assert detail["report"]["max_drawdown"] is None
+        assert detail["report"]["gap"] == {"date": "2026-12-08", "reason": "pending"}
+        assert detail["nav"][1]["nav_base"] is None
+        assert json.loads(PaperAccountTool().execute(action="show", account_id=aid))["report"] == detail["report"]
+        with ledger.transaction():
+            assert _write_nav(ledger, ledger.account(aid), {}, datetime(2026, 12, 10, tzinfo=UTC))
+        confirmed = read("show", aid)["report"]
+        recovered, = read("history", aid, offset=1, limit=1)
+        assert recovered["date"] == "2026-12-08" and Decimal(recovered["nav_base"]) == 200
+        assert "gap" not in recovered
+        assert confirmed == {"return_periods": 2, "total_return": 0, "max_drawdown": 0}
+        with ledger.transaction() as db:
+            db.execute("UPDATE nav SET cash_base='199.99' WHERE account_id=? AND date='2026-12-08'", (aid,))
+        broken = read("show", aid)
+        assert broken["report"]["gap"] == {"date": "2026-12-08", "reason": "invalid"}
+        assert broken["report"]["total_return"] is None
+        assert broken["nav"][1]["nav_base"] is None
+
+
+@pytest.mark.parametrize("pay_date", ["2026-01-07", None])
+def test_dividend_accrual_is_not_cash_and_survives_sale_and_restart(tmp_path, pay_date):
+    from src.paper.calendar import MARKETS, PROBES
+    from src.paper.corporate import receivables
+    from src.paper.ledger import closing_balance
+    from src.paper.settle import _process
+
+    path = tmp_path / "entitlement.db"
+    ex = _date("2026-01-05")
+    current = session("us", ex)
+    start = _time("2026-01-03T10:00:00")
+    with Ledger.open(path) as ledger:
+        aid = ledger.create("stock", "USD", 100, start, request_id="c")
+        with ledger.transaction() as db:
+            db.execute("INSERT INTO symbols VALUES('AAPL.US','us','USD',NULL,0)")
+            db.execute("""INSERT INTO positions(account_id,symbol,market,currency,qty,avg_cost,available_qty)
+                          VALUES(?,'AAPL.US','us','USD',5,'20',5)""", (aid,))
+            db.execute("INSERT INTO corporate_events VALUES('AAPL.US',?,'1','1','fixture','')", (str(ex),))
+            if pay_date:
+                db.execute("INSERT INTO dividend_dates VALUES('AAPL.US',?,?)", (str(ex), pay_date))
+            series = {ex: _bar(str(ex), ("19", "20", "18", "19"))}
+            data = {"AAPL.US": series, PROBES["us"]: series}
+            timeline = [(time, MARKETS.index("us"), phase, current)
+                        for time, phase in ((current.opens, "open"), (current.closes, "close"))]
+            _process(ledger, ledger.account(aid), ["us"], timeline, data, start,
+                     _time("2026-01-05T23:00:00"), False, None, {})
+            assert ledger.cash(aid, "USD") == 100
+            assert receivables(db, aid) == {"USD": 5}
+            assert closing_balance(db.execute("SELECT * FROM nav").fetchone()) == (200, 100, 95)
+            db.execute("DELETE FROM positions WHERE account_id=?", (aid,))
+    with Ledger.open(path) as ledger:
+        from src.paper import corporate
+        with ledger.transaction() as db:
+            for d in ("2026-01-06", "2026-01-07", "2026-01-07"):
+                corporate.apply(ledger, ledger.account(aid), session("us", _date(d)), "us", {})
+                assert ledger.cash(aid, "USD") == (105 if pay_date and d >= pay_date else 100)
+            assert db.execute("SELECT count(*) FROM events WHERE code='dividend_paid'").fetchone()[0] == int(bool(pay_date))
+
+
+@pytest.mark.parametrize("high,touched", [(12, True), (11, False)])
+def test_daily_touch_cannot_fund_an_earlier_open(high, touched):
+    """Only the later sell may change when the high changes."""
+    days = {
+        "2024-04-02": (10, 10, 10, 10),
+        "2024-04-03": (10, 10, 10, 10),
+        "2024-04-04": (10, high, 10, 10),
+    }
+    other = {**days, "2024-04-04": (15, 15, 15, 15)}
+    with Ledger.open(":memory:") as ledger:
+        prices = _prices(ledger, {"GOOG.US": days, "NVDA.US": other, "SPY.US": days})
+        aid = ledger.create("Limit", "USD", 21, _time("2024-04-03T10:00"), request_id="test")
+
+        def order(symbol, day, side, **kwargs):
+            result = submit(ledger, prices, aid, symbol=symbol, qty=1, side=side,
+                            client_order_id=symbol + side, as_of=_time(day + "T11:00"),
+                            metadata=_instrument, **kwargs)
+            assert result.status == "open"
+
+        order("GOOG.US", "2024-04-03", "buy")
+        assert settle(ledger, prices, aid, _time("2024-04-03T23:00")).status == "settled"
+        order("GOOG.US", "2024-04-04", "sell", order_type="limit", limit_price="12")
+        order("NVDA.US", "2024-04-04", "buy")
+        assert settle(ledger, prices, aid, _time("2024-04-04T23:00")).status == "settled"
+        fills = ledger.connection.execute(
+            "SELECT symbol,fill_instant,price FROM fills f JOIN orders o ON f.order_id=o.id "
+            "WHERE f.session_date='2024-04-04'"
+        ).fetchall()
+        assert len(fills) == int(touched)
+        if touched:
+            symbol, stamp, price = fills[0]
+            assert symbol == "GOOG.US" and Decimal(price) == 12
+            assert datetime.fromisoformat(stamp) == session("us", _date("2024-04-04")).closes
+
+
+def test_zero_volume_blocks_both_sides_and_effective_actions_require_evidence():
+    from dataclasses import replace
+    from src.paper.corporate import require_actions
+
+    inst = _instrument("NVDA.US", "us", None)
+    bar = _bar("2024-06-10", ("120",) * 4)
+    for side in ("buy", "sell"):
+        assert decide(inst, side, "open", None, bar, None).price == 120
+        assert decide(inst, side, "open", None, replace(bar, volume=Decimal(0)), None).reason == "suspended"
+    cfg = {"corporate_actions": [dict(symbol=inst.symbol, day="2024-06-10", ratio="10", cash="0", delist=False)]}
+    with Ledger.open(":memory:") as ledger:
+        db = ledger.connection
+        require_actions(db, cfg, _date("2024-06-07"))
+        with pytest.raises(ValueError, match="corporate_action_mismatch"):
+            require_actions(db, cfg, bar.day)
+        db.execute("INSERT INTO corporate_events VALUES('NVDA.US','2024-06-10','2','0','test','2024-06-10')")
+        with pytest.raises(ValueError, match="corporate_action_mismatch"):
+            require_actions(db, cfg, bar.day)
+        db.execute("UPDATE corporate_events SET ratio='10.0'")
+        require_actions(db, cfg, bar.day)
+
+
+def test_foreign_holding_must_reconcile_to_frozen_rate_and_invested_amount():
+    import json
+    from src.paper.service import _closing_series
+    from src.paper.settle import _capture_nav, _write_nav
+
+    with Ledger.open(":memory:") as ledger:
+        aid = ledger.create("Foreign", "USD", 100, _time("2026-01-05T10:00:00"), request_id="create")
+        account = ledger.account(aid)
+        instant = _time("2026-01-07T08:00:00")
+        with ledger.transaction() as db:
+            db.execute("INSERT INTO symbols VALUES('00700.HK','hk','HKD',NULL,0)")
+            db.execute("""INSERT INTO positions(account_id,symbol,market,currency,qty,avg_cost,available_qty)
+                          VALUES(?,'00700.HK','hk','HKD',2,'39',2)""", (aid,))
+            db.execute("INSERT INTO fx_rates VALUES('HKD','2026-01-05','7.8')")
+            assert _capture_nav(ledger, account, instant.date(), instant)
+            bar = _bar("2026-01-07", (39, 39, 39, 39))
+            _write_nav(ledger, account, {"00700.HK": {instant.date(): bar}}, _time("2026-01-08T12:00:00"))
+
+            def close():
+                row, = _closing_series(db, aid, {}, "USD")
+                assert "closing_marks" not in row
+                return row
+
+            original = close()
+            assert Decimal(original["nav_base"]) == 110
+            lot, = json.loads(db.execute("SELECT marks FROM nav_holdings").fetchone()[0])
+            for patch in ({"close": "40"}, {"currency": "USD"}, {"qty": -2, "close": "-39"},
+                          {"close": "50", "conversion": "0.1"}, {"value": "11"}):
+                db.execute("UPDATE nav_holdings SET marks=?", (json.dumps([{**lot, **patch}]),))
+                assert close()["gap"] == "invalid" and close()["nav_base"] is None
+            db.execute("UPDATE nav_holdings SET marks='[]'")
+            assert close()["gap"] == "invalid"
+            db.execute("DROP TABLE nav_holdings")
+            assert close() == original

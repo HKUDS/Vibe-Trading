@@ -277,7 +277,17 @@ class _RefusingClient:
 
     async def list_tools(self) -> list[mcp_types.Tool]:
         return [
-            mcp_types.Tool(name=name, description=f"remote {name}", inputSchema={"type": "object"})
+            mcp_types.Tool(
+                name=name,
+                description=f"remote {name}",
+                inputSchema={
+                    "type": "object",
+                    "properties": {
+                        "symbol": {"type": "string"}, "side": {"type": "string"},
+                        "quantity": {"type": "integer"}, "instrument_type": {"type": "string"},
+                    },
+                } if name == "submit_buy_order" else {"type": "object"},
+            )
             for name in _SCALABLE_CATALOG
         ]
 
@@ -334,6 +344,10 @@ def test_order_path_fails_closed_at_the_intent_step(tmp_path: Path, monkeypatch:
     }["submit_buy_order"]
     # The fake client raises if this reaches the broker; a refusal payload is the
     # only way this line returns.
+    dropped = json.loads(guard.execute(symbol="VWCE", side="buy", quantity=1, unknown_field=True))
+    assert dropped["status"] == "blocked"
+    assert "order_schema" in dropped["live_action"]["gate_decision"]["checked_limits"]
+    assert dropped["live_action"]["broker_request"] is None
     payload = json.loads(guard.execute(symbol="VWCE", side="buy", quantity=1, instrument_type="etf"))
 
     assert payload["status"] == "blocked"

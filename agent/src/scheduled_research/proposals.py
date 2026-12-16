@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from hashlib import sha256
 import json
 import os
 import re
@@ -15,6 +16,7 @@ from typing import Any, Mapping
 from src.config.paths import get_runtime_root
 from src.scheduled_research.service import (
     build_job_from_draft,
+    check_review_project,
     default_store,
     public_job,
     scheduler_status,
@@ -100,6 +102,20 @@ def _ensure_not_system_job(job_id: object, source_type: object, operation: str) 
         )
 
 
+def _target_digest(job):
+    """Pin authored settings, including private routing, independently of run progress."""
+    state = job.to_dict()
+    for key in ("next_run_at", "last_run_at", "last_error", "failure_kind", "consecutive_failures",
+                "execution_result", "run_history", "delivery", "last_verdict", "project_note_id", "status"):
+        state.pop(key, None)
+    return sha256(json.dumps(state, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+
+def _check_target(payload, job):
+    if not job or payload.get("target_digest") != _target_digest(job):
+        raise ProposalError("Scheduled task changed. Review the current task and request a new proposal.")
+
+
 def propose_create(
     draft: Mapping[str, Any], *, session_id: str | None = None
 ) -> dict[str, Any]:
@@ -114,6 +130,7 @@ def propose_create(
         "created_at": now,
         "expires_at": now + _TTL_MS,
         "job": public_job(job),
+        "target_digest": _target_digest(job),
         "internal_job": job.to_dict(),
     }
     _write(_path(payload["proposal_id"]), payload)
@@ -135,6 +152,7 @@ def propose_cancel(job_id: str, *, session_id: str | None = None) -> dict[str, A
         "expires_at": now + _TTL_MS,
         "job_id": job_id,
         "job": public_job(job),
+        "target_digest": _target_digest(job),
     }
     _write(_path(payload["proposal_id"]), payload)
     return public_proposal(payload)
@@ -158,6 +176,7 @@ def propose_control(job_id: str, operation: str, *, session_id: str | None = Non
 
     if operation not in ("pause", "resume", "check"):
         raise ProposalError("unsupported operation")
+    target = None
     if job_id.startswith(("paper:", "thesis:")):
         items = snapshot(job_id)["tasks"]
         if not items:
@@ -172,6 +191,8 @@ def propose_control(job_id: str, operation: str, *, session_id: str | None = Non
     now = int(time.time() * 1000)
     payload = dict(proposal_id=f"srp_{uuid.uuid4().hex}", operation=operation, status="pending",
                    session_id=session_id, created_at=now, expires_at=now + _TTL_MS, job_id=job_id, job=job)
+    if target is not None:
+        payload["target_digest"] = _target_digest(target)
     _write(_path(payload["proposal_id"]), payload)
     return public_proposal(payload)
 
@@ -242,13 +263,24 @@ def commit_proposal(proposal_id: str) -> dict[str, Any]:
 
                 if not email_pdf_password_configured():
                     raise ProposalError("PDF protection requested but no PDF password is configured")
-            store.upsert(job)
+            _check_target(payload, job)
+            try:
+                check_review_project(job.project_id)
+            except ValueError as exc:
+                raise ProposalError(str(exc)) from exc
+            if not store.insert_new(job):
+                raise ProposalError("Task ID already exists. Choose a new ID and request a new proposal.")
             payload["committed_job_id"] = job.id
         elif payload["operation"] in ("pause", "resume", "check"):
-            from src.scheduling.automation import control
+            from src.scheduling.automation import change_research, control
             key = payload["job_id"]
             try:
-                control(key, payload["operation"])
+                if key.startswith(("paper:", "thesis:")):
+                    control(key, payload["operation"])
+                else:
+                    target = store.get(key)
+                    _check_target(payload, target)
+                    change_research(store, key, payload["operation"], inspected=target)
             except ValueError as exc:
                 raise ProposalError(str(exc)) from exc
             payload["committed_job_id"] = key
@@ -257,8 +289,9 @@ def commit_proposal(proposal_id: str) -> dict[str, Any]:
             if target is not None:
                 _ensure_not_system_job(target.id, target.source_type, "cancelled")
             _ensure_not_system_job(payload["job_id"], None, "cancelled")
-            if not store.delete(payload["job_id"]):
-                raise ProposalError("scheduled research job no longer exists")
+            _check_target(payload, target)
+            if not store.delete(payload["job_id"], expected=target):
+                raise ProposalError("Scheduled task changed. Request a new cancellation proposal.")
             payload["committed_job_id"] = payload["job_id"]
         else:
             raise ProposalError("unsupported proposal operation")

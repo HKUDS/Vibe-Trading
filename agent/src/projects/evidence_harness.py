@@ -512,6 +512,8 @@ def compute_evidence_for_run(
     )
 
     # Bucket trades into the regime of the most recent bar on/before their date.
+    from backtest.metrics import _DEGENERATE_DISPERSION_ATOL
+
     trades_per_regime: dict[str, int] = {}
     unlabeled_trades = 0
     for trade_date in trade_dates:
@@ -564,7 +566,7 @@ def compute_evidence_for_run(
         sharpe: float | None = None
         if len(strategy_returns) >= 2:
             stdev = statistics.stdev(strategy_returns)
-            if math.isfinite(stdev) and stdev > 0:
+            if math.isfinite(stdev) and stdev > _DEGENERATE_DISPERSION_ATOL:
                 sharpe = (
                     statistics.fmean(strategy_returns)
                     / stdev
@@ -725,6 +727,10 @@ def rebuild_evidence(runs: Sequence[Mapping], store: EvidenceStore, *, scope: st
                 }
             )
             continue
+        if digest := spec.get("definition_sha256"):
+            from dataclasses import replace
+
+            rows = [replace(row, definition_sha256=digest) for row in rows]
         all_rows.extend(rows)
         ok_strategies.add(strategy_id)
 

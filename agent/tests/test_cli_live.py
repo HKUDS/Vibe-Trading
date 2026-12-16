@@ -77,6 +77,7 @@ def _write_mandate(root: Path, broker: str = "robinhood", *, schema_version: int
             "asset_classes": ["us_equity"],
             "min_market_cap_usd": None,
             "min_avg_daily_volume_usd": None,
+            "allowed_symbols": ["AAPL"],
             "exclude_symbols": [],
         },
         "consent": {
@@ -594,9 +595,21 @@ class TestProposalPickIntercept:
         assert captured["body"]["selected_ordinal"] == 2
         assert captured["body"]["proposal_id"] == "mp_" + "3" * 32
         assert captured["body"]["broker"] == "robinhood"
-        assert captured["body"]["account_ref"] == "acct-demo"
+        assert captured["body"]["account_ref"] == ""  # Never copy a proposal account into human consent.
         assert captured["body"]["consent_ack"] is True
         assert captured["headers"] == {"Authorization": "Bearer cli-secret"}
+
+    def test_alpaca_account_refusal_explains_recovery_without_posting(self):
+        import httpx
+
+        proposal = _proposal()
+        proposal["account"] = {"broker": "alpaca"}
+        refusal = httpx.Response(409, request=httpx.Request("GET", "http://localhost/live/accounts"),
+                                 json={"detail": {"code": "alpaca_account_unavailable", "message": "private"}})
+        with patch("httpx.get", return_value=refusal), patch("httpx.post") as post:
+            result = _commit_mandate(proposal, 1)
+        assert "active USD" in result["error"] and "private" not in result["error"]
+        post.assert_not_called()
 
     def test_commit_rejects_missing_broker_before_network_call(self) -> None:
         """The CLI validates the exact API request model before sending."""
@@ -635,6 +648,21 @@ class TestProposalPickIntercept:
         assert result["mandate_id"] == "m2"
         assert seen["accounts"] == rows
         assert posted["account_ref"] == "5QR12345"  # not the proposal's "acct-demo"
+
+    def test_sdk_choice_is_explicit_and_preserves_the_exact_id(self, monkeypatch):
+        account = "9007199254740993"
+        listing = _AccountListing({"account_selection_required": True, "accounts": [
+            {"account_ref": "disabled", "deactivated": True, "sdk_binding_available": False},
+            {"account_ref": account, "label": "futu · …0993", "deactivated": False,
+             "agentic_allowed": False, "sdk_binding_available": True},
+        ]})
+        proposal = _proposal()
+        proposal["account"]["broker"] = "futu"
+        monkeypatch.setattr("builtins.input", lambda prompt="": "1")
+        with patch("httpx.post") as post, patch("httpx.get", listing):
+            _commit_mandate(proposal, 1)
+        post.assert_called_once()
+        assert post.call_args.kwargs["json"]["account_ref"] == account
 
     def test_no_chosen_account_commits_nothing(self, monkeypatch: pytest.MonkeyPatch) -> None:
         listing = _AccountListing({"account_selection_required": True, "accounts": []})
@@ -883,3 +911,35 @@ class TestHaltIntercept:
 
         run_turn.assert_not_called()
         assert halt_flag_set("robinhood") is True
+
+
+def test_render_different_funding_and_exposure(capsys):
+    from rich.console import Console
+
+    offer = _proposal()
+    offer["profiles"][0].update(account_funding_usd=500.25, max_total_exposure_usd=900.75, max_order_usd=12.99)
+    main._render_mandate_proposal(Console(width=200), offer)
+    rendered = capsys.readouterr().out
+    assert "$500.25 leverage basis" in rendered and "$900.75 total exposure" in rendered
+    assert "$12.99/order" in rendered
+
+
+def test_expired_status_not_active(live_root, capsys):
+    from cli.commands.live import cmd_live_status
+
+    path = _write_mandate(live_root)
+    path.write_text(path.read_text().replace("2099-01-01", "2001-01-01"))
+    cmd_live_status("robinhood")
+    output = capsys.readouterr().out.lower()
+    assert "expired" in output
+    assert "active" not in output
+
+
+def test_future_consent_status_is_read_only(live_root, capsys):
+    from cli.commands.live import cmd_live_status
+
+    path = _write_mandate(live_root)
+    path.write_text(path.read_text().replace("2026-05-29", "2098-01-01"))
+    cmd_live_status("robinhood")
+    output = capsys.readouterr().out.lower()
+    assert "clock" in output and "active" not in output

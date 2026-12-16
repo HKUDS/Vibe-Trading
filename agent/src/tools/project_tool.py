@@ -138,7 +138,7 @@ class ProjectTool(BaseTool):
                        "description": "What to do"},
             "target": {"type": "string", "enum": ["projects", "ideas", "notes"],
                        "description": "What search looks for (default ideas)"},
-            "id": {"type": "string", "description": "prj_, idea_ or note_ id for get, compare, export, decay_check"},
+            "id": {"type": "string", "description": "prj_, idea_ or note_ id. To get or export a filed review or investigation note, use its exact project_revision without a range."},
             "project_id": {"type": "string", "description": "Limit a search to one project"},
             "query": {"type": "string", "description": "Text matched against names, titles and note bodies"},
             "kind": {"type": "string", "enum": ["hypothesis", "strategy", "factor"], "description": "Idea kind"},
@@ -163,6 +163,8 @@ class ProjectTool(BaseTool):
             "goal_id": {"type": "string", "description": "Notes linked to this goal"},
             "session_id": {"type": "string", "description": "Notes saved in this session"},
             "run_id": {"type": "string", "description": "Notes linked to this run id"},
+            "from_identity": {"type": "string", "description": "compare: expected identity_hash of the starting revision"},
+            "to_identity": {"type": "string", "description": "compare: expected identity_hash of the ending revision"},
             "from_revision": {"type": "integer", "description": "compare/export: first revision number (1 = original)"},
             "to_revision": {"type": "integer", "description": "compare/export: last revision number (default latest)"},
             "format": {"type": "string", "enum": ["json", "markdown"], "description": "Rendering format"},
@@ -292,6 +294,8 @@ class ProjectTool(BaseTool):
         from src.projects import ids
 
         item_id = _text(kwargs, "id") or ""
+        if "@" in item_id:
+            return self._get_note(item_id)
         kind = ids.kind_of(item_id)
         if kind == "prj":
             return self._get_project(item_id)
@@ -308,15 +312,27 @@ class ProjectTool(BaseTool):
         project = self.store.get_project(project_id)
         if project is None:
             raise KeyError(f"project not found: {project_id}")
+        from src.projects.store import idea_definition_sha256
+
+        entries = self.store.list_ideas(project_id=project_id)
         ideas = [{"idea_id": i.idea_id, "kind": i.kind, "title": i.title, "stage": i.stage,
                   "lifecycle": i.lifecycle, "universe": i.universe}
-                 for i in self.store.list_ideas(project_id=project_id)]
+                 for i in entries]
         notes = [{"note_id": n.note_id, "subject": n.subject, "revision": n.revision_number,
-                  "data_as_of": n.data_as_of, "idea_id": n.idea_id}
+                  "data_as_of": n.data_as_of, "idea_id": n.idea_id,
+                  **({"investigation_revision": n.filed_reference} if n.review_links is None
+                     and n.filed_reference and self.store.verify_revision(n) else {})}
                  for n in self.store.list_notes(project_id)]
-        edges = [e.to_dict() for e in self.store.edges(project_id, include_stale=False)
-                 if e.kind in ("thesis", "goal")]
-        return _ok(project=asdict(project), ideas=ideas, notes=notes, links=edges)
+        from src.projects.lifecycle import research_records
+
+        edges = self.store.edges(project_id, include_stale=False)
+        links = [e.to_dict() for e in edges if e.kind in ("thesis", "goal")]
+        research = research_records(edges)
+        definitions = {i.idea_id: idea_definition_sha256(i) for i in entries}
+        for row in research:
+            if row.get("launch_sha256") and row["entry_id"] in definitions:
+                row["launch_matches"] = row["launch_sha256"] == definitions[row["entry_id"]]
+        return _ok(project=asdict(project), ideas=ideas, notes=notes, links=links, research=research)
 
     def _get_idea(self, idea_id: str) -> str:
         idea = self.store.get_idea(idea_id)
@@ -324,24 +340,56 @@ class ProjectTool(BaseTool):
             raise KeyError(f"idea not found: {idea_id}")
         payload: dict[str, Any] = {"idea": idea.to_dict()}
         edges = self.store.edges(idea.project_id, include_stale=False)
-        payload["runs"] = [{"run": e.dst, **e.attrs} for e in edges if e.kind == "run" and e.src == idea_id]
-        payload["links"] = [e.to_dict() for e in edges if e.kind != "run" and idea_id in (e.src, e.dst)]
+        from src.projects.lifecycle import idea_run_records
+        from src.projects.store import idea_definition_sha256
+
+        payload["runs"] = idea_run_records(edge for edge in edges if edge.kind == "run" and edge.src == idea_id)
+        payload["links"] = [e.to_dict() for e in edges if e.kind not in ("run", "paper") and idea_id in (e.src, e.dst)]
         if idea.kind != "hypothesis":
             payload["governance"] = _governance_readout(idea)
             payload["bench_history"] = [asdict(b) for b in self.store.benches(idea_id, limit=50)]
             payload["decay_history"] = [asdict(s) for s in self.store.decay_history(idea_id, limit=20)]
             evidence = self.catalog.get_strategy_evidence(idea_id)
             payload["evidence"] = {k: v for k, v in evidence.items() if k not in ("status", "description")}
+        definition = idea_definition_sha256(idea)
+        for snapshot in payload.get("decay_history", []):
+            digest = snapshot.get("definition_sha256")
+            snapshot["definition_matches"] = digest == definition if digest else None
+        for row in [*payload["runs"], *payload.get("bench_history", [])]:
+            if row.get("launch_sha256"):
+                row["launch_matches"] = row["launch_sha256"] == definition
+            else:
+                row.pop("launch_sha256", None)
         return _ok(**payload)
 
-    def _get_note(self, note_id: str) -> str:
-        revisions = self.store.revisions(note_id)
+    def _note_selection(self, item_id: str):
+        if "@" in item_id:
+            return self.store.filed_revision(item_id)
+        revisions = self.store.revisions(item_id)
         if not revisions:
-            raise KeyError(f"note not found: {note_id}")
-        latest = revisions[-1]
-        return _ok(note=latest.to_dict(), revisions=[
+            raise KeyError(f"note not found: {item_id}")
+        return revisions[-1], revisions
+
+    def _get_note(self, note_id: str) -> str:
+        from src.projects.lifecycle import investigation_check
+
+        selected, revisions = self._note_selection(note_id)
+        extra = {}
+        if revisions is None:
+            extra["revision_history_incomplete"] = True
+            revisions = [selected]
+        investigation = investigation_check(self.store, selected)
+        if investigation is not None:
+            extra["investigation_check"] = investigation
+        if selected.review_links:
+            from src.projects.scheduled import review_checks
+
+            extra["review_checks"] = review_checks(self.store, selected)
+        return _ok(note=selected.to_dict(), **extra, revisions=[
             {"revision_id": r.revision_id, "revision_number": r.revision_number, "data_as_of": r.data_as_of,
-             "verification_status": r.verification_status, "created_at": r.created_at}
+             "verification_status": r.verification_status, "created_at": r.created_at, "identity_hash": r.identity_hash,
+             **({"project_revision": r.filed_reference} if r.filed_reference else {}),
+             **({"filing_kind": "investigation"} if r.filed_reference and r.review_links is None else {})}
             for r in revisions
         ])
 
@@ -360,14 +408,36 @@ class ProjectTool(BaseTool):
         default_from = revisions[-2].revision_id if len(revisions) > 1 else revisions[0].revision_id
         from_id = self._revision_id(note_id, _int(kwargs, "from_revision"), default_from)
         to_id = self._revision_id(note_id, _int(kwargs, "to_revision"), revisions[-1].revision_id)
+        from src.projects.note_compare import compare_revisions
+        from src.projects.notes_export import render_comparison_export
+
+        # Render exactly the two objects checked here. Reopening either file
+        # after validating the selection would allow a concurrent replacement.
+        by_id = {r.revision_id: r for r in revisions}
+        for side, key in (("from", from_id), ("to", to_id)):
+            if key not in by_id or by_id[key].note_id != note_id:
+                raise KeyError(f"revision not found in note: {note_id}")
+            expected = _text(kwargs, side + "_identity")
+            if expected is not None and expected != by_id[key].identity_hash:
+                raise ValueError("Selected revision changed. Reopen the note and compare the revisions again.")
+        comparison = compare_revisions(by_id[from_id], by_id[to_id])
         if kwargs.get("format"):
-            exported = self.store.export_comparison(note_id, from_id, to_id, kwargs["format"])
-            return _ok(export=exported.to_dict())
-        return _ok(comparison=self.store.compare_revisions(note_id, from_id, to_id))
+            return _ok(export=render_comparison_export(comparison, kwargs["format"]).to_dict())
+        return _ok(comparison=comparison)
 
     def _export(self, kwargs: dict[str, Any]) -> str:
+        item_id = _text(kwargs, "id") or ""
+        if "@" in item_id:
+            from src.projects.notes_export import render_series
+
+            if any(kwargs.get(key) is not None for key in ("from_revision", "to_revision")):
+                raise ValueError("A filed review selects exactly one revision. Omit the revision range.")
+            selected, _ = self._note_selection(item_id)
+            exported = render_series(selected.note_id, [selected], kwargs.get("format") or "markdown",
+                                     filed_reference=item_id)
+            return _ok(export=exported.to_dict())
         exported = self.store.export_note(
-            _text(kwargs, "id") or "", kwargs.get("format") or "markdown",
+            item_id, kwargs.get("format") or "markdown",
             from_revision=_int(kwargs, "from_revision"), to_revision=_int(kwargs, "to_revision"),
         )
         return _ok(export=exported.to_dict())
@@ -440,7 +510,7 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
             "idea_id": {"type": "string", "description": "Idea a note is about"},
             "goal_id": {"type": "string", "description": "Goal to link"},
             "runs": {"type": "array", "items": {"type": "object", "description": "One run"},
-                     "description": ("link: [{run_dir, metrics?, notes?}], metrics read from run_card.json when "
+                     "description": ("link: [{run_id, report_sha256?}, {study_id, report_sha256?}, {paper_account_id, binding_id + version optional together}] or [{run_dir, metrics?, notes?}], read run_card.json when "
                                      "omitted; refresh_evidence: [{strategy_id, run_dir}]")},
             "thesis_symbol": {"type": "string", "description": "Memory thesis symbol to link"},
             "config": {"type": "object", "description": "adapt: backtest config with source, codes, dates"},
@@ -764,19 +834,66 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
         card_path = (run_path / "run_card.json").resolve()
         if not card_path.is_relative_to(run_path.resolve()):
             raise ValueError(f"run_card.json in {run_path} resolves outside the run directory")
+        if (run_path / "run_card.json").is_symlink():
+            raise ValueError("Use the original run_card.json instead of a redirected card.")
         if not card_path.is_file():
             raise ValueError(f"run_card.json not found in {run_path}; pass metrics or link a finished run")
         try:
-            card = json.loads(card_path.read_text(encoding="utf-8"))
+            from hashlib import sha256
+
+            from src.research_lab.provenance import evidence_json
+
+            raw = card_path.read_bytes()
+            card = evidence_json(raw)
+            attrs["report_sha256"] = sha256(raw).hexdigest()
         except (OSError, json.JSONDecodeError) as exc:
             raise ValueError(f"run_card.json parse error in {run_path}: {exc}") from None
-        metrics = card.get("metrics") if isinstance(card, dict) else None
+        from src.research_lab.provenance import check_artifacts
+
+        check_artifacts(run_path, card)
+        metrics = card.get("metrics")
         attrs["metrics"] = metrics if isinstance(metrics, dict) else {}
         if not attrs["metrics"]:
             warnings.append(f"{run_path}: run_card.json has empty metrics")
         if isinstance(card, dict) and isinstance(card.get("validation"), dict):
             attrs["validation"] = card["validation"]
         return attrs
+
+    def _file_investigation(self, project_id, item_id, spec):
+        from src.projects.lifecycle import local_run
+        from src.projects.runrefs import to_ref
+        from src.scheduling.inbox import investigation_note
+
+        if self.source != "user":
+            raise ValueError("Only the owner can file an investigation from the inbox")
+        if set(spec) - {"investigation_id", "receipt_sha256", "include_weight_effects"} or not item_id.startswith(("prj_", "idea_")):
+            raise ValueError("Choose one investigation and a project or idea")
+        if self.store.get_project(project_id).status != "active":
+            raise ValueError("Choose an active project")
+        note = investigation_note(
+            _text(spec, "investigation_id") or "", _text(spec, "receipt_sha256"),
+            include_weight_effects=spec.get("include_weight_effects", False),
+        )
+        reports = []
+        for variant in note["evidence"][0]["variants"]:
+            if "report_sha256" not in variant:
+                continue  # Older receipts have no execution-time proof of report identity.
+            path = safe_run_dir(str(local_run(variant["run_id"])), roots=self.roots)
+            attrs = self._run_attrs(path, {}, [])
+            if attrs["report_sha256"] != variant["report_sha256"]:
+                raise ValueError("Investigation report changed. Restore the original report.")
+            reports.append((to_ref(path, file_roots=self.roots).to_dict(), attrs))
+        revision, created = self.store.save_note(
+            source="user", project_id=project_id, idea_id=item_id if item_id.startswith("idea_") else None,
+            verification_status="unverified", **note,
+        )
+        if not revision.filed_reference or not self.store.verify_revision(revision):
+            raise ValueError("Cannot verify the saved investigation. Check the original note before filing.")
+        for ref, attrs in reports:
+            self.store.add_edge(project_id, source="user", kind="run", src=revision.note_id, dst=ref, attrs=attrs)
+        return _ok(linked=[dict(kind="investigation", note_id=revision.note_id, added=created,
+                                revision_id=revision.revision_id, project_revision=revision.filed_reference,
+                                reports=len(reports))])
 
     def _link(self, kwargs: dict[str, Any]) -> str:
         from src.projects.runrefs import to_ref
@@ -787,13 +904,57 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
         session_id = _session_id(self.default_session_id)
         linked: list[dict[str, Any]] = []
         warnings: list[str] = []
-        for spec in kwargs.get("runs") or []:
+        from src.projects.lifecycle import local_run, paper_evidence, research_records, study_evidence
+
+        runs = kwargs.get("runs") or []
+        if any(isinstance(entry, dict) and "investigation_id" in entry for entry in runs):
+            if len(runs) != 1 or kwargs.get("thesis_symbol") or kwargs.get("goal_id"):
+                raise ValueError("File one investigation at a time")
+            return self._file_investigation(project_id, item_id, runs[0])
+
+        for spec in runs:
             spec = spec if isinstance(spec, dict) else {"run_dir": spec}
-            raw = spec.get("run_dir")
+            keys = {"run_id", "study_id", "paper_account_id"} & spec.keys()
+            pinned_run = set(spec) in ({"run_id", "report_sha256"}, {"study_id", "report_sha256"})
+            pinned_paper = set(spec) == {"paper_account_id", "binding_id", "version"}
+            if keys and len(spec) != 1 and not (pinned_run or pinned_paper):
+                raise ValueError("give one run_id, study_id or paper_account_id per link")
+            if "paper_account_id" in spec:
+                aid = _text(spec, "paper_account_id")
+                if not aid:
+                    raise ValueError("missing Paper account")
+                binding = paper_evidence(aid)
+                if pinned_paper and any(spec[k] != binding[k] for k in ("binding_id", "version")):
+                    raise ValueError("Paper strategy changed. Reopen the account before linking it.")
+                ref = to_ref(safe_run_dir(str(local_run(binding["run_id"])), roots=self.roots),
+                             file_roots=self.roots).to_dict()
+                reports = [e for e in self.store.edges(project_id, kind="run", include_stale=False)
+                           if e.dst == ref and e.attrs.get("report_sha256")]
+                if not any(r["available"] and r["kind"] == "run" and r["report_sha256"] == binding["report_sha256"]
+                           for r in research_records(reports)):
+                    raise ValueError("link the source report to this project first")
+                edge, added = self.store.add_edge(
+                    project_id, source=self.source, kind="paper", src=item_id, dst=binding["binding_id"],
+                    attrs={**binding, "account_id": aid}, session_id=session_id, turn_id=_turn_id())
+                linked.append({"edge_id": edge.edge_id, "kind": "paper", "added": added, **binding})
+                continue
+            if "study_id" in spec:
+                root, attrs = study_evidence(_text(spec, "study_id") or "", self.roots)
+                if pinned_run and attrs["report_sha256"] != spec["report_sha256"]:
+                    raise ValueError("Study report changed. Reopen the original report before linking.")
+                edge, added = self.store.add_edge(
+                    project_id, source=self.source, kind="run", src=item_id,
+                    dst=to_ref(root, file_roots=self.roots).to_dict(), attrs=attrs,
+                    session_id=session_id, turn_id=_turn_id())
+                linked.append({"edge_id": edge.edge_id, "kind": "study", "added": added, "study_id": attrs["study_id"]})
+                continue
+            raw = str(local_run(_text(spec, "run_id") or "")) if keys else spec.get("run_dir")
             if not isinstance(raw, str) or not raw.strip():
                 raise ValueError("each run needs a run_dir")
             run_path = safe_run_dir(raw, roots=self.roots)
             attrs = self._run_attrs(run_path, spec, warnings)
+            if pinned_run and attrs["report_sha256"] != spec["report_sha256"]:
+                raise ValueError("Investigation report changed. Restore the original report.")
             attrs["producer_session"] = self._producer(run_path)
             edge, added = self.store.add_edge(project_id, source=self.source, kind="run", src=item_id,
                                               dst=to_ref(run_path, file_roots=self.roots).to_dict(),
@@ -895,13 +1056,14 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
             if runs is not None or kwargs.get("manifest_path") is not None:
                 raise ValueError("give id, runs or manifest_path, not more than one")
             self._check_target(self._owner_project(item_id))
-            runs = idea_runs(self.store, item_id)
+            runs = idea_runs(self.store, item_id, roots=self.roots)
             if not runs:
                 raise ValueError(f"{item_id} has no linked runs to rebuild evidence from")
         result = refresh_evidence(
             roots=self.roots,
             manifest_path=_text(kwargs, "manifest_path"),
             runs=runs,
+            project_store=self.store,
             scope=kwargs.get("evidence_scope") or ("strategies" if item_id else "all"),
             evidence_store=self._evidence_store(),
         )

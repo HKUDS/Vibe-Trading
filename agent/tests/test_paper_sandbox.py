@@ -102,6 +102,33 @@ result = {
     assert not Path(actual["tmp"]).exists()
 
 
+@pytest.mark.parametrize("expires", [True, False])
+def test_launches_share_deadline(snapshot, monkeypatch, expires):
+    script = _strategy(snapshot, "pass")
+    clock = [100]
+    budgets = []
+
+    def launch(argv, *, timeout, **kwargs):
+        budgets.append(timeout)
+        if len(budgets) == 1:
+            clock[0] += 10 if expires else 3
+            output = json.dumps([sys.executable, [], None, None]).encode()
+        else:
+            clock[0] += 1
+            output = b"isolated\n{}"
+        return subprocess.CompletedProcess(argv, 0, output, b"")
+
+    monkeypatch.setattr(sandbox, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(sandbox, "_run", launch)
+    if expires:
+        with pytest.raises(subprocess.TimeoutExpired):
+            sandbox.run_strategy(snapshot, sys.executable, script, 20, deadline=110)
+        assert budgets == [10]
+    else:
+        assert sandbox.run_strategy(snapshot, sys.executable, script, 20, deadline=110) == (b"{}", "isolated")
+        assert budgets == ([10, 7, 6] if sys.platform == "darwin" and os.path.isfile(sandbox._SEATBELT) else [10, 7])
+
+
 def test_timeout(snapshot):
     """Stop a strategy that exceeds its subprocess deadline.
 

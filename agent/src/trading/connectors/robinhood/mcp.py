@@ -35,6 +35,7 @@ official settled ``close``.
 from __future__ import annotations
 
 from datetime import datetime
+import math
 from decimal import Decimal, InvalidOperation
 from typing import Any, Callable
 
@@ -106,6 +107,10 @@ class RobinhoodShapeError(ValueError):
     """A Robinhood reply that does not match the shape this mapping was built from."""
 
 
+class RobinhoodAccountMismatch(RobinhoodShapeError):
+    """A portfolio reply contradicts the selected Robinhood account."""
+
+
 def remote_tool_name(operation: str) -> str | None:
     """Return the Robinhood remote tool name for a generic operation."""
     return _REMOTE_TOOL_NAMES.get(operation)
@@ -164,7 +169,28 @@ def broker_data(envelope: Any, tool: str) -> dict[str, Any]:
         payload = envelope.get("data")
     if not isinstance(payload, dict) or not isinstance(payload.get("data"), dict):
         raise RobinhoodShapeError(f"{tool} reply has no data object")
-    return payload["data"]
+    data = payload["data"]
+    layers = [envelope, payload, data]
+    if tool == "get_portfolio" and isinstance(power := data.get("buying_power"), dict):
+        layers.append(power)
+        currency = data.get("currency")
+        if not isinstance(currency, str) or not currency.strip():
+            raise RobinhoodShapeError(f"{tool} currency is missing")
+        if "display_currency" in power and power["display_currency"] != currency:
+            raise RobinhoodShapeError("Robinhood buying power currency differs from the balance. Check the account.")
+    for layer in layers:
+        # Only the inner list object supports pagination. _page validates
+        # that cursor and records() refuses an unfinished list.
+        paged = layer is data and tool in {"get_equity_positions", "get_equity_orders"}
+        if (layer.get("complete", True) is not True or layer.get("success", True) is not True
+                or str(layer.get("status", "ok")).strip().lower() not in {"ok", "success"}
+                or (not paged and layer.get("next"))
+                or any(layer.get(key) for key in (
+                    "partial", "truncated", "error", "errors", "error_code", "has_more", "hasMore",
+                    "next_cursor", "nextCursor", "next_page_token", "nextPageToken",
+                ))):
+            raise RobinhoodShapeError(f"{tool} reply is incomplete. Retry the full read.")
+    return data
 
 
 #: Upper bound on pages one complete read may follow. The cursor is opaque and
@@ -230,6 +256,16 @@ def records(envelope: Any, key: str, tool: str) -> list[dict[str, Any]]:
     return rows
 
 
+def _merge_account_echo(merged: dict[str, Any], page: dict[str, Any]) -> None:
+    """Retain page-level account echoes for the selected-account check."""
+    payload = page.get("structured_content") or page.get("data")
+    for layer in (page, payload):
+        if "account_number" in layer:
+            number = layer["account_number"]
+            if not isinstance(number, str) or not number or merged.setdefault("account_number", number) != number:
+                raise RobinhoodAccountMismatch("Robinhood account mismatch. Check the selected account and refresh.")
+
+
 def with_all_pages(envelope: Any, key: str, tool: str, refetch: Callable[[str], Any]) -> Any:
     """Follow the reply's advertised ``next`` cursor and merge every page.
 
@@ -274,17 +310,25 @@ def with_all_pages(envelope: Any, key: str, tool: str, refetch: Callable[[str], 
     if payload is None:
         payload = envelope.get("data")
     guide = payload.get("guide") if isinstance(payload, dict) else None
+    merged = dict(envelope)
+    _merge_account_echo(merged, envelope)
     all_rows = list(rows)
-    for _ in range(_MAX_PAGES):
+    seen: set[str] = set()
+    for _ in range(1, _MAX_PAGES):
+        if next_cursor in seen:
+            raise RobinhoodShapeError(f"{tool} repeated a cursor. Retry the full read.")
+        seen.add(next_cursor)
         try:
             page = refetch(next_cursor)
+            page_rows, next_cursor = _page(page, key, tool)
         except Exception as exc:
-            raise RobinhoodShapeError(f"{tool} next-page call failed: {exc}") from None
-        page_rows, next_cursor = _page(page, key, tool)
+            # Broker and transport diagnostics can include opaque cursors.
+            reason = "token expired" if str(exc).strip().lower() == "token expired" else "retry the full read"
+            raise RobinhoodShapeError(f"{tool} next-page call failed: {reason}") from None
+        _merge_account_echo(merged, page)
         all_rows.extend(page_rows)
         if not next_cursor:
             structured = {"data": {key: all_rows, "next": ""}, "guide": guide}
-            merged = dict(envelope)
             merged["data"] = structured
             merged["structured_content"] = structured
             return merged
@@ -480,6 +524,62 @@ def quote_summary(envelope: Any, *, expected_symbol: str | None = None) -> dict[
     }
 
 
+def funding_ceiling(envelope: Any) -> float:
+    """Bound a USD mandate by both equity and unleveraged buying power.
+
+    Args:
+        envelope: Account reply already checked for account scope and currency.
+
+    Returns:
+        The smallest positive balance available under all three constraints.
+
+    Raises:
+        RobinhoodShapeError: An input is missing, nonpositive or not representable.
+    """
+    tool = "get_portfolio"
+    data = broker_data(envelope, tool)
+    power = data.get("buying_power")
+    if not isinstance(power, dict):
+        raise RobinhoodShapeError("Missing Robinhood buying power.")
+    limits = [
+        float(_decimal_text(source.get(key), key, tool))
+        for source, key in ((data, "total_value"), (power, "buying_power"), (power, "unleveraged_buying_power"))
+    ]
+    if any(not math.isfinite(limit) or limit <= 0 for limit in limits):
+        raise RobinhoodShapeError("Robinhood funding must be finite and positive.")
+    return min(limits)
+
+
+def check_read_scope(envelope: Any, operation: str, selected: str, *, live: bool = False) -> None:
+    """Validate optional account echoes before consuming a mapped account read.
+
+    Args:
+        envelope: Original broker reply including any complete record list.
+        operation: Account, positions or orders read.
+        selected: Account number sent with this request.
+        live: Require USD for the mandate and pre-trade balance calculations.
+
+    Raises:
+        RobinhoodShapeError: Missing scope, conflicting account or incompatible currency.
+    """
+    tool = _RUNNER_TOOL_NAMES[operation]
+    data = broker_data(envelope, tool)
+    rows = [] if operation == "account" else records(envelope, operation, tool)
+    if operation == "account" and isinstance(data.get("buying_power"), dict):
+        rows = [data["buying_power"]]
+    if not selected or any(
+        "account_number" in row and row["account_number"] != selected
+        for row in (envelope, envelope.get("structured_content") or envelope["data"], data, *rows)
+    ):
+        raise RobinhoodAccountMismatch("Robinhood account mismatch. Check the selected account and refresh.")
+    if live and operation == "account":
+        power = data.get("buying_power")
+        if data.get("currency") != "USD" or (
+            isinstance(power, dict) and power.get("display_currency", "USD") != "USD"
+        ):
+            raise RobinhoodShapeError("Robinhood live limits require a USD balance and USD buying power.")
+
+
 def position_rows(envelope: Any) -> list[dict[str, Any]]:
     """Map a ``get_equity_positions`` reply to generic position rows.
 
@@ -546,11 +646,17 @@ def account_choices(envelope: Any) -> list[dict[str, Any]]:
     """
     tool = "get_accounts"
     choices = []
+    seen = set()
     for index, row in enumerate(records(envelope, "accounts", tool)):
         number = row.get("account_number")
         if not isinstance(number, str) or not number.strip():
             raise RobinhoodShapeError(f"{tool} accounts[{index}] has no account_number")
         number = number.strip()
+        if number in seen:
+            raise RobinhoodShapeError("Duplicate Robinhood account. Refresh the account list.")
+        seen.add(number)
+        if any(key in row and type(row[key]) is not bool for key in ("deactivated", "permanently_deactivated")):
+            raise RobinhoodShapeError("Invalid Robinhood account status. Refresh the account list.")
         name = next(
             (
                 str(row[key]).strip()
@@ -569,6 +675,33 @@ def account_choices(envelope: Any) -> list[dict[str, Any]]:
             }
         )
     return choices
+
+
+def direct_read(payload: dict[str, Any], operation: str) -> dict[str, Any]:
+    """Return only the mapped view of a scoped Robinhood read.
+
+    Args:
+        payload: Trading service result after account checks and pagination.
+        operation: Account, positions or orders.
+
+    Returns:
+        Profile metadata and mapped data without duplicate wire envelopes.
+        Broker order rows do not establish open status or individual fills.
+
+    Raises:
+        RobinhoodShapeError: A mapped collection is missing or malformed.
+    """
+    if payload.get("status") != "ok" or payload.get("connector") != "robinhood":
+        return payload
+    result = {key: payload[key] for key in ("status", "profile_id", "connector", "environment", "transport")}
+    if operation == "orders":
+        rows = records(payload, "orders", "get_equity_orders")
+        if any(not row for row in rows):
+            raise RobinhoodShapeError("Empty Robinhood order record. Retry the full read.")
+        result.update(orders=rows, order_scope="broker_reported")
+    else:
+        result[operation] = payload[operation]
+    return result
 
 
 def normalize_result(operation: str, envelope: dict[str, Any], *, expected_symbol: str | None = None) -> dict[str, Any]:

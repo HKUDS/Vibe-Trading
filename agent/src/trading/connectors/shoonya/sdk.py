@@ -3,8 +3,6 @@
 Wraps the Shoonya/NorenApi client for account, positions, orders, quotes, and
 historical data. Supports NSE/BSE equities and F&O (NIFTY/BANKNIFTY options).
 
-Zero brokerage on ALL segments — the cheapest Indian broker for algo trading.
-
 Authentication: Shoonya uses a TOTP-based login flow. The user must provide:
 - user_id: Shoonya login ID
 - password: Login password
@@ -18,8 +16,12 @@ data reads but simulates orders locally.
 
 from __future__ import annotations
 
-from src.trading.connectors._shared import broker_float as _to_float
+from src.trading.connectors._shared import save_private_config
 import json
+from importlib.util import module_from_spec
+from types import SimpleNamespace
+from hashlib import sha256
+from threading import Lock
 from dataclasses import asdict, dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -27,7 +29,12 @@ from types import ModuleType
 from typing import Any, Mapping
 
 from src.config.paths import get_runtime_root
-from src.trading.connectors._shared import SIMULATED_ORDER_PREFIX, cancel_simulated_order, save_private_config
+from src.trading.local_orders import LocalOrders
+from src.trading.connectors.shoonya.directory import (
+    resolve_equities as resolve_equities,
+    search_instruments as search_instruments,
+)
+from src.trading.connectors._book_reads import day_fills, numeric, order_state
 
 CONFIG_FILENAME = "shoonya.json"
 
@@ -43,6 +50,9 @@ SHOONYA_API_URL = "https://api.shoonya.com/NorenWClientTP"
 #: exposes no runtime paper/live discriminator (TOTP login reaches the same real
 #: account), so — following the Longbridge precedent — the connector is
 #: structurally capped at paper and never opens a live order path.
+_local = LocalOrders("shoonya")
+simulated_orders = _local.simulated_orders
+
 _PAPER_ONLY_ERROR = (
     "Shoonya connector is paper-only: it exposes no runtime paper/live "
     "discriminator, so live order placement is not supported. Use a "
@@ -170,6 +180,15 @@ def save_config(config: ShoonyaConfig) -> Path:
 
 
 def shoonya_available() -> bool:
+    """Check the loader's SDK and saved account configuration.
+
+    Returns:
+        Whether the required imports and local credential fields exist.
+    """
+    return _installed() and not _missing_fields(load_config())
+
+
+def _installed() -> bool:
     try:
         _require_shoonya()
         return True
@@ -187,10 +206,9 @@ def check_status(config: ShoonyaConfig | None = None) -> dict[str, Any]:
     report: dict[str, Any] = {
         "status": "ok",
         "config": _public_config(cfg),
-        "sdk": {"package": "NorenRestApiPy", "installed": shoonya_available()},
+        "sdk": {"package": "NorenRestApiPy", "installed": _installed()},
         "paper_guard": "simulated_locally",
         "host": SHOONYA_API_URL,
-        "brokerage": "₹0 (zero) on all segments",
     }
 
     missing = _missing_fields(cfg)
@@ -203,58 +221,72 @@ def check_status(config: ShoonyaConfig | None = None) -> dict[str, Any]:
         report["status"] = "error"
         report["error"] = (
             "Optional dependency missing: install with "
-            "`pip install NorenRestApiPy` or from "
+            "`pip install NorenRestApiPy==0.0.22 pyotp websocket-client` or from "
             "https://github.com/Shoonya-Dev/ShoonyaApi-py"
         )
         return report
 
+    report["connection_state"] = "setup_checked"
     return report
 
 
 def get_account_snapshot(config: ShoonyaConfig | None = None) -> dict[str, Any]:
     cfg = config or load_config()
     api = _login(cfg)
-    limits = api.get_limits()
+    try:
+        limits = api.get_limits()
+    except Exception:
+        return _invalid(cfg, api, "fund limits")
 
-    if limits is None:
-        return {"status": "error", "error": "Failed to fetch fund limits"}
+    if not _matches(limits, cfg) or not numeric(limits.get("cash")):
+        return _invalid(cfg, api, "fund limits")
 
+    account = {"currency": "INR", "cash": limits["cash"]}
+    for field, key in (("margin_available", "marginavailable"), ("margin_used", "marginused"),
+                       ("collateral", "collateral"), ("payin", "payin")):
+        value = limits.get(key)
+        if value not in (None, "") and not numeric(value):
+            return _invalid(cfg, api, "fund limits")
+        account[field] = None if value == "" else value
     return {
         "status": "ok",
         "profile": cfg.profile,
         "is_paper": cfg.is_paper,
         "host": SHOONYA_API_URL,
-        "brokerage": "₹0",
-        "account": {
-            "currency": "INR",
-            "cash": limits.get("cash", "0"),
-            "margin_available": limits.get("marginavailable", "0"),
-            "margin_used": limits.get("marginused", "0"),
-            "collateral": limits.get("collateral", "0"),
-            "payin": limits.get("payin", "0"),
-        },
+        "account": account,
     }
 
 
 def get_positions(config: ShoonyaConfig | None = None) -> dict[str, Any]:
     cfg = config or load_config()
     api = _login(cfg)
-    positions = api.get_positions()
+    try:
+        positions = api.get_positions()
+    except Exception:
+        return _invalid(cfg, api, "positions")
 
     rows = []
-    for item in _as_list(positions):
-        rows.append({
-            "symbol": item.get("tsym", ""),
-            "exchange": item.get("exch", ""),
-            "product_type": item.get("prd", ""),
-            "quantity": _to_int(item.get("netqty", 0)),
-            "average_cost": _to_float(item.get("netavgprc", 0)),
-            "ltp": _to_float(item.get("lp", 0)),
-            "unrealized_pnl": _to_float(item.get("urmtom", 0)),
-            "realized_pnl": _to_float(item.get("rpnl", 0)),
-            "day_buy_qty": _to_int(item.get("daybuyqty", 0)),
-            "day_sell_qty": _to_int(item.get("daysellqty", 0)),
-        })
+    if not isinstance(positions, list):
+        return _invalid(cfg, api, "positions")
+    try:
+        for item in positions:
+            if (not _matches(item, cfg) or not isinstance(item.get("tsym"), str) or not item["tsym"].strip()
+                    or not numeric(item.get("netqty"), whole=True)):
+                return _invalid(cfg, api, "positions")
+            rows.append({
+                "symbol": item["tsym"],
+                "exchange": item.get("exch", ""),
+                "product_type": item.get("prd", ""),
+                "quantity": int(float(item["netqty"])),
+                "average_cost": _optional(item, "netavgprc"),
+                "ltp": _optional(item, "lp"),
+                "unrealized_pnl": _optional(item, "urmtom"),
+                "realized_pnl": _optional(item, "rpnl"),
+                "day_buy_qty": _optional(item, "daybuyqty", whole=True),
+                "day_sell_qty": _optional(item, "daysellqty", whole=True),
+            })
+    except ValueError:
+        return _invalid(cfg, api, "positions")
 
     return {
         "status": "ok",
@@ -271,25 +303,60 @@ def get_open_orders(
 ) -> dict[str, Any]:
     cfg = config or load_config()
     api = _login(cfg)
-    orders = api.get_order_book()
+    try:
+        orders = api.get_order_book()
+    except Exception:
+        return _invalid(cfg, api, "orders")
 
     open_orders = []
-    executions = []
-    for item in _as_list(orders):
-        order_dict = _order_to_dict(item)
-        status = str(item.get("status", "")).upper()
-        if status in ("PENDING", "OPEN", "TRIGGER_PENDING"):
+    all_orders = []
+    if not isinstance(orders, list):
+        return _invalid(cfg, api, "orders")
+    seen = set()
+    for item in orders:
+        if (not _matches(item, cfg) or not all(isinstance(item.get(k), str) and item[k].strip()
+                                               for k in ("norenordno", "tsym"))
+                or item["norenordno"] in seen or item.get("trantype") not in ("B", "S")
+                or not numeric(item.get("qty"), whole=True)):
+            return _invalid(cfg, api, "orders")
+        seen.add(item["norenordno"])
+        status = order_state(item.get("status"))
+        try:
+            order_dict = _order_to_dict(item)
+        except ValueError:
+            return _invalid(cfg, api, "orders")
+        qty, filled = order_dict["quantity"], order_dict["filled_qty"]
+        if (status is None or qty <= 0 or (filled is not None and not 0 <= filled <= qty)
+                or (status == "filled" and filled != qty) or (include_executions and filled is None)):
+            return _invalid(cfg, api, "orders")
+        if status == "open":
             open_orders.append(order_dict)
-        elif include_executions and status in ("COMPLETE", "FILLED"):
-            executions.append(order_dict)
-
+        all_orders.append(order_dict)
     result: dict[str, Any] = {
         "status": "ok",
         "profile": cfg.profile,
         "is_paper": cfg.is_paper,
         "open_orders": open_orders,
+        "execution_scope": "shoonya_today",
     }
     if include_executions:
+        try:
+            trades = api.get_trade_book()
+        except Exception:
+            return _invalid(cfg, api, "trades")
+        if not isinstance(trades, list) or any(
+            not _matches(row, cfg) or row.get("trantype") not in ("B", "S") for row in trades
+        ):
+            return _invalid(cfg, api, "trades")
+        executions = day_fills(all_orders, [
+            dict(order_id=row.get("norenordno"), trade_id=row.get("flid"),
+                 exchange=row.get("exch"), symbol=row.get("tsym"),
+                 side="buy" if row["trantype"] == "B" else "sell",
+                 quantity=row.get("flqty"), price=row.get("flprc"), filled_at=row.get("fltm"))
+            for row in trades
+        ])
+        if executions is None:
+            return _invalid(cfg, api, "trades")
         result["executions"] = executions
     return result
 
@@ -302,7 +369,7 @@ def get_quote(
 ) -> dict[str, Any]:
     """Fetch quote for a symbol.
 
-    Shoonya uses ``exchange:tradingsymbol`` format for quotes.
+    Supply the instrument token for the selected exchange.
     """
     cfg = config or load_config()
     api = _login(cfg)
@@ -310,27 +377,46 @@ def get_quote(
     clean = symbol.strip().upper()
     try:
         quote = api.get_quotes(exchange=exchange, token=clean)
-    except Exception as exc:
-        return {"status": "error", "error": str(exc), "symbol": clean}
+    except Exception:
+        return {**_invalid(cfg, api, "quote"), "symbol": clean}
 
-    if quote is None:
-        return {"status": "error", "error": "quote not found", "symbol": clean}
+    try:
+        if (not _matches(quote, cfg) or str(quote.get("token", clean)) != clean
+                or quote.get("exch", exchange) != exchange or not numeric(quote.get("lp"))
+                or float(quote["lp"]) <= 0):
+            raise ValueError
+        fields = {
+            "ltp": float(quote["lp"]),
+            "open": _optional(quote, "o"),
+            "high": _optional(quote, "h"),
+            "low": _optional(quote, "l"),
+            "close": _optional(quote, "c"),
+            "volume": _optional(quote, "v", whole=True),
+            "bid": _optional(quote, "bp1"),
+            "ask": _optional(quote, "sp1"),
+        }
+        if any(value is not None and value < 0 for value in fields.values()):
+            raise ValueError
+    except ValueError:
+        return {**_invalid(cfg, api, "quote"), "symbol": clean}
+    return {"status": "ok", "symbol": clean, "exchange": exchange, "quote": fields}
 
-    return {
-        "status": "ok",
-        "symbol": clean,
-        "exchange": exchange,
-        "quote": {
-            "ltp": _to_float(quote.get("lp", 0)),
-            "open": _to_float(quote.get("o", 0)),
-            "high": _to_float(quote.get("h", 0)),
-            "low": _to_float(quote.get("l", 0)),
-            "close": _to_float(quote.get("c", 0)),
-            "volume": _to_int(quote.get("v", 0)),
-            "bid": _to_float(quote.get("bp1", 0)),
-            "ask": _to_float(quote.get("sp1", 0)),
-        },
-    }
+
+def _bar_time(value):
+    """Normalize Noren's exchange-local wall clock or epoch seconds for ordering."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    if numeric(value, whole=True) and 0 < float(value) < 10**10:
+        return int(float(value))
+    for fmt in ("%d-%m-%Y %H:%M:%S", "%d/%m/%Y %H:%M:%S", "%d-%m-%Y", "%d-%b-%Y",
+                "%Y-%m-%d", "%Y-%m-%d %H:%M:%S"):
+        try:
+            stamp = datetime.strptime(str(value), fmt)
+        except ValueError:
+            continue
+        return int(stamp.replace(tzinfo=ZoneInfo("Asia/Kolkata")).timestamp())
+    raise ValueError("Unknown Shoonya bar time")
 
 
 def get_historical_bars(
@@ -340,16 +426,44 @@ def get_historical_bars(
     exchange: str = "NSE",
     period: str = "1d",
     limit: int = 90,
+    start_date: str | None = None,
+    end_date: str | None = None,
 ) -> dict[str, Any]:
-    """Fetch historical OHLCV bars."""
+    """Fetch historical OHLCV bars.
+
+    Args:
+        symbol: Native daily trading symbol or intraday exchange token.
+        config: Optional connection settings.
+        exchange: Selected exchange.
+        period: Bar interval.
+        limit: Maximum returned bars.
+        start_date: Optional first exchange date, paired with end_date.
+        end_date: Optional inclusive last exchange date.
+
+    Returns:
+        A history envelope or a read error.
+
+    Raises:
+        ShoonyaConfigError: Login failed.
+    """
     cfg = config or load_config()
-    api = _login(cfg)
 
     clean = symbol.strip().upper()
     from datetime import datetime, timedelta, timezone
 
     end = datetime.now(timezone.utc)
-    if period in ("1m", "5m", "15m", "30m"):
+    if start_date is not None or end_date is not None:
+        from zoneinfo import ZoneInfo
+
+        zone = ZoneInfo("Asia/Kolkata")
+        try:
+            start = datetime.strptime(start_date, "%Y-%m-%d").replace(tzinfo=zone)
+            end = datetime.strptime(end_date, "%Y-%m-%d").replace(tzinfo=zone) + timedelta(days=1, seconds=-1)
+            if end < start:
+                raise ValueError
+        except (TypeError, ValueError, OverflowError):
+            return {"status": "error", "error": "Provide ordered YYYY-MM-DD dates.", "symbol": clean}
+    elif period in ("1m", "5m", "15m", "30m"):
         start = end - timedelta(days=5)
     else:
         start = end - timedelta(days=min(limit * 2, 365))
@@ -367,42 +481,61 @@ def get_historical_bars(
             "symbol": clean,
         }
 
+    api = _login(cfg)
     try:
         if interval == "D":
             data = api.get_daily_price_series(
                 exchange=exchange,
                 tradingsymbol=clean,
-                startdate=start.timestamp(),
-                enddate=end.timestamp(),
+                startdate=int(start.timestamp()),
+                enddate=int(end.timestamp()),
             )
         else:
             data = api.get_time_price_series(
                 exchange=exchange,
                 token=clean,
-                starttime=start.timestamp(),
-                endtime=end.timestamp(),
+                starttime=int(start.timestamp()),
+                endtime=int(end.timestamp()),
                 interval=interval,
             )
-    except Exception as exc:
-        return {"status": "error", "error": str(exc), "symbol": clean}
+    except Exception:
+        return {**_invalid(cfg, api, "history"), "symbol": clean}
 
-    bars = []
-    for item in _as_list(data):
-        bars.append({
-            "time": item.get("time", item.get("ssboe", "")),
-            "open": _to_float(item.get("into", item.get("o", 0))),
-            "high": _to_float(item.get("inth", item.get("h", 0))),
-            "low": _to_float(item.get("intl", item.get("l", 0))),
-            "close": _to_float(item.get("intc", item.get("c", 0))),
-            "volume": _to_int(item.get("intv", item.get("v", 0))),
-        })
+    bars = {}
+    try:
+        if not isinstance(data, list):
+            raise ValueError
+        for item in data:
+            if interval == "D" and isinstance(item, str):
+                item = json.loads(item)
+            if not _matches(item, cfg):
+                raise ValueError
+            stamp = _bar_time(item.get("ssboe") or item.get("time"))
+            if stamp in bars:
+                raise ValueError
+            values = [item.get("int" + k, item.get(k)) for k in "ohlc"]
+            # TPSeries v is cumulative. Only intv belongs to this interval.
+            values.append(item.get("intv", item.get("v") if interval == "D" else None))
+            if not all(numeric(v) for v in values) or not numeric(values[-1], whole=True):
+                raise ValueError
+            opening, high, low, close, volume = map(float, values)
+            if interval != "D" and opening == high == low == close == volume == 0:
+                continue
+            if not (0 < low <= min(opening, close) <= max(opening, close) <= high and volume >= 0):
+                raise ValueError
+            bars[stamp] = {
+                "time": stamp, "open": opening, "high": high, "low": low,
+                "close": close, "volume": int(volume),
+            }
+    except (ValueError, OverflowError, OSError):
+        return {**_invalid(cfg, api, "history"), "symbol": clean}
 
     return {
         "status": "ok",
         "symbol": clean,
         "exchange": exchange,
         "period": period,
-        "bars": bars[-limit:],
+        "bars": [bars[t] for t in sorted(bars)[-limit:]],
     }
 
 
@@ -448,7 +581,7 @@ def place_order(
     side_map = {"BUY": "B", "SELL": "S", "B": "B", "S": "S"}
     if side_token not in side_map:
         return {"status": "error", "error": "side must be 'buy' or 'sell'"}
-    buy_or_sell = side_map[side_token]
+    side_token = "BUY" if side_map[side_token] == "B" else "SELL"
 
     type_map = {"MARKET": "MKT", "LIMIT": "LMT", "MKT": "MKT", "LMT": "LMT"}
     type_token = str(order_type or "").strip().upper()
@@ -464,29 +597,12 @@ def place_order(
     if not valid_quantity:
         return {"status": "error", "error": "quantity must be a positive whole number of shares"}
 
-    qty = int(amount)
-    price = float(limit_price) if limit_price is not None else 0.0
-
-    if price_type == "LMT" and limit_price is None:
-        return {"status": "error", "error": "limit order requires limit_price"}
-
-    # Paper-only: simulate locally (Shoonya has no sandbox).
-    return {
-        "status": "ok",
-        "order_id": f"{SIMULATED_ORDER_PREFIX}{clean_symbol}-{buy_or_sell}-{qty}",
-        "symbol": clean_symbol,
-        "side": side_token.lower(),
-        "profile": cfg.profile,
-        "is_paper": True,
-        "paper_guard": "simulated_locally",
-        "order_type": order_type.lower(),
-        "quantity": qty,
-        "limit_price": price if price_type == "LMT" else None,
-        "order_status": "simulated_fill",
-        "exchange": exchange,
-        "product_type": product_type,
-        "brokerage": "₹0",
-    }
+    kind = "limit" if price_type == "LMT" else "market"
+    return _local.place(
+        cfg, symbol=clean_symbol, side=side_token.lower(), quantity=int(amount), notional=notional,
+        order_type=kind, limit_price=limit_price, time_in_force=time_in_force,
+        exchange=exchange, product_type=product_type,
+    )
 
 
 def cancel_order(
@@ -501,35 +617,94 @@ def cancel_order(
     if not cfg.is_paper:
         return {"status": "error", "error": _PAPER_ONLY_ERROR}
 
-    return cancel_simulated_order(order_id, symbol, profile=cfg.profile)
+    return _local.cancel(cfg, order_id, symbol)
 
 
 # ---------------------------------------------------------------------------
 # SDK plumbing
 # ---------------------------------------------------------------------------
 
-#: Authenticated NorenApi sessions keyed by login identity (``user_id``), so a
-#: second account's reads never reuse the first account's session.
-_api_cache: dict[str, Any] = {}
+# Keep only the latest authenticated identity per user and profile.
+_api_cache: dict[tuple[str, str], tuple[bytes, Any]] = {}
+_cache_lock = Lock()
+
+
+def _matches(row, cfg):
+    return (
+        isinstance(row, dict) and row.get("stat", "Ok") == "Ok"
+        and all(row[key] == cfg.user_id for key in ("uid", "actid") if key in row)
+        and row.get("success", True) is True and row.get("complete", True) is True
+        and str(row.get("status", "")).strip().lower() not in ("partial", "incomplete", "failed", "error", "false")
+        and not any(row.get(k) for k in (
+            "error", "errors", "error_code", "emsg", "partial", "truncated", "has_more", "hasMore",
+            "next", "next_cursor", "nextCursor", "nextPageToken", "next_page_token",
+        ))
+    )
+
+
+def _optional(row, key, *, whole=False):
+    """Preserve unset fields as null and reject corrupt numeric values."""
+    value = row.get(key)
+    if value in (None, ""):
+        return None
+    if not numeric(value, whole=whole):
+        raise ValueError("Invalid Shoonya number")
+    return int(float(value)) if whole else float(value)
+
+
+def _invalid(cfg, api, book):
+    key = (cfg.user_id, cfg.profile)
+    with _cache_lock:
+        cached = _api_cache.get(key)
+        if cached and cached[1] is api:
+            del _api_cache[key]
+    return {"status": "error", "error": f"Invalid Shoonya {book} response. Check account access and retry."}
 
 
 def _require_shoonya() -> ModuleType:
     try:
         import NorenRestApiPy.NorenApi as NorenApi  # type: ignore
+        import pyotp  # noqa: F401
     except ModuleNotFoundError as exc:
         raise ShoonyaDependencyError(
-            "NorenRestApiPy is not installed; run "
-            "`pip install NorenRestApiPy` or install from "
+            "NorenRestApiPy or pyotp is missing; run "
+            "`pip install NorenRestApiPy==0.0.22 pyotp websocket-client` or install from "
             "https://github.com/Shoonya-Dev/ShoonyaApi-py"
         ) from exc
     return NorenApi
 
 
+def _read_client(timeout):
+    """Isolate Noren's module-level transport, shared host and debug callback."""
+    import requests
+
+    spec = _require_shoonya().__spec__
+    if spec is None or spec.loader is None:
+        raise ShoonyaDependencyError("Reinstall NorenRestApiPy to enable isolated reads.")
+    # The SDK has no per-client session. Leave other clients' globals untouched.
+    sdk = module_from_spec(spec)
+    spec.loader.exec_module(sdk)
+    endpoints = {f"{SHOONYA_API_URL}/{route}" for route in (
+        "QuickAuth", "Limits", "PositionBook", "OrderBook", "TradeBook", "GetQuotes", "TPSeries", "EODChartData",
+    )}
+
+    def post(url, *, data, headers=None):
+        if url not in endpoints:
+            raise ValueError("Unexpected Shoonya read endpoint")
+        response = requests.post(url, data=data, headers=headers, timeout=timeout, allow_redirects=False)
+        if response.status_code != 200:
+            raise ValueError("Invalid Shoonya HTTP response")
+        return response
+
+    sdk.requests = SimpleNamespace(post=post)
+    sdk.reportmsg = lambda *_: None  # SDK debug output includes credentials and replies.
+    return sdk.NorenApi(host=SHOONYA_API_URL, websocket="wss://api.shoonya.com/NorenWSTP/")
+
+
 def _login(cfg: ShoonyaConfig):
     """Login to Shoonya API with TOTP authentication.
 
-    Sessions are cached per ``user_id`` so distinct accounts never share an
-    authenticated client.
+    Reuse requires the same user, profile and credential material.
     """
     missing = _missing_fields(cfg)
     if missing:
@@ -538,45 +713,37 @@ def _login(cfg: ShoonyaConfig):
             "Set them in ~/.vibe-trading/shoonya.json"
         )
 
-    cached = _api_cache.get(cfg.user_id)
-    if cached is not None:
-        return cached
+    key = (cfg.user_id, cfg.profile)
+    fingerprint = sha256(json.dumps([cfg.password, cfg.vendor_code, cfg.api_secret, cfg.totp_secret]).encode()).digest()
+    with _cache_lock:
+        cached = _api_cache.get(key)
+        if cached and cached[0] == fingerprint:
+            return cached[1]
+        _api_cache.pop(key, None)
 
-    NorenApi = _require_shoonya()
+    api = _read_client(cfg.timeout)
+    import pyotp
 
     try:
-        import pyotp
-    except ModuleNotFoundError as exc:
-        raise ShoonyaDependencyError(
-            "pyotp is not installed (required for Shoonya TOTP login); run "
-            "`pip install pyotp`."
-        ) from exc
+        totp = pyotp.TOTP(cfg.totp_secret).now()
 
-    class ShoonyaApi(NorenApi.NorenApi):
-        def __init__(self):
-            super().__init__(
-                host=SHOONYA_API_URL,
-                websocket="wss://api.shoonya.com/NorenWSTP/",
-            )
+        ret = api.login(
+            userid=cfg.user_id,
+            password=cfg.password,
+            twoFA=totp,
+            vendor_code=cfg.vendor_code,
+            api_secret=cfg.api_secret,
+            imei="vibe-trading",
+        )
+    except Exception:
+        raise ShoonyaConfigError("Shoonya login failed. Check TOTP settings and connectivity.") from None
 
-    api = ShoonyaApi()
+    if (not _matches(ret, cfg) or ret.get("stat") != "Ok" or ret.get("uid") != cfg.user_id
+            or not isinstance(ret.get("susertoken"), str) or not ret["susertoken"].strip()):
+        raise ShoonyaConfigError("Shoonya login failed. Check the selected account and credentials.")
 
-    totp = pyotp.TOTP(cfg.totp_secret).now()
-
-    ret = api.login(
-        userid=cfg.user_id,
-        password=cfg.password,
-        twoFA=totp,
-        vendor_code=cfg.vendor_code,
-        api_secret=cfg.api_secret,
-        imei="vibe-trading",
-    )
-
-    if ret is None or ret.get("stat") != "Ok":
-        error_msg = ret.get("emsg", "Login failed") if ret else "Login returned None"
-        raise ShoonyaConfigError(f"Shoonya login failed: {error_msg}")
-
-    _api_cache[cfg.user_id] = api
+    with _cache_lock:
+        _api_cache[key] = (fingerprint, api)
     return api
 
 
@@ -598,34 +765,16 @@ def _public_config(cfg: ShoonyaConfig) -> dict[str, Any]:
     return data
 
 
-def _to_int(value: Any, default: int = 0) -> int:
-    """Coerce a Shoonya API field to int, tolerating empty strings (see ``_to_float``)."""
-    if value is None or value == "":
-        return default
-    try:
-        return int(float(value))
-    except (TypeError, ValueError):
-        return default
-
-
-def _as_list(value: Any) -> list[Any]:
-    if value is None:
-        return []
-    if isinstance(value, (list, tuple)):
-        return list(value)
-    return [value]
-
-
 def _order_to_dict(item: Any) -> dict[str, Any]:
     return {
         "order_id": str(item.get("norenordno", "")),
         "symbol": item.get("tsym", ""),
         "exchange": item.get("exch", ""),
         "side": "buy" if item.get("trantype") == "B" else "sell",
-        "order_type": item.get("prctyp", "").lower(),
-        "quantity": _to_int(item.get("qty", 0)),
-        "filled_qty": _to_int(item.get("fillshares", 0)),
-        "price": _to_float(item.get("prc", 0)),
+        "order_type": str(item.get("prctyp") or "").lower(),
+        "quantity": _optional(item, "qty", whole=True),
+        "filled_qty": _optional(item, "fillshares", whole=True),
+        "price": _optional(item, "prc"),
         "status": item.get("status", ""),
         "product_type": item.get("prd", ""),
     }

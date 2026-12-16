@@ -170,6 +170,7 @@ def test_dispatch_attaches_the_job_session_pinned(home, store, monkeypatch) -> N
 
     gone = ScheduledResearchJob(id="job-2", prompt="p", schedule="3600000", project_id="prj_ffffffffffff")
     session_id = asyncio.run(scheduled_routes._dispatch_scheduled_research_job(gone))
+    assert gone.project_attachment_failed
     assert sent[-1] == session_id, "a missing project never stops the run"
     assert session_state_project(session_id, home / "sessions") is None
 
@@ -212,3 +213,594 @@ def test_the_cli_repl_creates_auto_sessions(home, monkeypatch) -> None:
     monkeypatch.setattr(cli_main, "_session_store", lambda: store)
     session_id = cli_main._new_session("hello")
     assert store.get_session(session_id).config["attach_policy"] == "auto"
+
+
+def test_recovery_links_only_projects_with_the_original_source(home, store, monkeypatch):
+    from src.projects.lifecycle import research_records
+    from src.research_lab import service, studies
+
+    monkeypatch.setenv("VIBE_TRADING_ALLOWED_RUN_ROOTS", str(home / "runs"))
+    source = home / "runs" / "costs"
+    source.mkdir()
+    card = source / "run_card.json"
+    card.write_text('{"metrics":{"sharpe":1}}')
+    current, stale = [store.create_project(name, "").project_id for name in ("Current", "Stale")]
+    for pid, digest in ((current, hashlib.sha256(card.read_bytes()).hexdigest()), (stale, "0" * 64)):
+        store.add_edge(pid, kind="run", src=pid, dst=to_ref(source).to_dict(), attrs={"report_sha256": digest})
+    job = service.create_job("cost_sensitivity", {"run_dir": source.name, "scenarios": [{"name": "base"}]})
+    write = service._write
+
+    def interrupt(path, payload):
+        if path.name == "study.json" and payload["status"] == "completed":
+            raise SystemExit
+        write(path, payload)
+
+    with monkeypatch.context() as worker:
+        worker.setattr(studies, "cost_sensitivity", lambda *args: {"kind": "cost_sensitivity"})
+        worker.setattr(service, "_write", interrupt)
+        with pytest.raises(SystemExit):
+            service.execute_job(job["id"])
+    monkeypatch.setattr(service, "pid_is_running", lambda pid: False)
+    for _ in range(2):
+        assert service.get_job(job["id"])["status"] == "completed"
+    assert len(store.edges(stale)) == 1
+    records = research_records(store.edges(current))
+    assert sorted(r["kind"] for r in records if r["available"]) == ["run", "study"]
+    card.write_text("{}")
+    assert not any(r["available"] for r in research_records(store.edges(current)))
+
+
+@pytest.mark.parametrize("destination", ["same", "other", "detach", "late_attach"])
+def test_firing_never_files_a_result_in_a_different_project(home, store, destination):
+    from src.scheduled_research.executor import ScheduledResearchExecutor
+    from src.scheduled_research.models import ScheduledResearchJob
+    from src.scheduled_research.store import ScheduledResearchJobStore
+
+    a, b = [store.create_project(name, "").project_id for name in ("A", "B")]
+    jobs = ScheduledResearchJobStore()
+    jobs.upsert(ScheduledResearchJob(id="test", prompt="review", schedule="60000", next_run_at=0,
+                                     project_id=None if destination == "late_attach" else a))
+
+    async def dispatch(job):
+        return "session-a"
+
+    done = False
+
+    def reader(session):
+        return ("completed", "Experiment A") if done else None
+
+    def worker():
+        return ScheduledResearchExecutor(ScheduledResearchJobStore(), dispatch, now_fn=lambda: 1000,
+                                          enabled=False, briefing_reader=reader)
+
+    asyncio.run(worker().tick(now_ms=1000))
+    job = jobs.get("test")
+    assert job.execution_result == "queued" and job.delivery.session_id == "session-a"
+    assert job.delivery.project_id == job.project_id
+    job.project_id = {"same": a, "other": b, "detach": None, "late_attach": b}[destination]
+    assert jobs.update_current(job)
+    done = True
+    asyncio.run(worker().sweep_deliveries())
+    assert not store.list_notes(b)
+    assert len(store.list_notes(a)) == int(destination == "same")
+    assert jobs.get("test").last_verdict.session_id == "session-a"
+
+
+@pytest.mark.parametrize("have_sender", [True, False])
+def test_local_project_briefing_survives_channel_failure_and_retries(home, store, have_sender):
+    from src.scheduled_research.executor import ScheduledResearchExecutor
+    from src.scheduled_research.models import ScheduledResearchJob
+    from src.scheduled_research.store import ScheduledResearchJobStore
+
+    project = store.create_project("P", "")
+    jobs = ScheduledResearchJobStore()
+    jobs.upsert(ScheduledResearchJob(id="test", prompt="review", schedule="60000", next_run_at=0,
+                                     project_id=project.project_id, delivery_channel="email",
+                                     delivery_target="unused@example.test"))
+
+    async def dispatch(job):
+        return "session-a"
+
+    async def offline(*args, **kwargs):
+        raise RuntimeError("offline")
+
+    worker = ScheduledResearchExecutor(jobs, dispatch, now_fn=lambda: 1000, enabled=False,
+                                       briefing_reader=lambda _: ("completed", "Review text"), channel_sender=offline if have_sender else None)
+    asyncio.run(worker.tick(now_ms=1000))
+    job = jobs.get("test")
+    assert job.delivery.attempts == int(have_sender) and job.project_note_id
+    assert store.latest_revision(job.project_note_id).content == "Review text"
+    asyncio.run(worker.sweep_deliveries())
+    assert len(store.revisions(job.project_note_id)) == 1
+
+
+def test_a_new_scheduled_revision_does_not_reuse_old_citations(home, store):
+    from src.projects.scheduled import save_briefing
+    from src.scheduled_research.models import ScheduledResearchJob
+
+    project = store.create_project("P", "")
+    revision, _ = store.save_note(project_id=project.project_id, subject="Earlier", content="Earlier claim.",
+                                 data_as_of="2025-10-01", run_id="old", evidence=[{"run_id": "old"}], verification_status="verified")
+    job = ScheduledResearchJob(id="review", prompt="review", schedule="60000", project_id=project.project_id,
+                               project_note_id=revision.note_id)
+    assert save_briefing(job, "session-new", "Changed claim.", 1_765_000_000_000) == revision.note_id
+    old, new = store.revisions(revision.note_id)
+    assert old.evidence and not new.evidence and new.verification_status == "unverified"
+    assert old.run_id == "old" and new.run_id is None
+
+
+def test_filed_links_survive_retries_changes_and_restart(home, store):
+    from dataclasses import replace
+    from src.projects.scheduled import save_briefing
+    from src.scheduled_research.models import ScheduledResearchJob
+
+    pid = store.create_project("Study", "").project_id
+    job = ScheduledResearchJob(id="job", prompt="review", schedule="60000", project_id=pid)
+    study = "b" * 32
+    store.add_edge(pid, kind="run", src=pid, dst={"root": "runs", "path": "study-" + study},
+                   attrs={"study_id": study, "report_sha256": "a" * 64,
+                          "input_hashes": {"source_card_sha256": "c" * 64}})
+    first = save_briefing(job, "one", "Same", 1_765_000_000_000)
+    store.add_edge(pid, kind="run", src=pid, dst={"root": "runs", "path": "next"},
+                   attrs={"report_sha256": "d" * 64})
+    assert save_briefing(job, "one", "Same", 1_765_000_000_000) == first
+    job.project_note_id = first
+    assert save_briefing(job, "two", "Same", 1_765_000_001_000) == first
+    shared.reset()
+    store = shared.get_store()
+    old, new = store.revisions(first)
+    assert len(old.review_links) == 1 and len(new.review_links) == 2
+    assert old.review_links[0]["source_card_sha256"] == "c" * 64
+    assert store.verify_revision(old) and store.verify_revision(new)
+    assert not store.verify_revision(replace(old, review_links=new.review_links))
+    diff = store.compare_revisions(first, old.revision_id, new.revision_id)
+    assert diff["metadata"]["review_links"] == {"from": old.review_links, "to": new.review_links}
+    exported = json.loads(store.export_note(first).content)["revisions"]
+    assert exported[0]["review_links"] == old.review_links
+    assert exported[1]["review_links"] == new.review_links
+    assert all(row["evidence_missing"] for row in exported)
+
+
+@pytest.mark.parametrize("channel", [False, True])
+@pytest.mark.parametrize("after_write, lost", [(False, False), (True, False), (True, True)])
+def test_project_filing_retry_survives_restart_without_dispatch_or_send(home, store, monkeypatch, channel, after_write, lost):
+    from src.scheduled_research.executor import ScheduledResearchExecutor
+    from src.scheduled_research.models import ScheduledResearchJob
+    from src.scheduled_research.store import ScheduledResearchJobStore
+
+    pid = store.create_project("Review", "").project_id
+    jobs = ScheduledResearchJobStore()
+    jobs.upsert(ScheduledResearchJob(id="test", prompt="check", schedule="60000", next_run_at=0, project_id=pid,
+                                     delivery_channel="email" if channel else None,
+                                     delivery_target="unused@example.test" if channel else None))
+    calls = []
+    now = 1000
+
+    async def dispatch(job):
+        calls.append("dispatch")
+        return "original"
+
+    async def sender(*args):
+        calls.append("send")
+
+    reply = ("completed", "  Original text\n")
+
+    def worker():
+        return ScheduledResearchExecutor(ScheduledResearchJobStore(), dispatch, now_fn=lambda: now, enabled=False,
+                                         briefing_reader=lambda sid: reply if sid == "original" else None,
+                                         channel_sender=sender, retry_base_delay_ms=75000, retry_max_delay_ms=150000)
+
+    store.add_edge(pid, kind="run", src=pid, dst={"root": "runs", "path": "original-report"},
+                   attrs={"report_sha256": "a" * 64})
+    original = store.save_note
+
+    def fail(**kwargs):
+        if after_write:
+            original(**kwargs)
+        raise OSError("test write failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "save_note", fail)
+        asyncio.run(worker().tick())
+    job = jobs.get("test")
+    assert job.execution_result == "completed" and job.last_verdict.session_id == "original"
+    assert job.run_history[0]["project_filing"] == "pending"
+    assert not job.project_note_id and "Original text" not in json.dumps(job.run_history)
+    store.add_edge(pid, kind="run", src=pid, dst={"root": "runs", "path": "later-report"},
+                   attrs={"report_sha256": "b" * 64})
+    assert "original-report" not in json.dumps(job.to_dict())
+    if lost:
+        prior, = store.list_notes(pid)
+        store.save_note(note_id=prior.note_id, content="Later edit", data_as_of="1970-01-02")
+        reply = ("completed", "Different reply") if channel else None
+    now = 61001
+    asyncio.run(worker().tick())
+    assert not jobs.get("test").project_note_id
+    now = 76000
+    shared.reset()
+    asyncio.run(worker().tick())
+    asyncio.run(worker().sweep_deliveries())
+    job = jobs.get("test")
+    assert job.run_history[0]["project_filing"] == "filed"
+    assert calls == (["dispatch", "send"] if channel else ["dispatch"])
+    assert len(store.list_notes(pid)) == 1
+    revisions = store.revisions(job.project_note_id)
+    assert len(revisions) == (2 if lost else 1)
+    revision = revisions[0]
+    assert job.run_history[0]["project_revision"] == revision.filed_reference
+    assert revision.session_id == "original" and revision.content == "Original text"
+    assert [link["run_id"] for link in revision.review_links] == ["original-report"]
+    assert job.last_verdict.previous is None
+
+
+@pytest.mark.parametrize("changed", [False, True])
+@pytest.mark.parametrize("channel", [False, True])
+def test_project_filing_recovers_paused_completion_or_stops_at_limit(home, store, changed, channel):
+    from src.scheduled_research.executor import ScheduledResearchExecutor, is_due
+    from src.scheduled_research.models import ScheduledResearchJob
+    from src.scheduled_research.service import public_job
+    from src.scheduled_research.store import ScheduledResearchJobStore
+
+    pid = store.create_project("Review", "").project_id
+    jobs = ScheduledResearchJobStore()
+    jobs.upsert(ScheduledResearchJob(id="review", prompt="check", schedule="60000", next_run_at=0, project_id=pid,
+                                     delivery_channel="email" if channel else None,
+                                     delivery_target="unused@example.test" if channel else None))
+    sent = []
+
+    async def capture(_channel, _target, text):
+        sent.append(text)
+
+    async def dispatch(job):
+        return "first"
+
+    result = None
+    now = 1000
+
+    def worker():
+        return ScheduledResearchExecutor(ScheduledResearchJobStore(), dispatch, now_fn=lambda: now,
+                                         enabled=False, briefing_reader=lambda sid: result,
+                                         channel_sender=capture, max_consecutive_failures=2, retry_base_delay_ms=10)
+
+    asyncio.run(worker().tick())
+    job = jobs.get("review")
+    job.paused = True
+    assert jobs.update_current(job)
+    result = ("completed", "First reply")
+    asyncio.run(worker().sweep_deliveries())
+    job = jobs.get("review")
+    assert not store.list_notes(pid)
+    assert job.execution_result == "completed"
+    assert public_job(job)["run_history"][0]["project_filing"] == "pending"
+    assert "briefing_sha256" not in json.dumps(public_job(job))
+    store.add_edge(pid, kind="run", src=pid, dst={"root": "runs", "path": "after-pause"},
+                   attrs={"report_sha256": "c" * 64})
+    now = 120000
+    if changed:
+        result = ("completed", "A later private message")
+    job.paused = False
+    assert jobs.update_current(job)
+    assert not is_due(job, now)
+    asyncio.run(worker().tick())
+    now += 10
+    asyncio.run(worker().sweep_deliveries())
+    job = jobs.get("review")
+    entry = job.run_history[0]
+    assert sent == (["First reply"] if channel and not changed else [])
+    assert is_due(job, now) and "filing_retry_at" not in entry
+    if changed:
+        assert entry["project_filing"] == "failed" and entry["filing_attempts"] == 2
+        assert not job.last_verdict and not store.list_notes(pid)
+    else:
+        assert entry["project_filing"] == "filed" and entry["filing_attempts"] == 1
+        assert store.latest_revision(job.project_note_id).content == "First reply"
+        assert store.latest_revision(job.project_note_id).review_links == []
+
+
+def test_each_firing_keeps_its_verified_revision_across_pause_restart_and_retarget(home, store):
+    from src.scheduled_research.executor import ScheduledResearchExecutor
+    from src.scheduled_research.models import ScheduledResearchJob
+    from src.scheduled_research.service import public_job
+    from src.scheduled_research.store import ScheduledResearchJobStore
+    from src.tools.project_tool import ProjectTool
+
+    pid = store.create_project("Weekly", "").project_id
+    other = store.create_project("Other", "").project_id
+    jobs = ScheduledResearchJobStore()
+    jobs.upsert(ScheduledResearchJob(id="weekly", prompt="check", schedule="60000",
+                                    next_run_at=86_399_000, project_id=pid))
+    queue = iter(["first", "second", "third"])
+    now = 86_399_000
+    replies = {}
+
+    async def dispatch(job):
+        return next(queue)
+
+    def worker():
+        return ScheduledResearchExecutor(ScheduledResearchJobStore(), dispatch, now_fn=lambda: now,
+                                         enabled=False, briefing_reader=replies.get)
+
+    asyncio.run(worker().tick())
+    job = jobs.get("weekly")
+    job.paused = True
+    assert jobs.update_current(job)
+    replies["first"] = ("completed", "First observation")
+    asyncio.run(worker().sweep_deliveries())
+    pending = jobs.get("weekly")
+    assert pending.run_history[0]["briefing_observed_at"] == now
+    assert "project_revision" not in pending.run_history[0]
+    now += 90_000
+    pending.paused = False
+    assert jobs.update_current(pending)
+    shared.reset()
+    asyncio.run(worker().tick())
+    replies["second"] = ("completed", "Second observation")
+    asyncio.run(worker().tick())
+    job = jobs.get("weekly")
+    note_id = job.project_note_id
+    job.project_id = other
+    job.project_note_id = None
+    assert jobs.update_current(job)
+    now += 61_000
+    replies["third"] = ("completed", "Third observation")
+    asyncio.run(worker().tick())
+    shared.reset()
+    history = public_job(jobs.get("weekly"))["run_history"]
+    assert [r["filed_project_id"] for r in history] == [other, pid, pid]
+    assert [r["project_revision"].split("@")[0] for r in history[1:]] == [note_id + "_r2", note_id + "_r1"]
+    for entry in history:
+        note = json.loads(ProjectTool().execute(action="get", id=entry["project_revision"]))["note"]
+        assert note["session_id"] == entry["session_id"]
+        assert note["project_id"] == entry["filed_project_id"]
+        assert note["content"] == replies[note["session_id"]][1]
+        assert note["data_as_of"] == ("1970-01-01" if note["session_id"] == "first" else "1970-01-02")
+    assert json.loads(ProjectTool().execute(action="get", id=note_id))["note"]["session_id"] == "second"
+
+
+def test_auto_link_rechecks_the_parent_files_and_completed_report(home, store):
+    from src.projects.run_links import link_study
+    from src.research_lab.provenance import study_inputs
+
+    project = store.create_project("P", "")
+    idea = store.create_idea(project.project_id, kind="hypothesis", title="h")
+    source = home / "runs" / "original"
+    source.mkdir()
+    store.add_edge(project.project_id, kind="run", src=idea.idea_id, dst=to_ref(source).to_dict())
+    code = source / "strategy.py"
+    code.write_bytes(b"pass")
+    (source / "run_card.json").write_text(json.dumps({"artifacts": [
+        {"path": code.name, "sha256": hashlib.sha256(code.read_bytes()).hexdigest()},
+    ]}))
+    study = home / "runs" / "study-example"
+    study.mkdir()
+    report = study / "report.json"
+    report.write_bytes(b"{}")
+    state = {"request": {"run_dir": source.name}, "report_sha256": hashlib.sha256(report.read_bytes()).hexdigest()}
+    state["input_hashes"] = study_inputs(state, source)
+    for path in (code, report):
+        original = path.read_bytes()
+        path.write_bytes(original + b" ")
+        with pytest.raises(ValueError):
+            link_study(source, study, "example", state=state)
+        assert len(store.edges(project.project_id, kind="run", src=idea.idea_id)) == 1
+        path.write_bytes(original)
+    assert link_study(source, study, "example", state=state) == 1
+
+
+def test_project_review_requires_visible_confirmed_target_and_respects_session_pin(home, store, monkeypatch):
+    from src.projects import session
+    from src.scheduled_research import proposals
+    from src.scheduled_research.store import ScheduledResearchJobStore
+    from src.tools.scheduled_research_tool import ScheduledResearchTool
+
+    jobs = ScheduledResearchJobStore()
+    monkeypatch.setattr(proposals, "default_store", lambda: jobs)
+    monkeypatch.setattr(proposals, "scheduler_status", lambda: {"executable": True})
+    a, b = [store.create_project(name, "").project_id for name in ("A", "B")]
+    draft = dict(title="Review", source={"kind": "prompt", "prompt": "Compare Paper closes"},
+                 schedule={"expression": "60000"}, delivery={"mode": "in_app"}, end_at=None, project_id=a)
+    tool = ScheduledResearchTool()
+    context = session.SessionProject("owner", "turn", state={"id": a, "pinned": True})
+    token = session.bind(context)
+    try:
+        with pytest.raises(ValueError, match="pinned"):
+            tool.execute(action="propose_create", draft={**draft, "project_id": b})
+        proposal = json.loads(tool.execute(action="propose_create", draft=draft))
+    finally:
+        session.unbind(token)
+    assert proposal["job"]["project_id"] == a and "target_digest" not in proposal
+    assert not jobs.load()
+    folder = store.project_dir(a)
+    moved = folder.with_name("moved")
+    folder.rename(moved)
+    with pytest.raises(proposals.ProposalError, match="unavailable"):
+        proposals.commit_proposal(proposal["proposal_id"])
+    assert not jobs.load()
+    moved.rename(folder)
+    committed = proposals.commit_proposal(proposal["proposal_id"])
+    job = jobs.get(committed["committed_job_id"])
+    assert job.project_id == a and not job.project_note_id and not job.delivery_channel
+    control = proposals.propose_control(job.id, "pause")
+    job.last_run_at = 100
+    job.run_history = [dict(at=100, result="completed")]
+    assert jobs.update_current(job)
+    proposals.commit_proposal(control["proposal_id"])
+    assert jobs.get(job.id).paused and jobs.get(job.id).run_history == job.run_history
+
+
+def test_missing_project_recorded_per_firing_does_not_suppress_verdict(home, store):
+    from src.scheduled_research.executor import ScheduledResearchExecutor
+    from src.scheduled_research.models import ScheduledResearchJob
+    from src.scheduled_research.service import public_job
+    from src.scheduled_research.store import ScheduledResearchJobStore
+
+    pid = store.create_project("Later available", "").project_id
+    jobs = ScheduledResearchJobStore()
+    jobs.upsert(ScheduledResearchJob(id="review", prompt="check", schedule="60000", next_run_at=0, project_id=pid))
+    now = 1000
+
+    async def dispatch(job):
+        job.project_attachment_failed = now == 1000
+        return f"session-{now}"
+
+    def tick():
+        worker = ScheduledResearchExecutor(ScheduledResearchJobStore(), dispatch, now_fn=lambda: now,
+                                           enabled=False, briefing_reader=lambda sid: ("completed", "Review " + sid))
+        asyncio.run(worker.tick())
+        return jobs.get("review")
+
+    first = tick()
+    assert public_job(first)["run_history"][0]["project_attachment_failed"]
+    assert first.last_verdict.session_id == "session-1000"
+    assert not store.list_notes(pid)
+    now = 62000
+    second = tick()
+    assert second.run_history[1]["project_attachment_failed"]
+    assert "project_attachment_failed" not in second.run_history[0]
+    assert second.run_history[0]["project_filing"] == "filed"
+    assert store.latest_revision(second.project_note_id).content == "Review session-62000"
+
+
+@pytest.mark.parametrize("damage", ["links", "legacy", "capture_failure", "wrong_day", "wrong_day_missing"])
+def test_delayed_filing_never_substitutes_newer_evidence(home, store, monkeypatch, damage):
+    from src.projects import scheduled
+    from src.scheduled_research.executor import ScheduledResearchExecutor
+    from src.scheduled_research.models import ScheduledResearchJob
+    from src.scheduled_research.store import ScheduledResearchJobStore
+
+    pid = store.create_project("Archive", "").project_id
+    jobs = ScheduledResearchJobStore()
+    jobs.upsert(ScheduledResearchJob(id="review", prompt="check", schedule="60000", next_run_at=0, project_id=pid))
+    reply = None
+
+    async def dispatch_review(_job):
+        return "pinned-session"
+
+    def worker():
+        return ScheduledResearchExecutor(ScheduledResearchJobStore(), dispatch_review, now_fn=lambda: 1000,
+                                         enabled=False, briefing_reader=lambda _: reply, max_consecutive_failures=1)
+
+    asyncio.run(worker().tick())
+    job = jobs.get("review")
+    job.paused = True
+    assert jobs.update_current(job)
+    reply = ("completed", "Original")
+    with monkeypatch.context() as patch:
+        if damage == "capture_failure":
+            def offline(*args):
+                raise OSError("offline")
+            patch.setattr(scheduled, "_review_links", offline)
+        asyncio.run(worker().sweep_deliveries())
+    job = jobs.get("review")
+    if damage == "links":
+        job._review_snapshot["links"].append({"kind": "run", "run_id": "invented"})
+    elif damage == "legacy":
+        job._review_snapshot = None
+    elif damage.startswith("wrong_day"):
+        store.save_note(project_id=pid, subject="Scheduled: review", content="Original",
+                        session_id="pinned-session", data_as_of="1970-01-02", review_links=[])
+        if damage == "wrong_day_missing":
+            reply = None
+    store.add_edge(pid, kind="run", src=pid, dst={"root": "runs", "path": "newer"},
+                   attrs={"report_sha256": "c" * 64})
+    job.paused = False
+    assert jobs.update_current(job)
+    asyncio.run(worker().sweep_deliveries())
+    saved = jobs.get("review")
+    assert saved._review_snapshot is None
+    if damage.startswith("wrong_day"):
+        assert saved.run_history[0]["project_filing"] == "failed"
+        assert len(store.list_notes(pid)) == 1
+    elif damage == "links":
+        assert saved.run_history[0]["project_filing"] == "failed"
+        assert not store.list_notes(pid)
+    else:
+        assert saved.run_history[0]["project_filing"] == "filed"
+        assert store.latest_revision(saved.project_note_id).review_links == []
+
+
+@pytest.mark.parametrize("damage", ["missing_series", "missing_tail", "replaced_tail", "other_project"])
+def test_scheduled_review_retry_preserves_last_filed_revision(home, store, damage):
+    from src.scheduled_research.executor import ScheduledResearchExecutor
+    from src.scheduled_research.models import ScheduledResearchJob
+    from src.scheduled_research.store import ScheduledResearchJobStore
+
+    pid = store.create_project("Original project").project_id
+    other = store.create_project("Other project").project_id
+    jobs = ScheduledResearchJobStore()
+    jobs.upsert(ScheduledResearchJob(id="weekly", prompt="review", schedule="60000",
+                                     next_run_at=0, project_id=pid))
+    calls = []
+    now = 1000
+
+    async def dispatch(job):
+        calls.append(now)
+        return f"session-{now}"
+
+    def worker():
+        return ScheduledResearchExecutor(ScheduledResearchJobStore(), dispatch, now_fn=lambda: now,
+                                         enabled=False, briefing_reader=lambda sid: ("completed", "Review " + sid),
+                                         retry_base_delay_ms=1000, retry_max_delay_ms=2000)
+
+    asyncio.run(worker().tick())
+    now += 61000
+    asyncio.run(worker().tick())
+    job = jobs.get("weekly")
+    note_id = job.project_note_id
+    first, second = store.revisions(note_id)
+    assert job.run_history[0]["project_revision"] == second.filed_reference
+    folder = store.project_dir(pid) / "notes" / note_id
+    original = folder if damage in ("missing_series", "other_project") else folder / "r0002.md"
+    moved = store.project_dir(other) / "notes" / note_id if damage == "other_project" else home / "backup"
+    moved.parent.mkdir(parents=True, exist_ok=True)
+    original.rename(moved)
+    if damage == "replaced_tail":
+        store.save_note(note_id=note_id, content="Unrelated replacement", data_as_of="1970-01-01")
+
+    now += 61000
+    asyncio.run(worker().tick())
+    pending = jobs.get("weekly")
+    assert pending.run_history[0]["project_filing"] == "pending"
+    assert pending.project_note_id == note_id
+    assert not (folder / "r0003.md").exists()
+    if damage == "replaced_tail":
+        original.rename(home / "replacement")
+    moved.rename(original)
+    now += 1000
+    shared.reset()
+    asyncio.run(worker().sweep_deliveries())
+    filed = jobs.get("weekly")
+    assert calls == [1000, 62000, 123000]
+    assert filed.project_note_id == note_id
+    assert filed.run_history[0]["project_filing"] == "filed"
+    revisions = store.revisions(note_id)
+    assert [r.filed_reference for r in revisions] == [
+        first.filed_reference, second.filed_reference, filed.run_history[0]["project_revision"],
+    ]
+    assert revisions[2].content == "Review session-123000"
+    assert len(store.list_notes(pid)) == 1 and not store.list_notes(other)
+
+
+def test_last_review_survives_history_rollover_and_old_job_upgrade(home, store):
+    from src.projects.scheduled import save_briefing
+    from src.scheduled_research.models import ScheduledResearchJob
+    from src.scheduled_research.store import ScheduledResearchJobStore
+
+    pid = store.create_project("Review").project_id
+    job = ScheduledResearchJob(id="legacy", project_id=pid, prompt="verify", schedule="60000")
+    job.project_note_id = save_briefing(job, "first", "First", 1000)
+    note = store.latest_revision(job.project_note_id)
+    job.run_history = [dict(project_filing="filed", filed_project_id=pid, project_revision=note.filed_reference)]
+    jobs = ScheduledResearchJobStore()
+    jobs.upsert(job)
+    loaded = jobs.get(job.id)
+    assert loaded._last_project_revision == note.filed_reference
+    loaded.run_history = [dict(result="failed", at=n) for n in range(10)]
+    assert jobs.update_current(loaded)
+    current = ScheduledResearchJobStore().get(job.id)
+    assert current._last_project_revision == note.filed_reference
+    assert note.filed_reference not in json.dumps(current.to_dict())
+    current.project_id = store.create_project("Another").project_id
+    current.project_note_id = None
+    assert jobs.update_current(current)
+    assert jobs.get(job.id)._last_project_revision is None

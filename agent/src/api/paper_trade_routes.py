@@ -2,9 +2,10 @@
 
 from subprocess import SubprocessError
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 
 from src.api.security import require_auth, require_settings_write_auth
+from src.personal.settlement import journal_json
 from src.personal.service import PersonalAction, execute, strategies
 from src.paper.service import PaperAction, read, write
 
@@ -21,6 +22,17 @@ def _call(fn, *args, **kwargs):
         raise HTTPException(code, str(exc)) from exc
 
 
+async def _journal_request(request: Request, body: PersonalAction):
+    # FastAPI has already parsed JSON numbers as floats and collapsed repeated
+    # keys. Keep its typed request schema and verify the original import bytes.
+    if body.action != "import":
+        return body
+    try:
+        return PersonalAction.model_validate(journal_json(await request.body()))
+    except (ValueError, ArithmeticError) as exc:
+        raise HTTPException(422, "Check duplicate journal keys and use exact cash flows with at most two decimals.") from exc
+
+
 def register_paper_trade_routes(app: FastAPI):
     """Register account routes with separate read and write permissions.
 
@@ -33,14 +45,14 @@ def register_paper_trade_routes(app: FastAPI):
         return _call(strategies, preview=True)
 
     @app.post("/api/personal-strategies", dependencies=[Depends(require_settings_write_auth)])
-    def personal_action(body: PersonalAction):
+    def personal_action(body: PersonalAction = Depends(_journal_request)):
         return _call(execute, body)
 
     @app.get("/api/paper-strategy", dependencies=[Depends(require_auth)])
-    def preview_strategy(run_id: str):
+    def preview_strategy(run_id: str, report_sha256: str | None = None):
         from src.paper.strategy import load_run
 
-        strategy = _call(load_run, run_id)
+        strategy = _call(load_run, run_id, report_sha256=report_sha256)
         return {
             "version": strategy.digest,
             "symbols": list(strategy.symbols.values()),

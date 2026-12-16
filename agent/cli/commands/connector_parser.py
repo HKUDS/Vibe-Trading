@@ -11,7 +11,12 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     connector_parser = subparsers.add_parser("connector", help="Manage trading connector profiles")
     connector_subparsers = connector_parser.add_subparsers(dest="connector_command")
 
-    connector_subparsers.add_parser("list", help="List selectable connector profiles")
+    listing = connector_subparsers.add_parser("list", help="List selectable connector profiles")
+    listing.add_argument("--evidence", action="store_true", help="Show per-profile handler checks and portfolio reads as JSON")
+
+    lookup = connector_subparsers.add_parser("lookup", help="Look up an exact public listing without account access")
+    lookup.add_argument("profile", help="Read-only Binance, OKX, Upbit, KIS, Zerodha, Shoonya, mStock or Dhan profile ID")
+    lookup.add_argument("symbol", help="BTC-USDT, KRW-BTC, 005930.KS, 247540.KQ, RELIANCE.NS or 500325.BO")
 
     connector_init = connector_subparsers.add_parser(
         "init", help="Create a local read-only connector template"
@@ -76,7 +81,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     connector_setup.add_argument(
         "--account",
         default=None,
-        help="Account to scope an account-scoped connection (Robinhood) to; prompts when omitted",
+        help="Read account for Robinhood (prompted if omitted) or IBKR TWS / Futu OpenD (optional, requires a check)",
     )
 
     connector_select_account = connector_subparsers.add_parser(
@@ -112,6 +117,9 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     _add_connector_profile_arg(connector_orders)
     _add_connector_local(connector_orders)
     connector_orders.add_argument("--include-executions", action="store_true")
+    connector_orders.add_argument("--execution-cursor", help="Trading 212 next_page_path from the previous --include-executions read")
+    connector_orders.add_argument("--symbol", help="Binance spot pair filter, required for Binance executions")
+    connector_orders.add_argument("--connection-id", default=None)
 
     connector_quote = connector_subparsers.add_parser("quote", help="Read a quote snapshot")
     connector_quote.add_argument("symbol")

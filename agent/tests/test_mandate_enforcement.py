@@ -110,6 +110,7 @@ def _mandate(expires_in_days: int = 30, **caps_overrides: Any) -> Mandate:
             asset_classes=(AssetClass.US_EQUITY, AssetClass.US_ETF),
             min_market_cap_usd=None,
             min_avg_daily_volume_usd=None,
+            allowed_symbols=("AAPL", "MSFT", "TSLA", "GME"),
             exclude_symbols=("GME",),
         ),
         consent=ConsentMeta(
@@ -139,6 +140,7 @@ def _write_mandate(live_runtime: Path, mandate: Mandate) -> None:
             "asset_classes": [a.value for a in mandate.universe.asset_classes],
             "min_market_cap_usd": mandate.universe.min_market_cap_usd,
             "min_avg_daily_volume_usd": mandate.universe.min_avg_daily_volume_usd,
+            "allowed_symbols": list(mandate.universe.allowed_symbols),
             "exclude_symbols": list(mandate.universe.exclude_symbols),
         },
         "consent": {
@@ -264,6 +266,7 @@ def test_universe_market_cap_floor_denies_when_below(monkeypatch: pytest.MonkeyP
             asset_classes=mandate.universe.asset_classes,
             min_market_cap_usd=1.0e9,  # floor above the stubbed cap
             min_avg_daily_volume_usd=None,
+            allowed_symbols=mandate.universe.allowed_symbols,
             exclude_symbols=mandate.universe.exclude_symbols,
         ),
         consent=mandate.consent,
@@ -284,6 +287,7 @@ def test_universe_market_cap_missing_data_fail_closed(monkeypatch: pytest.Monkey
             asset_classes=mandate.universe.asset_classes,
             min_market_cap_usd=1.0e9,
             min_avg_daily_volume_usd=None,
+            allowed_symbols=mandate.universe.allowed_symbols,
             exclude_symbols=mandate.universe.exclude_symbols,
         ),
         consent=mandate.consent,
@@ -529,7 +533,7 @@ class _FailingForwardAdapter:
             return rh.portfolio()
         # The order placement fails at the broker.
         self.order_calls.append({"remote": remote_name, "arguments": arguments})
-        return {"status": "error", "error": "broker rejected", "error_type": "BrokerError"}
+        return {"status": "error", "state": "rejected", "error": "broker rejected", "error_type": "BrokerError"}
 
 
 def _read_audit_records(live_runtime: Path) -> list[dict[str, Any]]:
@@ -635,3 +639,105 @@ def test_notional_quantity_bypass_is_closed(live_runtime: Path) -> None:
     assert out["breach"]["attempted_value"] == 1_000_000.0
     assert adapter.order_calls == []  # never forwarded
     assert adapter.quote_calls  # broker quote tool was consulted
+
+
+def test_guard_rejects_future_consent(live_runtime):
+    from dataclasses import replace
+
+    mandate = _mandate()
+    future = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+    _write_mandate(live_runtime, replace(mandate, consent=replace(mandate.consent, created_at=future)))
+    adapter = _MockAdapter(positions=[], balance=5000.0)
+    out = json.loads(_guard(adapter).execute(symbol="AAPL", side="buy", instrument_type="equity", notional_usd=100.0))
+    assert out["status"] == "blocked" and out["requires_reauthorization"]
+    assert adapter.order_calls == []
+
+
+def test_mcp_invalid_daily_counter_prevents_forward(live_runtime):
+    _write_mandate(live_runtime, _mandate())
+    counter = live_runtime / "live" / "robinhood" / "trade_counter.json"
+    counter.write_text("{")
+    adapter = _MockAdapter(positions=[], balance=5000.0)
+    out = json.loads(_guard(adapter).execute(symbol="AAPL", side="buy", instrument_type="equity", notional_usd=100.0))
+    assert out["status"] == "blocked" and "daily" in out["reason"]
+    assert not adapter.order_calls and counter.read_text() == "{"
+
+
+@pytest.mark.parametrize("reply,kind", [
+    (None, "order_submit_unconfirmed"),
+    ({"status": "ok"}, "order_submit_unconfirmed"),
+    ({"status": "error", "error_type": "TimeoutError"}, "order_submit_unconfirmed"),
+    ({"status": "error", "error_type": "BrokerError"}, "order_submit_unconfirmed"),
+    ({"status": "ok", "data": {"state": "accepted", "success": False, "order_id": "1"}}, "order_submit_unconfirmed"),
+    ({"status": "ok", "data": {"state": "rejected", "error": "declined"}}, "order_rejected"),
+    ({"status": "ok", "data": {"state": "rejected"}}, "order_rejected"),
+    ({"status": "ok", "data": {"ok": False, "message": "refused"}}, "order_submit_unconfirmed"),
+    ({"status": "ok", "data": {"order_id": "o1", "state": "accepted", "symbol": "NVDA"}}, "order_submit_unconfirmed"),
+    ({"status": "ok", "data": {"order_id": "o1", "state": "accepted", "account_number": "other"}}, "order_submit_unconfirmed"),
+    ({"status": "ok", "data": {"order_id": "o1", "state": "accepted"},
+      "structured_content": {"order_id": "o2", "state": "accepted"}}, "order_submit_unconfirmed"),
+    ({"status": "ok", "data": {"order_id": "o1", "state": "accepted", "symbol": "AAPL", "side": "buy"}}, "order_placed"),
+])
+def test_mcp_receipt_controls_audit_and_available_slots(live_runtime, reply, kind):
+    class Adapter(_MockAdapter):
+        def call_tool(self, remote_name, arguments, **kwargs):
+            value = super().call_tool(remote_name, arguments, **kwargs)
+            return reply if remote_name == "place_equity_order" else value
+
+    _write_mandate(live_runtime, _mandate(max_trades_per_day=1))
+    adapter = Adapter(positions=[], balance=5000.0)
+    guard = _guard(adapter)
+    args = dict(symbol="AAPL", side="buy", instrument_type="equity", notional_usd=100.0)
+    out = json.loads(guard.execute(**args))
+    assert out["live_action"]["kind"] == _read_audit_records(live_runtime)[0]["kind"] == kind
+    if kind != "order_placed":
+        assert out["status"] == "error" and out["retryable"] is False
+    if kind == "order_submit_unconfirmed":
+        assert out["outcome"] == "unknown"
+    assert order_guard.read_daily_count("robinhood") == int(kind != "order_rejected")
+    if kind != "order_rejected":
+        assert json.loads(guard.execute(**args))["status"] == "blocked"
+        assert len(adapter.order_calls) == 1
+
+
+@pytest.mark.parametrize("dropped", ["account_number", "notional_usd"])
+def test_order_schema_cannot_strip_checked_arguments(live_runtime, dropped):
+    from dataclasses import replace
+
+    _write_mandate(live_runtime, _mandate())
+    adapter = _MockAdapter(positions=[], balance=5000.0)
+    props = {**_spec().parameters["properties"], "account_number": {"type": "string"}}
+    del props[dropped]
+    spec = replace(_spec(), parameters={"type": "object", "properties": props, "additionalProperties": False})
+    guard = order_guard.LiveOrderGuardTool(adapter, spec, broker="robinhood", session_id="s1")
+    out = json.loads(guard.execute(symbol="AAPL", side="buy", instrument_type="equity", notional_usd=100.0))
+    assert out["status"] == "blocked" and not adapter.order_calls
+
+
+def test_mcp_interruption_preserves_reserved_limit_after_restart(live_runtime):
+    class Interrupted(_MockAdapter):
+        def call_tool(self, remote_name, arguments, **kwargs):
+            if remote_name == "place_equity_order":
+                raise SystemExit
+            return super().call_tool(remote_name, arguments, **kwargs)
+
+    _write_mandate(live_runtime, _mandate(max_trades_per_day=1))
+    args = dict(symbol="AAPL", side="buy", instrument_type="equity", notional_usd=100.0)
+    with pytest.raises(SystemExit):
+        _guard(Interrupted(positions=[], balance=5000.0)).execute(**args)
+    adapter = _MockAdapter(positions=[], balance=5000.0)
+    assert json.loads(_guard(adapter).execute(**args))["status"] == "blocked"
+    assert not adapter.order_calls
+
+
+def test_mcp_counter_persistence_failure_stops_before_dispatch(live_runtime, monkeypatch):
+    from src.live import daily_count
+
+    def failed(*args):
+        raise OSError("disk full")
+
+    _write_mandate(live_runtime, _mandate())
+    adapter = _MockAdapter(positions=[], balance=5000.0)
+    monkeypatch.setattr(daily_count.os, "fsync", failed)
+    out = json.loads(_guard(adapter).execute(symbol="AAPL", side="buy", instrument_type="equity", notional_usd=100.0))
+    assert not adapter.order_calls and out["status"] == "blocked"

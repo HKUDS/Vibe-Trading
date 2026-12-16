@@ -21,6 +21,7 @@ from typing import Any
 import yaml
 
 from src.config.limits import limit_reader
+from src.research_lab.provenance import evidence_json
 
 try:  # POSIX
     import fcntl
@@ -179,7 +180,9 @@ def parse_entry(text: str) -> tuple[dict[str, Any], str]:
         key, sep, raw = line.partition(": ")
         if not sep:
             raise ValueError(f"malformed frontmatter line: {line[:60]!r}")
-        meta[key] = json.loads(raw)
+        if key in meta or key in {"content", "question", "thesis"}:
+            raise ValueError("Duplicate project field. Restore the original metadata and body.")
+        meta[key] = evidence_json(raw)
     return meta, text[end + 5 :]
 
 
@@ -233,6 +236,9 @@ def read_jsonl(path: Path) -> list[dict[str, Any]]:
 
     Returns:
         Records in file order.
+
+    Raises:
+        ValueError: A record contains conflicting duplicate fields.
     """
     if not path.exists():
         return []
@@ -243,7 +249,7 @@ def read_jsonl(path: Path) -> list[dict[str, Any]]:
             if not line:
                 continue
             try:
-                value = json.loads(line)
+                value = evidence_json(line)
             except json.JSONDecodeError:
                 continue
             if isinstance(value, dict):

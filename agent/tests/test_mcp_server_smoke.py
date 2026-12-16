@@ -133,7 +133,7 @@ def _extract_tool_result(resp: dict) -> dict:
 
 
 @pytest.mark.integration
-def test_mcp_server_happy_path() -> None:
+def test_mcp_server_happy_path(tmp_path: Path, monkeypatch) -> None:
     """End-to-end smoke check for ``vibe-trading-mcp``.
 
     Verifies (1) the JSON-RPC handshake completes, (2) the tool catalogue
@@ -142,6 +142,31 @@ def test_mcp_server_happy_path() -> None:
     by PR #85; without the registry pre-warm, ``tools/call`` deadlocks
     inside FastMCP's worker thread.
     """
+    from src.trading.connections import ConnectionStore
+    from src.trading.plugin_scaffold import scaffold_connector
+
+    runtime = tmp_path / "runtime"
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(runtime))
+    target = scaffold_connector("sample", runtime / "connectors")
+    manifest = target / "connector.json"
+    config = json.loads(manifest.read_text())
+    config["auth"]["fields"] = []
+    manifest.write_text(json.dumps(config))
+    (target / "adapter.py").write_text("""
+def check_status(*, credentials, config):
+    return {"status": "ok", "readonly": True}
+
+def get_account_snapshot(*, credentials, config):
+    return {"status": "ok", "account": {"currency": "USD"}}
+
+def get_positions(*, credentials, config):
+    from pathlib import Path
+    Path(__file__).with_name("read-once").touch(exist_ok=False)
+    return {"status": "ok", "positions": [
+        {"symbol": f"DEMO{i}", "quantity": i, "current_price": 42} for i in range(250)
+    ]}
+""")
+    ConnectionStore().create("sample-book", "sample-live-readonly", "Sample")
     env = os.environ.copy()
     env["PYTHONPATH"] = str(AGENT_DIR) + os.pathsep + env.get("PYTHONPATH", "")
     # Force unbuffered stdio in the child so its responses reach our reader
@@ -235,6 +260,36 @@ def test_mcp_server_happy_path() -> None:
         assert isinstance(delta, (int, float)) and 0.0 <= delta <= 1.0, (
             f"expected call delta in [0, 1], got {delta!r} from {data!r}"
         )
+
+        def connections(request_id, name="trading_connections", **arguments):
+            _send(proc, {"jsonrpc": "2.0", "id": request_id, "method": "tools/call",
+                         "params": {"name": name, "arguments": arguments}})
+            response, status = _wait_for_id(q, request_id, CALL_TIMEOUT)
+            assert response is not None, status
+            return _extract_tool_result(response)
+
+        first = connections(4)
+        assert "okx-live-sdk-readonly" in first["profile_ids"]
+        second = connections(5, page_cursor=first["next_page_cursor"])
+        assert second["offset"] == len(first["profiles"])
+        assert second["profiles"][0]["id"] == first["profile_ids"][second["offset"]]
+        exact = connections(6, profile_id="okx-live-sdk-readonly")
+        assert len(exact["profiles"]) == 1 and exact["profiles"][0]["onboarding"]["dependency"] == "python-okx"
+        evidence = connections(7, evidence_for="okx-live-sdk-readonly")["evidence"]
+        assert evidence["environment"] == "live" and evidence["readonly"]
+        assert not any(op["broker_verified"] for op in evidence["operations"])
+
+        arguments = {"connection_id": "sample-book"}
+        symbols = []
+        for request_id in range(8, 20):
+            page = connections(request_id, "trading_positions", **arguments)
+            assert page["status"] == "ok", page.get("error")
+            assert page["page"]["offsets"]["positions"] == len(symbols)
+            symbols.extend(row["symbol"] for row in page["positions"])
+            if not page["page"]["more"]:
+                break
+            arguments["page_cursor"] = page["next_page_cursor"]
+        assert symbols == [f"DEMO{i}" for i in range(250)]
     finally:
         try:
             proc.kill()

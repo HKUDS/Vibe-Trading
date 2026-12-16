@@ -1,7 +1,8 @@
 """Read-only + order Dhan connector via the official ``dhanhq`` SDK.
 
 Wraps ``DhanHQ`` client for account, positions, orders, quotes, and historical
-data. Supports NSE/BSE equities and F&O (NIFTY/BANKNIFTY options).
+data. Directory lookups resolve NSE and BSE equities. Shared quote and
+history calls require numeric NSE equity IDs.
 
 Paper-vs-live: Dhan has no sandbox environment. Paper mode uses the same API
 for market data reads but simulates orders locally. Non-paper profiles permit
@@ -10,7 +11,10 @@ reads only; order methods refuse them before any SDK call.
 
 from __future__ import annotations
 
+from src.trading.connectors._shared import save_private_config
 import json
+import math
+import re
 from dataclasses import asdict, dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -18,7 +22,7 @@ from types import ModuleType
 from typing import Any, Mapping
 
 from src.config.paths import get_runtime_root
-from src.trading.connectors._shared import SIMULATED_ORDER_PREFIX, cancel_simulated_order, save_private_config
+from src.trading.local_orders import LocalOrders
 
 CONFIG_FILENAME = "dhan.json"
 
@@ -34,6 +38,9 @@ DHAN_API_URL = "https://api.dhan.co"
 #: no runtime paper/live discriminator (same token reads the same account), so —
 #: following the Longbridge precedent — the connector is structurally capped at
 #: paper and never opens a live order path.
+_local = LocalOrders("dhan")
+simulated_orders = _local.simulated_orders
+
 _PAPER_ONLY_ERROR = (
     "Dhan connector is paper-only: it exposes no runtime paper/live "
     "discriminator, so live order placement is not supported. Use a "
@@ -169,6 +176,15 @@ def save_config(config: DhanConfig) -> Path:
 
 
 def dhan_available() -> bool:
+    """Check the loader's SDK and saved account configuration.
+
+    Returns:
+        Whether the required imports and local credential fields exist.
+    """
+    return _installed() and not _missing_fields(load_config())
+
+
+def _installed() -> bool:
     try:
         _require_dhan()
         return True
@@ -187,7 +203,7 @@ def check_status(config: DhanConfig | None = None) -> dict[str, Any]:
     report: dict[str, Any] = {
         "status": "ok",
         "config": _public_config(cfg),
-        "sdk": {"package": "dhanhq", "installed": dhan_available()},
+        "sdk": {"package": "dhanhq", "installed": _installed()},
         "paper_guard": "simulated_locally",
         "host": DHAN_API_URL,
     }
@@ -200,20 +216,23 @@ def check_status(config: DhanConfig | None = None) -> dict[str, Any]:
 
     if not report["sdk"]["installed"]:
         report["status"] = "error"
-        report["error"] = "Optional dependency missing: install with `pip install dhanhq`."
+        report["error"] = "Optional dependency missing: install with `pip install dhanhq==2.3.0`."
         return report
 
     try:
-        get_account_snapshot(cfg)  # connectivity probe; result unused
-    except Exception as exc:
+        result = get_account_snapshot(cfg)
+        if result["status"] != "ok":
+            return {**report, **result}
+    except Exception:
         report["status"] = "error"
-        report["error"] = str(exc)
+        report["error"] = "Dhan read failed. Check the SDK, network and access token."
         return report
 
     report["account"] = {
         "profile": cfg.profile,
         "is_paper": cfg.is_paper,
     }
+    report["connection_state"] = "account_checked"
     return report
 
 
@@ -221,7 +240,13 @@ def get_account_snapshot(config: DhanConfig | None = None) -> dict[str, Any]:
     """Fetch fund limits (account summary) for the configured account."""
     cfg = config or load_config()
     client = _dhan_client(cfg)
-    funds = client.get_fund_limits()
+    funds = _data(client.get_fund_limits())
+    if not isinstance(funds, dict):
+        return _read_error()
+    available = funds.get("availableBalance", funds.get("availabelBalance"))
+    if not _number(available) or (funds.get("dhanClientId") is not None
+                                  and str(funds["dhanClientId"]) != cfg.client_id):
+        return _read_error()
 
     return {
         "status": "ok",
@@ -230,9 +255,9 @@ def get_account_snapshot(config: DhanConfig | None = None) -> dict[str, Any]:
         "host": DHAN_API_URL,
         "account": {
             "currency": "INR",
-            "available_margin": _safe_get(funds, "data", "availabelBalance"),
-            "used_margin": _safe_get(funds, "data", "utilizedAmount"),
-            "collateral": _safe_get(funds, "data", "collateralAmount"),
+            "available_margin": available,
+            "used_margin": funds.get("utilizedAmount"),
+            "collateral": funds.get("collateralAmount"),
         },
     }
 
@@ -241,19 +266,24 @@ def get_positions(config: DhanConfig | None = None) -> dict[str, Any]:
     """Fetch current positions."""
     cfg = config or load_config()
     client = _dhan_client(cfg)
-    positions = client.get_positions()
+    positions = _book(client.get_positions(), cfg.client_id)
+    if positions is None:
+        return _read_error()
 
     rows = []
-    for item in _as_list(positions.get("data")):
+    for item in positions:
+        if not item.get("tradingSymbol") or not _number(item.get("netQty")):
+            return _read_error()
         rows.append({
             "symbol": item.get("tradingSymbol", ""),
             "security_id": item.get("securityId", ""),
             "exchange_segment": item.get("exchangeSegment", ""),
             "product_type": item.get("productType", ""),
-            "quantity": item.get("netQty", 0),
-            "average_cost": item.get("costPrice", 0),
-            "current_price": item.get("currentPrice", 0),
-            "unrealized_pnl": item.get("realizedProfit", 0),
+            "quantity": item["netQty"],
+            "average_cost": item.get("costPrice"),
+            "current_price": item.get("currentPrice"),
+            "realized_pnl": item.get("realizedProfit"),
+            "unrealized_pnl": item.get("unrealizedProfit"),
             "day_buy_qty": item.get("dayBuyQty", 0),
             "day_sell_qty": item.get("daySellQty", 0),
         })
@@ -274,27 +304,103 @@ def get_open_orders(
     """Fetch open orders and optionally executed trades."""
     cfg = config or load_config()
     client = _dhan_client(cfg)
-    orders = client.get_order_list()
+    try:
+        orders = _book(client.get_order_list(), cfg.client_id)
+    except Exception:
+        return _read_error()
+    if orders is None:
+        return _read_error()
 
     open_orders = []
-    executions = []
-    for item in _as_list(orders.get("data")):
-        order_dict = _order_to_dict(item)
+    expected = {}
+    for item in orders:
+        order_id = _identifier(item.get("orderId"))
         status = str(item.get("orderStatus", "")).upper()
-        if status in ("PENDING", "TRANSIT", "OPEN"):
-            open_orders.append(order_dict)
-        elif include_executions and status in ("TRADED", "FILLED"):
-            executions.append(order_dict)
+        if not order_id or order_id in expected:
+            return _read_error()
+        filled = item.get("filledQty", item.get("filled_qty"))
+        quantity = item.get("quantity")
+        if (quantity is not None and not _whole(quantity, minimum=1)
+                or filled is not None and not _whole(filled, minimum=0)
+                or filled is not None and quantity is not None and int(filled) > int(quantity)):
+            return _read_error()
+        if status in ("TRADED", "FILLED"):
+            if quantity is not None and filled is not None and int(filled) != int(quantity):
+                return _read_error()
+            filled = quantity if quantity is not None else filled
+        elif status in ("PENDING", "TRANSIT", "OPEN", "PART_TRADED", "CONFIRM"):
+            if status == "PART_TRADED" and filled is not None and int(filled) == 0:
+                return _read_error()
+            open_orders.append(_order_to_dict(item))
+        elif status not in ("CANCELLED", "CANCELED", "REJECTED", "EXPIRED"):
+            return _read_error()
+        minimum = 1 if status in ("PART_TRADED", "TRADED", "FILLED") else 0
+        expected[order_id] = max(minimum, int(filled) if filled is not None else 0)
 
     result: dict[str, Any] = {
         "status": "ok",
         "profile": cfg.profile,
         "is_paper": cfg.is_paper,
         "open_orders": open_orders,
+        "execution_scope": "dhan_today",
     }
     if include_executions:
+        try:
+            trades = _book(client.get_trade_book(), cfg.client_id)
+        except Exception:
+            return _read_error()
+        if trades is None:
+            return _read_error()
+        executions = []
+        seen = set()
+        for trade in trades:
+            row = _fill(trade)
+            if row is None:
+                return _read_error()
+            key = (row["exchange_segment"], row["order_id"], row["trade_id"])
+            if key in seen:
+                return _read_error()
+            seen.add(key)
+            executions.append(row)
+            # The trade book is read second and can contain newer fills.
+            if row["order_id"] in expected:
+                expected[row["order_id"]] -= row["quantity"]
+        if any(remaining > 0 for remaining in expected.values()):
+            return _read_error()
         result["executions"] = executions
     return result
+
+
+def _identifier(value):
+    if isinstance(value, str):
+        return value.strip()
+    return str(value) if type(value) is int and value > 0 else ""
+
+
+def _whole(value, *, minimum):
+    if isinstance(value, str):
+        return value.isascii() and value.isdigit() and len(value) <= 18 and int(value) >= minimum
+    return type(value) in (float, int) and _number(value) and value >= minimum and value == int(value)
+
+
+def _fill(item):
+    order = _identifier(item.get("orderId"))
+    trade = _identifier(item.get("exchangeTradeId"))
+    security = _identifier(item.get("securityId"))
+    exchange = item.get("exchangeSegment")
+    side = item.get("transactionType")
+    quantity = item.get("tradedQuantity")
+    price = item.get("tradedPrice")
+    if (not order or not trade or not _security_id(security) or not isinstance(exchange, str)
+            or not exchange.strip() or side not in ("BUY", "SELL")
+            or not _whole(quantity, minimum=1) or not _positive(price)):
+        return None
+    symbol = item.get("tradingSymbol")
+    stamp = item.get("exchangeTime")
+    return dict(order_id=order, trade_id=trade, security_id=security, exchange_segment=exchange.strip(),
+                symbol=symbol.strip() if isinstance(symbol, str) and symbol.strip() else security,
+                side=side.lower(), quantity=int(quantity), price=float(price),
+                filled_at=stamp if isinstance(stamp, str) else None)
 
 
 def get_quote(
@@ -310,35 +416,172 @@ def get_quote(
     If ``security_id`` is not provided, attempt to use ``symbol`` as the ID.
     """
     cfg = config or load_config()
-    client = _dhan_client(cfg)
-
     sec_id = str(security_id or symbol).strip()
     segment = exchange_segment.strip().upper()
-
-    try:
-        ltp_data = client.ltp(security_id=sec_id, exchange_segment=segment)
-        ohlc_data = client.ohlc(security_id=sec_id, exchange_segment=segment)
-    except Exception as exc:
-        return {"status": "error", "error": str(exc), "symbol": symbol}
-
+    if not _security_id(sec_id):
+        return {"status": "error", "error": "Use a numeric Dhan security ID.", "symbol": symbol}
+    client = _dhan_client(cfg)
+    payload = _data(client.quote_data({segment: [int(sec_id)]}))
+    if isinstance(payload, dict) and "data" in payload:
+        payload = payload["data"] if payload.get("status") == "success" else None
+    group = payload.get(segment) if isinstance(payload, dict) else None
+    item = group.get(sec_id) if isinstance(group, dict) else None
+    if not isinstance(item, dict) or not _positive(item.get("last_price")):
+        return _read_error(symbol)
+    ohlc = item.get("ohlc")
+    if (not isinstance(ohlc, dict)
+            or not all(_positive(ohlc.get(k)) for k in ("open", "high", "low", "close"))
+            or float(ohlc["low"]) > float(ohlc["high"])
+            or ("volume" in item and (not _number(item["volume"]) or float(item["volume"]) < 0))):
+        return _read_error(symbol)
     return {
         "status": "ok",
         "symbol": symbol,
         "security_id": sec_id,
         "exchange_segment": segment,
         "quote": {
-            "ltp": _safe_get(ltp_data, "data", "lastPrice"),
-            "open": _safe_get(ohlc_data, "data", "open"),
-            "high": _safe_get(ohlc_data, "data", "high"),
-            "low": _safe_get(ohlc_data, "data", "low"),
-            "close": _safe_get(ohlc_data, "data", "close"),
-            "volume": _safe_get(ohlc_data, "data", "volume"),
+            "ltp": item["last_price"],
+            "last": item["last_price"],
+            **{key: ohlc[key] for key in ("open", "high", "low", "close")},
+            "volume": item.get("volume"),
         },
     }
 
 
 #: Periods Dhan can serve without silently remapping to a different bar size.
 _SUPPORTED_PERIODS = frozenset({"1m", "5m", "15m", "30m", "1d", "1D"})
+
+
+def _directory_location(location: str, segment: str) -> bool:
+    """Accept only the selected public file and Dhan's temporary S3 query fields."""
+    from urllib.parse import parse_qsl
+
+    origin = f"https://s3.ap-south-1.amazonaws.com/dhan-prod-images/api-data/scrip-master_{segment}.csv"
+    path, sep, query = location.partition("?")
+    if path != origin or "#" in query:
+        return False
+    if not sep:
+        return True
+    fields = {"X-Amz-" + key for key in (
+        "Algorithm", "Credential", "Date", "Expires", "Security-Token", "Signature", "SignedHeaders",
+    )}
+    params = parse_qsl(query, keep_blank_values=True, max_num_fields=len(fields))
+    return len(params) == len(fields) and {key for key, value in params if value} == fields
+
+
+def _equity_directory(segment: str) -> str:
+    import requests
+
+    target = f"{DHAN_API_URL}/v2/instrument/{segment}"
+    with requests.Session() as client:
+        client.trust_env = False
+        for attempt in range(2):
+            with client.get(target, timeout=DhanConfig().timeout, allow_redirects=False) as response:
+                if response.status_code == 200:
+                    return response.content.decode("utf-8-sig")
+                target = response.headers.get("Location", "")
+                if attempt or response.status_code != 302 or not _directory_location(target, segment):
+                    break
+                client.cookies.clear()
+    raise ValueError("Unexpected Dhan directory response. Check the equity segment and retry.")
+
+
+def search_instruments(query: str, *, limit: int = 10) -> dict[str, Any]:
+    """Look up an exact Indian equity listing in the public security master.
+
+    Args:
+        query: Exchange-qualified ticker (.NS or .BO), or a numeric BSE code with .BO.
+        limit: Maximum result count. An exact match yields at most one row.
+
+    Returns:
+        Exchange-qualified instrument and segment-specific security ID, or no match.
+
+    Raises:
+        ValueError: The directory is malformed or unavailable.
+    """
+    import csv
+    import io
+    import requests
+
+    result = {"status": "ok", "query": query, "instruments": []}
+    symbol = query.strip().upper()
+    match = re.fullmatch(r"([A-Z0-9][A-Z0-9&_-]{0,39})\.(NS|BO)", symbol)
+    if not match or limit < 1:
+        return result
+    ticker, suffix = match.groups()
+    venue = "NSE" if suffix == "NS" else "BSE"
+    # The full compact master also contains every derivative contract. Use
+    # the smaller equity segment for interactive searches within the gateway.
+    segment = venue + "_EQ"
+    try:
+        text = _equity_directory(segment)
+    except (requests.RequestException, ValueError):
+        # A signed directory URL must never become part of an error report.
+        raise ValueError("Unexpected Dhan directory response. Check connectivity and retry.") from None
+    rows = csv.DictReader(io.StringIO(text), strict=True)
+    required = {"EXCH_ID", "SEGMENT", "SECURITY_ID", "INSTRUMENT", "UNDERLYING_SYMBOL"}
+    if not required.issubset(rows.fieldnames or []):
+        raise ValueError("Dhan equity directory is missing identifiers")
+    matches = set()
+    for row in rows:
+        if (row["EXCH_ID"], row["SEGMENT"], row["INSTRUMENT"]) != (venue, "E", "EQUITY"):
+            continue
+        number = row["SECURITY_ID"] or ""
+        name = (row["UNDERLYING_SYMBOL"] or "").strip().upper()
+        if ticker == name or (venue == "BSE" and ticker == number):
+            if not name or not _security_id(number):
+                raise ValueError("Invalid Dhan equity identifier")
+            matches.add((number, name))
+    if len(matches) == 1:
+        number, _ = matches.pop()
+        result["instruments"].append({
+            "symbol": symbol, "exchange": venue, "exchange_segment": segment,
+            "security_id": number, "market": "india_equity", "type": "stock",
+        })
+    return result
+
+
+def resolve_equity_ids(listings: set[tuple[str, str]]) -> dict[tuple[str, str], str]:
+    """Resolve exact exchange listings once per history batch without saving the master.
+
+    Args:
+        listings: Exchange and uppercase ticker pairs, or BSE numeric scrip codes.
+
+    Returns:
+        Only listings with a unique matching equity security ID.
+
+    Raises:
+        DhanDependencyError: The SDK is missing.
+        ValueError: The compact master lacks the required columns.
+        requests.RequestException: The public master could not be downloaded.
+    """
+    import csv
+    import io
+    import requests
+
+    url = _require_dhan().Security.COMPACT_CSV_URL
+    with requests.get(url, timeout=DhanConfig().timeout) as response:
+        response.raise_for_status()
+        rows = csv.DictReader(io.StringIO(response.content.decode("utf-8-sig")))
+    required = {"SEM_EXM_EXCH_ID", "SEM_SEGMENT", "SEM_SMST_SECURITY_ID",
+                "SEM_INSTRUMENT_NAME", "SEM_TRADING_SYMBOL"}
+    if not required.issubset(rows.fieldnames or []):
+        raise ValueError("Dhan compact master is missing equity identifiers")
+    matches = {}
+    for row in rows:
+        if row["SEM_SEGMENT"] != "E" or row["SEM_INSTRUMENT_NAME"] != "EQUITY":
+            continue
+        venue = row["SEM_EXM_EXCH_ID"]
+        number = row["SEM_SMST_SECURITY_ID"] or ""
+        if venue not in {"NSE", "BSE"} or not _security_id(number):
+            continue
+        ticker = (row["SEM_TRADING_SYMBOL"] or "").strip().upper()
+        names = (ticker, number) if venue == "BSE" else (ticker,)
+        for name in names:
+            key = (venue, name)
+            if name and key in listings:
+                matches.setdefault(key, set()).add(number)
+    return {key: next(iter(ids)) for key, ids in matches.items() if len(ids) == 1}
 
 
 def get_historical_bars(
@@ -359,7 +602,6 @@ def get_historical_bars(
     ``1H`` / ``4H``) fail closed instead of silently substituting daily bars.
     """
     cfg = config or load_config()
-    client = _dhan_client(cfg)
 
     sec_id = str(security_id or symbol).strip()
     segment = exchange_segment.strip().upper()
@@ -375,44 +617,34 @@ def get_historical_bars(
         }
     intraday = token in ("1m", "5m", "15m", "30m")
 
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
 
-    to_date = datetime.now(timezone.utc)
-    # Intraday: max 5 days back; daily: use limit
-    if intraday:
-        from_date = to_date - timedelta(days=5)
-    else:
-        from_date = to_date - timedelta(days=min(limit * 2, 365))
-
-    try:
-        if intraday:
-            data = client.intraday_daily_candle_data(
-                security_id=sec_id,
-                exchange_segment=segment,
-                instrument_type=instrument_type,
-            )
-        else:
-            data = client.historical_daily_candle_data(
-                security_id=sec_id,
-                exchange_segment=segment,
-                instrument_type=instrument_type,
-                from_date=from_date.strftime("%Y-%m-%d"),
-                to_date=to_date.strftime("%Y-%m-%d"),
-            )
-    except Exception as exc:
-        return {"status": "error", "error": str(exc), "symbol": symbol}
-
+    if not _security_id(sec_id):
+        return {"status": "error", "error": "Use a numeric Dhan security ID.", "symbol": symbol}
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0:
+        return {"status": "error", "error": "Use a positive bar limit.", "symbol": symbol}
+    client = _dhan_client(cfg)
+    to_date = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    from_date = to_date - timedelta(days=5 if intraday else min(limit * 2, 365))
+    request = dict(security_id=sec_id, exchange_segment=segment, instrument_type=instrument_type,
+                   from_date=from_date.isoformat(), to_date=to_date.isoformat())
+    response = (client.intraday_minute_data(**request, interval=int(token[:-1])) if intraday
+                else client.historical_daily_data(**request))
+    data = _data(response)
+    keys = ("timestamp", "open", "high", "low", "close", "volume")
+    if not isinstance(data, dict) or not all(isinstance(data.get(k), list) for k in keys):
+        return _read_error(symbol)
+    if len({len(data[k]) for k in keys}) != 1 or not data["timestamp"]:
+        return _read_error(symbol)
     bars = []
-    for candle in _as_list(data.get("data", {}).get("candles")):
-        if len(candle) >= 6:
-            bars.append({
-                "time": candle[0],
-                "open": candle[1],
-                "high": candle[2],
-                "low": candle[3],
-                "close": candle[4],
-                "volume": candle[5],
-            })
+    for stamp, op, high, low, close, volume in zip(*(data[k] for k in keys), strict=True):
+        if (type(stamp) is not int or stamp <= 0 or (bars and stamp <= bars[-1]["time"])
+                or not all(_positive(v) for v in (op, high, low, close))
+                or not all(float(low) <= float(v) <= float(high) for v in (op, close))
+                or not _number(volume) or float(volume) < 0):
+            return _read_error(symbol)
+        bars.append(dict(time=stamp, open=op, high=high, low=low, close=close, volume=volume))
 
     return {
         "status": "ok",
@@ -483,31 +715,12 @@ def place_order(
             "error": "quantity must be a positive whole number of shares",
         }
 
-    qty = int(amount)
-    sec_id = str(security_id or symbol).strip()
-
-    if type_token == "LIMIT" and limit_price is None:
-        return {"status": "error", "error": "limit order requires limit_price"}
-
-    price = float(limit_price) if limit_price is not None else 0
-
-    # Paper-only: simulate locally (Dhan has no sandbox).
-    return {
-        "status": "ok",
-        "order_id": f"{SIMULATED_ORDER_PREFIX}{sec_id}-{side_token}-{qty}",
-        "symbol": clean_symbol,
-        "security_id": sec_id,
-        "side": side_token.lower(),
-        "profile": cfg.profile,
-        "is_paper": True,
-        "paper_guard": "simulated_locally",
-        "order_type": type_token.lower(),
-        "quantity": qty,
-        "limit_price": price if type_token == "LIMIT" else None,
-        "order_status": "simulated_fill",
-        "exchange_segment": exchange_segment,
-        "product_type": product_type,
-    }
+    kind = str(order_type or "").strip().lower()
+    return _local.place(
+        cfg, symbol=clean_symbol, side=side_token.lower(), quantity=int(amount), notional=notional,
+        order_type=kind, limit_price=limit_price, time_in_force=time_in_force,
+        security_id=str(security_id or symbol).strip(), exchange_segment=exchange_segment, product_type=product_type,
+    )
 
 
 def cancel_order(
@@ -527,7 +740,7 @@ def cancel_order(
     if not cfg.is_paper:
         return {"status": "error", "error": _PAPER_ONLY_ERROR}
 
-    return cancel_simulated_order(order_id, symbol, profile=cfg.profile)
+    return _local.cancel(cfg, order_id, symbol)
 
 
 # ---------------------------------------------------------------------------
@@ -538,23 +751,26 @@ def cancel_order(
 def _require_dhan() -> ModuleType:
     try:
         import dhanhq  # type: ignore
-    except ModuleNotFoundError as exc:
+    except ImportError as exc:
         raise DhanDependencyError(
-            "dhanhq is not installed; run `pip install dhanhq`."
+            "dhanhq is not installed; run `pip install dhanhq==2.3.0`."
         ) from exc
+    if not hasattr(dhanhq, "DhanContext"):
+        raise DhanDependencyError("Install dhanhq==2.3.0 for the DhanContext API.")
     return dhanhq
 
 
 def _dhan_client(cfg: DhanConfig):
-    _require_dhan()
-    from dhanhq import dhanhq as DhanHQ  # type: ignore
+    sdk = _require_dhan()
 
     if not cfg.client_id or not cfg.access_token:
         raise DhanConfigError(
             "Dhan connector not configured: set client_id and access_token "
             "in ~/.vibe-trading/dhan.json or via environment."
         )
-    return DhanHQ(cfg.client_id, cfg.access_token)
+    context = sdk.DhanContext(cfg.client_id, cfg.access_token)
+    context.get_dhan_http().timeout = cfg.timeout
+    return sdk.dhanhq(context)
 
 
 def _missing_fields(cfg: DhanConfig) -> list[str]:
@@ -569,26 +785,43 @@ def _missing_fields(cfg: DhanConfig) -> list[str]:
 def _public_config(cfg: DhanConfig) -> dict[str, Any]:
     data = asdict(cfg)
     if data.get("access_token"):
-        data["access_token"] = data["access_token"][:8] + "***"
+        data["access_token"] = "***"
     return data
 
 
-def _as_list(value: Any) -> list[Any]:
-    if value is None:
-        return []
-    if isinstance(value, (list, tuple)):
-        return list(value)
-    return [value]
+def _read_error(symbol=None):
+    error = {"status": "error", "error": "Dhan read failed or returned invalid data. Check access and retry."}
+    if symbol is not None:
+        error["symbol"] = symbol
+    return error
 
 
-def _safe_get(data: Any, *keys: str) -> Any:
-    """Safely traverse nested dicts."""
-    for key in keys:
-        if isinstance(data, Mapping):
-            data = data.get(key)
-        else:
-            return None
-    return data
+def _data(reply):
+    return reply.get("data") if isinstance(reply, dict) and reply.get("status") == "success" else None
+
+
+def _book(reply, client_id):
+    rows = _data(reply)
+    if not isinstance(rows, list) or not all(
+        isinstance(row, dict) and str(row.get("dhanClientId", client_id)) == client_id for row in rows
+    ):
+        return None
+    return rows
+
+
+def _security_id(value):
+    return value.isascii() and value.isdigit() and len(value) <= 18 and not value.startswith("0")
+
+
+def _number(value):
+    try:
+        return not isinstance(value, bool) and math.isfinite(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def _positive(value):
+    return _number(value) and float(value) > 0
 
 
 def _order_to_dict(item: Any) -> dict[str, Any]:
@@ -596,10 +829,10 @@ def _order_to_dict(item: Any) -> dict[str, Any]:
         "order_id": str(item.get("orderId", "")),
         "symbol": item.get("tradingSymbol", ""),
         "security_id": item.get("securityId", ""),
-        "side": item.get("transactionType", "").lower(),
-        "order_type": item.get("orderType", "").lower(),
+        "side": str(item.get("transactionType") or "").lower(),
+        "order_type": str(item.get("orderType") or "").lower(),
         "quantity": item.get("quantity", 0),
-        "filled_qty": item.get("filledQty", 0),
+        "filled_qty": item.get("filledQty", item.get("filled_qty")),
         "price": item.get("price", 0),
         "status": item.get("orderStatus", ""),
         "exchange_segment": item.get("exchangeSegment", ""),

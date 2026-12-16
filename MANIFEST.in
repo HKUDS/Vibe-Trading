@@ -14,6 +14,10 @@ include docker-compose.yml
 
 # Developer entry-point template
 include agent/.env.example
+include agent/src/trading/public_reads.json
+include agent/src/trading/public_failures.json
+include tools/check_public_broker_reads.py
+include agent/src/projects/projects.yaml
 
 # Runtime schema-loading policy
 include agent/src/product/tool_loading.json

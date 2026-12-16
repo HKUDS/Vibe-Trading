@@ -6,8 +6,45 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from src.portfolio.fx import from_usd
+from src.portfolio.changes import checked_display_rate, checked_lot
 from src.portfolio.imports import aware_time
+
+
+def _amount(value: Any) -> Decimal:
+    try:
+        number = Decimal(str(value))
+        if number.is_finite():
+            return number
+    except InvalidOperation:
+        pass
+    raise ValueError("Missing or invalid portfolio amount. Refresh before calculating an allocation.")
+
+
+def _check_accounts(snapshot):
+    """Reconcile the unnetted book before combining holdings across accounts."""
+    holdings = {}
+    for row in snapshot["positions"]:
+        value = _amount(row["market_value_usd"])
+        if value < 0 or _amount(row["quantity"]) < 0:
+            raise ValueError("Allocation proposals require long-only positions in each account.")
+        checked_lot(row, snapshot["fx"].get("rates"))
+        source = row["source_id"]
+        holdings[source] = holdings.get(source, Decimal(0)) + value
+
+    # Snapshot amounts are stored to eight decimal places. Independent rounding
+    # of the cash and equity legs can differ by one unit at that precision.
+    precision = Decimal("0.00000001")
+    total = Decimal(0)
+    for account in snapshot["accounts"]:
+        amount = _amount(account["total_usd"])
+        cash = _amount(account["cash_usd"])
+        invested = holdings.pop(account["source_id"], Decimal(0))
+        if amount < 0 or cash < 0 or abs(amount - invested - cash) > precision:
+            raise ValueError("Holdings and cash must reconcile to each account's net assets. Check debt and valuations.")
+        total += amount
+    if holdings or abs(total - _amount(snapshot["totals"]["usd"])) > precision:
+        raise ValueError("Account totals do not reconcile. Refresh the portfolio.")
+    return total
 
 
 def propose_rebalance(snapshot: dict[str, Any], target_weights: dict[str, Any]) -> dict[str, Any]:
@@ -23,7 +60,7 @@ def propose_rebalance(snapshot: dict[str, Any], target_weights: dict[str, Any]) 
     Raises:
         ValueError: If evidence is incomplete/stale or the target is malformed.
     """
-    if not snapshot.get("complete") or snapshot.get("fx", {}).get("stale"):
+    if snapshot.get("complete") is not True or (snapshot.get("fx") or {}).get("stale") is not False:
         raise ValueError("rebalancing requires a complete snapshot and a successful FX refresh")
     for account in snapshot["accounts"]:
         metadata = account.get("import_metadata")
@@ -31,11 +68,12 @@ def propose_rebalance(snapshot: dict[str, Any], target_weights: dict[str, Any]) 
             raise ValueError("imported evidence is stale; import a new export before rebalancing")
     valuation = snapshot["valuation"]
     if Decimal(str(valuation.get("unpriced_or_other_usd", 0))) != 0 or any(
-        not row.get("priced") for row in snapshot["positions"]
+        row.get("priced") is not True for row in snapshot["positions"]
     ):
         raise ValueError("rebalancing requires every included asset to be identified and priced")
-    current = {row["canonical_id"]: Decimal(str(row["market_value_usd"])) for row in snapshot["combined_holdings"]}
-    current["CASH"] = Decimal(str(valuation["cash_usd"]))
+    equity = _check_accounts(snapshot)
+    current = {row["canonical_id"]: _amount(row["market_value_usd"]) for row in snapshot["combined_holdings"]}
+    current["CASH"] = _amount(valuation["cash_usd"])
     if any(value < 0 for value in current.values()):
         raise ValueError("allocation proposals currently support long-only holdings")
     if not isinstance(target_weights, dict) or not target_weights or set(target_weights) - current.keys():
@@ -54,10 +92,12 @@ def propose_rebalance(snapshot: dict[str, Any], target_weights: dict[str, Any]) 
     if abs(sum(target.values()) - Decimal(1)) > Decimal("0.00000001"):
         raise ValueError("target weights must sum to 1")
     total = sum(current.values())
-    if total <= 0:
+    if abs(total - equity) > Decimal("0.00000001") * len(snapshot["accounts"]):
+        raise ValueError("Combined holdings and cash do not reconcile to net assets. Check the snapshot.")
+    if total <= 0 or equity <= 0:
         raise ValueError("portfolio value must be positive")
     currency = snapshot["display_currency"]
-    rates = {k: Decimal(str(v)) for k, v in snapshot["fx"]["rates"].items()}
+    rate = checked_display_rate(snapshot)
     rows = []
     for key in sorted(current):
         weight = target.get(key, Decimal(0))
@@ -65,9 +105,9 @@ def propose_rebalance(snapshot: dict[str, Any], target_weights: dict[str, Any]) 
         rows.append({
             "canonical_id": key, "current_weight": float(current[key] / total),
             "target_weight": float(weight), "drift": float(weight - current[key] / total),
-            "current_value": float(from_usd(current[key], currency, rates)),
-            "target_value": float(from_usd(desired, currency, rates)),
-            "change_value": float(from_usd(desired - current[key], currency, rates)),
+            "current_value": float(current[key] * rate),
+            "target_value": float(desired * rate),
+            "change_value": float((desired - current[key]) * rate),
         })
     return {
         "mode": "proposal_only", "snapshot_id": snapshot["snapshot_id"],

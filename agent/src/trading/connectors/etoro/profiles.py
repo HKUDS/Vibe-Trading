@@ -1,8 +1,8 @@
 """Built-in eToro connector profiles.
 
 Layer A ships read-only paper and live profiles; the trade profiles add order
-placement, position management, and copy-trading workflows. Demo and real share
-one API key pair — the profile selects ``/demo`` vs production API paths.
+placement, position management, and copy-trading workflows. Use separate user keys for demo and real accounts.
+The selected profile controls the trading path. Live writes require a mandate.
 """
 
 from __future__ import annotations
@@ -17,7 +17,12 @@ ETORO_PAPER_TRADE_CAPABILITIES = READ_CAPABILITIES + (
     "positions.edit",
 )
 
-ETORO_EXTENDED_CAPABILITIES = ETORO_PAPER_TRADE_CAPABILITIES + (
+# The live gate denies cancelling a close and editing stops even with a
+# mandate. Keep the handlers for audited refusals, not as live capabilities.
+ETORO_EXTENDED_CAPABILITIES = READ_CAPABILITIES + (
+    "orders.place",
+    "orders.cancel",
+    "positions.close",
     "copy.precheck",
     "copy.start",
     "copy.poll",

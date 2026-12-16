@@ -67,7 +67,9 @@ def test_paper_order_capability_never_becomes_a_live_permission() -> None:
     assert rows["alpaca-live-trade"][8] == "mandate required"
     assert rows["robinhood-live-mcp"][8] == "mandate required"
     assert rows["robinhood-live-mcp-readonly"][6] == "remote_mcp"  # quotes.read prices positions
-    assert "positions.edit" in rows["etoro-live-trade"][7]
+    for operation in ("positions.edit", "orders.cancel_close"):
+        assert operation in rows["etoro-paper-trade"][7]
+        assert operation not in rows["etoro-live-trade"][7]
 
 
 def test_broker_overview_distinguishes_order_environments_from_readonly_access() -> None:

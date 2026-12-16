@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MandateProposalCard } from "@/components/chat/MandateProposalCard";
-import { api, type MandateProposal } from "@/lib/api";
+import { api, ApiError, type MandateProposal } from "@/lib/api";
 import i18n from "@/i18n";
 
 vi.mock("@/lib/api", async () => {
@@ -46,6 +46,19 @@ describe("MandateProposalCard account binding", () => {
     mocked.commitMandate.mockResolvedValue({ mandate_id: "m1", consent_record_id: "cr1" });
   });
 
+  it("repeats exact order, exposure and funding limits before consent", async () => {
+    mocked.getLiveAccounts.mockResolvedValue({ accounts: [], account_selection_required: true });
+    const offer = proposal("robinhood");
+    Object.assign(offer.profiles[0], { max_order_usd: 12.99, account_funding_usd: 500.25, max_total_exposure_usd: 900.75 });
+    render(<MandateProposalCard proposal={offer} onAdjust={vi.fn()} />);
+    const amounts = ["$12.99", "$500.25", "$900.75"];
+    for (const amount of amounts) expect(screen.getByText(amount)).toBeVisible();
+    const dialog = within(openConfirm());
+    for (const amount of amounts) expect(await dialog.findByText(amount)).toBeVisible();
+    expect(dialog.getByText("equity")).toBeVisible();
+    expect(mocked.commitMandate).not.toHaveBeenCalled();
+  });
+
   it("requires the user to pick the account and commits it", async () => {
     mocked.getLiveAccounts.mockResolvedValue({
       status: "ok",
@@ -76,6 +89,46 @@ describe("MandateProposalCard account binding", () => {
     ));
   });
 
+  it.each(["alpaca", "tiger", "futu", "mt5", "okx", "binance", "etoro"])("requires an explicit %s SDK account choice", async (broker) => {
+    mocked.getLiveAccounts.mockResolvedValue({
+      status: "ok", broker, account_selection_required: true,
+      accounts: [{
+        account_ref: "9007199254740993", label: "SDK · …0993", is_default: false,
+        agentic_allowed: false, sdk_binding_available: true, deactivated: false,
+      }],
+    });
+    render(<MandateProposalCard proposal={proposal(broker)} onAdjust={() => undefined} />);
+    const dialog = openConfirm();
+    const select = await within(dialog).findByRole("combobox");
+    const confirm = within(dialog).getByRole("button", { name: i18n.t("mandate.confirmButton") });
+    expect(select).toHaveValue("");
+    expect(confirm).toBeDisabled();
+    expect(within(select).getByRole("option", { name: "SDK · …0993" })).toBeEnabled();
+    fireEvent.change(select, { target: { value: "9007199254740993" } });
+    fireEvent.click(confirm);
+    await waitFor(() => expect(mocked.commitMandate).toHaveBeenCalledWith(
+      expect.objectContaining({ broker, account_ref: "9007199254740993", consent_ack: true }),
+    ));
+  });
+
+  it("reads accounts again after cancel and forgets the old choice", async () => {
+    for (const ref of ["old", "current"]) {
+      mocked.getLiveAccounts.mockResolvedValueOnce({
+        status: "ok", broker: "tiger", account_selection_required: true,
+        accounts: [{ account_ref: ref, label: ref, sdk_binding_available: true, deactivated: false }],
+      });
+    }
+    render(<MandateProposalCard proposal={proposal("tiger")} onAdjust={() => undefined} />);
+    const first = openConfirm();
+    fireEvent.change(await within(first).findByRole("combobox"), { target: { value: "old" } });
+    fireEvent.click(within(first).getByRole("button", { name: i18n.t("mandate.cancel") }));
+    const second = openConfirm();
+    expect(await within(second).findByRole("option", { name: "current" })).toBeEnabled();
+    expect(within(second).getByRole("combobox")).toHaveValue("");
+    expect(within(second).getByRole("button", { name: i18n.t("mandate.confirmButton") })).toBeDisabled();
+    expect(mocked.commitMandate).not.toHaveBeenCalled();
+  });
+
   it("commits without an account for a broker that binds none", async () => {
     mocked.getLiveAccounts.mockResolvedValue({
       status: "ok",
@@ -93,6 +146,17 @@ describe("MandateProposalCard account binding", () => {
 
     await waitFor(() => expect(mocked.commitMandate).toHaveBeenCalled());
     expect(mocked.commitMandate.mock.calls[0][0]).not.toHaveProperty("account_ref");
+  });
+
+  it("explains blocked Alpaca accounts without exposing the raw response", async () => {
+    mocked.getLiveAccounts.mockRejectedValue(new ApiError("private", 409, "alpaca_account_unavailable"));
+    render(<MandateProposalCard proposal={proposal("alpaca")} onAdjust={() => undefined} />);
+    const dialog = openConfirm();
+    const warning = await within(dialog).findByRole("alert");
+    expect(warning.textContent).toBe(i18n.t("mandate.alpacaUnavailable"));
+    expect(warning).not.toHaveTextContent("private");
+    expect(within(dialog).getByRole("button", { name: i18n.t("mandate.confirmButton") })).toBeDisabled();
+    expect(mocked.commitMandate).not.toHaveBeenCalled();
   });
 
   it("keeps commit disabled when the account list cannot be read", async () => {

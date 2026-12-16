@@ -123,3 +123,83 @@ def test_import_into_daily_ledger_is_read_only_and_idempotent(tmp_path):
         assert db.execute("SELECT isolation_level FROM nav").fetchone()[0] == "legacy"
         assert not db.execute("SELECT * FROM events WHERE code='legacy_reconciliation'").fetchall()
     assert path.read_bytes() == original
+
+
+def test_history_pages_match_verified_detail_and_never_expose_pending_cash(tmp_path, monkeypatch, capsys):
+    import argparse
+    from cli.commands import paper_trade as cli
+    from src.paper.ledger import Ledger
+    from src.tools.paper_account_tool import PaperAccountTool
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    aid = write(PaperAction(action="create", label="History", base_currency="USD", cash=100,
+                            request_id="history"))["id"]
+    with Ledger.open(tmp_path / "paper" / "paper.db") as ledger, ledger.transaction() as db:
+        for day in range(5, 10):
+            db.execute("""INSERT INTO nav(account_id,date,nav_base,cash_base,market_value_base,fx,hindsight,provisional)
+                          VALUES(?,?,?,'100','0','{}',0,?)""",
+                       (aid, f"2026-01-{day:02}", "999" if day == 6 else "100", int(day == 8)))
+        db.execute("INSERT INTO nav_holdings VALUES(?,'2026-01-07','broken')", (aid,))
+        for day in ("2026-01-09", "2026-01-12"):
+            db.execute("INSERT INTO nav_pending VALUES(?,?,'2026-01-13','999','[]')", (aid, day))
+        db.execute("INSERT INTO shadow_flows VALUES(?,'2026-01-13','10',1)", (aid,))
+        db.execute("INSERT INTO shadow_flows VALUES(?,'2026-01-14','20',0)", (aid,))
+    rows = read("history", aid)
+    assert rows == read("show", aid)["nav"][::-1]
+    assert [r["date"][-2:] for r in rows] == ["13", "12", "09", "08", "07", "06", "05"]
+    assert [r.get("gap") for r in rows] == ["pending"] * 4 + ["invalid"] * 2 + [None]
+    assert rows[-1]["nav_base"] == "100"
+    for row in rows[:-1]:
+        assert row["nav_base"] is row["cash_base"] is row["market_value_base"] is None
+        assert not row.get("fx") and "closing_marks" not in row
+    app = FastAPI()
+    routes.register_paper_trade_routes(app)
+    app.dependency_overrides[routes.require_auth] = lambda: None
+    parser = argparse.ArgumentParser()
+    cli.add_parser(parser.add_subparsers(dest="command"))
+    with TestClient(app) as client:
+        for offset in range(0, 10, 2):
+            page = rows[offset:offset + 2]
+            assert client.get(f"/api/paper-accounts/{aid}/history?offset={offset}&limit=2").json() == page
+            assert cli.dispatch(parser.parse_args(["paper", "history", aid, "--offset", str(offset), "--limit", "2"])) == 0
+            assert json.loads(capsys.readouterr().out) == page
+            assert json.loads(PaperAccountTool().execute(action="history", account_id=aid, offset=offset, limit=2)) == page
+
+
+def test_agent_pages_large_history_over_whole_closes(tmp_path, monkeypatch):
+    from datetime import date, timedelta
+    from src.config.limits import TOOL_RESULT_LIMIT, truncate_tool_result
+    from src.paper.ledger import Ledger
+    from src.tools.paper_account_tool import PaperAccountTool
+    from src.tools.redaction import redact_tool_result
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    aid = write(PaperAction(action="create", label="Long history", base_currency="USD", cash=100,
+                            request_id="long"))["id"]
+    with Ledger.open(tmp_path / "paper" / "paper.db") as ledger, ledger.transaction() as db:
+        db.executemany("""INSERT INTO nav(account_id,date,nav_base,cash_base,market_value_base,fx,hindsight,provisional)
+                          VALUES(?,?,'100','100','0','{}',0,0)""",
+                       [(aid, (date(2025, 1, 1) + timedelta(days=i)).isoformat()) for i in range(140)])
+    expected = read("history", aid, limit=500)
+    received = []
+    while len(received) < len(expected):
+        raw = PaperAccountTool().execute(action="history", account_id=aid, offset=len(received), limit=500)
+        assert len(redact_tool_result(raw)) <= TOOL_RESULT_LIMIT
+        page = json.loads(truncate_tool_result(raw))
+        if isinstance(page, list):
+            received.extend(page)
+            break
+        assert page["rows"] and page["next_offset"] == len(received) + len(page["rows"])
+        received.extend(page["rows"])
+    assert received == expected
+
+
+def test_directory_pages_break_identical_creation_times_by_account_id(tmp_path, monkeypatch):
+    from src.paper.ledger import Ledger
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    (tmp_path / "paper").mkdir()
+    with Ledger.open(tmp_path / "paper" / "paper.db") as ledger:
+        instant = datetime(2026, 12, 1, tzinfo=UTC)
+        ids = [ledger.create(str(i), "USD", 100, instant, request_id=str(i)) for i in range(8)]
+    assert [row["id"] for i in range(0, 8, 3) for row in read("list", offset=i, limit=3)] == sorted(ids)

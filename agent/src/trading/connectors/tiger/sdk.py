@@ -1,9 +1,9 @@
-"""Read-only Tiger Brokers (TigerOpen) connector via the official ``tigeropen`` SDK.
+"""Tiger Brokers (TigerOpen) connector via the official ``tigeropen`` SDK.
 
 This module wraps Tiger's ``QuoteClient`` / ``TradeClient`` for the five read
 operations the trading layer exposes (account / positions / orders / quote /
-history). It holds no order-placement method — writes are introduced in a later
-layer behind the paper guard and, for live, the mandate gate.
+history). The trading service routes writes separately through the paper
+guard or the live mandate gate.
 
 Auth is RSA-signed static-key (``tiger_id`` + a local PKCS#1 private key +
 account number); no OAuth, no token refresh. Credentials never leave the user's
@@ -19,16 +19,19 @@ profile by mistake.
 
 from __future__ import annotations
 
+from src.trading.connectors._shared import save_private_config
 import json
+import math
 import re
 from dataclasses import asdict, dataclass
+from decimal import Decimal
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Mapping
 
+from src.trading.order_terms import order_terms_error, write_profile_error
 from src.config.paths import get_runtime_root
-from src.trading.connectors._shared import safe_call as _safe_call
-from src.trading.connectors._shared import save_private_config
+from src.trading.equity_orders import limit_commitment
 
 CONFIG_FILENAME = "tiger.json"
 
@@ -213,17 +216,17 @@ def check_status(config: TigerConfig | None = None) -> dict[str, Any]:
 
     try:
         snapshot = get_account_snapshot(cfg)
-    except Exception as exc:  # noqa: BLE001 - health endpoint reports cleanly
-        report["status"] = "error"
-        report["error"] = str(exc)
+    except Exception:  # SDK errors may include the original signed response.
+        report.update(status="error", connection_state="error", error_code="broker_error",
+                      error="Tiger account check failed. Check the selected account and access, then retry.")
         return report
 
     report["account"] = {
-        "account": cfg.account,
         "is_paper": is_paper_account(cfg.account),
         "profile": cfg.profile,
         "assets_currency": [row.get("currency") for row in snapshot.get("assets", [])],
     }
+    report["connection_state"] = "account_checked"
     return report
 
 
@@ -231,9 +234,12 @@ def get_account_snapshot(config: TigerConfig | None = None) -> dict[str, Any]:
     """Fetch account assets / balance for the configured account."""
     cfg = config or load_config()
     _assert_profile(cfg)
-    trade = _trade_client(cfg)
-    assets = _safe_call(trade, "get_assets", account=cfg.account) or _safe_call(trade, "get_assets")
-    rows = [_asset_to_dict(item) for item in _as_iter(assets)]
+    assets = _read_book(cfg, "get_assets")
+    rows = [_asset_to_dict(_obj_get(item, "summary", item)) for item in assets]
+    if (len(rows) != 1 or not isinstance(rows[0]["currency"], str)
+            or not re.fullmatch(r"[A-Z]{3}", rows[0]["currency"])
+            or not _finite(rows[0]["net_liquidation"])):
+        raise RuntimeError("Incomplete Tiger account summary. Check account and base currency.")
     return {
         "status": "ok",
         "profile": cfg.profile,
@@ -247,9 +253,12 @@ def get_positions(config: TigerConfig | None = None) -> dict[str, Any]:
     """Fetch current positions for the configured account."""
     cfg = config or load_config()
     _assert_profile(cfg)
-    trade = _trade_client(cfg)
-    positions = _safe_call(trade, "get_positions", account=cfg.account) or _safe_call(trade, "get_positions")
-    rows = [_position_to_dict(item) for item in _as_iter(positions)]
+    positions = _read_book(cfg, "get_positions", sec_type="ALL")
+    rows = [_position_to_dict(item) for item in positions]
+    for row in rows:
+        if (not row["symbol"] or not row["currency"] or not _finite(row["quantity"])
+                or row["sec_type"] not in ("STK", "ETF")):
+            raise RuntimeError("Incomplete or unsupported Tiger position. Check the stock and ETF account.")
     return {"status": "ok", "profile": cfg.profile, "account": cfg.account, "positions": rows}
 
 
@@ -257,17 +266,17 @@ def get_open_orders(config: TigerConfig | None = None, *, include_executions: bo
     """Fetch open orders and, optionally, recently filled orders."""
     cfg = config or load_config()
     _assert_profile(cfg)
-    trade = _trade_client(cfg)
-    open_orders = _safe_call(trade, "get_open_orders", account=cfg.account) or _safe_call(trade, "get_open_orders")
+    open_orders = _read_book(cfg, "get_open_orders")
     result: dict[str, Any] = {
         "status": "ok",
         "profile": cfg.profile,
         "account": cfg.account,
-        "open_orders": [_order_to_dict(item) for item in _as_iter(open_orders)],
+        "is_paper": is_paper_account(cfg.account),
+        "open_orders": [_order_to_dict(item, pending=True) for item in open_orders],
     }
     if include_executions:
-        filled = _safe_call(trade, "get_filled_orders", account=cfg.account) or _safe_call(trade, "get_filled_orders")
-        result["executions"] = [_order_to_dict(item) for item in _as_iter(filled)]
+        filled = _read_book(cfg, "get_filled_orders")
+        result["executions"] = [_order_to_dict(item) for item in filled]
     return result
 
 
@@ -277,9 +286,10 @@ def get_quote(symbol: str, *, config: TigerConfig | None = None, **_: Any) -> di
     _assert_profile(cfg)
     quote = _quote_client(cfg)
     clean = symbol.strip().upper()
-    briefs = _safe_call(quote, "get_stock_briefs", [clean])
-    rows = [_quote_to_dict(item) for item in _as_iter(briefs)]
-    payload = rows[0] if rows else {}
+    rows = _records(quote.get_stock_briefs([clean]), clean)
+    if len(rows) != 1 or not _finite(rows[0].get("latest_price")) or float(rows[0]["latest_price"]) <= 0:
+        raise RuntimeError("No valid Tiger quote. Check the symbol and quote permissions.")
+    payload = _quote_to_dict(rows[0])
     return {"status": "ok", "symbol": clean, "quote": payload}
 
 
@@ -287,7 +297,7 @@ def get_quote(symbol: str, *, config: TigerConfig | None = None, **_: Any) -> di
 # ``1H``/``1D``/``1W`` alias the lowercase tokens; ``1m`` vs ``1M`` stays case-sensitive.
 _PERIOD_MAP = {
     "1m": "1min", "5m": "5min", "15m": "15min", "30m": "30min",
-    "1h": "60min", "1H": "60min", "4h": "60min", "4H": "60min",
+    "1h": "60min", "1H": "60min", "4h": "4hour", "4H": "4hour",
     "1d": "day", "1D": "day", "1w": "week", "1W": "week", "1M": "month",
 }
 
@@ -303,16 +313,21 @@ def get_historical_bars(
     """Fetch historical OHLCV bars for ``symbol`` (``period`` is a canonical token)."""
     cfg = config or load_config()
     _assert_profile(cfg)
-    quote = _quote_client(cfg)
     clean = symbol.strip().upper()
     # Case-sensitive: ``1m`` (minute) must not collide with ``1M`` (month).
-    tiger_period = _PERIOD_MAP.get(period.strip(), "day")
-    bars = _safe_call(quote, "get_bars", [clean], period=tiger_period, limit=int(limit))
+    tiger_period = _PERIOD_MAP.get(period.strip())
+    if not tiger_period:
+        raise ValueError("Unsupported Tiger interval. Choose a supported bar period.")
+    quote = _quote_client(cfg)
+    bars = _records(quote.get_bars([clean], period=tiger_period, limit=int(limit)), clean)
+    if any(not row.get("time") or not all(_finite(row.get(k)) for k in ("open", "high", "low", "close"))
+           for row in bars):
+        raise RuntimeError("Incomplete Tiger bars. Check symbol and data access.")
     return {
         "status": "ok",
         "symbol": clean,
         "period": period,
-        "bars": [_bar_to_dict(item) for item in _as_iter(bars)],
+        "bars": [_bar_to_dict(item) for item in bars],
     }
 
 
@@ -358,8 +373,7 @@ def place_order(
         order_type: ``market`` or ``limit`` (a ``limit`` order requires
             ``limit_price``).
         limit_price: Limit price; required for and only used by limit orders.
-        time_in_force: ``day`` or ``gtc``. Paper accounts do not support GTC, so
-            it is forced to DAY when ``config`` is a paper profile.
+        time_in_force: ``day`` or ``gtc``. Paper accounts require day.
 
     Returns:
         ``{"status": "ok", "order_id": str, "symbol", "side", "profile", ...}``
@@ -367,6 +381,8 @@ def place_order(
         raises: all failure modes are reported in the envelope.
     """
     # ---- input validation (fail closed before touching the SDK) ----
+    if refusal := write_profile_error(config.profile):
+        return refusal
     side_key = str(side or "").strip().lower()
     action = _ACTION_MAP.get(side_key)
     if action is None:
@@ -414,11 +430,11 @@ def place_order(
     except (TigerProfileMismatchError, TigerConfigError) as exc:
         return {"status": "error", "error": str(exc)}
 
-    # Paper accounts do not support GTC; force DAY rather than failing the order.
-    paper = is_paper_account(config.account)
-    if paper and tif == "GTC":
-        tif = "DAY"
+    error = order_terms_error("tiger", "paper" if is_paper_account(config.account) else "live", order_type, limit_price, time_in_force)
+    if error:
+        return {"status": "error", "error": error}
 
+    paper = is_paper_account(config.account)
     # ---- build + submit ----
     try:
         from tigeropen.common.util.contract_utils import stock_contract  # type: ignore
@@ -486,6 +502,15 @@ def place_order(
     }
 
 
+def _global_order_id(value: Any) -> str | None:
+    if type(value) is int and 0 < value < 2**64:
+        return str(value)
+    if (isinstance(value, str) and 1 <= len(value) <= 20 and value.isascii()
+            and value.isdecimal() and not value.startswith("0") and int(value) < 2**64):
+        return value
+    return None
+
+
 def cancel_order(config: TigerConfig, order_id: Any, *, symbol: str | None = None) -> dict[str, Any]:
     """Cancel a previously placed order on the account in ``config``.
 
@@ -503,33 +528,33 @@ def cancel_order(config: TigerConfig, order_id: Any, *, symbol: str | None = Non
         ``{"status": "ok", "order_id": str, "profile", ...}`` on success,
         otherwise ``{"status": "error", "error": str}``.
     """
-    if order_id is None or str(order_id).strip() == "":
-        return {"status": "error", "error": "order_id is required"}
+    if refusal := write_profile_error(config.profile):
+        return refusal
+    oid = _global_order_id(order_id)
+    if oid is None:
+        return {"status": "error", "error": "A positive global Tiger order id is required"}
 
     try:
         _assert_profile(config)
     except (TigerProfileMismatchError, TigerConfigError) as exc:
         return {"status": "error", "error": str(exc)}
 
+    # TigerOpen's order_id is account-local. Never retry a dispatch using it.
     try:
-        oid: Any = int(order_id)
-    except (TypeError, ValueError):
-        oid = order_id
-
-    try:
-        trade = _trade_client(config)
-        # SDK accepts ``id=``; older builds use ``order_id=`` — try the canonical
-        # keyword first and fall back so a signature drift still cancels.
-        try:
-            trade.cancel_order(id=oid)
-        except TypeError:
-            trade.cancel_order(order_id=oid)
-    except Exception as exc:  # noqa: BLE001 - fail closed, never raise to caller
-        return {"status": "error", "error": str(exc)}
+        returned = _trade_client(config).cancel_order(account=config.account, id=int(oid))
+    except Exception:
+        returned = None
+    if _global_order_id(returned) != oid:
+        return {
+            "status": "error", "cancel_state": "unknown",
+            "error": "Tiger cancellation outcome unknown. Check the broker order before retrying.",
+        }
 
     result: dict[str, Any] = {
         "status": "ok",
-        "order_id": str(order_id),
+        "order_id": oid,
+        "cancel_state": "requested",
+        "cancellation_confirmed": False,
         "profile": config.profile,
         "account": config.account,
     }
@@ -582,7 +607,7 @@ def _quote_client(cfg: TigerConfig):
     _require_tigeropen()
     from tigeropen.quote.quote_client import QuoteClient  # type: ignore
 
-    return QuoteClient(_client_config(cfg))
+    return QuoteClient(_client_config(cfg), is_grab_permission=False)
 
 
 def _assert_profile(cfg: TigerConfig) -> None:
@@ -615,11 +640,8 @@ def _missing_fields(cfg: TigerConfig) -> list[str]:
 
 
 def _public_config(cfg: TigerConfig) -> dict[str, Any]:
-    """Config snapshot with credential material masked (key path only, never contents)."""
-    data = asdict(cfg)
-    if data.get("tiger_id"):
-        data["tiger_id"] = data["tiger_id"][:4] + "***"
-    return data
+    """Expose only non-identifying settings in the health report."""
+    return {"profile": cfg.profile, "readonly": cfg.readonly, "timeout": cfg.timeout}
 
 
 # ---------------------------------------------------------------------------
@@ -627,12 +649,71 @@ def _public_config(cfg: TigerConfig) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def _as_iter(value: Any) -> list[Any]:
-    if value is None:
-        return []
-    if isinstance(value, (list, tuple)):
-        return list(value)
-    return [value]
+def _finite(value):
+    try:
+        return not isinstance(value, bool) and math.isfinite(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def _records(table, symbol):
+    rows = table.to_dict("records") if hasattr(table, "columns") else table
+    if not isinstance(rows, list) or not rows or any(
+        not isinstance(row, Mapping) or row.get("symbol") != symbol for row in rows
+    ):
+        raise RuntimeError("No matching Tiger data. Check the symbol and market permissions.")
+    return [{k: None if isinstance(v, float) and not math.isfinite(v) else v for k, v in row.items()} for row in rows]
+
+
+def _read_book(cfg, method, **kwargs):
+    """Require an explicit account book before TigerOpen collapses missing items to []."""
+    trade = _trade_client(cfg)
+    fetch = getattr(trade, "_TradeClient__fetch_data", None)
+    if not callable(fetch):
+        raise RuntimeError("Cannot validate Tiger responses. Check the installed tigeropen version.")
+    expected_count = None
+
+    def read(request):
+        nonlocal expected_count
+        reply = fetch(request)
+        # TigerResponse compares code == 0, which also accepts JSON false.
+        # Reject contradictory failures before the SDK drops those fields.
+        if (not isinstance(reply, dict) or type(reply.get("code")) is not int or reply["code"] != 0
+                or reply.get("is_success", True) is not True or reply.get("error") not in (None, "")):
+            raise RuntimeError("Tiger read failed. Check account access and retry.")
+        data = reply.get("data")
+        if isinstance(data, str):
+            data = json.loads(data)
+        if (not isinstance(data, dict) or data.get("error") not in (None, "")
+                or data.get("is_success", True) is not True):
+            raise RuntimeError("Invalid Tiger response. Check account access and retry.")
+        items = data.get("items")
+        if (not isinstance(items, list) or data.get("nextPageToken")
+                or any(not isinstance(row, dict) or str(row.get("account")) != cfg.account for row in items)):
+            raise RuntimeError("Incomplete Tiger book or account mismatch. Check access and refresh.")
+        if method == "get_positions" and any(
+            not _finite(row.get("positionQty", row.get("position")))
+            or (row.get("positionQty") is None and row.get("positionScale") not in (None, 0))
+            for row in items
+        ):
+            raise RuntimeError("Missing Tiger position quantity. Check account data.")
+        if method in ("get_open_orders", "get_filled_orders") and any(
+            not (row.get("id") or row.get("orderId")) or not row.get("symbol") for row in items
+        ):
+            raise RuntimeError("Incomplete Tiger order. Check account data.")
+        expected_count = len(items)
+        return reply
+
+    # Only this read's fresh SDK instance is wrapped. Execution clients are separate.
+    trade._TradeClient__fetch_data = read
+    try:
+        rows = getattr(trade, method)(account=cfg.account, **kwargs)
+    finally:
+        del trade._TradeClient__fetch_data
+    if (not isinstance(rows, list) or len(rows) != expected_count
+            or any(str(_obj_get(row, "account")) != cfg.account for row in rows)):
+        raise RuntimeError("Tiger account read could not be verified. Check the SDK and account.")
+    return rows
 
 
 def _obj_get(obj: Any, name: str, default: Any = None) -> Any:
@@ -652,7 +733,7 @@ def _first(obj: Any, names: tuple[str, ...], default: Any = None) -> Any:
 
 
 def _asset_to_dict(item: Any) -> dict[str, Any]:
-    return {
+    row = {
         "currency": _first(item, ("currency",)),
         "cash": _first(item, ("cash", "cash_balance")),
         "net_liquidation": _first(item, ("net_liquidation", "net_liquidation_value")),
@@ -660,6 +741,8 @@ def _asset_to_dict(item: Any) -> dict[str, Any]:
         "equity_with_loan": _first(item, ("equity_with_loan", "equity_with_loan_value")),
         "unrealized_pnl": _first(item, ("unrealized_pnl", "unrealized_pl")),
     }
+    # TigerOpen initializes absent financial measures to infinity.
+    return {k: v if k == "currency" or _finite(v) else None for k, v in row.items()}
 
 
 def _position_to_dict(item: Any) -> dict[str, Any]:
@@ -668,28 +751,65 @@ def _position_to_dict(item: Any) -> dict[str, Any]:
         "symbol": _first(contract, ("symbol",)) or _first(item, ("symbol",)),
         "currency": _first(contract, ("currency",)) or _first(item, ("currency",)),
         "sec_type": _first(contract, ("sec_type", "secType")),
-        "quantity": _first(item, ("quantity", "position_qty", "position")),
+        "quantity": _first(item, ("position_qty", "quantity", "position")),
+        "salable_qty": _obj_get(item, "salable_qty"),
+        "market_price": _first(item, ("market_price",)),
+        "market": _first(contract, ("market",)),
         "average_cost": _first(item, ("average_cost", "avg_cost")),
         "market_value": _first(item, ("market_value",)),
         "unrealized_pnl": _first(item, ("unrealized_pnl", "unrealized_pl")),
     }
 
 
-def _order_to_dict(item: Any) -> dict[str, Any]:
+def _shares(item: Any, key: str) -> Decimal | None:
+    """Decode independent Tiger quantity and fill scales before subtraction."""
+    n = _obj_get(item, key)
+    scale = _obj_get(item, key + "_scale")
+    if type(n) is not int or n < 0:
+        return None
+    if scale is None and (key == "quantity" or n == 0):
+        scale = 0
+    if type(scale) is not int or not 0 <= scale <= 18:
+        return None
+    return Decimal(n).scaleb(-scale)
+
+
+def _order_to_dict(item: Any, *, pending: bool = False) -> dict[str, Any]:
     contract = _obj_get(item, "contract")
-    return {
-        "order_id": _first(item, ("id", "order_id")),
+    qty, filled = _shares(item, "quantity"), _shares(item, "filled")
+    remaining = qty - filled if qty is not None and filled is not None else None
+    # TigerOpen derives status from int(quantity) - int(filled), ignoring
+    # scales. Read the mapped broker status for independently scaled lots.
+    status = _obj_get(item, "_status", _obj_get(item, "status"))
+    state = getattr(status, "value", None)
+    if state == "Submitted" and filled and remaining and remaining > 0:
+        state = "PartiallyFilled"
+    row = {
+        "order_id": _global_order_id(_obj_get(item, "id")),
         "symbol": _first(contract, ("symbol",)) or _first(item, ("symbol",)),
         "action": _first(item, ("action",)),
         "order_type": _first(item, ("order_type", "type")),
-        "quantity": _first(item, ("quantity",)),
-        "filled": _first(item, ("filled",)),
-        "remaining": _first(item, ("remaining",)),
+        "quantity": float(qty) if qty is not None else None,
+        "filled": float(filled) if filled is not None else None,
+        "remaining": float(remaining) if remaining is not None else None,
         "avg_fill_price": _first(item, ("avg_fill_price",)),
         "limit_price": _first(item, ("limit_price",)),
-        "status": str(_first(item, ("status",)) or ""),
+        "status": state or str(status or ""),
         "currency": _first(contract, ("currency",)),
     }
+    if pending:
+        row["reserved_usd"] = None
+        if (state in ("Submitted", "PartiallyFilled") and row["action"] in ("BUY", "SELL")
+                and row["order_type"] == "LMT" and row["currency"] == "USD"
+                and _obj_get(contract, "sec_type") == "STK" and _obj_get(contract, "market") == "US"
+                and _obj_get(contract, "symbol") and _obj_get(contract, "multiplier") in (None, 1, "1")
+                and not any(_obj_get(item, field) for field in (
+                    "contract_legs", "order_legs", "orders", "algo_strategy", "combo_type", "parent_id",
+                ))
+                and _obj_get(item, "total_cash_amount") is None):
+            row.update(limit_commitment(row["action"], qty, filled, row["limit_price"],
+                                        partial=state == "PartiallyFilled"))
+    return row
 
 
 def _quote_to_dict(item: Any) -> dict[str, Any]:

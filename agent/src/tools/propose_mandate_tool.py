@@ -23,17 +23,15 @@ from typing import Any
 
 from src.agent.tools import BaseTool
 from src.tools._arguments import boolean_argument
-from src.live.mandate.commit import _normalize_limits, save_proposal
+from src.live.mandate.commit import _is_real_number, _normalize_leverage, _normalize_limits, save_proposal
+from src.live.mandate.model import mandate_symbols
 
 #: Ordered profile templates synthesized when the caller gives no explicit
 #: profiles. Each is a fraction of the funded ceiling so they always clamp down.
 _PROFILE_TEMPLATES: tuple[dict[str, Any], ...] = (
-    {"ordinal": 1, "label": "稳健", "order_fraction": 0.05, "daily_trade_cap": 2,
-     "notes": "Smallest clips, fewest trades — capital-preservation tilt."},
-    {"ordinal": 2, "label": "均衡", "order_fraction": 0.15, "daily_trade_cap": 5,
-     "notes": "Moderate sizing, cash-only."},
-    {"ordinal": 3, "label": "激进", "order_fraction": 0.30, "daily_trade_cap": 10,
-     "notes": "Largest clips this account allows — still cash-only."},
+    {"ordinal": 1, "label": "稳健", "order_fraction": 0.05, "daily_trade_cap": 2},
+    {"ordinal": 2, "label": "均衡", "order_fraction": 0.15, "daily_trade_cap": 5},
+    {"ordinal": 3, "label": "激进", "order_fraction": 0.30, "daily_trade_cap": 10},
 )
 
 
@@ -70,7 +68,7 @@ class ProposeMandateProfilesTool(BaseTool):
                 "description": (
                     "Account hard-ceiling snapshot the profiles are clamped to "
                     "(e.g. account_funding_usd, max_total_exposure_usd, leverage, "
-                    "instruments). Every proposed profile is bounded by these; the "
+                    "instruments, universe as an array of exact broker symbols). Every proposed profile is bounded by these; the "
                     "tool can only clamp DOWN, never up."
                 ),
             },
@@ -128,6 +126,19 @@ class ProposeMandateProfilesTool(BaseTool):
         reauth_for = kwargs.get("reauth_for") if isinstance(kwargs.get("reauth_for"), dict) else None
         try:
             flatten_on_halt = boolean_argument(kwargs.get("flatten_on_halt", False), field="flatten_on_halt")
+            if broker in {"okx", "binance"}:
+                if broker == "okx":
+                    from src.trading.connectors.okx.spot import spot_pair
+                else:
+                    from src.trading.connectors.binance.spot import spot_pair
+
+                if not ceilings.get("universe"):
+                    raise ValueError("Set universe to exact spot pairs such as BTC-USDT.")
+                for symbol in mandate_symbols(ceilings["universe"]):
+                    spot_pair(symbol)
+                if _normalize_limits(ceilings).get("allowed_instruments", ["crypto"]) != ["crypto"]:
+                    raise ValueError("Choose crypto as the instrument for spot pairs.")
+                ceilings = {**ceilings, "instruments": ["crypto"]}
             profiles = self._synthesize_profiles(ceilings, reauth_for, flatten_on_halt)
         except (TypeError, ValueError) as exc:
             return json.dumps(
@@ -187,7 +198,7 @@ class ProposeMandateProfilesTool(BaseTool):
         Returns:
             A list of clamped profile dicts (Consent §1 shape).
         """
-        # Read the four clamped limits through the SAME canonical-alias map the
+        # Read the clamped limits through the SAME canonical-alias map the
         # commit-time ceiling re-check uses, so propose and commit agree on which
         # ceiling bounds which field regardless of the snapshot's spelling
         # (max_order_usd vs max_order_notional_usd, daily_trade_cap vs
@@ -195,17 +206,30 @@ class ProposeMandateProfilesTool(BaseTool):
         # propose could clamp against one spelling while commit re-checked a
         # different one — the audit H9 mismatch.
         canon = _normalize_limits(ceilings)
-        funding = float(ceilings.get("account_funding_usd", ceilings.get("max_total_exposure_usd", 0.0)) or 0.0)
+        for field in ("account_funding_usd", "max_total_exposure_usd", "max_order_notional_usd", "max_trades_per_day"):
+            if field in canon and (not _is_real_number(canon[field]) or canon[field] < 0):
+                raise ValueError(f"{field} must be a finite non-negative number")
+        funding = float(canon.get("account_funding_usd", canon.get("max_total_exposure_usd", 0.0)))
         ceil_order = canon.get("max_order_notional_usd")
         ceil_order = float(ceil_order) if ceil_order is not None else None
         ceil_exposure = ceilings.get("max_total_exposure_usd")
         ceil_exposure = float(ceil_exposure) if ceil_exposure is not None else funding
         ceil_daily = canon.get("max_trades_per_day")
-        ceil_daily = int(ceil_daily) if ceil_daily is not None else None
-        instruments = list(canon.get("allowed_instruments") or ["equity"])
-        universe = ceilings.get("universe") or ["AAPL", "MSFT", "NVDA", "GOOGL"]
+        if ceil_daily is not None and type(ceil_daily) is not int:
+            raise ValueError("max_trades_per_day must be an integer")
+        instruments = canon.get("allowed_instruments", ["equity"])
+        if not isinstance(instruments, list) or not instruments:
+            raise ValueError("Choose at least one instrument.")
+        classes = {"equity": "us_equity", "etf": "us_etf", "forex": "forex", "crypto": "crypto"}
+        asset_classes = list(dict.fromkeys(classes[item] for item in instruments if item in classes))
+        universe = list(mandate_symbols(ceilings.get("universe", ["AAPL", "MSFT", "NVDA", "GOOGL"])))
+        if not universe:
+            raise ValueError("Choose at least one exact order symbol for universe.")
         # Leverage is always clamped to the ceiling; default cash-only.
-        leverage = canon.get("leverage", "none")
+        multiple = _normalize_leverage(canon.get("leverage"))
+        if multiple is None or multiple < 0:
+            raise ValueError("leverage must be a finite non-negative multiple or none")
+        leverage = "none" if multiple == 1 else multiple
 
         # A reauth seed nudges the top option toward the breached level, still
         # clamped: we never propose past the ceiling.
@@ -228,13 +252,14 @@ class ProposeMandateProfilesTool(BaseTool):
                 "ordinal": tpl["ordinal"],
                 "label": tpl["label"],
                 "universe": universe,
+                "asset_classes": asset_classes,
                 "max_order_usd": max_order,
+                "account_funding_usd": funding,
                 "max_total_exposure_usd": ceil_exposure,
                 "daily_trade_cap": daily,
                 "leverage": leverage,
                 "instruments": instruments,
                 "flatten_on_halt": flatten_on_halt,
-                "notes": tpl["notes"],
             }
             profiles.append(profile)
         return profiles
@@ -242,5 +267,5 @@ class ProposeMandateProfilesTool(BaseTool):
     @staticmethod
     def _account_type(ceilings: dict[str, Any]) -> str:
         """Return the account type label ('cash' unless ceilings allow leverage)."""
-        leverage = ceilings.get("leverage", "none")
-        return "cash" if leverage in ("none", None, 1, 1.0) else "margin"
+        leverage = _normalize_leverage(_normalize_limits(ceilings).get("leverage"))
+        return "margin" if leverage is not None and leverage > 1 else "cash"

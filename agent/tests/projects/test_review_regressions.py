@@ -97,10 +97,11 @@ def test_search_caps_its_page(store, project):
 
 
 def test_an_agent_cannot_rewrite_a_whole_user_idea(store, project):
+    from dataclasses import replace
 
     idea = store.create_idea(project.project_id, kind="factor", title="Mine", universe="U", source="user")
     with pytest.raises(ProjectRefused):
-        store.update_idea(idea.idea_id, title="AgentRenamed", source="agent")
+        store.replace_idea(replace(idea, title="AgentRenamed"), source="agent")
     assert store.get_idea(idea.idea_id).title == "Mine"
 
 

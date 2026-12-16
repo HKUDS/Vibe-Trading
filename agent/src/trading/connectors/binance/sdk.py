@@ -7,6 +7,9 @@ against ``fapi.binance.com``; all order and market-data surfaces are rejected.
 
 from __future__ import annotations
 
+from src.trading.connectors._shared import save_private_config
+from decimal import Decimal, InvalidOperation, ROUND_DOWN, localcontext
+from hashlib import sha256
 import json
 import math
 import re
@@ -15,33 +18,19 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Callable, Mapping
-from urllib.parse import urlparse
 from urllib.request import getproxies
 
+from src.trading.order_terms import order_terms_error, write_profile_error
 from src.config.paths import get_runtime_root
-from src.trading.connectors._shared import save_private_config
+from src.trading.crypto_reads import valid_bars, valid_price, valid_spot_quote, valid_ticker_time
 from src.trading.connectors.binance.shaping import (
     as_iter as _as_iter,
-)
-from src.trading.connectors.binance.shaping import (
     nonzero_balances as _nonzero_balances,
-)
-from src.trading.connectors.binance.shaping import (
     normalize_symbol,
-)
-from src.trading.connectors.binance.shaping import (
     obj_get as _obj_get,
-)
-from src.trading.connectors.binance.shaping import (
     ohlcv_to_dict as _ohlcv_to_dict,
-)
-from src.trading.connectors.binance.shaping import (
     order_to_dict as _order_to_dict,
-)
-from src.trading.connectors.binance.shaping import (
     to_float as _to_float,
-)
-from src.trading.connectors.binance.shaping import (
     trade_to_dict as _trade_to_dict,
 )
 from src.trading.connectors.binance.usdm import (
@@ -272,7 +261,70 @@ def check_status(config: BinanceConfig | None = None) -> dict[str, Any]:
     count_field = "positions" if cfg.market_type == "usdm" else "balances"
     account_summary[count_field] = len(snapshot.get(count_field, []))
     report["account"] = account_summary
+    report["connection_state"] = "account_checked"
     return report
+
+
+def _spot_balances(balance, exchange):
+    """Check both CCXT's raw spot rows and its per-currency normalization."""
+    if not isinstance(balance, Mapping) or not balance:
+        raise BinanceConfigError("Missing Binance spot balances.")
+    assets = {key: value for key, value in balance.items()
+              if key not in {"info", "timestamp", "datetime", "free", "used", "total", "debt"}}
+    raw = _obj_get(balance.get("info"), "balances")
+    if not isinstance(raw, list) or len(raw) != len(assets):
+        raise BinanceConfigError("Incomplete Binance spot balance list.")
+    seen = set()
+    for row in raw:
+        code = _obj_get(row, "asset")
+        if not isinstance(code, str) or not code.strip():
+            raise BinanceConfigError("Missing Binance asset identity.")
+        resolve = getattr(exchange, "safe_currency_code", None)
+        asset = resolve(code) if resolve else code
+        if asset in seen or asset not in assets:
+            raise BinanceConfigError("Ambiguous Binance asset identity. Refresh the spot account.")
+        seen.add(asset)
+        for key, normalized in (("free", "free"), ("locked", "used")):
+            amount = _to_float(row.get(key))
+            if (isinstance(row.get(key), bool) or amount is None or not math.isfinite(amount)
+                    or amount < 0 or amount != _obj_get(assets[asset], normalized)):
+                raise BinanceConfigError("Binance balance differs from the original account response.")
+    for asset, detail in assets.items():
+        if not isinstance(asset, str) or not asset.strip() or not isinstance(detail, Mapping):
+            raise BinanceConfigError("Invalid Binance spot balance.")
+        amounts = [detail.get(key) for key in ("free", "used", "total")]
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0
+               for v in amounts) or not math.isclose(amounts[0] + amounts[1], amounts[2], rel_tol=1e-12):
+            raise BinanceConfigError("Binance spot free and locked balances do not reconcile.")
+    return _nonzero_balances(balance)
+
+
+def _spot_identity(cfg, balance, rows):
+    """Use Binance's own spot UID, scoped to the selected host."""
+    info = balance.get("info")
+    uid = _obj_get(info, "uid")
+    if (type(uid) not in (int, str) or not re.fullmatch(r"[1-9][0-9]{0,18}", str(uid))
+            or int(uid) >= 2**63 or _obj_get(info, "accountType") != "SPOT"):
+        raise BinanceConfigError("Missing Binance spot UID. Check account access and refresh.")
+    canonical = sorted((r["asset"], r["free"], r["used"]) for r in rows)
+    return {
+        "account_scope": sha256(f"binance:{cfg.host}:{uid}".encode()).hexdigest(),
+        "uid_hint": str(uid)[-4:] if len(str(uid)) > 4 else "…",
+        "can_trade": _obj_get(info, "canTrade") is True,
+        "balance_digest": sha256(json.dumps(canonical).encode()).hexdigest(),
+    }
+
+
+def _matches_live_scope(cfg, scope, digest):
+    """Recheck account, trade eligibility and asset quantities at dispatch."""
+    if cfg.profile != "live" or cfg.market_type != "spot":
+        return False
+    try:
+        result = get_account_snapshot(cfg)
+        return (result["account_scope"] == scope and result["can_trade"] is True
+                and result["balance_digest"] == digest)
+    except Exception:
+        return False
 
 
 def get_account_snapshot(config: BinanceConfig | None = None) -> dict[str, Any]:
@@ -287,8 +339,9 @@ def get_account_snapshot(config: BinanceConfig | None = None) -> dict[str, Any]:
     if cfg.market_type == "usdm":
         return _get_usdm_observation(cfg, ex)
     balance = _read_with_clock_retry(ex, ex.fetch_balance)
-    rows = _nonzero_balances(balance)
+    rows = _spot_balances(balance, ex)
     return {
+        **_spot_identity(cfg, balance, rows),
         "status": "ok",
         "profile": cfg.profile,
         "is_testnet": cfg.is_testnet,
@@ -314,7 +367,8 @@ def get_positions(config: BinanceConfig | None = None) -> dict[str, Any]:
     if cfg.market_type == "usdm":
         return _get_usdm_observation(cfg, ex)
     balance = _read_with_clock_retry(ex, ex.fetch_balance)
-    spot_balances = _nonzero_balances(balance)
+    spot_balances = _spot_balances(balance, ex)
+    identity = _spot_identity(cfg, balance, spot_balances)
     earn_rows: list[dict[str, Any]] = []
     earn_wrappers: set[str] = set()
     earn_note: str | None = None
@@ -323,11 +377,18 @@ def get_positions(config: BinanceConfig | None = None) -> dict[str, Any]:
             payload = _read_with_clock_retry(
                 ex, lambda: ex.sapi_get_simple_earn_flexible_position({"size": 100})
             )
-            for item in payload.get("rows", []) if isinstance(payload, Mapping) else []:
+        except Exception as exc:  # The signed spot account remains usable without Earn permission.
+            earn_note = f"Simple Earn Flexible holdings unavailable: {type(exc).__name__}"
+        else:
+            items = payload.get("rows") if isinstance(payload, Mapping) else None
+            if (not isinstance(items, list) or len(items) >= 100
+                    or str(payload.get("total", len(items))) != str(len(items))):
+                raise BinanceConfigError("Incomplete Binance Simple Earn Flexible book. Check the account.")
+            for item in items:
                 asset = str(_obj_get(item, "asset", "")).strip().upper()
                 quantity = _to_float(_obj_get(item, "totalAmount"))
-                if not asset or not quantity:
-                    continue
+                if not asset or not valid_price(quantity) or f"LD{asset}" in earn_wrappers:
+                    raise BinanceConfigError("Invalid or repeated Binance Simple Earn balance.")
                 earn_wrappers.add(f"LD{asset}")
                 earn_rows.append(
                     {
@@ -338,8 +399,6 @@ def get_positions(config: BinanceConfig | None = None) -> dict[str, Any]:
                         "source": "simple_earn_flexible",
                     }
                 )
-        except Exception as exc:  # noqa: BLE001 - spot holdings still remain usable
-            earn_note = f"Simple Earn Flexible holdings unavailable: {type(exc).__name__}"
 
     rows = [
         {
@@ -353,6 +412,7 @@ def get_positions(config: BinanceConfig | None = None) -> dict[str, Any]:
         if str(_obj_get(row, "asset", "")).upper() not in earn_wrappers
     ] + earn_rows
     result = {
+        **identity,
         "status": "ok",
         "profile": cfg.profile,
         "is_testnet": cfg.is_testnet,
@@ -364,42 +424,124 @@ def get_positions(config: BinanceConfig | None = None) -> dict[str, Any]:
     return result
 
 
-def get_open_orders(config: BinanceConfig | None = None, *, include_executions: bool = False) -> dict[str, Any]:
-    """Fetch open orders and, optionally, recent personal trades.
+def _check_spot_cost(row, market):
+    # CCXT can derive a cost when quoteQty is missing. An execution
+    # receipt needs the exchange amount, including its truncation.
+    if not valid_price(row.get("quoteQty")):
+        raise BinanceConfigError("Missing or invalid Binance execution quoteQty.")
+    amount = Decimal(str(row["quoteQty"]))
+    price = Decimal(str(row["price"]))
+    size = Decimal(str(row["qty"]))
+    with localcontext() as ctx:
+        ctx.prec = len(price.as_tuple().digits) + len(size.as_tuple().digits)
+        gross = price * size
+        if gross == amount:
+            return
+        # Never use the number of printed decimal places as a tolerance.
+        places = (market.get("info") or {}).get("quoteAssetPrecision")
+        if type(places) is int and 0 <= places <= 28:
+            ctx.prec = max(ctx.prec, gross.adjusted() + places + 1)
+            if gross.quantize(Decimal(1).scaleb(-places), rounding=ROUND_DOWN) == amount:
+                return
+    raise BinanceConfigError("Binance execution quoteQty disagrees with price and quantity.")
 
-    ``fetch_open_orders`` is called without a symbol to retrieve all open
-    orders; some Binance setups require a symbol, so the call is wrapped and a
-    note is returned on failure rather than failing the whole call. When
-    ``include_executions`` is set, ``fetch_my_trades`` typically REQUIRES a
-    symbol, so it is also wrapped and degrades to an empty list with a note.
+
+def _spot_records(raw, market, *, fills=False):
+    """Validate the raw list before CCXT can normalize a missing reply to []."""
+    if not isinstance(raw, list):
+        raise BinanceConfigError("Missing Binance spot records. Retry the broker read.")
+    seen = set()
+    for row in raw:
+        if not isinstance(row, Mapping):
+            raise BinanceConfigError("Invalid Binance spot record.")
+        symbol = row.get("symbol")
+        identifier = row.get("id" if fills else "orderId")
+        if (not isinstance(symbol, str) or not symbol.strip()
+                or (market and symbol != market["id"])
+                or not str(identifier).isdigit() or (symbol, str(identifier)) in seen):
+            raise BinanceConfigError("Missing, repeated or mismatched Binance spot identity.")
+        if fills:
+            if not str(row.get("orderId")).isdigit() or not isinstance(row.get("isBuyer"), bool):
+                raise BinanceConfigError("Missing Binance execution order or direction.")
+            if (type(row.get("time")) is not int or row["time"] <= 0
+                    or not valid_price(row.get("qty")) or not valid_price(row.get("price"))):
+                raise BinanceConfigError("Invalid Binance execution timestamp, quantity or price.")
+            _check_spot_cost(row, market)
+            if "commission" in row or "commissionAsset" in row:
+                currency = row.get("commissionAsset")
+                try:
+                    fee = Decimal(str(row.get("commission")))
+                except InvalidOperation as exc:
+                    raise BinanceConfigError("Invalid Binance execution fee.") from exc
+                if not fee.is_finite() or fee < 0 or not isinstance(currency, str) or not currency.strip():
+                    raise BinanceConfigError("Invalid Binance execution fee or currency.")
+        seen.add((symbol, str(identifier)))
+    return raw
+
+
+def get_open_orders(
+    config: BinanceConfig | None = None, *, include_executions: bool = False, symbol: str | None = None,
+) -> dict[str, Any]:
+    """Read all spot orders or one pair and its latest available fills.
+
+    Args:
+        config: Selected spot profile.
+        include_executions: Request recent personal trades for the pair.
+        symbol: Optional spot pair, required for fills.
+
+    Returns:
+        Explicitly scoped open orders and, when requested, recent trades.
+
+    Raises:
+        BinanceConfigError: Missing pair for fills or invalid broker data.
     """
     cfg = config or load_config()
     _reject_unsupported_usdm_surface(cfg)
     _assert_host(cfg)
+    pair = normalize_symbol(symbol) if symbol is not None else None
+    if (include_executions and not pair) or (pair is not None and not re.fullmatch(r"[^/:\s]+/[^/:\s]+", pair)):
+        raise BinanceConfigError("Provide a Binance spot symbol such as BTC-USDT for executions.")
     ex = _exchange(cfg)
-    symbol_required = _symbol_required_errors()
-    result: dict[str, Any] = {
-        "status": "ok",
-        "profile": cfg.profile,
-        "is_testnet": cfg.is_testnet,
-        "paper_guard": "host_separated",
+    ex.load_markets()
+    market = ex.market(pair) if pair else None
+    if pair and (not market or not market.get("spot") or market.get("symbol") != pair or not market.get("id")):
+        raise BinanceConfigError("Select an exact Binance spot pair.")
+    params = {"symbol": market["id"]} if market else {}
+    raw = _spot_records(_read_with_clock_retry(ex, lambda: ex.privateGetOpenOrders(dict(params))), market)
+    orders = ex.parse_orders(raw, market)
+    if len(orders) != len(raw) or any(
+        not row.get("symbol") or (pair and row["symbol"] != pair)
+        or row.get("side") not in {"buy", "sell"} or not row.get("status")
+        or not valid_price(row.get("amount")) for row in orders
+    ):
+        raise BinanceConfigError("Incomplete Binance open orders.")
+    result = {
+        "status": "ok", "profile": cfg.profile, "is_testnet": cfg.is_testnet,
+        "paper_guard": "host_separated", "symbol": pair,
+        "open_orders": [_order_to_dict(item) for item in orders],
     }
-    # Only the "this call needs a symbol" family degrades to a note; auth /
-    # network / rate-limit errors must propagate so the caller sees a real
-    # failure instead of a misleading status:ok with an empty list.
-    try:
-        open_orders = ex.fetch_open_orders()
-        result["open_orders"] = [_order_to_dict(item) for item in _as_iter(open_orders)]
-    except symbol_required as exc:
-        result["open_orders"] = []
-        result["open_orders_note"] = f"fetch_open_orders without a symbol failed: {exc}"
     if include_executions:
-        try:
-            trades = ex.fetch_my_trades()
-            result["executions"] = [_trade_to_dict(item) for item in _as_iter(trades)]
-        except symbol_required as exc:
-            result["executions"] = []
-            result["executions_note"] = f"fetch_my_trades without a symbol failed: {exc}"
+        raw = _spot_records(_read_with_clock_retry(ex, lambda: ex.privateGetMyTrades(dict(params))), market, fills=True)
+        trades = ex.parse_trades(raw, market)
+        if len(trades) != len(raw) or any(
+            row.get("symbol") != pair or row.get("side") not in {"buy", "sell"}
+            or not valid_price(row.get("price")) or not valid_price(row.get("amount"))
+            for row in trades
+        ):
+            raise BinanceConfigError("Incomplete Binance spot executions.")
+        # CCXT can sort results. Join by trade ID, never by order or position.
+        sources = {str(row["id"]): row for row in raw}
+        executions = []
+        for trade in trades:
+            source = sources.pop(str(trade.get("id")), None)
+            if (source is None or str(source["orderId"]) != str(trade.get("order"))
+                    or trade["side"] != ("buy" if source["isBuyer"] else "sell")
+                    or source.get("time") != trade.get("timestamp")
+                    or float(source["quoteQty"]) != trade.get("cost")
+                    or float(source["qty"]) != trade["amount"] or float(source["price"]) != trade["price"]):
+                raise BinanceConfigError("Mismatched Binance spot execution.")
+            executions.append(_trade_to_dict(trade, source))
+        result["executions"] = executions
     return result
 
 
@@ -408,10 +550,15 @@ def get_quote(symbol: str, *, config: BinanceConfig | None = None, **_: Any) -> 
     cfg = config or load_config()
     _reject_unsupported_usdm_surface(cfg)
     _assert_host(cfg)
-    ex = _public_exchange(cfg)
     clean = normalize_symbol(symbol)
+    ex = _public_exchange(cfg, clean)
     ticker = ex.fetch_ticker(clean)
-    return {
+    if _obj_get(ticker, "symbol") != clean or not valid_price(_obj_get(ticker, "last")):
+        return {"status": "error", "error": "Invalid Binance ticker", "symbol": clean, "quote": {}}
+    if not valid_ticker_time(_obj_get(ticker, "timestamp")):
+        return {"status": "error", "symbol": clean, "quote": {},
+                "error": "Binance needs a ticker timestamp within the past day. Check the clock and refresh."}
+    result = {
         "status": "ok",
         "symbol": clean,
         "quote": {
@@ -424,6 +571,9 @@ def get_quote(symbol: str, *, config: BinanceConfig | None = None, **_: Any) -> 
             "time": str(_obj_get(ticker, "timestamp", "")),
         },
     }
+    if not valid_spot_quote(result["quote"]):
+        return {"status": "error", "error": "Inconsistent spot ticker. Refresh the quote.", "symbol": result["symbol"], "quote": {}}
+    return result
 
 
 def search_instruments(
@@ -444,7 +594,7 @@ def search_instruments(
     _assert_host(cfg)
 
     requested = normalize_symbol(query)
-    if "/" not in requested:
+    if not _spot_pair(requested):
         return {"status": "ok", "query": query, "instruments": []}
 
     try:
@@ -452,7 +602,12 @@ def search_instruments(
     except (TypeError, ValueError, OverflowError):
         bounded_limit = 10
 
-    markets = _public_exchange(cfg).load_markets()
+    try:
+        markets = _public_exchange(cfg, requested).markets
+    except BinanceDependencyError:
+        raise
+    except _require_ccxt().BadSymbol:
+        return {"status": "ok", "query": query, "instruments": []}
     if not isinstance(markets, Mapping):
         raise BinanceConfigError("Binance load_markets returned a non-mapping payload")
 
@@ -465,6 +620,8 @@ def search_instruments(
             continue
         if raw_market.get("spot") is False or raw_market.get("active") is False:
             continue
+        if raw_market.get("spot") is not True or raw_market.get("active") is not True:
+            raise BinanceConfigError("Binance spot listing has no confirmed activity status")
         base, quote = native_symbol.split("/", 1)
         instruments.append(
             {
@@ -505,32 +662,27 @@ def get_historical_bars(
     cfg = config or load_config()
     _reject_unsupported_usdm_surface(cfg)
     _assert_host(cfg)
-    ex = _public_exchange(cfg)
+    timeframe = _TIMEFRAME_MAP.get(period.strip())
+    if not timeframe or int(limit) < 1:
+        return {"status": "error", "error": "Unsupported Binance period or limit", "bars": []}
     clean = normalize_symbol(symbol)
-    timeframe = _TIMEFRAME_MAP.get(period.strip(), "1d")
-    bars = ex.fetch_ohlcv(clean, timeframe=timeframe, limit=int(limit))
+    ex = _public_exchange(cfg, clean)
+    raw = ex.fetch_ohlcv(clean, timeframe=timeframe, limit=int(limit))
+    bars = [_ohlcv_to_dict(item) for item in _as_iter(raw)]
+    if not valid_bars(bars, period=timeframe):
+        return {"status": "error", "error": "Missing or invalid Binance candles", "bars": []}
     return {
         "status": "ok",
         "symbol": clean,
         "period": period,
-        "bars": [_ohlcv_to_dict(item) for item in _as_iter(bars)],
+        "requested_limit": int(limit), "returned_count": len(bars),
+        "bars": bars,
     }
 
 
 # ---------------------------------------------------------------------------
 # Order placement (write path; guarded by host separation + profile readonly)
 # ---------------------------------------------------------------------------
-
-#: ccxt ``timeInForce`` values Binance spot accepts for limit orders. Binance
-#: has no DAY policy; the unified ``"day"`` intent maps to GTC, which is the
-#: Binance default and the closest equivalent.
-_TIME_IN_FORCE_MAP = {
-    "day": "GTC",
-    "gtc": "GTC",
-    "ioc": "IOC",
-    "fok": "FOK",
-}
-
 
 def place_order(
     config: BinanceConfig | None = None,
@@ -566,7 +718,7 @@ def place_order(
             with ``quantity``.
         order_type: ``"market"`` or ``"limit"``.
         limit_price: Required when ``order_type`` is ``"limit"``.
-        time_in_force: Limit-order policy; ``"day"`` maps to Binance GTC.
+        time_in_force: Explicit gtc, ioc or fok for limits.
 
     Returns:
         On success: ``{"status": "ok", "order_id": str, "symbol", "side",
@@ -581,6 +733,8 @@ def place_order(
             "status": "error",
             "error": "Binance USD-M Shadow Account is read-only",
         }
+    if refusal := write_profile_error(cfg.profile):
+        return refusal
 
     side_clean = str(side or "").strip().lower()
     if side_clean not in ("buy", "sell"):
@@ -597,16 +751,20 @@ def place_order(
 
     qty_value = _to_float(quantity) if qty_given else None
     notional_value = _to_float(notional) if notional_given else None
-    if qty_given and (qty_value is None or qty_value <= 0):
+    if qty_given and not valid_price(quantity):
         return {"status": "error", "error": "quantity must be a positive number."}
-    if notional_given and (notional_value is None or notional_value <= 0):
+    if notional_given and not valid_price(notional):
         return {"status": "error", "error": "notional must be a positive number."}
+
+    error = order_terms_error("binance", cfg.profile, order_type, limit_price, time_in_force)
+    if error:
+        return {"status": "error", "error": error}
 
     if type_clean == "limit":
         if notional_given:
             return {"status": "error", "error": "limit orders require 'quantity', not 'notional'."}
         price_value = _to_float(limit_price)
-        if price_value is None or price_value <= 0:
+        if not valid_price(limit_price):
             return {"status": "error", "error": "limit orders require a positive 'limit_price'."}
     else:
         price_value = None
@@ -621,15 +779,12 @@ def place_order(
         return {"status": "error", "error": str(exc)}
 
     clean_symbol = normalize_symbol(symbol)
-    if not clean_symbol or "/" not in clean_symbol:
+    if not re.fullmatch(r"[A-Z0-9]+/[A-Z0-9]+", clean_symbol):
         return {"status": "error", "error": f"could not resolve a valid trading pair from symbol '{symbol}'."}
 
     params: dict[str, Any] = {}
     if type_clean == "limit":
-        tif = _TIME_IN_FORCE_MAP.get(str(time_in_force or "").strip().lower())
-        if tif is None:
-            return {"status": "error", "error": "time_in_force must be one of 'day', 'gtc', 'ioc', 'fok'."}
-        params["timeInForce"] = tif
+        params["timeInForce"] = time_in_force.strip().upper()
         amount: float | None = qty_value
         price: float | None = price_value
     elif notional_given:
@@ -646,9 +801,15 @@ def place_order(
     try:
         ex = _exchange(cfg)
         order = ex.create_order(clean_symbol, type_clean, side_clean, amount, price, params)
-    except Exception as exc:  # noqa: BLE001 - surface any ccxt/auth/network error as fail-closed
+    except BinanceConfigError as exc:
         return {"status": "error", "error": str(exc)}
+    except Exception:  # CCXT errors can carry signed requests or private response data.
+        return {"status": "error", "error": "Binance request unconfirmed. Check the order book before retrying."}
 
+    if (not isinstance(order, Mapping) or not re.fullmatch(r"[0-9]+", str(order.get("id")))
+            or order.get("symbol") != clean_symbol or order.get("side") != side_clean
+            or order.get("status") not in ("open", "closed")):
+        return {"status": "error", "error": "Unconfirmed Binance response. Check broker orders before retrying."}
     return {
         "status": "ok",
         "order_id": str(_obj_get(order, "id", "")),
@@ -657,6 +818,7 @@ def place_order(
         "profile": cfg.profile,
         "is_testnet": cfg.is_testnet,
         "paper_guard": "host_separated",
+        "time_in_force": time_in_force.strip().lower() if type_clean == "limit" else None,
         "order_type": str(_obj_get(order, "type", type_clean)),
         "order_status": str(_obj_get(order, "status", "")),
         "filled": _obj_get(order, "filled"),
@@ -690,10 +852,12 @@ def cancel_order(
             "status": "error",
             "error": "Binance USD-M Shadow Account is read-only",
         }
+    if refusal := write_profile_error(cfg.profile):
+        return refusal
 
     order_id_clean = str(order_id or "").strip()
-    if not order_id_clean:
-        return {"status": "error", "error": "order_id is required to cancel an order."}
+    if not re.fullmatch(r"[0-9]+", order_id_clean):
+        return {"status": "error", "error": "A numeric Binance spot order_id is required to cancel an order."}
     if symbol is None or not str(symbol).strip():
         return {"status": "error", "error": "Binance cancel requires symbol."}
 
@@ -703,17 +867,27 @@ def cancel_order(
         return {"status": "error", "error": str(exc)}
 
     clean_symbol = normalize_symbol(symbol)
-    if not clean_symbol or "/" not in clean_symbol:
+    if not re.fullmatch(r"[A-Z0-9]+/[A-Z0-9]+", clean_symbol):
         return {"status": "error", "error": f"could not resolve a valid trading pair from symbol '{symbol}'."}
 
     try:
         ex = _exchange(cfg)
         order = ex.cancel_order(order_id_clean, clean_symbol)
-    except Exception as exc:  # noqa: BLE001 - surface any ccxt/auth/network error as fail-closed
+    except BinanceConfigError as exc:
         return {"status": "error", "error": str(exc)}
+    except Exception:  # CCXT errors can carry signed requests or private response data.
+        return {"status": "error", "cancel_state": "unknown",
+                "error": "Binance request unconfirmed. Check the order book before retrying."}
 
+    if (not isinstance(order, Mapping) or order.get("symbol") != clean_symbol
+            or str(order.get("id")) != order_id_clean
+            or order.get("status") != "canceled"):
+        return {"status": "error", "cancel_state": "unknown",
+                "error": "Cancellation unconfirmed. Check the Binance order book."}
     return {
         "status": "ok",
+        "cancel_state": "confirmed",
+        "cancellation_confirmed": True,
         "order_id": str(_obj_get(order, "id", order_id_clean)),
         "symbol": _obj_get(order, "symbol", clean_symbol),
         "side": str(_obj_get(order, "side", "")),
@@ -735,18 +909,6 @@ def _require_ccxt() -> ModuleType:
     except ModuleNotFoundError as exc:
         raise BinanceDependencyError("ccxt is not installed; run `pip install ccxt`.") from exc
     return ccxt
-
-
-def _symbol_required_errors() -> tuple[type[BaseException], ...]:
-    """ccxt exception classes that mean "this call needs a symbol" (degrade-only).
-
-    Auth/network/rate-limit errors are deliberately excluded so they propagate
-    rather than being masked as a status:ok note.
-    """
-    ccxt = _require_ccxt()
-    names = ("ArgumentsRequired", "BadSymbol", "NotSupported")
-    classes = tuple(getattr(ccxt, n) for n in names if hasattr(ccxt, n))
-    return classes or (ValueError,)
 
 
 def _utc_now() -> datetime:
@@ -795,17 +957,30 @@ def _read_with_clock_retry(exchange: Any, read: Callable[[], Any]) -> Any:
         return read()
 
 
-def _public_exchange(cfg: BinanceConfig):
+def _spot_pair(pair: str) -> bool:
+    base, _, quote = pair.partition("/")
+    return base.isalnum() and quote.isalnum()
+
+
+def _public_exchange(cfg: BinanceConfig, pair: str):
     """Use the selected Binance host without credentials for public market data.
 
     CCXT otherwise loads Binance currencies through a signed SAPI request when
     market loading sees an API key, even for an ordinary public ticker.
     """
-    return _exchange(replace(cfg, api_key="", api_secret=""))
+    if not _spot_pair(pair):
+        raise BinanceConfigError("Use an exact Binance spot pair such as BTC-USDT.")
+    ex = _exchange(replace(cfg, api_key="", api_secret=""))
+    # CCXT reuses the loaded markets on this single-request client. Fetch
+    # only this listing rather than parsing the entire spot directory.
+    ex.options["adjustForTimeDifference"] = False
+    ex.load_markets(params={"symbol": pair.replace("/", "")})
+    return ex
 
 
 def _exchange(cfg: BinanceConfig):
     """Build a ccxt Binance client bound to the configured market/environment."""
+    _assert_host(cfg)
     ccxt = _require_ccxt()
     client_config: dict[str, Any] = {
         "apiKey": cfg.api_key,
@@ -825,6 +1000,7 @@ def _exchange(cfg: BinanceConfig):
         # This read deliberately lists every symbol. Acknowledge CCXT's
         # client-side weight warning; its rate limiter remains enabled and
         # real exchange/auth/network failures still propagate to the caller.
+        client_config["options"]["fetchMarkets"] = {"types": ["spot"]}
         client_config["options"]["fetchOpenOrders"] = {"warnWithoutSymbol": False}
     # ``requests``/ccxt does not consistently inherit the macOS System Proxy.
     # urllib resolves both conventional proxy environment variables and the
@@ -846,30 +1022,45 @@ def _exchange(cfg: BinanceConfig):
             assert_exchange_endpoints(ex)
         except UsdMObservationError as exc:
             raise BinanceConfigError(str(exc)) from None
+    else:
+        _bind_spot_endpoints(ex, cfg)
     return ex
 
 
 def _assert_host(cfg: BinanceConfig) -> None:
-    """Fail closed when the resolved host does not match the declared environment.
+    """Check fixed broker origins independently of user configuration."""
+    if cfg.profile not in PROFILE_ENVIRONMENTS or cfg.market_type not in {"spot", "usdm"}:
+        raise BinanceConfigError("Unknown Binance profile or market type.")
+    if cfg.market_type == "usdm":
+        if cfg.profile != "live-readonly" or cfg.host != USDM_LIVE_HOST:
+            raise BinanceConfigError("Binance USD-M requires the live-readonly profile.")
+    elif cfg.is_testnet:
+        if cfg.host not in (DEFAULT_TESTNET_HOST, DEFAULT_TESTNET_HOST + "/"):
+            raise BinanceConfigError("Remove the Binance testnet_host override to use the Spot Test Network.")
+    elif cfg.host != LIVE_HOST:
+        raise BinanceConfigError("Binance spot requires the live API host.")
 
-    The host is the authoritative discriminator: testnet keys cannot reach the
-    live host. A live profile must resolve to ``api.binance.com``; a paper
-    profile must resolve to the configured testnet host.
-    """
-    host = (urlparse(cfg.host).hostname or cfg.host or "").lower()
-    if cfg.is_testnet:
-        expected = (urlparse(cfg.testnet_host).hostname or cfg.testnet_host or "").lower()
-        if host != expected:
-            raise BinanceConfigError(
-                f"Configured profile is paper, but the resolved host '{host}' is not the testnet host '{expected}'."
-            )
-        return
-    expected_url = USDM_LIVE_HOST if cfg.market_type == "usdm" else LIVE_HOST
-    expected = urlparse(expected_url).hostname or expected_url
-    if host != expected:
-        raise BinanceConfigError(
-            f"Configured profile is live, but the resolved host '{host}' is not the live host '{expected}'."
-        )
+
+def _bind_spot_endpoints(exchange: Any, cfg: BinanceConfig) -> None:
+    """Constrain the actual post-sandbox CCXT routes before any broker I/O."""
+    urls = getattr(exchange, "urls", None)
+    api = urls.get("api") if isinstance(urls, dict) else None
+    if not isinstance(api, dict) or not {"public", "private"} <= api.keys():
+        raise BinanceConfigError("Missing Binance spot routes. Check the installed CCXT version.")
+    origin = DEFAULT_TESTNET_HOST if cfg.is_testnet else LIVE_HOST
+    # Never carry futures, options or margin-only API families into a spot client.
+    spot = {}
+    for name, url in api.items():
+        if name in {"public", "private", "v1"}:
+            family = "api"
+        elif not cfg.is_testnet and name in {"sapi", "sapiV2", "sapiV3", "sapiV4"}:
+            family = "sapi"
+        else:
+            continue
+        if not isinstance(url, str) or not re.fullmatch(re.escape(origin) + f"/{family}/v[0-9]+", url):
+            raise BinanceConfigError("Unexpected Binance spot endpoint. Check CCXT and the selected environment.")
+        spot[name] = url
+    urls["api"] = spot
 
 
 def _missing_fields(cfg: BinanceConfig) -> list[str]:

@@ -340,3 +340,12 @@ class TestSchemaMigration:
         assert not any(
             "predates columns" in record.message for record in caplog.records
         )
+
+
+def test_pre_definition_database_retains_existing_evidence(tmp_path):
+    path = tmp_path / "old.db"
+    row = _row()
+    EvidenceStore(path).upsert_rows([row])
+    with sqlite3.connect(path) as db:
+        db.execute("ALTER TABLE strategy_regime_evidence DROP COLUMN definition_sha256")
+    assert EvidenceStore(path).get_rows() == [row]

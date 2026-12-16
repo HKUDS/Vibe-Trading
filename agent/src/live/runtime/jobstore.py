@@ -30,6 +30,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+from src.live.state_json import decode_state
 from src.live.paths import broker_dir, live_root
 from src.live.runtime.scheduler import Job
 from src.scheduling.job_files import extract_jobs, fsync_dir
@@ -122,7 +123,7 @@ class JobStore:
             return []
         try:
             raw = self.path.read_text(encoding="utf-8")
-            envelope = json.loads(raw)
+            envelope = decode_state(raw)
             jobs_raw = extract_jobs(envelope)
             return [self._job_from_dict(item) for item in jobs_raw]
         except (OSError, ValueError, KeyError, TypeError) as exc:

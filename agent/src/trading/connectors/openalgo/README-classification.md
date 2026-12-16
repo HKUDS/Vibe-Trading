@@ -30,7 +30,13 @@ read that combines two books (net positions with holdings, orders with trades)
 fails instead of mixing a sandbox book with a live one. Any other `mode` value
 fails closed. Quotes and history always come from the broker's market data and are
 labelled `source: broker_market_data`. The connection test also reports the
-server's `analyze_mode` from `POST /api/v1/analyzer`.
+server's `analyze_mode` from `POST /api/v1/analyzer`. The Boolean flag and
+the analyzer's mode name must agree with the position book. If they disagree,
+check the server mode and retry. A sandbox result is reported as
+`sandbox_positions_checked` even though the connector profile is live.
+An empty position list is valid. Every nonempty row needs a symbol, exchange
+and finite quantity. This check covers a single positions read and grants
+no trading permission.
 
 ## Valuation limits
 

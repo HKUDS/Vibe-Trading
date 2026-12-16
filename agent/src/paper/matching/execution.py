@@ -63,6 +63,26 @@ def position_rejection(side, qty, held, available):
     return None
 
 
+def cash_after_fill(cash, side, qty, price, fee, *, round_notional=False):
+    """Apply the ledger's per-fill rounding during both sizing and settlement.
+
+    Args:
+        cash: Opening cash balance.
+        side: Buy or sell.
+        qty: Filled units.
+        price: Decimal unit price.
+        fee: Total transaction charges.
+        round_notional: Round consideration before computing the balance.
+
+    Returns:
+        Balance after this fill in minor currency units.
+    """
+    notional = qty * price
+    if round_notional:
+        notional = money(notional)
+    return money(cash + (-notional if side == "buy" else notional) - fee)
+
+
 def execute(side, qty, price, fee, *, cash, held, available, basis, spendable=None,
             round_notional=False, allow_sell_deficit=False, cash_first=False) -> Execution:
     """Decide one fill before either ledger mutates.
@@ -89,10 +109,7 @@ def execute(side, qty, price, fee, *, cash, held, available, basis, spendable=No
     if qty <= 0:
         raise ValueError("execution quantity must be positive")
     buying = side == "buy"
-    notional = qty * price
-    if round_notional:
-        notional = money(notional)
-    balance = money(cash + (-notional if buying else notional) - fee)
+    balance = cash_after_fill(cash, side, qty, price, fee, round_notional=round_notional)
     rejection = position_rejection(side, qty, held, available)
     if (cash_first or rejection is None) and (
         (balance < 0 and (buying or not allow_sell_deficit))

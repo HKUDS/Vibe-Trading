@@ -6,6 +6,12 @@ from subprocess import SubprocessError
 from uuid import uuid4
 
 
+def _movements(text):
+    from src.personal.settlement import journal_json
+
+    return journal_json(text)
+
+
 def add_parser(subparsers):
     """Register paper commands.
 
@@ -21,6 +27,7 @@ def add_parser(subparsers):
     create.add_argument("--interval", choices=["1D", "5m"])
     create.add_argument("--positions", type=json.loads, help="JSON array of opening positions")
     create.add_argument("--snapshot", type=json.loads, help="JSON object containing cash and positions")
+    create.add_argument("--report-sha256", help="Require this exact local report and strategy files")
     create.add_argument("--strategy-ref", help="Backtest run directory")
     create.add_argument("--request-id")
     create.add_argument("--manual", dest="automatic", action="store_false", help="Disable automatic settlement")
@@ -36,6 +43,7 @@ def add_parser(subparsers):
         if name in ("order", "attach", "detach"):
             cmd.add_argument("--request-id")
         if name == "attach":
+            cmd.add_argument("--report-sha256", help="Require this exact local report and strategy files")
             cmd.add_argument("--strategy-ref", required=True)
         elif name == "order":
             cmd.add_argument("--symbol", required=True)
@@ -69,11 +77,11 @@ def add_parser(subparsers):
         if name in ("import", "backtest"):
             cmd.add_argument("--hk-lot-sizes", type=json.loads)
         if name == "import":
-            cmd.add_argument("--journal-path", required=True)
+            cmd.add_argument("--journal-path", required=True, help="Single-market export. For foreign amounts supply currency and fx_CODE per row in market units per foreign unit.")
             cmd.add_argument("--through", required=True)
             cmd.add_argument("--cash", required=True)
-            cmd.add_argument("--flows", type=json.loads)
-            cmd.add_argument("--transfers", type=json.loads)
+            cmd.add_argument("--flows", type=_movements, help="Signed opening cash by session date, at most two decimal places.")
+            cmd.add_argument("--transfers", type=_movements)
             cmd.add_argument("--reconcile-from")
             cmd.add_argument("--initial", type=json.loads)
         if name == "backtest":
@@ -82,7 +90,7 @@ def add_parser(subparsers):
             cmd.add_argument("--robustness", action="store_true")
         if name == "track":
             cmd.add_argument("--snapshot-id")
-            cmd.add_argument("--portfolio-source")
+            cmd.add_argument("--portfolio-source", help="Live connector source with settled cash. Pair with --snapshot-id and reuse both values on retries.")
             cmd.add_argument("--label", required=True)
             cmd.add_argument("--request-id")
     commands.add_parser("simulate", help="Match a snapshot without saving it").add_argument("payload")

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from src.config.paths import get_runtime_root
+from src.research_lab.provenance import evidence_json
 from src.portfolio.compatibility import profile_compatibility
 from src.portfolio.fx import DISPLAY_RATE_CURRENCIES
 from src.portfolio.imports import PortfolioImportStore
@@ -80,7 +81,7 @@ def eligible_profiles() -> list[TradingProfile]:
     Eligibility is decided by
     :func:`src.trading.connections.is_portfolio_connection_profile` so the
     settings gate and source catalog share the same rule: a profile
-    qualifies only when it is read-only *and* declares both ``account.read``
+    needs isolated reads, a supported valuation basis, read-only access and both ``account.read``
     and ``positions.read``. A profile that merely advertises remote tool
     discovery (``mcp.read.discovery``) cannot serve either read, so selecting
     it would produce a source that always fails to refresh.
@@ -116,7 +117,7 @@ def source_catalog(
     for connection in store.public_list():
         source = selected.get(connection["id"])
         profile = profile_by_id(connection["profile_id"])
-        if not is_portfolio_connection_profile(profile):
+        if not is_portfolio_connection_profile(profile) and not (source and (profile.paper_reads_unverified or profile.margin_limits_only)):
             continue
         rows.append(
             {
@@ -141,14 +142,42 @@ def source_catalog(
     return rows
 
 
+class InvalidPortfolioScope(ValueError):
+    """The selected accounts or cash scope cannot be interpreted safely."""
+
+
+def validate_scope_flags(sources: list[dict[str, Any]]) -> None:
+    """Check all switches before migrating legacy sources or opening imports.
+
+    Args:
+        sources: Raw portfolio settings rows.
+
+    Raises:
+        InvalidPortfolioScope: A switch is not a JSON boolean.
+    """
+    for source in sources:
+        if not isinstance(source, dict):
+            raise InvalidPortfolioScope("Each portfolio source must be an object in portfolio.json.")
+        for field in ("enabled", "include_cash"):
+            if type(source.get(field, True)) is not bool:
+                raise InvalidPortfolioScope(f"Set {field} in portfolio.json to true or false without quotes.")
+
+
+class _MixedFundsError(ValueError):
+    """An existing mixed selection can be edited but cannot be saved."""
+
+
 def parse_settings(
     payload: dict[str, Any],
     connection_store: ConnectionStore | None = None,
     import_store: PortfolioImportStore | None = None,
+    *,
+    loading: bool = False,
 ) -> PortfolioSettings:
     """Validate untrusted Web settings against the local connection registry.
 
     Args:
+        loading: Keep ambiguous Paper and margin-only sources disabled on load.
         payload: Raw settings dict from the Web UI, CLI or a settings file.
         connection_store: Local connection registry; a default store is used
             when omitted.
@@ -176,12 +205,12 @@ def parse_settings(
     if len(raw_sources) > 50:
         raise ValueError("at most 50 portfolio sources are allowed")
 
+    validate_scope_flags(raw_sources)
     seen_ids: set[str] = set()
+    environments: set[str] = set()
     imported_portfolios: set[str] = set()
     sources: list[PortfolioSource] = []
     for index, raw in enumerate(raw_sources):
-        if not isinstance(raw, dict):
-            raise ValueError("each portfolio source must be an object")
         connection_id = str(raw.get("connection_id") or raw.get("id") or "").strip().lower()
         if not _SOURCE_ID_RE.fullmatch(connection_id):
             raise ValueError(f"invalid portfolio connection id: {connection_id or '?'}")
@@ -193,6 +222,7 @@ def parse_settings(
             if connection_id in seen_ids:
                 raise ValueError("portfolio source ids must be unique")
             if raw.get("enabled", True):
+                environments.add("import")
                 groups = {row["portfolio_id"] for row in imported["positions"]}
                 if groups & imported_portfolios:
                     raise ValueError("selected extraETF exports contain overlapping Portfolio IDs; replace the older source")
@@ -201,7 +231,7 @@ def parse_settings(
             if not label or len(label) > 80 or any(ord(c) < 32 for c in label):
                 raise ValueError("portfolio source labels must contain 1 to 80 printable characters")
             seen_ids.add(connection_id)
-            sources.append(PortfolioSource(connection_id, label, bool(raw.get("enabled", True)),
+            sources.append(PortfolioSource(connection_id, label, raw.get("enabled", True),
                                            int(raw.get("order", index)), False, "extraetf"))
             continue
         legacy_profile_id = str(raw.get("profile_id") or "").strip().lower()
@@ -215,7 +245,23 @@ def parse_settings(
         else:
             connection = store.get(connection_id)
         profile = profile_by_id(connection.profile_id)
-        if profile not in eligible_profiles():
+        enabled = raw.get("enabled", True)
+        if profile.readonly and profile.paper_reads_unverified:
+            if enabled and not loading:
+                raise ValueError(
+                    f"{connection_id} may read real balances. Use a live read-only connection "
+                    "for real holdings or an isolated Paper account for simulation."
+                )
+            enabled = False
+        elif profile.readonly and profile.margin_limits_only:
+            if enabled and not loading:
+                raise ValueError(
+                    f"{connection_id} is not eligible for Portfolio. The broker reports margin limits "
+                    "without reconciled account equity. "
+                    "Use the separate broker reads or import a holdings export instead."
+                )
+            enabled = False
+        elif profile not in eligible_profiles():
             raise ValueError(f"connection is not eligible for read-only portfolios: {connection_id}")
         if connection_id in seen_ids:
             raise ValueError("portfolio connection ids must be unique")
@@ -223,15 +269,19 @@ def parse_settings(
         if not label or len(label) > 80 or any(ord(character) < 32 for character in label):
             raise ValueError("portfolio source labels must contain 1 to 80 printable characters")
         seen_ids.add(connection_id)
+        if enabled:
+            environments.add(profile.environment)
         sources.append(
             PortfolioSource(
                 connection_id=connection_id,
                 label=label,
-                enabled=bool(raw.get("enabled", True)),
+                enabled=enabled,
                 order=int(raw.get("order", index)),
-                include_cash=bool(raw.get("include_cash", True)),
+                include_cash=raw.get("include_cash", True),
             )
         )
+    if not loading and "paper" in environments and len(environments) > 1:
+        raise _MixedFundsError("Select Paper or live/imported accounts separately before saving.")
     return PortfolioSettings(
         display_currency=currency,
         sources=tuple(sorted(sources, key=lambda item: (item.order, item.id))),
@@ -273,14 +323,18 @@ class PortfolioSettingsStore:
         """
         if self.path.exists():
             try:
-                payload = json.loads(self.path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError) as exc:
+                payload = evidence_json(self.path.read_text(encoding="utf-8"))
+            except (OSError, ValueError, RecursionError) as exc:
                 raise ValueError(f"invalid portfolio settings: {exc}") from exc
             if not isinstance(payload, dict):
                 raise ValueError("invalid portfolio settings: root must be an object")
-            settings = parse_settings(payload, self.connection_store, self.import_store)
+            settings = parse_settings(payload, self.connection_store, self.import_store, loading=True)
             if any("profile_id" in source for source in payload.get("sources", [])):
-                self.save(settings)
+                try:
+                    self.save(settings)
+                except _MixedFundsError:
+                    # Keep the original file until the owner chooses a scope.
+                    return settings
             return settings
 
         settings = PortfolioSettings()
@@ -313,7 +367,8 @@ class PortfolioSettingsStore:
                 handle.flush()
                 os.fsync(handle.fileno())
             os.chmod(temporary, 0o600)
-            os.replace(temporary, self.path)
+            with self.connection_store._locked():
+                os.replace(temporary, self.path)
         finally:
             if os.path.exists(temporary):
                 os.unlink(temporary)

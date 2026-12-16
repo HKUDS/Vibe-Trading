@@ -8,6 +8,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import exchange_calendars
+from pandas.tseries.holiday import Holiday, USColumbusDay, sunday_to_monday
 import yaml
 
 _CONFIG = yaml.safe_load(Path(__file__).with_name("calendars_extra.yaml").read_text(encoding="utf-8"))
@@ -78,6 +79,21 @@ def local_day(market: str, instant: datetime) -> date:
     return utc(instant).astimezone(ZoneInfo(_CONFIG["markets"][market]["timezone"])).date()
 
 
+def close_date_bound(market: str, cursor: datetime) -> date:
+    """Bound dated ledger closes by the settlement clock, including early closes.
+
+    Args:
+        market: Strategy exchange.
+        cursor: Aware ledger settlement instant.
+
+    Returns:
+        Inclusive upper date bound. The bound itself may be a non-trading day.
+    """
+    day = local_day(market, cursor)
+    current = session(market, day)
+    return day - _DAY if current and cursor < current.closes else day
+
+
 @cache
 def session(market: str, day: date) -> Session | None:
     """Return a known or tentative session on the exchange date.
@@ -130,6 +146,52 @@ def next_session(market: str, day: date) -> Session:
     while (candidate := session(market, day)) is None:
         day += _DAY
     return candidate
+
+
+# These are trading days but not regular USD settlement days. A Saturday
+# Veterans Day does not close the Federal Reserve on the preceding Friday.
+_US_BANK_ONLY = (USColumbusDay, Holiday("Veterans Day", month=11, day=11, observance=sunday_to_monday))
+US_SETTLEMENT_VERSION = "us-bank-days-v1"
+_HK_HALF_DAY_FROM = _CONFIG["markets"]["hk"]["half_day_settlement_from"]
+HK_SETTLEMENT_VERSION = f"hk-half-day-settlement-from-{_HK_HALF_DAY_FROM}"
+
+
+@cache
+def _bank_closures(year):
+    return frozenset(
+        stamp.date()
+        for rule in _US_BANK_ONLY
+        for stamp in rule.dates(date(year, 1, 1), date(year, 12, 31))
+    )
+
+
+def sale_release(market: str, trade: Session, lag: int) -> Session:
+    """Find the local opening at which reserved sale proceeds become available.
+
+    Args:
+        market: Market of the sold instrument.
+        trade: Execution session.
+        lag: Number of eligible sessions after the sale.
+
+    Returns:
+        The release session, or the trade session for immediate reuse.
+
+    Raises:
+        ValueError: A required settlement session is outside known coverage.
+    """
+    current = trade
+    while lag > 0:
+        current = next_session(market, current.day + _DAY)
+        if not current.scheduled:
+            raise ValueError("Unconfirmed sale settlement session")
+        if market == "us" and current.day in _bank_closures(current.day.year):
+            continue
+        # Test the settlement candidate, not the date the security was sold.
+        if (market == "hk" and current.day < _HK_HALF_DAY_FROM
+                and current.day.isoformat() in _exchange(market).early_closes):
+            continue
+        lag -= 1
+    return current
 
 
 def execution_time(market: str, submitted_at: datetime, *, strategy: bool = False) -> FillTime:
@@ -189,3 +251,23 @@ def elapsed_sessions(market: str, day: date, as_of: datetime, limit: int) -> int
         if current is not None and current.closes + READY_DELAY <= as_of:
             count += 1
     return count
+
+
+def require_sessions(market, start, end, observed):
+    """Check a native daily window against published exchange sessions.
+
+    Args:
+        market: Paper market identifier.
+        start: First requested date, including warmup.
+        end: Last completed date to require.
+        observed: Session dates actually supplied by the data source.
+
+    Raises:
+        ValueError: A confirmed session has no prices in the entire universe.
+    """
+    day = start
+    while day <= end:
+        current = session(market, day)
+        if current is not None and current.scheduled and day not in observed:
+            raise ValueError(f"Missing market session for {market} on {day}. Reload complete daily histories.")
+        day += _DAY

@@ -82,10 +82,13 @@ def start_strategy_process(payload: dict[str, Any]):
         f"import sys; sys.path[:] = {sys.path!r}; "
         "from src.paper.matching.strategy_process import worker_main; worker_main()"
     )
+    from backtest.strategy_replay import CHILD_ENV
+    from src.paper.sandbox import _environment
+
     process = subprocess.Popen(
         [sys.executable, "-B", "-u", "-c", bootstrap],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-        close_fds=True,
+        close_fds=True, env=_environment() | CHILD_ENV,
     )
     connection = StrategyConnection(process.stdout, process.stdin, background=True)
     try:

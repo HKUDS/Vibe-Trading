@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from typing import Any
 
 from src.agent.tools import BaseTool
 from src.tools._arguments import boolean_argument
+from src.tools.trading_read_pages import PAGE_PARAMETER, read_page
 from src.trading.profiles import (
     list_profiles,
     load_selected_profile_id,
@@ -47,6 +49,9 @@ from src.trading.service import (
 
 
 def _json_result(payload: dict[str, Any]) -> str:
+    # The event stream reads the audit ID from a 200-character tool preview.
+    if isinstance(payload, dict) and "status" in payload and isinstance(payload.get("live_action"), dict):
+        payload = {"status": payload["status"], "live_action": payload["live_action"], **payload}
     return json.dumps(payload, ensure_ascii=False)
 
 
@@ -234,35 +239,97 @@ def _etoro_overrides(kwargs: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _connection_page(payload, cursor):
+    """Keep complete profile or observation records within the Agent delivery limit."""
+    from hashlib import sha256
+    from src.config.limits import TOOL_RESULT_LIMIT
+    from src.tools.redaction import redact_tool_result
+
+    evidence = payload.get("evidence")
+    records = payload["profiles"] if evidence is None else evidence["portfolio_reads"]
+    fingerprint = sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:24]
+    offset = 0
+    if cursor is not None:
+        match = re.fullmatch(r"([0-9a-f]{24}):([1-9][0-9]{0,8})", cursor) if isinstance(cursor, str) else None
+        if not match or match[1] != fingerprint or int(match[2]) >= len(records):
+            return _json_result({"status": "error", "error": "Invalid or outdated page_cursor. Restart without it."})
+        offset = int(match[2])
+
+    def encode(stop, index=False):
+        page = dict(payload)
+        if evidence is None:
+            page.update(profiles=records[offset:stop], total_profiles=len(records), offset=offset)
+            if index:
+                page["profile_ids"] = [row["id"] for row in records]
+        else:
+            page["evidence"] = dict(evidence, portfolio_reads=records[offset:stop])
+            if offset or stop < len(records):
+                page.update(total_portfolio_reads=len(records), offset=offset)
+        if stop < len(records):
+            page["next_page_cursor"] = f"{fingerprint}:{stop}"
+        result = _json_result(page)
+        if len(result) <= TOOL_RESULT_LIMIT and len(redact_tool_result(result)) <= TOOL_RESULT_LIMIT:
+            return result
+        return None
+
+    # Include a direct lookup index when it fits beside a complete first row.
+    index = evidence is None and not offset and bool(records) and encode(1, True) is not None
+    if not records:
+        best = encode(0)
+    else:
+        best = None
+        low, high = offset + 1, len(records)
+        while low <= high:
+            mid = (low + high) // 2
+            candidate = encode(mid, index)
+            if candidate is None:
+                high = mid - 1
+            else:
+                best = candidate
+                low = mid + 1
+    return best or _json_result({"status": "error", "error": "Record exceeds Agent limit. Use the connector CLI."})
+
+
 class TradingConnectionsTool(BaseTool):
     """List available trading connector profiles."""
 
     name = "trading_connections"
     description = (
-        "List selectable trading connector profiles and mark the selected one. Read-only; connectors come first, paper/live is a profile attribute."
+        "List read-only pages of connector profiles. Use profile_ids to look up setup by profile_id or "
+        "verification by evidence_for. Repeat the same arguments with next_page_cursor as page_cursor."
     )
-    catalog_summary = "Read-only list of trading connector profiles (paper/live) and the selected one; change it via trading_select_connection."
-    parameters = {"type": "object", "properties": {}, "required": []}
+    catalog_summary = "List Paper/live connector profiles, inspect setup and check dated broker evidence without placing orders."
+    parameters = {"type": "object", "properties": {
+        "profile_id": {"type": "string", "description": "Exact profile ID for setup and declared operations."},
+        "evidence_for": {"type": "string", "description": "Exact built-in ID for mappings, public probes and portfolio reads. No proof of trading access."},
+        "page_cursor": {"type": "string", "description": "Pass next_page_cursor with the same lookup to continue."},
+    }, "required": []}
     repeatable = True
     is_readonly = True
 
-    def execute(self, **_: Any) -> str:
+    def execute(self, **kwargs: Any) -> str:
         """List connector profiles and mark the selected one."""
+        identifier = kwargs.get("profile_id")
+        evidence = kwargs.get("evidence_for")
+        cursor = kwargs.get("page_cursor")
+        if identifier is not None and evidence is not None:
+            return _json_result({"status": "error", "error": "Choose profile_id or evidence_for separately."})
+        if evidence is not None:
+            from src.trading.evidence import capability_evidence
+
+            rows = capability_evidence(evidence)
+            if not rows:
+                return _json_result({"status": "error", "error": "Unknown built-in profile. List profiles first."})
+            return _connection_page({"status": "ok", "evidence": rows[0]}, cursor)
         try:
             selected = load_selected_profile_id()
-            return _json_result(
-                {
-                    "status": "ok",
-                    "selected_profile": selected,
-                    "profiles": [
-                        {
-                            **profile.to_dict(selected=profile.id == selected),
-                            "onboarding": onboarding_dict(profile),
-                        }
-                        for profile in list_profiles()
-                    ],
-                }
-            )
+            profiles = [
+                {**profile.to_dict(selected=profile.id == selected), "onboarding": onboarding_dict(profile)}
+                for profile in list_profiles() if identifier is None or profile.id == identifier
+            ]
+            if not profiles:
+                return _json_result({"status": "error", "error": "Unknown profile. List profiles first."})
+            return _connection_page({"status": "ok", "selected_profile": selected, "profiles": profiles}, cursor)
         except Exception as exc:  # noqa: BLE001
             return _json_result({"status": "error", "error": str(exc)})
 
@@ -296,12 +363,20 @@ class TradingSelectConnectionTool(BaseTool):
             return _json_result({"status": "error", "error": str(exc)})
 
 
+def _read_overrides(kwargs: dict[str, Any]) -> dict[str, Any]:
+    """Omit unset fields on named reads. Tiger account and Toss client_id are vault keys."""
+    options = _overrides(kwargs)
+    if options["connection_id"]:
+        return {k: v for k, v in options.items() if v is not None}
+    return options
+
+
 class TradingCheckTool(BaseTool):
     """Check a trading connector profile."""
 
     name = "trading_check"
-    description = "Check whether a trading connector profile is configured and reachable. This never places orders."
-    catalog_summary = "Read-only readiness check of whether a trading connector profile is configured and reachable; never places orders."
+    description = "Check connector readiness. Remote MCP checks local authorization only. No orders."
+    catalog_summary = "Read-only connector readiness. Remote MCP checks local authorization only."
     parameters = {
         "type": "object",
         "properties": TRADING_COMMON_PARAMETERS,
@@ -312,10 +387,14 @@ class TradingCheckTool(BaseTool):
 
     def execute(self, **kwargs: Any) -> str:
         """Check connector readiness."""
+        from src.trading.verification import ConnectionChanged, check_summary
+
         try:
-            return _json_result(check_connection(_connection(kwargs.get("connection")), **_overrides(kwargs)))
-        except Exception as exc:  # noqa: BLE001
+            return _json_result(check_summary(check_connection, _connection(kwargs.get("connection")), **_read_overrides(kwargs)))
+        except (InvalidTradingArgument, ConnectionChanged) as exc:
             return _json_result({"status": "error", "error": str(exc)})
+        except Exception:
+            return _json_result({"status": "error", "error": "Check the profile and connection settings, then retry."})
 
 
 class TradingAccountTool(BaseTool):
@@ -331,7 +410,12 @@ class TradingAccountTool(BaseTool):
     def execute(self, **kwargs: Any) -> str:
         """Read account summary."""
         try:
-            return _json_result(get_account(_connection(kwargs.get("connection")), **_overrides(kwargs)))
+            result = get_account(_connection(kwargs.get("connection")), **_read_overrides(kwargs))
+            if result.get("connector") == "robinhood":
+                from src.trading.connectors.robinhood.mcp import direct_read
+
+                result = direct_read(result, "account")
+            return _json_result(result)
         except Exception as exc:  # noqa: BLE001
             return _json_result({"status": "error", "error": str(exc)})
 
@@ -342,14 +426,15 @@ class TradingPositionsTool(BaseTool):
     name = "trading_positions"
     description = "Read positions from the selected trading connector profile. Read-only."
     catalog_summary = "Read-only list of current positions on a trading connector; for balances use trading_account."
-    parameters = TradingCheckTool.parameters
+    parameters = {"type": "object", "properties": {**TRADING_COMMON_PARAMETERS, "page_cursor": PAGE_PARAMETER}, "required": []}
     repeatable = True
     is_readonly = True
 
     def execute(self, **kwargs: Any) -> str:
         """Read positions."""
         try:
-            return _json_result(get_positions(_connection(kwargs.get("connection")), **_overrides(kwargs)))
+            return read_page(get_positions, "positions", _connection(kwargs.get("connection")),
+                             _read_overrides(kwargs), kwargs.get("page_cursor"))
         except Exception as exc:  # noqa: BLE001
             return _json_result({"status": "error", "error": str(exc)})
 
@@ -358,13 +443,16 @@ class TradingOrdersTool(BaseTool):
     """Read open orders from a trading connector profile."""
 
     name = "trading_orders"
-    description = "Read open orders from the selected trading connector profile. Read-only."
-    catalog_summary = "Read-only open orders on a trading connector; cancel with trading_cancel_order, past fills in trading_history_deals."
+    description = "Read orders. Robinhood returns broker records without confirmed open status or fills. simulated_pending is a local receipt without a fill or broker submission. Upbit reads broker orders even on Paper. MT5 volume_current is remaining lots. reserved_usd estimates pending exposure. pending_sell_qty is the remaining share count, subject to a fresh position check. Read-only."
+    catalog_summary = "Read broker orders. Robinhood records may include closed orders. Other connectors report open orders."
     parameters = {
         "type": "object",
         "properties": {
             **TRADING_COMMON_PARAMETERS,
-            "include_executions": {"type": "boolean", "default": False, "description": "Also return recent executions (fills) when the connector reports them."},
+            "page_cursor": PAGE_PARAMETER,
+            "symbol": {"type": "string", "description": "Binance spot only. Restrict orders to one pair such as BTC-USDT. Required for Binance fills."},
+            "execution_cursor": {"type": "string", "description": "Trading 212 only. Finish next_page_cursor first. With include_executions, pass next_page_path unchanged on the same connection until null. Each response covers one page. Count fill_quantity per trade, not cumulative filled_quantity."},
+            "include_executions": {"type": "boolean", "default": False, "description": "Request reported activity. KIS reports today in Korea time. Count filled_quantity once per order, including open partials. OKX returns individual fills for the last three days with execution time in UTC milliseconds and signed fees in fee_currency. eToro history is one page of closed positions since history_min_date, without individual fills. Dhan, Shoonya, Zerodha and Longbridge broker reads cover today only, including individual fills. Local Paper receipts have no fills. IBKR local returns the latest correction per fill in the TWS log or current Gateway trading day. Upbit returns cumulative fills per order, including open orders and closed orders created in the last seven days."},
         },
         "required": [],
     }
@@ -374,13 +462,13 @@ class TradingOrdersTool(BaseTool):
     def execute(self, **kwargs: Any) -> str:
         """Read open orders."""
         try:
-            return _json_result(
-                get_open_orders(
-                    _connection(kwargs.get("connection")),
-                    include_executions=boolean_argument(kwargs.get("include_executions", False), field="include_executions"),
-                    **_overrides(kwargs),
-                )
-            )
+            options = _read_overrides(kwargs)
+            options.update(symbol=kwargs.get("symbol"), include_executions=boolean_argument(
+                kwargs.get("include_executions", False), field="include_executions"))
+            if kwargs.get("execution_cursor") is not None:
+                options["execution_cursor"] = kwargs["execution_cursor"]
+            return read_page(get_open_orders, "orders", _connection(kwargs.get("connection")),
+                             options, kwargs.get("page_cursor"))
         except Exception as exc:  # noqa: BLE001
             return _json_result({"status": "error", "error": str(exc)})
 
@@ -415,7 +503,7 @@ class TradingQuoteTool(BaseTool):
                     exchange=str(kwargs.get("exchange") or "SMART"),
                     currency=str(kwargs.get("currency") or "USD"),
                     sec_type=str(kwargs.get("sec_type") or "STK"),
-                    **_overrides(kwargs),
+                    **_read_overrides(kwargs),
                 )
             )
         except Exception as exc:  # noqa: BLE001
@@ -439,9 +527,9 @@ class TradingHistoryTool(BaseTool):
             "period": {
                 "type": "string",
                 "default": "1d",
-                "description": "Bar interval for SDK connectors (broker_sdk): 1m/5m/15m/30m/1h/4h/1d/1w/1M.",
+                "description": "1m is a minute, 1M a month. Alpaca crypto uses closed bars except 1d. eToro supports 1m/5m/10m/15m/30m/1h/4h/1d/1w.",
             },
-            "limit": {"type": "integer", "default": 90, "description": "Number of bars for SDK connectors."},
+            "limit": {"type": "integer", "default": 90, "description": "Maximum SDK bar count. Use returned_count when available to check the actual sample size."},
         },
         "required": ["symbol"],
     }
@@ -451,6 +539,10 @@ class TradingHistoryTool(BaseTool):
     def execute(self, **kwargs: Any) -> str:
         """Read historical bars."""
         try:
+            raw_limit = kwargs.get("limit", 90)
+            limit = _int_or_none(raw_limit, "limit")
+            if isinstance(raw_limit, bool) or limit is None or limit < 1:
+                raise InvalidTradingArgument("limit must be a positive integer")
             return _json_result(
                 get_history(
                     str(kwargs["symbol"]),
@@ -462,9 +554,9 @@ class TradingHistoryTool(BaseTool):
                     bar_size=str(kwargs.get("bar_size") or "1 day"),
                     what_to_show=str(kwargs.get("what_to_show") or "TRADES"),
                     use_rth=boolean_argument(kwargs.get("use_rth", True), field="use_rth"),
-                    period=str(kwargs.get("period") or "1d"),
-                    limit=int(kwargs.get("limit") or 90),
-                    **_overrides(kwargs),
+                    period=str(kwargs.get("period", "1d")),
+                    limit=limit,
+                    **_read_overrides(kwargs),
                 )
             )
         except Exception as exc:  # noqa: BLE001
@@ -498,7 +590,7 @@ class TradingRehabTool(BaseTool):
                 get_rehab(
                     str(kwargs["symbol"]),
                     _connection(kwargs.get("connection")),
-                    **_overrides(kwargs),
+                    **_read_overrides(kwargs),
                 )
             )
         except Exception as exc:  # noqa: BLE001
@@ -538,7 +630,7 @@ class TradingCapitalFlowTool(BaseTool):
                     str(kwargs["symbol"]),
                     _connection(kwargs.get("connection")),
                     period_type=str(kwargs.get("period_type") or "INTRADAY"),
-                    **_overrides(kwargs),
+                    **_read_overrides(kwargs),
                 )
             )
         except Exception as exc:  # noqa: BLE001
@@ -574,7 +666,7 @@ class TradingCapitalDistributionTool(BaseTool):
                 get_capital_distribution(
                     str(kwargs["symbol"]),
                     _connection(kwargs.get("connection")),
-                    **_overrides(kwargs),
+                    **_read_overrides(kwargs),
                 )
             )
         except Exception as exc:  # noqa: BLE001
@@ -618,7 +710,7 @@ class TradingHistoryDealsTool(BaseTool):
                     str(kwargs["end"]),
                     _connection(kwargs.get("connection")),
                     code=str(kwargs.get("code") or ""),
-                    **_overrides(kwargs),
+                    **_read_overrides(kwargs),
                 )
             )
         except Exception as exc:  # noqa: BLE001
@@ -656,7 +748,7 @@ class TradingAccCashFlowTool(BaseTool):
                 get_acc_cash_flow(
                     str(kwargs["clearing_date"]),
                     _connection(kwargs.get("connection")),
-                    **_overrides(kwargs),
+                    **_read_overrides(kwargs),
                 )
             )
         except Exception as exc:  # noqa: BLE001
@@ -698,7 +790,7 @@ class TradingFinancialsTool(BaseTool):
                     _connection(kwargs.get("connection")),
                     statement_type=str(kwargs.get("statement_type") or "INCOME"),
                     num=int(kwargs.get("num") or 20),
-                    **_overrides(kwargs),
+                    **_read_overrides(kwargs),
                 )
             )
         except Exception as exc:  # noqa: BLE001
@@ -736,7 +828,7 @@ class TradingEarningsCalendarTool(BaseTool):
                     market=str(kwargs.get("market") or "US"),
                     begin_date=str(kwargs.get("begin_date") or ""),
                     end_date=str(kwargs.get("end_date") or ""),
-                    **_overrides(kwargs),
+                    **_read_overrides(kwargs),
                 )
             )
         except Exception as exc:  # noqa: BLE001
@@ -746,7 +838,7 @@ class TradingEarningsCalendarTool(BaseTool):
 class TradingPlaceOrderTool(BaseTool):
     """Place an order through a trading connector profile.
 
-    Paper profiles place against the broker's sandbox account. Live profiles
+    Paper profiles use a broker sandbox or local simulation. Live profiles
     route through the bounded-autonomy mandate gate (mandate + kill switch +
     fail-closed pre-trade checks + audit) before any order reaches the broker.
     Not read-only; not repeatable (an order must never be silently re-issued).
@@ -755,11 +847,11 @@ class TradingPlaceOrderTool(BaseTool):
     name = "trading_place_order"
     description = (
         "Place an order through the selected trading connector profile. Paper "
-        "profiles trade a sandbox account; live profiles are gated by the user's "
+        "profiles use a sandbox or local simulation. Live profiles are gated by the user's "
         "mandate and kill switch. side is 'buy' or 'sell'; give exactly one of "
         "quantity (units) or notional (account-currency amount)."
     )
-    catalog_summary = "Order-capable: place a buy or sell order; paper uses a sandbox, live is gated by the mandate and kill switch."
+    catalog_summary = "Place a buy or sell order. Paper uses a sandbox or local simulation. Live requires a mandate and active risk checks."
     parameters = {
         "type": "object",
         "properties": {
@@ -775,8 +867,9 @@ class TradingPlaceOrderTool(BaseTool):
                 "description": "Order size as an account-currency amount. Exactly one of quantity/notional.",
             },
             "order_type": {"type": "string", "enum": ["market", "limit"], "default": "market"},
-            "limit_price": {"type": "number", "description": "Required for limit orders."},
-            "time_in_force": {"type": "string", "enum": ["day", "gtc"], "default": "day"},
+            "limit_price": {"type": "number", "description": "Required for limits. Omit for market orders."},
+            "time_in_force": {"type": "string", "enum": ["day", "gtc", "ioc", "fok"], "default": "day",
+                              "description": "Limits: Binance/OKX gtc, ioc or fok. eToro ioc only. Check adapter terms."},
         },
         "required": ["symbol", "side"],
     }
@@ -795,6 +888,9 @@ class TradingPlaceOrderTool(BaseTool):
             # LLMs frequently populate BOTH sizing fields, leaving the unused
             # one at 0; a zero size is never valid, so treat it as absent to
             # preserve the "exactly one of quantity/notional" contract.
+            for field in ("quantity", "notional", "limit_price"):
+                if isinstance(kwargs.get(field), bool):
+                    raise InvalidTradingArgument(f"{field} must be numeric")
             quantity = _num_or_none(kwargs.get("quantity"), "quantity") or None
             notional = _num_or_none(kwargs.get("notional"), "notional") or None
             limit_price = _num_or_none(kwargs.get("limit_price"), "limit_price")
@@ -810,9 +906,9 @@ class TradingPlaceOrderTool(BaseTool):
                     side=str(kwargs.get("side") or ""),
                     quantity=quantity,
                     notional=notional,
-                    order_type=str(kwargs.get("order_type") or "market"),
+                    order_type=str(kwargs.get("order_type", "market")),
                     limit_price=limit_price,
-                    time_in_force=str(kwargs.get("time_in_force") or "day"),
+                    time_in_force=str(kwargs.get("time_in_force", "day")),
                     **overrides,
                 )
             )
@@ -824,7 +920,10 @@ class TradingCancelOrderTool(BaseTool):
     """Cancel an order through a trading connector profile (risk-reducing)."""
 
     name = "trading_cancel_order"
-    description = "Cancel an open order on the selected trading connector profile by order id."
+    description = (
+        "Request cancellation by broker order id. MT5 only removes pending orders and never closes positions. cancel_state=requested acknowledges submission only. "
+        "Check the final broker status before retrying any unknown outcome."
+    )
     catalog_summary = "Order-capable: cancel an open order by id on a trading connector; for eToro close orders use etoro_cancel_close_order."
     parameters = {
         "type": "object",
@@ -949,6 +1048,12 @@ class EtoroClosePositionTool(BaseTool):
     def execute(self, **kwargs: Any) -> str:
         try:
             overrides = _etoro_overrides(kwargs)
+            for field in ("units_to_close", "instrument_id"):
+                if field in kwargs and (kwargs[field] in (None, "") or isinstance(kwargs[field], bool)):
+                    raise InvalidTradingArgument(f"Provide a valid {field} or omit it.")
+            instrument = kwargs.get("instrument_id")
+            if instrument is not None and type(instrument) is not int:
+                raise InvalidTradingArgument("instrument_id must be an integer.")
             units = _num_or_none(kwargs.get("units_to_close"), "units_to_close")
         except InvalidTradingArgument as exc:
             return _json_result({"status": "error", "error": str(exc)})
@@ -957,7 +1062,7 @@ class EtoroClosePositionTool(BaseTool):
                 close_position(
                     kwargs["position_id"],
                     _connection(kwargs.get("connection")),
-                    instrument_id=_int_or_none(kwargs.get("instrument_id"), "instrument_id"),
+                    instrument_id=instrument,
                     units_to_close=units,
                     request_id=_connection(kwargs.get("request_id")),
                     **overrides,
@@ -1080,8 +1185,10 @@ class EtoroCopyPrecheckTool(BaseTool):
     def execute(self, **kwargs: Any) -> str:
         try:
             overrides = _etoro_overrides(kwargs)
+            if type(kwargs.get("parent_cid")) is not int or isinstance(kwargs.get("amount"), bool):
+                raise InvalidTradingArgument("Provide an integer parent_cid and a numeric amount.")
             amount = _finite_float(kwargs["amount"], "amount")
-            parent_cid = _int_or_none(kwargs["parent_cid"], "parent_cid")
+            parent_cid = kwargs["parent_cid"]
         except InvalidTradingArgument as exc:
             return _json_result({"status": "error", "error": str(exc)})
         try:
@@ -1128,8 +1235,10 @@ class EtoroCopyStartTool(BaseTool):
     def execute(self, **kwargs: Any) -> str:
         try:
             overrides = _etoro_overrides(kwargs)
+            if type(kwargs.get("parent_cid")) is not int or isinstance(kwargs.get("amount"), bool):
+                raise InvalidTradingArgument("Provide an integer parent_cid and a numeric amount.")
             amount = _finite_float(kwargs["amount"], "amount")
-            parent_cid = _int_or_none(kwargs["parent_cid"], "parent_cid")
+            parent_cid = kwargs["parent_cid"]
         except InvalidTradingArgument as exc:
             return _json_result({"status": "error", "error": str(exc)})
         try:
@@ -1138,7 +1247,7 @@ class EtoroCopyStartTool(BaseTool):
                     parent_cid,
                     amount,
                     _connection(kwargs.get("connection")),
-                    reference_id=str(kwargs["reference_id"]),
+                    reference_id=kwargs["reference_id"],
                     request_id=_connection(kwargs.get("request_id")),
                     **overrides,
                 )
@@ -1174,7 +1283,7 @@ class EtoroCopyPollTool(BaseTool):
         try:
             return _json_result(
                 etoro_copy_poll(
-                    str(kwargs["reference_id"]),
+                    kwargs["reference_id"],
                     _connection(kwargs.get("connection")),
                     request_id=_connection(kwargs.get("request_id")),
                     **overrides,
@@ -1211,7 +1320,9 @@ class EtoroCopyCloseTool(BaseTool):
     def execute(self, **kwargs: Any) -> str:
         try:
             overrides = _etoro_overrides(kwargs)
-            mirror_id = _int_or_none(kwargs["mirror_id"], "mirror_id")
+            mirror_id = kwargs.get("mirror_id")
+            if type(mirror_id) is not int:
+                raise InvalidTradingArgument("Provide an integer mirror_id.")
         except InvalidTradingArgument as exc:
             return _json_result({"status": "error", "error": str(exc)})
         try:
@@ -1219,7 +1330,7 @@ class EtoroCopyCloseTool(BaseTool):
                 etoro_copy_close(
                     mirror_id,
                     _connection(kwargs.get("connection")),
-                    unregister_type=str(kwargs.get("unregister_type") or "Close"),
+                    unregister_type=kwargs.get("unregister_type", "Close"),
                     request_id=_connection(kwargs.get("request_id")),
                     **overrides,
                 )

@@ -4,22 +4,35 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 import json
 from time import monotonic
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt, StrictInt
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, PositiveInt, StrictInt
 
 from src.config.accessor import get_env_config
 from src.config.paths import get_runtime_root
-from src.paper.ledger import Ledger
+from src.paper.ledger import Ledger, closing_balance
+from src.paper.fees import decimal
 from src.paper.service import OpeningPosition
 from src.paper.prices import Prices, normalize
 from src.tools.path_utils import FileRoots, safe_user_path
 
 from .comparison import change, track
 from .experiment import experiment
-from .store import fetch_frames, terms_for, get_study, ingest, restore_history, store, summary
+from .store import fetch_frames, terms_for, get_study, ingest, restore_history, store, summary, verify_journal
+from .settlement import journal_cash
 from .study import RULES, reconstruct
 from .validation import replay
+
+
+def _session_date(value):
+    if type(value) is date:
+        return value
+    if not isinstance(value, str) or date.fromisoformat(value).isoformat() != value:
+        raise ValueError("Use one YYYY-MM-DD key per session.")
+    return value
+
+
+_SessionDate = Annotated[date, BeforeValidator(_session_date)]
 
 
 class PersonalAction(BaseModel):
@@ -32,8 +45,8 @@ class PersonalAction(BaseModel):
     journal_path: str | None = None
     cash: Decimal | None = Field(None, ge=0, max_digits=18, decimal_places=2)
     through: date | None = None
-    flows: dict[date, Decimal] | None = None
-    transfers: dict[date, dict[str, StrictInt]] | None = None
+    flows: dict[_SessionDate, Annotated[Decimal, BeforeValidator(journal_cash)]] | None = None
+    transfers: dict[_SessionDate, dict[str, StrictInt]] | None = None
     reconcile_from: str | None = None
     initial: list[OpeningPosition] | None = Field(None, max_length=200)
     source_id: str | None = None
@@ -64,20 +77,25 @@ def strategies(*, preview=False):
         rows = []
         seen = set()
         db.execute("BEGIN")
-        for r in db.execute(
-            "SELECT version,source_id,through,market,run_id,report FROM studies ORDER BY stored DESC,rowid DESC"
-        ):
-            info = summary(r)
-            if preview and r["source_id"] not in seen:
-                seen.add(r["source_id"])
-                row = get_study(db, r["source_id"], r["version"])
-                marks = json.loads(row["daily"])[row["through"]]
-                info["opening"] = {
-                    "cash": marks["cash"],
-                    "nav": marks["nav"],
-                    "costs": {c: p["avg_cost"] for c, p in marks["positions"].items()},
-                    "holdings": {c: p["qty"] for c, p in marks["positions"].items()},
-                }
+        for row in db.execute("SELECT * FROM studies ORDER BY rowid DESC"):
+            # Claim the head before validating it. An older version must never
+            # stand in for an unreadable current balance.
+            latest = row["source_id"] not in seen
+            seen.add(row["source_id"])
+            try:
+                verify_journal(db, row)
+                info = summary(row)
+                if preview and latest:
+                    marks = json.loads(row["daily"])[row["through"]]
+                    info["opening"] = {
+                        "cash": marks["cash"],
+                        "nav": marks["nav"],
+                        "costs": {c: p["avg_cost"] for c, p in marks["positions"].items()},
+                        "holdings": {c: p["qty"] for c, p in marks["positions"].items()},
+                    }
+            except (ValueError, TypeError, KeyError, AttributeError):
+                info = {key: row[key] for key in ("version", "source_id", "through", "market")}
+                info.update(error="journal_evidence_unavailable", accepted=False, run_id=None, model=None, quarters=[])
             rows.append(info)
         return rows
 
@@ -96,6 +114,8 @@ def _validate(req, prices, now, deadline):
     model["signal_start"] = prior
     amount = daily[prior]["nav"]
     if req.action == "review":
+        from src.portfolio.attribution import journal_attribution
+        from src.portfolio.journal_returns import JournalReturns
         from .learner import fit
 
         inputs = json.loads(row["inputs"])
@@ -105,7 +125,7 @@ def _validate(req, prices, now, deadline):
         windows = []
         for quarter in report["quarters"]:
             stop = list(daily).index(quarter["test_end"]) + 1
-            candidate, begin = fit(study, stop)
+            candidate, begin = fit(study, stop, version=model["version"])
             candidate["universe"] = {s: d for s, d in study.universe.items() if d <= quarter["test_end"]}
             if model.get("hk_lot_sizes"):
                 candidate["hk_lot_sizes"] = model["hk_lot_sizes"]
@@ -113,33 +133,37 @@ def _validate(req, prices, now, deadline):
                 study, candidate, begin, stop, instruments=instruments, matched=True
             )
             first = quarter["test_start"]
-            previous = daily[max(d for d in daily if d < first)]["nav"]
-            before_paper = previous
-            paper_wealth = 1
-            marks = {
-                r["date"]: float(r["nav_base"]) for r in nav if not r["provisional"] and not r["hindsight"]
-            }
-            wealth = 1
-            for day, mark in daily.items():
-                if first <= day <= quarter["test_end"]:
-                    if previous + mark["flow"] <= 0:
-                        raise ValueError("nonpositive_base")
-                    if day not in marks or before_paper + mark["flow"] <= 0:
-                        raise ValueError("unverifiable_historical_window")
-                    paper_wealth *= marks[day] / (before_paper + mark["flow"])
-                    before_paper = marks[day]
-                    wealth *= mark["nav"] / (previous + mark["flow"])
-                    previous = mark["nav"]
-            windows.append(
-                {
-                    **quarter,
-                    "real_return": wealth - 1,
-                    "paper_return": paper_wealth - 1,
-                    "actual_entries": len(actual),
-                    "fills": len(fills),
-                }
+            days = [d.date().isoformat() for d in study.dates[begin:stop]]
+            if (not days or days[0] != first or days[-1] != quarter["test_end"]
+                    or candidate["train_end"] != quarter["train_end"]
+                    or [r["date"] for r in nav] != days):
+                raise ValueError("unverifiable_historical_window")
+            real = journal_attribution(row["version"], first, days[-1])
+            simulated = JournalReturns()
+            anchor = candidate["signal_start"]
+            opening = study.ledger[anchor]
+            previous = decimal(opening["cash"]) + sum(
+                position["qty"] * decimal(study.frames[symbol].at[anchor, "close"])
+                for symbol, position in opening["positions"].items()
             )
-        return {"windows": windows, "basis": "overlapping_holdouts_matched_inventory_and_flows"}
+            for day, point in zip(days, nav, strict=True):
+                if point["provisional"] or point["hindsight"]:
+                    raise ValueError("unverifiable_historical_window")
+                closing, _, _ = closing_balance(point, base=real["currency"], exact_marks=True)
+                mark = study.ledger[day]
+                flow = decimal(inputs["flows"].get(day, 0)) + sum(
+                    move["qty"] * decimal(move["mark"]) for move in mark.get("transfers", {}).values()
+                )
+                simulated.append(day, previous + flow, closing)
+                previous = closing
+            window = dict(quarter, actual_entries=len(actual), fills=len(fills))
+            for side, result in (("real", real), ("paper", simulated.summary())):
+                window[f"{side}_return"] = result["twr"]
+                if "return_periods" in result:
+                    window[f"{side}_periods"] = result["return_periods"]
+            windows.append(window)
+        return {"version": row["version"], "windows": windows,
+                "basis": "overlapping_holdouts_matched_inventory_and_flows"}
     actions = json.loads(row["inputs"]).get("actions", {})
     if req.target:
         if not req.cash:
@@ -159,6 +183,7 @@ def _validate(req, prices, now, deadline):
         amount,
         actions=actions,
         instruments=instruments,
+        version=row["version"],
         target=req.target,
         robustness=req.robustness,
         hk_lot_sizes=req.hk_lot_sizes,
@@ -236,12 +261,17 @@ def execute(req: PersonalAction, *, roots=None, timeout=300):
             with store(readonly=True) as db:
                 _, metadata = restore_history(get_study(db, req.source_id, req.version))
             portfolio = None
-            if req.snapshot_id or req.portfolio_source:
+            broker_pin = None
+            if req.snapshot_id is not None or req.portfolio_source is not None:
                 if not req.snapshot_id or not req.portfolio_source:
                     raise ValueError("snapshot_and_portfolio_source_required")
                 from src.portfolio.service import PortfolioService
 
-                portfolio = (PortfolioService().snapshot_by_id(req.snapshot_id), req.portfolio_source)
+                service = PortfolioService()
+                snapshot = service.snapshot_by_id(req.snapshot_id)
+                if snapshot is not None:
+                    broker_pin = service.store.shadow_scope(snapshot, req.portfolio_source)
+                portfolio = (snapshot, req.portfolio_source)
             aid = track(
                 ledger,
                 req.source_id,
@@ -251,7 +281,7 @@ def execute(req: PersonalAction, *, roots=None, timeout=300):
                 now,
                 metadata=lambda s, *_: metadata[s],
                 deadline=deadline,
-                portfolio=portfolio,
+                portfolio=portfolio, broker_pin=broker_pin,
                 anchor_version=req.anchor_version,
             )
         else:

@@ -1,3 +1,4 @@
+import { connectorDiagnostic } from "@/lib/connectorDiagnostic";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CheckCircle2, FolderCode, Loader2, PlugZap, Plus, ShieldCheck, Trash2, Wallet, X } from "lucide-react";
@@ -11,7 +12,7 @@ interface Props {
 }
 
 const fieldClass = "w-full rounded-md border bg-background px-3 py-2 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20";
-type TestResult = { ok: boolean; message: string };
+type TestResult = { ok: boolean; neutral?: boolean; message: string };
 
 /**
  * Drawer for the connections that exist only on this computer: create one from
@@ -29,12 +30,25 @@ export function ConnectionCenter({ open, onClose, onChanged }: Props) {
   const [deleteErrors, setDeleteErrors] = useState<Record<string, Error>>({});
   const [testResults, setTestResults] = useState<Record<string, TestResult>>({});
 
+  const generation = useRef(0);
   async function load() {
-    setData(await api.getConnections());
+    const current = ++generation.current;
+    setTestResults({});
+    try {
+      const fresh = await api.getConnections();
+      if (generation.current === current) setData(fresh);
+    } catch (error) {
+      if (generation.current === current) setData(null);
+      throw error;
+    }
   }
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      generation.current++;
+      setTestResults({});
+      return;
+    }
     setMessage(null);
     setDeleteErrors({});
     void load().catch((error) => setMessage(error instanceof Error ? error.message : String(error)));
@@ -83,6 +97,7 @@ export function ConnectionCenter({ open, onClose, onChanged }: Props) {
   }
 
   async function test(connection: LocalConnection) {
+    const currentGeneration = generation.current;
     setBusy(`test:${connection.id}`);
     setTestResults((current) => {
       const next = { ...current };
@@ -91,21 +106,42 @@ export function ConnectionCenter({ open, onClose, onChanged }: Props) {
     });
     try {
       const result = await api.checkConnection(connection.id);
-      const ok = result.report.status === "ok" || result.report.configured === true;
-      const error = typeof result.report.error === "string"
-        ? result.report.error
+      if (currentGeneration !== generation.current) return;
+      const { report } = result;
+      const state = report.connection_state;
+      const remote = connection.transport === "remote_mcp";
+      const matches = result.connection_id === connection.id && report.connection_id === connection.id &&
+        report.profile_id === connection.profile_id && report.environment === connection.environment &&
+        report.transport === connection.transport && report.connector === connection.connector &&
+        report.check_scope !== "override" && report.order_access_verified === false;
+      const ok = matches && result.status === "ok" && report.status === "ok" &&
+        !report.error_code && !report.error && report.configured !== false && report.sdk_installed !== false &&
+        state !== "error" && state !== "not_configured" &&
+        (!remote || (report.oauth_token_present === true && report.configured === true));
+      const scope = remote ? t("runtime.localToken")
+        : state === "setup_checked" ? t("runtime.setupChecked")
+        : state === "account_checked" ? t("runtime.accountChecked")
+        : state === "sandbox_positions_checked" ? t("runtime.sandboxPositionsChecked")
+        : state === "positions_checked" ? t("runtime.positionsChecked")
+        : state === "connected" ? t("runtime.connectedReadOnly") : null;
+      const error = typeof report.error_code === "string"
+        ? connectorDiagnostic(report.error_code, t)
         : t("portfolio.connections.unknownTestError");
+      const warning = connection.paper_reads_unverified || report.paper_reads_unverified ? " · " + t("runtime.unverifiedPaperReads") : "";
       setTestResults((current) => ({
         ...current,
         [connection.id]: {
           ok,
+          neutral: ok && (remote || !scope || state === "setup_checked" || state === "sandbox_positions_checked" || !!warning),
           message: ok
-            ? t("portfolio.connections.testOk", { label: connection.label })
+            ? (scope ? connection.label + " · " + scope : t("portfolio.connections.testOk", { label: connection.label })) + warning
             : t("portfolio.connections.testFailed", { label: connection.label, error }),
         },
       }));
     } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
+      if (currentGeneration !== generation.current) return;
+      const detail = error instanceof ApiError && error.status === 409
+        ? t("portfolio.connections.checkChanged") : t("portfolio.connections.unknownTestError");
       setTestResults((current) => ({
         ...current,
         [connection.id]: {
@@ -149,11 +185,17 @@ export function ConnectionCenter({ open, onClose, onChanged }: Props) {
     <section className="flex h-full w-full max-w-2xl flex-col border-l bg-background shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="connection-center-title">
       <header className="flex items-start justify-between border-b p-5">
         <div><h2 id="connection-center-title" className="text-lg font-semibold">{t("portfolio.connections.title")}</h2><p className="mt-1 text-xs text-muted-foreground">{t("portfolio.connections.subtitle")}</p></div>
-        <button type="button" onClick={onClose} className="rounded-md p-2 hover:bg-muted" aria-label={t("portfolio.connections.close")}><X className="h-4 w-4" /></button>
+        <button type="button" autoFocus onClick={onClose} className="rounded-md p-2 hover:bg-muted" aria-label={t("portfolio.connections.close")}><X className="h-4 w-4" /></button>
       </header>
 
       <div className="flex-1 space-y-6 overflow-y-auto p-5">
         {message ? <div className="rounded-md border bg-muted/30 p-3 text-xs break-words">{message}</div> : null}
+        {data?.duplicate_ids?.length ? (
+          <div role="alert" className="rounded-md border border-danger/30 bg-danger/5 p-3 text-sm text-danger">
+            {t("portfolio.connections.duplicateIds")}
+            <code dir="ltr" className="mt-1 block break-all">{data.duplicate_ids.join(", ")}</code>
+          </div>
+        ) : null}
 
         <section className="rounded-xl border bg-card p-4">
           <div className="flex items-center gap-2"><Plus className="h-4 w-4 text-primary" /><h3 className="font-medium">{t("portfolio.connections.createTitle")}</h3></div>
@@ -163,6 +205,8 @@ export function ConnectionCenter({ open, onClose, onChanged }: Props) {
             <label className="text-xs text-muted-foreground">{t("portfolio.connections.localId")}<input value={connectionId} onChange={(event) => setConnectionId(event.target.value.toLowerCase())} className={`mt-1 ${fieldClass}`} placeholder="my-broker-live" /></label>
             <label className="text-xs text-muted-foreground">{t("portfolio.connections.displayName")}<input value={label} onChange={(event) => setLabel(event.target.value)} className={`mt-1 ${fieldClass}`} placeholder={t("portfolio.connections.displayNamePlaceholder")} /></label>
           </div>
+          {selectedProfile?.margin_limits_only && <p className="text-sm text-warning">{t("runtime.marginLimitsOnly")}</p>}
+          {selectedProfile?.paper_reads_unverified && <p className="text-sm text-warning">{t("runtime.unverifiedPaperReads")}</p>}
           {selectedProfile?.onboarding ? <SetupContract onboarding={selectedProfile.onboarding} /> : null}
           <button type="button" onClick={() => void create()} disabled={!profileId || busy === "create"} className="mt-3 inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-40">{busy === "create" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}{t("portfolio.connections.create")}</button>
         </section>
@@ -199,16 +243,18 @@ function ConnectionCard({ connection, busy, deleteError, testResult, onTest, onD
     setHost(endpoint?.host ?? "");
     setPort(String(endpoint?.port ?? ""));
   }, [endpoint?.host, endpoint?.port]);
+  const credentialsDirty = Object.values(values).some(Boolean);
   const endpointDirty = socketConnection && (host.trim() !== (endpoint?.host ?? "") || port !== String(endpoint?.port ?? ""));
   const endpointValid = host.trim().length > 0 && host.trim().length <= 253
     && !/[\s/\\@?#]/.test(host.trim()) && /^\d+$/.test(port)
     && Number(port) >= 1 && Number(port) <= 65535;
   async function testConnection() {
+    if (credentialsDirty || busy !== null) return;
     if (!socketConnection) {
       await onTest(connection);
       return;
     }
-    if (!endpointValid || busy !== null) return;
+    if (!endpointValid) return;
     setBusy(`test:${connection.id}`);
     setEndpointError(null);
     setMessage(null);
@@ -230,37 +276,40 @@ function ConnectionCard({ connection, busy, deleteError, testResult, onTest, onD
     try {
       try {
         await api.saveConnectionCredentials(connection.id, values);
-        setValues({});
       } finally {
-        // Even a failed vault write may have invalidated the old binding.
+        // A failed multi-field write can still invalidate the old binding.
+        setValues({});
         await onSaved();
       }
       setMessage(t("portfolio.connections.savedVault"));
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
+    } catch {
+      setMessage(t("portfolio.connections.vaultUnconfirmed"));
     } finally {
       setBusy(null);
     }
   }
   return <article className="rounded-xl border bg-card p-4">
-    <div className="flex items-start justify-between gap-3"><div><div className="font-medium">{connection.label}</div><div className="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground"><span>{connection.connector.toUpperCase()}</span><span>·</span><span>{connection.environment === "live" ? t("portfolio.env.live") : t("portfolio.env.paper")}</span><span>·</span><span>{connection.transport}</span></div></div><div className="flex flex-col items-end gap-2"><span className="inline-flex items-center gap-1 rounded-full bg-positive/10 px-2 py-1 text-xs text-positive"><ShieldCheck className="h-3 w-3" />{t("portfolio.connections.readOnly")}</span><PortfolioCompatibilityBadge compatibility={connection.portfolio_compatibility} /></div></div>
+    <div className="flex items-start justify-between gap-3"><div><div className="font-medium">{connection.label}</div><div className="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground"><span>{connection.connector.toUpperCase()}</span><span>·</span><span>{t("portfolio.connections.profile")} · {connection.environment === "live" ? t("portfolio.env.live") : t("portfolio.env.paper")}</span><span>·</span><span>{connection.transport}</span></div></div><div className="flex flex-col items-end gap-2"><span className="inline-flex items-center gap-1 rounded-full bg-positive/10 px-2 py-1 text-xs text-positive"><ShieldCheck className="h-3 w-3" />{t("portfolio.connections.readOnly")}</span><PortfolioCompatibilityBadge compatibility={connection.portfolio_compatibility} /></div></div>
+    {connection.margin_limits_only && <p className="text-sm text-warning">{t("runtime.marginLimitsOnly")}</p>}
+    {connection.paper_reads_unverified && <p className="text-sm text-warning">{t("runtime.unverifiedPaperReads")}</p>}
     {connection.onboarding ? <SetupContract onboarding={connection.onboarding} /> : null}
     {socketConnection ? <fieldset disabled={busy !== null} className="mt-4 grid gap-2 sm:grid-cols-2">
       <label className="text-xs text-muted-foreground">{t("portfolio.connections.host")}<input type="text" value={host} onChange={(event) => setHost(event.target.value)} required maxLength={253} className={`mt-1 ${fieldClass}`} placeholder="127.0.0.1" autoComplete="off" spellCheck={false} /></label>
       <label className="text-xs text-muted-foreground">{t("portfolio.connections.port")}<input type="text" inputMode="numeric" pattern="[0-9]*" value={port} onChange={(event) => setPort(event.target.value)} required maxLength={5} className={`mt-1 ${fieldClass}`} autoComplete="off" /></label>
       {endpointError || connection.endpoint_error ? <p role="alert" className="text-xs text-danger sm:col-span-2">{endpointError ?? connection.endpoint_error}</p> : null}
     </fieldset> : null}
-    {connection.account_selection_required ? <AccountSelector connection={connection} busy={busy} setBusy={setBusy} setMessage={setMessage} onSaved={onSaved} /> : null}
-    {connection.credential_fields.length ? <div className="mt-4 grid gap-2 sm:grid-cols-2">{connection.credential_fields.map((field) => <label key={field.name} className="text-xs text-muted-foreground">{field.label}{field.required ? <span className="ml-1 text-danger">*</span> : <span className="ml-1">{t("portfolio.connections.optional")}</span>}{connection.credential_status[field.name] ? <span className="ml-1 text-positive">{t("portfolio.connections.credentialSaved")}</span> : null}<input type={field.secret ? "password" : "text"} value={values[field.name] ?? ""} onChange={(event) => setValues((current) => ({ ...current, [field.name]: event.target.value }))} className={`mt-1 ${fieldClass}`} placeholder={connection.credential_status[field.name] ? "••••••••" : ""} autoComplete="off" /></label>)}</div> : <p className="mt-3 text-xs text-muted-foreground">{connection.transport === "remote_mcp" ? t("portfolio.connections.oauthNote") : t("portfolio.connections.localNote")}</p>}
-    <div className="mt-4 flex flex-wrap gap-2">{connection.credential_fields.length ? <button type="button" onClick={() => void saveCredentials()} disabled={busy === `credentials:${connection.id}` || !Object.values(values).some(Boolean)} className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs disabled:opacity-40"><ShieldCheck className="h-3.5 w-3.5" />{t("portfolio.connections.saveVault")}</button> : null}<button type="button" onClick={() => void testConnection()} disabled={socketConnection ? busy !== null || !endpointValid : busy === `test:${connection.id}`} className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs">{busy === `test:${connection.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <PlugZap className="h-3.5 w-3.5" />}{t("portfolio.connections.test")}</button><button type="button" onClick={() => void onDelete(connection)} disabled={busy === `delete:${connection.id}`} className="ml-auto inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs text-danger hover:bg-danger/10"><Trash2 className="h-3.5 w-3.5" />{t("portfolio.connections.delete")}</button></div>
+    {(connection.account_selection_required || (socketConnection && !endpointDirty)) ? <AccountSelector key={JSON.stringify(endpoint)} connection={connection} busy={busy} setBusy={setBusy} setMessage={setMessage} onSaved={onSaved} /> : null}
+    {connection.credential_fields.length ? <div className="mt-4 grid gap-2 sm:grid-cols-2">{connection.credential_fields.map((field) => <label key={field.name} className="text-xs text-muted-foreground">{field.label}{field.required ? <span className="ml-1 text-danger">*</span> : <span className="ml-1">{t("portfolio.connections.optional")}</span>}{connection.credential_status[field.name] && !values[field.name] ? <span className="ml-1 text-positive">{t("portfolio.connections.credentialSaved")}</span> : null}<input type={field.secret ? "password" : "text"} disabled={busy === `credentials:${connection.id}`} value={values[field.name] ?? ""} onChange={(event) => setValues((current) => ({ ...current, [field.name]: event.target.value }))} className={`mt-1 ${fieldClass}`} placeholder={connection.credential_status[field.name] ? "••••••••" : ""} autoComplete="off" /></label>)}</div> : <p className="mt-3 text-xs text-muted-foreground">{connection.transport === "remote_mcp" ? t("portfolio.connections.oauthNote") : t("portfolio.connections.localNote")}</p>}
+    {credentialsDirty && <p className="mt-2 text-xs text-warning">{t("portfolio.connections.saveBeforeTest")}</p>}
+    <div className="mt-4 flex flex-wrap gap-2">{connection.credential_fields.length ? <button type="button" onClick={() => void saveCredentials()} disabled={busy !== null || !credentialsDirty} className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs disabled:opacity-40"><ShieldCheck className="h-3.5 w-3.5" />{t("portfolio.connections.saveVault")}</button> : null}<button type="button" onClick={() => void testConnection()} disabled={credentialsDirty || busy !== null || (socketConnection && !endpointValid)} className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs disabled:opacity-40">{busy === `test:${connection.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <PlugZap className="h-3.5 w-3.5" />}{t("portfolio.connections.test")}</button><button type="button" onClick={() => void onDelete(connection)} disabled={busy === `delete:${connection.id}`} className="ml-auto inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs text-danger hover:bg-danger/10"><Trash2 className="h-3.5 w-3.5" />{t("portfolio.connections.delete")}</button></div>
     {deleteError ? <div role="alert" className="mt-3 rounded-md border border-danger/30 bg-danger/5 px-3 py-2 text-xs text-danger break-words">{deleteError instanceof ApiError && deleteError.code === "connection_in_use" ? t("portfolio.connections.deleteInUse") : deleteError.message}</div> : null}
-    {testResult && !endpointDirty ? <div role="status" className={`mt-3 rounded-md border px-3 py-2 text-xs ${testResult.ok ? "border-positive/30 bg-positive/5 text-positive" : "border-danger/30 bg-danger/5 text-danger"}`}>{testResult.message}</div> : null}
-    {connection.credentials_configured ? <div className="mt-3 flex items-center gap-1.5 text-xs text-positive"><CheckCircle2 className="h-3.5 w-3.5" />{t("portfolio.connections.configured")}</div> : null}
+    {testResult && !endpointDirty && !credentialsDirty ? <div role="status" className={`mt-3 rounded-md border px-3 py-2 text-xs ${testResult.neutral ? "border-border bg-muted/40 text-muted-foreground" : testResult.ok ? "border-positive/30 bg-positive/5 text-positive" : "border-danger/30 bg-danger/5 text-danger"}`}>{testResult.message}</div> : null}
+    {connection.credentials_configured && !credentialsDirty ? <div className="mt-3 flex items-center gap-1.5 text-xs text-muted-foreground"><ShieldCheck className="h-3.5 w-3.5" />{t("portfolio.connections.configured")}</div> : null}
   </article>;
 }
 
 /**
- * Picks the one broker account an account-scoped connection (Robinhood) reads.
+ * Picks the broker account a read-only connection uses.
  * The list comes from the broker; nothing is preselected, so a connection never
  * silently reads the broker's default account.
  */
@@ -308,7 +357,7 @@ function AccountSelector({ connection, busy, setBusy, setMessage, onSaved }: { c
     <div className="flex flex-wrap items-start justify-between gap-2">
       <div className="min-w-0">
         <div className="font-medium text-foreground">{t("portfolio.connections.accountTitle")}</div>
-        <p className={`mt-1 ${connection.account_ref ? "text-muted-foreground" : "text-warning"}`}>{connection.account_ref ? t("portfolio.connections.accountCurrent", { last4: connection.account_ref.slice(-4) }) : t("portfolio.connections.accountNone")}</p>
+        <p className={`mt-1 ${connection.account_ref ? "text-muted-foreground" : "text-warning"}`}>{connection.account_ref ? t("portfolio.connections.accountCurrent", { last4: connection.account_ref.slice(-4) }) : t(connection.connector === "futu" ? "portfolio.connections.futuAccount" : connection.transport === "local_tws" ? "portfolio.connections.ibkrAccount" : "portfolio.connections.accountNone")}</p>
       </div>
       <button type="button" onClick={() => void loadAccounts()} disabled={loading} className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs disabled:opacity-40">{loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wallet className="h-3.5 w-3.5" />}{connection.account_ref ? t("portfolio.connections.accountChange") : t("portfolio.connections.accountLoad")}</button>
     </div>

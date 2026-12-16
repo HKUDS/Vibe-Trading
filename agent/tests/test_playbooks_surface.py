@@ -798,3 +798,24 @@ def test_playbook_rest_rejects_nonemail_format(client, rest_store, configured_de
     response = client.post(f"/scheduled-runs/playbooks/{SAMPLE}", json={"delivery_target_ref": ref, "delivery_format": "pdf"})
     assert response.status_code == 422
     assert rest_store.load() == {}
+
+
+def test_playbook_project_attachment_is_explicit_and_checked_before_save(cli_store, capsys):
+    import json
+    from src.projects.shared import get_store
+
+    project = get_store().create_project("Paper tracking", "")
+    args = ["playbook", "create", SAMPLE, "--id", "project-demo", "--project-id"]
+    assert _run_cli([*args, "prj_ffffffffffff"]) == 1
+    capsys.readouterr()
+    assert cli_store.list_jobs() == []
+    assert _run_cli([*args, project.project_id, "--dry-run", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["project_id"] == project.project_id
+    assert cli_store.list_jobs() == []
+    assert _run_cli([*args, project.project_id]) == 0
+    assert project.project_id in capsys.readouterr().out
+    existing = cli_store.get("project-demo")
+    assert existing.project_id == project.project_id
+    assert existing.prompt == get_playbook(SAMPLE).render()
+    assert _run_cli([*args, project.project_id, "--schedule", "60000"]) == 1
+    assert cli_store.get("project-demo") == existing

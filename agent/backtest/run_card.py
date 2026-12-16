@@ -216,6 +216,10 @@ def write_run_card(
         strategy_file = Path(strategy_path)
         if strategy_file.exists() and strategy_file.is_file():
             reproducibility["strategy_hash"] = _file_hash(strategy_file)
+            if not config.get("alpha_portfolio"):
+                from backtest.strategy_replay import runtime_identity
+
+                reproducibility["strategy_runtime"] = runtime_identity(strategy_file.read_text(encoding="utf-8"))
 
     model_provenance, provenance_warnings = _model_provenance(run_dir, config)
     card: dict[str, Any] = {
@@ -230,6 +234,36 @@ def write_run_card(
         "model_provenance": model_provenance,
         "artifacts": _list_artifacts(run_dir),
     }
+    if config.get("idea_id"):
+        card["idea_id"] = config["idea_id"]
+    if "cash_execution" in config and "alpha_portfolio" not in config:
+        card["cash_execution"] = metrics["execution_costs"]
+        card["warnings"].append(
+            "Daily Python cash execution assumes raw bars and declared actions. Long only, prior volume capacity, "
+            "terminal positions marked to market."
+        )
+    if "alpha_portfolio" in config:
+        if reference := config.get("action_reference"):
+            card["action_reference"] = {
+                **{k: reference[k] for k in ("source", "source_sha256", "start", "end")},
+                "symbols": len(reference["codes"]),
+                "events": len(reference["actions"]),
+                "reference_sha256": config["alpha_portfolio"]["reference_sha256"],
+            }
+        card["alpha_portfolio"] = {**config["alpha_portfolio"], "parameters": config["signal_parameters"],
+                                   "execution": metrics["execution_costs"]}
+        card["warnings"].append(
+            ("User-supplied dated membership. " if config["alpha_portfolio"].get("membership")
+             else "Fixed user universe. Historical membership is not verified. ")
+            + ("Native Paper history and dated Yahoo actions. " if config.get("native_source") == "yahoo_native"
+               else "Raw bars with user-supplied splits, cash and retirement terms. " if config.get("corporate_actions")
+               else "No separate corporate-action feed. ")
+            + ("Checked against the supplied event reference. " if reference else "")
+            + "Capacity uses prior volume. Final positions are marked to market. IC uses close-to-close labels."
+        )
+        if any(a.get("cash") and float(a["cash"]) and not a.get("delist") and not a.get("pay_date")
+               for a in config.get("corporate_actions", [])):
+            card["warnings"].append("Missing dividend pay dates. Entitlements remain receivable, excluded from buying power.")
     if calendar_timezone_groups is not None:
         card["calendar_timezone_groups"] = dict(calendar_timezone_groups)
     if unsupported_calendar_timezones:

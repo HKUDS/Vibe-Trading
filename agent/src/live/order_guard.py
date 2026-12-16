@@ -20,10 +20,8 @@ broker call:
 7. ``check_mandate`` — ALLOW (forward via ``super().execute``) / DENY
    (structural: universe|instrument) / PAUSE_FOR_REAUTH (quantitative).
 
-The daily ``trade_counter.json`` is incremented only on a confirmed ALLOW whose
-forwarded broker result is **non-error** (``MCPServerAdapter.call_tool`` returns
-an error envelope, it does not raise — a failed forward never placed an order and
-never consumes a count), with UTC-date rollover. Every decision writes one
+The UTC daily counter covers accepted and unconfirmed submissions. Explicit
+broker refusals leave the count unchanged. Every decision writes one
 live-action audit event via :func:`src.live.audit.write_live_action`, and the
 returned tool_result carries that redacted record under the frozen
 ``"live_action"`` key so the api_server SSE relay can emit a ``live.action``
@@ -42,6 +40,7 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import datetime, timezone
 from typing import Any
 
 from src.config.accessor import get_env_config
@@ -52,12 +51,6 @@ from src.live.advisory import (
     get_advisory_providers,
 )
 from src.live.audit import LiveActionEvent, write_live_action
-from src.live.daily_count import (
-    DailyOrderLockUnavailable,
-    daily_order_lock,
-    increment_daily_count,
-    read_daily_count,
-)
 from src.live.enforcement import (
     BREACH_KIND_INSTRUMENT,
     BREACH_KIND_UNIVERSE,
@@ -66,15 +59,19 @@ from src.live.enforcement import (
     check_mandate,
     instrument_asset_class,
     last_price_usd,
-    mandate_expired,
-)
-from src.live.enforcement import (
-    describe_intent as _describe_intent,
 )
 from src.live.extractors import get_extractor
 from src.live.halt import halt_flag_set
-from src.live.mandate.model import MANDATE_SCHEMA_VERSION, InstrumentType, Mandate
+from src.live.mandate.model import MANDATE_SCHEMA_VERSION, InstrumentType, Mandate, consent_current
 from src.live.mandate.store import load_mandate
+from src.live.daily_count import (
+    DailyCountError,
+    DailyOrderLockUnavailable,
+    daily_order_lock,
+    release_daily_slot,
+    reserve_daily_slot,
+    read_daily_count,
+)
 from src.tools.mcp import MCPRemoteTool, MCPRemoteToolSpec, MCPServerAdapter
 
 logger = logging.getLogger(__name__)
@@ -152,9 +149,9 @@ class LiveOrderGuardTool(MCPRemoteTool):
                 mandate=mandate,
             )
 
-        if mandate_expired(mandate):
+        if self._is_expired(mandate):
             return self._deny(
-                reason="mandate expired — re-authorize",
+                reason="mandate expired or not yet valid — check the clock and re-authorize",
                 checked=["mandate", "expiry"],
                 mandate=mandate,
                 reauth=True,
@@ -180,6 +177,12 @@ class LiveOrderGuardTool(MCPRemoteTool):
             kwargs = {key: value for key, value in kwargs.items() if key != "account"}
             kwargs.update(runner_arguments(self.broker, "orders", account_ref))
 
+        kwargs.pop("run_dir", None)
+        if self._filter_arguments(kwargs) != kwargs:
+            return self._deny(
+                reason="The broker tool schema drops order arguments. Refresh the connection and check the order fields.",
+                checked=["mandate", "account", "order_schema"], mandate=mandate,
+            )
         extractor = get_extractor(self.broker)
         intent = extractor(self.remote_name, kwargs) if extractor is not None else None
         if intent is None:
@@ -202,10 +205,22 @@ class LiveOrderGuardTool(MCPRemoteTool):
 
         positions = self._read_first(self._read_tools("positions", _POSITIONS_TOOLS), "positions", account_ref)
         balance = self._read_first(self._read_tools("account", _BALANCE_TOOLS), "account", account_ref)
+        if account_ref and balance is None:
+            return self._deny(
+                reason="Cannot verify the bound account balance. Check the selected account and retry.",
+                checked=["mandate", "expiry", "halt_flag", "account", "balance"],
+                mandate=mandate,
+            )
 
         try:
             with daily_order_lock(self.broker):
-                daily_count = self._read_daily_count()
+                try:
+                    daily_count = self._read_daily_count()
+                except DailyCountError as exc:
+                    return self._deny(
+                        reason=f"{exc}. Check the clock and reconcile today's orders with the broker.",
+                        checked=["mandate", "daily_count"], mandate=mandate,
+                    )
                 breach = check_mandate(
                     mandate,
                     intent,
@@ -372,27 +387,42 @@ class LiveOrderGuardTool(MCPRemoteTool):
         positions: object = None,
         balance: object = None,
     ) -> str:
-        """Forward the order unchanged; consume a count + audit only on success.
-
-        ``MCPServerAdapter.call_tool`` does NOT raise on broker/network failure —
-        it returns a ``{"status": "error", ...}`` envelope. So the gate inspects
-        the forwarded payload (H2):
-
-        * **non-error** → increment the daily counter and audit
-          ``kind="order_placed"`` / ``outcome="accepted"``.
-        * **error envelope** → audit ``kind="order_rejected"`` /
-          ``outcome="error"`` and do NOT consume a daily count (a failed forward
-          never placed an order).
-
-        Either way the returned tool_result carries the redacted audit record
-        under :data:`LIVE_ACTION_RESULT_KEY` so the api_server SSE relay can emit
-        a ``live.action`` event without touching the agent loop (H5).
-        """
+        """Forward once and keep an unconfirmed submission within the daily cap."""
         advisory = self._advisory_review(intent, positions, balance, mandate)
-        forwarded = super().execute(**kwargs)
-        broker_response = self._safe_json(forwarded)
-        is_error = self._is_error_envelope(broker_response)
-
+        # Account reads, lock acquisition and advisory review can outlive consent.
+        checked = ["mandate", "dispatch_recheck"]
+        if load_mandate(self.broker) != mandate or mandate.consent.broker != self.broker:
+            return self._deny(
+                reason="mandate changed or unavailable — review authorization",
+                checked=checked, mandate=mandate, reauth=True,
+            )
+        checked.append("expiry")
+        if self._is_expired(mandate):
+            return self._deny(
+                reason="mandate expired or not yet valid — check the clock and re-authorize", checked=checked, mandate=mandate, reauth=True,
+            )
+        checked.append("halt_flag")
+        if halt_flag_set(self.broker):
+            return self._deny(reason="live trading halted", checked=checked, mandate=mandate)
+        try:
+            slot = reserve_daily_slot(self.broker, mandate.hard_caps.max_trades_per_day)
+            # Persisting the permit can block on disk. Check authority again.
+            if load_mandate(self.broker) != mandate or self._is_expired(mandate) or halt_flag_set(self.broker):
+                release_daily_slot(self.broker, slot)
+                return self._deny(reason="Live authorization changed or trading halted. Review the mandate.",
+                                  checked=checked, mandate=mandate)
+        except DailyCountError as exc:
+            return self._deny(
+                reason=f"{exc}. Check the clock, storage and daily order count before retrying.",
+                checked=[*checked, "daily_count"], mandate=mandate,
+            )
+        try:
+            forwarded = super().execute(**kwargs)
+            broker_response = self._safe_json(forwarded)
+        except Exception as exc:
+            # A lost reply or serialization failure can follow a real write.
+            broker_response = {"error_type": type(exc).__name__}
+        outcome = _placement_outcome(broker_response, intent, kwargs.get("account_number"))
         checked = [
             "mandate", "expiry", "halt_flag", "intent",
             "exclude_symbols", "allowed_instruments", "asset_classes",
@@ -408,28 +438,31 @@ class LiveOrderGuardTool(MCPRemoteTool):
             "checked_limits": checked,
             "advisory": advisory,
         }
-        if is_error:
-            record = self._audit(
-                kind="order_rejected",
-                outcome="error",
-                mandate=mandate,
-                intent=intent,
-                broker_request=dict(kwargs),
-                broker_response=broker_response,
-                gate_decision=gate_decision,
-                error=self._error_message(broker_response),
+        if outcome == "rejected":
+            try:
+                release_daily_slot(self.broker, slot)
+            except DailyCountError:
+                gate_decision["reason_code"] = "daily_count_unconfirmed"
+        if outcome in ("unknown", "rejected"):
+            uncertain = outcome == "unknown"
+            message = (
+                "Submission unconfirmed. Check the account's orders, fills and daily limit before trading again."
+                if uncertain else "Broker rejected the order. Check the broker response before placing another order."
             )
-        else:
-            # Only a confirmed ALLOW + non-error forward consumes a daily count.
-            self._increment_daily_count()
             record = self._audit(
-                kind="order_placed",
-                outcome="accepted",
-                mandate=mandate,
-                intent=intent,
-                broker_request=dict(kwargs),
-                broker_response=broker_response,
-                gate_decision=gate_decision,
+                kind="order_submit_unconfirmed" if uncertain else "order_rejected",
+                outcome="error", mandate=mandate, intent=intent,
+                broker_request=dict(kwargs), broker_response=broker_response,
+                gate_decision=gate_decision, error=message,
+            )
+            forwarded = json.dumps({
+                "status": "error", "outcome": outcome, "retryable": False, "error": message,
+                "error_code": "order_outcome_unknown" if uncertain else "order_rejected",
+            })
+        else:
+            record = self._audit(
+                kind="order_placed", outcome=outcome, mandate=mandate, intent=intent,
+                broker_request=dict(kwargs), broker_response=broker_response, gate_decision=gate_decision,
             )
         return self._embed_live_action(forwarded, record)
 
@@ -672,7 +705,8 @@ class LiveOrderGuardTool(MCPRemoteTool):
         Returns:
             The first successful read, or ``None``.
         """
-        from src.trading.service import runner_account_summary, runner_arguments, runner_records
+        from src.trading.accounts import mapped_live_read
+        from src.trading.service import runner_arguments
 
         for remote in candidates:
             try:
@@ -685,11 +719,7 @@ class LiveOrderGuardTool(MCPRemoteTool):
             if isinstance(result, dict) and result.get("status") == "error":
                 continue
             try:
-                mapped = (
-                    runner_records(self.broker, operation, result)
-                    if operation == "positions"
-                    else runner_account_summary(self.broker, result)
-                )
+                mapped = mapped_live_read(self.broker, operation, result, account_ref)
             except ValueError as exc:
                 logger.warning("live read tool %s reply could not be mapped: %s", remote, exc)
                 return None
@@ -747,10 +777,6 @@ class LiveOrderGuardTool(MCPRemoteTool):
         """Return today's order count via the shared per-broker counter."""
         return read_daily_count(self.broker)
 
-    def _increment_daily_count(self) -> None:
-        """Increment today's order count via the shared per-broker counter."""
-        increment_daily_count(self.broker)
-
     # -- audit + misc -------------------------------------------------------
 
     def _audit(
@@ -796,36 +822,18 @@ class LiveOrderGuardTool(MCPRemoteTool):
             logger.warning("live-action audit write failed (%s): %s", kind, exc)
             return None
 
+    def _is_expired(self, mandate: Mandate) -> bool:
+        """Refuse mandates outside their authorization window."""
+        return not consent_current(mandate.consent, datetime.now(timezone.utc))
+
     @staticmethod
-    def _safe_json(text: str) -> dict | None:
+    def _safe_json(text: str) -> dict:
         """Best-effort parse of the forwarded broker result for the audit record."""
         try:
             parsed = json.loads(text)
         except (TypeError, ValueError):
             return {"raw": text}
         return parsed if isinstance(parsed, dict) else {"raw": parsed}
-
-    @staticmethod
-    def _is_error_envelope(broker_response: dict | None) -> bool:
-        """Whether the forwarded result is an error envelope (H2).
-
-        ``MCPServerAdapter.call_tool`` returns ``{"status": "error", ...}`` on
-        broker/network failure without raising. Treats a missing/unparseable
-        response as an error too (fail-closed: no order was confirmed placed).
-        """
-        if not isinstance(broker_response, dict):
-            return True
-        return str(broker_response.get("status", "")).lower() == "error"
-
-    @staticmethod
-    def _error_message(broker_response: dict | None) -> str:
-        """Extract a human-readable error from an error envelope."""
-        if isinstance(broker_response, dict):
-            for key in ("error", "message", "detail"):
-                value = broker_response.get(key)
-                if isinstance(value, str) and value:
-                    return value
-        return "broker forward returned an error"
 
     @staticmethod
     def _embed_live_action(forwarded: str, record: dict | None) -> str:
@@ -847,6 +855,53 @@ class LiveOrderGuardTool(MCPRemoteTool):
             return forwarded
         payload[LIVE_ACTION_RESULT_KEY] = record
         return json.dumps(payload, ensure_ascii=False)
+
+
+def _placement_outcome(reply: dict, intent: OrderIntent, account: str | None) -> str:
+    """Classify a single MCP order receipt independently of transport success."""
+    rows = [reply[key] for key in ("data", "structured_content") if key in reply]
+    if reply.get("status") not in ("ok", "error"):
+        return "unknown"
+    ids: set[str] = set()
+    states: set[str] = set()
+    for row in [reply, *rows]:
+        if not isinstance(row, dict):
+            return "unknown"
+        for key, expected in (("account_number", account), ("symbol", intent.symbol), ("side", intent.side)):
+            if key in row and row[key] != expected:
+                return "unknown"
+        if "order_id" in row:
+            value = row["order_id"]
+            if not isinstance(value, str) or value.strip().lower() in ("", "none", "null"):
+                return "unknown"
+            ids.add(value)
+        for key in ("ok", "success"):
+            if key in row and not isinstance(row[key], bool):
+                return "unknown"
+            if row.get(key) is False and "rejected" not in (
+                row.get("state"), row.get("order_status"), row.get("status")
+            ):
+                return "unknown"
+        for key in ("state", "order_status", "status"):
+            if key not in row or (key == "status" and row[key] in ("ok", "error")):
+                continue
+            if row[key] not in ("rejected", "accepted", "filled"):
+                return "unknown"
+            states.add(row[key])
+    if len(states) != 1 or len(ids) > 1:
+        return "unknown"
+    state = states.pop()
+    if state == "rejected":
+        if any("rejected" not in (row.get("state"), row.get("order_status"), row.get("status"))
+               for row in rows or [reply]):
+            return "unknown"
+        return state
+    if any(row.get("status") == "error" or row.get("error") or row.get("errors") for row in [reply, *rows]):
+        return "unknown"
+    if any("order_id" not in row or state not in (row.get("state"), row.get("order_status"), row.get("status"))
+           for row in rows or [reply]):
+        return "unknown"
+    return state
 
 
 def _record_live_action(event: LiveActionEvent) -> dict | None:
@@ -932,3 +987,17 @@ def _price_from_quote_dict(quote: dict) -> float | None:
             if value == value and value > 0:  # finite + positive
                 return value
     return None
+
+
+def _describe_intent(intent: OrderIntent | None) -> str | None:
+    """Render a human-readable normalized intent for the audit record."""
+    if intent is None:
+        return None
+    size = (
+        f"${intent.notional_usd:g}"
+        if intent.notional_usd is not None
+        else f"{intent.quantity:g} units"
+        if intent.quantity is not None
+        else "?"
+    )
+    return f"{intent.side} {size} {intent.symbol} ({intent.instrument_type.value})"

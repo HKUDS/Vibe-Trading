@@ -9,8 +9,6 @@ from src.projects.sdm_models import (
     ArtifactStatus,
     ArtifactType,
     BenchResult,
-    DecaySignal,
-    DecaySnapshot,
 )
 from src.config.accessor import get_env_config
 from src.tools.path_utils import FileRoots
@@ -41,9 +39,9 @@ def _decaying_store(tmp_path, source="agent"):
     for _ in range(5):
         store.record_bench(BenchResult(artifact_id=aid, ic_mean=0.04))
     for _ in range(2):
-        store.record_decay_snapshot(
-            DecaySnapshot(artifact_id=aid, ic_ratio=0.5, decay_signal=DecaySignal.WARNING)
-        )
+        # Use the actual scanner to seed two readings of this definition.
+        assert _scan(store, dry_run=False)["transitions_applied"] == 0
+    assert store.get_decay_history(aid)[0].consecutive_warnings == 2
     return store, aid
 
 

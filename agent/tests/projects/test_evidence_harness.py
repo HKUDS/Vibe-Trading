@@ -825,3 +825,15 @@ class TestRebuildEvidence:
         assert store.row_count() == 0
         assert envelope.get("status") == "ok"
         assert envelope.get("rows") == 0
+
+
+def test_regime_sharpe_distinguishes_roundoff_from_real_low_volatility(tmp_path):
+    run = _write_run_fixture(tmp_path)
+    rows = _compute_with_fixture_windows(run)
+    assert rows and all(row.sharpe_in_regime is None for row in rows)
+
+    frame = _engine_equity_frame()
+    frame["equity"] *= [1 + (i % 2) * 1e-7 for i in range(len(frame))]
+    frame.to_csv(run / "artifacts" / "equity.csv")
+    varied = _compute_with_fixture_windows(run)
+    assert any(row.sharpe_in_regime is not None and row.sharpe_in_regime > 0 for row in varied)

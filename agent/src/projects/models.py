@@ -27,7 +27,9 @@ STAGES = ("exploring", "testing", "validated", "rejected", "monitoring")
 LIFECYCLES = tuple(status.value for status in ArtifactStatus)
 SOURCES = ("agent", "user", "mcp")
 PROJECT_STATUSES = ("active", "archived")
-EDGE_KINDS = ("run", "derived_from", "thesis", "idea", "goal", "evidence_path")
+EDGE_KINDS = ("run", "paper", "derived_from", "thesis", "idea", "goal", "evidence_path")
+
+ReviewLink = dict[str, str | int | bool | list[dict[str, str | int | bool | float]]]
 
 # Idea fields that hold free text the secret check and size limits apply to.
 TEXT_FIELDS = (
@@ -291,6 +293,23 @@ class NoteRevision:
     turn_id: str | None = None
     source: str = "agent"
     legacy_provenance: dict[str, Any] | None = None
+    review_links: list[ReviewLink] | None = None
+
+    @property
+    def filed_reference(self) -> str | None:
+        """Identify one scheduled review or owner investigation note for integrity checks.
+
+        Returns:
+            The revision ID and stored digest, or None for other notes.
+        """
+        investigation = (
+            self.source == "user" and len(self.evidence) == 1
+            and isinstance(self.evidence[0], dict) and self.evidence[0].get("kind") == "investigation"
+            and self.evidence[0].get("receipt_sha256")
+        )
+        if self.legacy_provenance or not (investigation or self.review_links is not None and self.session_id):
+            return None
+        return f"{self.revision_id}@{self.identity_hash}"
 
     @property
     def artifact_id(self) -> str:
@@ -327,6 +346,8 @@ class NoteRevision:
         """
         payload = asdict(self)
         payload["evidence"] = list(payload["evidence"])
+        if self.review_links is None:
+            payload.pop("review_links")
         payload["evidence_missing"] = self.evidence_missing
         return payload
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 from .report import aggregate_reports
@@ -25,8 +24,9 @@ def _evaluation_status(statuses: set[str]) -> str:
 def case_paths() -> dict[str, Path]:
     """Discover evaluator cases; fixture JSON is never mistaken for a case."""
     paths = {}
-    for path in sorted((Path(__file__).parent / "cases").rglob("*.json")):
-        if "fixtures" in path.parts:
+    root = Path(__file__).parent / "cases"
+    for path in sorted(root.rglob("*.json")):
+        if "fixtures" in path.relative_to(root).parts:
             continue
         case = load_case(path)
         if case.case_id in paths:
@@ -43,11 +43,27 @@ def list_cases() -> list[dict]:
     ]
 
 
-def replay_run(run_dir: Path, case_ids: list[str] | None = None, trace_dir: Path | None = None) -> dict:
-    """Evaluate a stored run against explicit cases or its exact original prompt."""
+def selected_cases(run_dir: Path, case_ids: list[str] | None) -> list[Path]:
+    """Select the evaluation contracts for a replay and its source check.
+
+    Args:
+        run_dir: Authorized local run directory.
+        case_ids: Requested cases, or None for exact prompt matching.
+
+    Returns:
+        Ordered unique case paths.
+
+    Raises:
+        ValueError: Missing prompt, no matching case or unknown case.
+    """
+    from .artifacts import _read_json, _safe_known_path
+
     paths = case_paths()
     if case_ids is None:
-        prompt = json.loads((run_dir / "req.json").read_text()).get("prompt")
+        request = _read_json(_safe_known_path(run_dir.resolve(), "req.json"))
+        if not isinstance(request, dict) or not isinstance(request.get("prompt"), str):
+            raise ValueError("Missing replay prompt. Select an explicit evaluation case.")
+        prompt = request["prompt"]
         case_ids = [key for key, path in paths.items() if load_case(path).prompt == prompt]
         if not case_ids:
             raise ValueError(
@@ -56,7 +72,13 @@ def replay_run(run_dir: Path, case_ids: list[str] | None = None, trace_dir: Path
     missing = set(case_ids) - paths.keys()
     if missing:
         raise ValueError(f"unknown harness cases: {', '.join(sorted(missing))}")
-    reports = [evaluate_case(load_case(paths[key]), run_dir, trace_dir=trace_dir) for key in dict.fromkeys(case_ids)]
+    return [paths[key] for key in dict.fromkeys(case_ids)]
+
+
+def replay_run(run_dir: Path, case_ids: list[str] | None = None, trace_dir: Path | None = None) -> dict:
+    """Evaluate a stored run against explicit cases or its exact original prompt."""
+    reports = [evaluate_case(load_case(path), run_dir, trace_dir=trace_dir)
+               for path in selected_cases(run_dir, case_ids)]
     summary = aggregate_reports(reports)
     statuses = {_REPLAY_STATUSES[verdict.status] for report in reports for verdict in report.verdicts}
     status = _evaluation_status(statuses)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from src.research_lab.provenance import evidence_json
 from src.tools.path_utils import FileRoots
 
 from src.config.accessor import get_env_config
@@ -36,7 +37,23 @@ def cost_sensitivity(request: CostRequest, root: Path, progress: Progress) -> di
         ValueError: If source inputs or a trial cannot be validated.
     """
     source = source_run(request.run_dir, roots=FileRoots.from_config(get_env_config().api))
-    config, manifest, _, source_hash = freeze_run(source, root)
+    config, manifest, _, source_hash = freeze_run(source, root, source_card_sha256=request.source_card_sha256)
+    input_hash = digest(manifest)
+    if not config.get("cash_execution") and (
+        request.reporting or any(s.initial_cash is not None for s in request.scenarios)
+    ):
+        raise ValueError("Capacity scenarios require a daily cash portfolio with volume constraints")
+    baseline = {}
+    if config.get("cash_execution"):
+        card_bytes = (source / "run_card.json").read_bytes()
+        if request.source_card_sha256 and hashlib.sha256(card_bytes).hexdigest() != request.source_card_sha256:
+            raise ValueError("Source card changed during cost study")
+        baseline = {entry["path"]: entry["sha256"] for entry in evidence_json(card_bytes)["artifacts"]}
+    other_accounts = []
+    if request.reporting:
+        from src.research_lab.consolidation import read_accounts, consolidate
+        other_accounts = read_accounts(source, request.reporting, roots=FileRoots.from_config(get_env_config().api))
+    trial_evidence = {}
     rows = []
     for index, scenario in enumerate(request.scenarios):
         progress(
@@ -47,35 +64,62 @@ def cost_sensitivity(request: CostRequest, root: Path, progress: Progress) -> di
             "execution_cost_multiplier": scenario.fee_multiplier,
             "extra_slippage_bps": scenario.extra_slippage_bps,
         }
-        measured = trial(root, f"cost-{index}", settings, manifest)
-        row = {**scenario.model_dump(), **measured["metrics"], "run_dir": measured["run_dir"]}
+        if scenario.initial_cash is not None:
+            settings["initial_cash"] = scenario.initial_cash
+        name = f"cost-{index}"
+        measured = trial(root, name, settings, manifest, expected_manifest=input_hash)
+        if "evidence" in measured:
+            trial_evidence[name] = measured["evidence"]
+        row = {**scenario.model_dump(exclude_none=True), **measured["metrics"], "run_dir": measured["run_dir"]}
+        if measured.get("execution"):
+            row.update(initial_cash=settings["initial_cash"], execution=measured["execution"])
+            if all(settings[k] == config.get(k, default) for k, default in (
+                ("initial_cash", None), ("execution_cost_multiplier", 1), ("extra_slippage_bps", 0)
+            )):
+                files = ["account.csv", "execution.jsonl", "target_positions.csv"]
+                if "alpha_portfolio" in config:
+                    files.extend(["scores.csv", "factor_weights.csv"])
+                changed = [f for f in files if digest(root / "trials" / name / "artifacts" / f)
+                           != baseline.get("artifacts/" + f)]
+                row["replay"] = {"identical": not changed, "changed": changed, "checked": files}
+        if request.reporting:
+            row["consolidated"] = consolidate(
+                root / "trials" / name, measured["evidence"]["card_sha256"], other_accounts, request.reporting
+            )
         if measured.get("benchmark") is not None:
             row["benchmark"] = measured["benchmark"]
         rows.append(row)
     brackets = []
     # These are measured sign-change brackets, never interpolated claims of
     # an exact break-even. Position sizes and fills can change with costs.
-    for bps in sorted({row["extra_slippage_bps"] for row in rows}):
+    for bps, capital in sorted({(row["extra_slippage_bps"], row.get("initial_cash")) for row in rows}):
         ordered = sorted(
-            (row for row in rows if row["extra_slippage_bps"] == bps), key=lambda row: row["fee_multiplier"]
+            (row for row in rows if row["extra_slippage_bps"] == bps and row.get("initial_cash") == capital),
+            key=lambda row: row["fee_multiplier"],
         )
         for left, right in zip(ordered, ordered[1:]):
             if left["total_return"] * right["total_return"] <= 0 and left["total_return"] != right["total_return"]:
                 brackets.append(
                     {
                         "extra_slippage_bps": bps,
+                        **({"initial_cash": capital} if capital is not None else {}),
                         "fee_multiplier_interval": [left["fee_multiplier"], right["fee_multiplier"]],
                     }
                 )
     return {
         "kind": "cost_sensitivity",
+        **({"trial_evidence": trial_evidence} if trial_evidence else {}),
         "rows": rows,
         "break_even_brackets": brackets,
         "break_even_method": "observed_sign_change_only",
         "strategy_sha256": source_hash,
-        "input_manifest_sha256": digest(manifest),
+        "input_manifest_sha256": input_hash,
         "cost_scope": "engine execution commissions and transaction taxes; funding and borrow charges unchanged",
-        "slippage_scope": "additional adverse basis points before the engine's normal slippage and tick rounding",
+        "slippage_scope": (
+            "additional adverse basis points added to fixed slippage, followed by linear volume impact"
+            if config.get("cash_execution")
+            else "additional adverse basis points before the engine's normal slippage and tick rounding"
+        ),
         "ranking": [row["name"] for row in sorted(rows, key=lambda row: row["total_return"], reverse=True)],
     }
 
@@ -83,8 +127,8 @@ def cost_sensitivity(request: CostRequest, root: Path, progress: Progress) -> di
 def walk_forward(request: WalkForwardRequest, root: Path, progress: Progress) -> dict:
     """Select parameters on training data only, then execute frozen OOS folds.
 
-    Every trial uses the ordinary execution engine. Test folds start flat and
-    liquidate at their end, so fold boundary costs are included. A reserved
+    Every trial uses the ordinary execution engine. Test folds start flat.
+    Cash portfolios mark terminal positions, other bar engines liquidate. A reserved
     final holdout is never included in any training or validation fold.
 
     Args:
@@ -99,7 +143,10 @@ def walk_forward(request: WalkForwardRequest, root: Path, progress: Progress) ->
         ValueError: If inputs, trial calendars, scores or sealed artifacts are invalid.
     """
     source = source_run(request.run_dir, roots=FileRoots.from_config(get_env_config().api))
-    config, manifest, calendar, code_hash = freeze_run(source, root, use_evaluation_calendar=True)
+    config, manifest, calendar, code_hash = freeze_run(
+        source, root, use_evaluation_calendar=True, source_card_sha256=request.source_card_sha256
+    )
+    input_hash = digest(manifest)
     if config.get("engine", "daily") != "daily":
         raise ValueError("walk-forward parameter selection currently requires a daily/bar execution engine")
     limit = len(calendar) - request.holdout_bars
@@ -110,7 +157,7 @@ def walk_forward(request: WalkForwardRequest, root: Path, progress: Progress) ->
     sealed = {
         "request": request.model_dump(),
         "strategy_sha256": code_hash,
-        "input_manifest_sha256": digest(manifest),
+        "input_manifest_sha256": input_hash,
         "fold_test_starts": [str(calendar[i]) for i in boundaries],
         "holdout_start": str(calendar[limit]) if request.holdout_bars else None,
     }
@@ -124,6 +171,7 @@ def walk_forward(request: WalkForwardRequest, root: Path, progress: Progress) ->
     completed = 0
     defaults = constructor_defaults((manifest.parent / "signal_engine.py").read_text(encoding="utf-8"))
     baseline_parameters = {**defaults, **config.get("signal_parameters", {})}
+    trial_evidence = {}
     trial_config = dict(config)
     trial_config.pop("warmup_bars", None)
 
@@ -136,7 +184,9 @@ def walk_forward(request: WalkForwardRequest, root: Path, progress: Progress) ->
             "end_date": window[-1].isoformat(),
             "evaluation_start_date": window[0].isoformat(),
         }
-        measured = trial(root, name, settings, manifest, parameters=parameters)
+        measured = trial(root, name, settings, manifest, parameters=parameters, expected_manifest=input_hash)
+        if "evidence" in measured:
+            trial_evidence[name] = measured["evidence"]
         if not measured["equity"].index.equals(window):
             raise ValueError(f"{phase} trial did not evaluate exactly the sealed calendar window")
         return measured
@@ -222,16 +272,19 @@ def walk_forward(request: WalkForwardRequest, root: Path, progress: Progress) ->
     pd.DataFrame({"return": combined, "equity": equity}).to_csv(root / "oos_equity.csv")
     return {
         "kind": "walk_forward",
+        **({"trial_evidence": trial_evidence} if trial_evidence else {}),
         "mode": "locked" if request.holdout_bars else "strict",
         "plan_sha256": seal,
         "strategy_sha256": code_hash,
-        "input_manifest_sha256": digest(manifest),
+        "input_manifest_sha256": input_hash,
         "folds": folds,
         "oos_total_return": float((1 + combined).prod() - 1),
         "oos_bars": len(combined),
+        "oos_equity_sha256": digest(root / "oos_equity.csv"),
         "holdout": holdout_result,
         "unused_validation_bars": limit - (boundaries[-1] + request.test_bars),
-        "position_policy": "flat_at_each_fold_with_engine_liquidation_costs",
+        "position_policy": ("flat_at_each_fold_marked_at_close_without_liquidation"
+                            if "cash_execution" in config else "flat_at_each_fold_with_engine_liquidation_costs"),
         "selection_policy": "training_score_only; input_order_breaks_ties",
         "candidate_count": len(request.candidates),
         "causality": "Parameter isolation is enforced; the strategy's own forecasting logic is not independently certified.",

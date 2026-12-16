@@ -197,7 +197,9 @@ def test_fixed_offset_engine_freeze_replay(tmp_path, monkeypatch, kind):
     (root / "code").mkdir(parents=True)
     source = ("import pandas as pd\nclass SignalEngine:\n    def generate(self, data_map):\n"
               "        frame = data_map['AAPL.US']\n"
-              "        assert list(frame.index.hour) == [9, 9, 9, 9, 9]\n"
+              "        assert list(frame.index.strftime('%H:%M%z')) == [\n"
+              "            '09:30+0530', '09:35+0530', '09:40+0530', '09:45+0530', '09:50+0530'\n"
+              "        ][:len(frame)]\n"
               "        return {'AAPL.US': pd.Series(1.0, index=frame.index)}\n")
     (root / "code/signal_engine.py").write_text(source)
     config = {"codes": ["AAPL.US"], "source": "local", "interval": "5m", "start_date": "2026-01-05", "end_date": "2026-01-05", "initial_cash": 10000}
@@ -320,10 +322,11 @@ def test_options_replay_preserves_local_calendar_and_trades(tmp_path, monkeypatc
         if frame.index[0].hour != 0:
             return []
         leg = {{"type": "call", "strike": 100, "expiry": {expiry!r}, "qty": 1}}
-        return [
-            {{"date": str(frame.index[0].date()), "action": "open", "legs": [leg]}},
-            {{"date": str(frame.index[-2].date()), "action": "close", "legs": [leg]}},
-        ]
+        # Decide on the first and fifth sessions without reading the end of the run.
+        if len(frame) not in (1, 5):
+            return []
+        action = "open" if len(frame) == 1 else "close"
+        return [{{"date": str(frame.index[-1].date()), "action": action, "legs": [leg]}}]
 '''
     (root / "code/signal_engine.py").write_text(source)
     config = {
@@ -346,7 +349,8 @@ def test_options_replay_preserves_local_calendar_and_trades(tmp_path, monkeypatc
     measured = trial(tmp_path / "study", "replay", config, manifest)
     replay = Path(measured["run_dir"])
     original_trades = pd.read_csv(root / "artifacts/trades.csv")
-    assert len(original_trades) == 2
+    assert original_trades["side"].tolist() == ["buy", "close"]
+    assert original_trades["timestamp"].tolist() == [str(dates[i].date()) for i in (1, 5)]
     for name in ("trades.csv", "equity.csv", "greeks.csv"):
         pd.testing.assert_frame_equal(
             pd.read_csv(root / "artifacts" / name), pd.read_csv(replay / "artifacts" / name),

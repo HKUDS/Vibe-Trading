@@ -9,7 +9,79 @@ Python strategy semantics.
 from __future__ import annotations
 
 import ast
+from copy import deepcopy
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
+
+
+@dataclass(frozen=True)
+class ReplayStrategy:
+    """Keep the inspected prototype separate from decisions in fresh modules."""
+
+    prototype: object
+    create: Callable[[], object]
+    require_all_symbols: bool = False
+
+
+def decision_engine(engine):
+    """Start a decision with an independent strategy state.
+
+    Args:
+        engine: Runner strategy factory or standalone engine instance.
+
+    Returns:
+        A new module and instance for user code, or a copy for direct callers.
+    """
+    return engine.create() if isinstance(engine, ReplayStrategy) else deepcopy(engine)
+
+
+def verified_signals(engine, history, *, options=False):
+    """Check repeated decisions on independent snapshots before consuming them.
+
+    Args:
+        engine: Runner factory or direct engine instance.
+        history: Already truncated frames.
+        options: Materialize an iterable of contract instructions.
+
+    Returns:
+        The first decision after checking user Python for replay drift.
+
+    Raises:
+        ValueError: Repeated strategy decisions disagree.
+    """
+    if not isinstance(engine, ReplayStrategy):
+        return decision_engine(engine).generate(history)
+    import pandas as pd
+    from backtest.strategy_replay import strategy_inputs
+
+    def evaluate():
+        private = {}
+        for code, frame in history.items():
+            snapshot = frame.copy()
+            snapshot.index = frame.index.copy(deep=True)
+            snapshot.columns = frame.columns.copy(deep=True)
+            snapshot.attrs.clear()
+            if not options and isinstance(snapshot.index, pd.DatetimeIndex):
+                snapshot.index.name = "date"
+                snapshot.index.freq = None
+                for key in ("open", "high", "low", "close", "volume"):
+                    if key in snapshot:
+                        snapshot[key] = snapshot[key].astype(float)
+            private[code] = snapshot
+        with strategy_inputs():
+            result = decision_engine(engine).generate(private)
+            return deepcopy(list(result) if options else result)
+
+    first, second = evaluate(), evaluate()
+    if options:
+        same = first == second
+    else:
+        same = (isinstance(first, dict) and isinstance(second, dict) and first.keys() == second.keys()
+                and all(isinstance(series, pd.Series) and series.equals(second[s]) for s, series in first.items()))
+    if not same:
+        raise ValueError("non_reproducible_strategy: repeated decisions differ")
+    return first
 
 
 _PRESERVE = frozenset({"astype", "fillna", "ffill", "bfill", "copy", "clip", "rename", "reindex"})
@@ -144,3 +216,284 @@ def validate_signal_timing(path: Path, intentional_delay: int = 0) -> None:
             "Only if the strategy explicitly intends an additional delay, set "
             "intentional_signal_delay_bars to that number in config.json; this does not remove the engine delay."
         )
+
+
+def _trailing_loop(method, body, frames):
+    """Run an audited loop of elementwise and trailing pandas operations once.
+
+    No indexing into history, reducers over an entire Series, custom calls,
+    branching, implicit globals or future shifts are admitted. Anything else
+    stays on independent prefixes.
+    """
+    import numpy as np
+    import pandas as pd
+
+    match body:
+        case [ast.FunctionDef(decorator_list=[], args=args, body=[
+            ast.Assign(targets=[ast.Name(id=result)], value=ast.Dict(keys=[])),
+            ast.For(target=ast.Tuple(elts=[ast.Name(id=symbol), ast.Name(id=frame)]),
+                    iter=ast.Call(func=ast.Attribute(value=ast.Name(id=data), attr="items"),
+                                  args=[], keywords=[]), body=steps, orelse=[]),
+            ast.Return(value=ast.Name(id=returned)),
+        ])]:
+            if (result != returned or len(args.args) != 2 or args.args[1].arg != data
+                    or args.posonlyargs or args.kwonlyargs or args.vararg or args.kwarg
+                    or len({result, symbol, frame, data, args.args[0].arg, "float"}) != 6):
+                return None
+        case _:
+            return None
+    match steps[-1]:
+        case ast.Assign(targets=[ast.Subscript(value=ast.Name(id=dest), slice=ast.Name(id=key))], value=output):
+            if dest != result or key != symbol:
+                return None
+        case _:
+            return None
+    variables = set()
+    fields = set()
+
+    def vector(node):
+        match node:
+            case ast.Name(id=name):
+                return name in variables
+            case (ast.Attribute(value=ast.Name(id=name), attr=col)
+                  | ast.Subscript(value=ast.Name(id=name), slice=ast.Constant(value=col))):
+                if name != frame or col not in ("open", "high", "low", "close", "volume"):
+                    return False
+                fields.add(col)
+                return True
+            case ast.BinOp(left=a, op=ast.Add() | ast.Sub() | ast.Mult() | ast.BitAnd() | ast.BitOr(), right=b):
+                return vector(a) and (vector(b) or number(b))
+            case ast.Compare(left=a, ops=[ast.Lt() | ast.Gt() | ast.LtE() | ast.GtE()], comparators=[b]):
+                return vector(a) and (vector(b) or number(b))
+            case ast.Call(func=ast.Attribute(value=x, attr="astype"), args=[ast.Name(id="float")], keywords=[]):
+                return vector(x) and method.__globals__.get("float", float) is float and (
+                    method.__func__.__builtins__.get("float") is float)
+            case ast.Call(func=ast.Attribute(value=ast.Call(func=ast.Attribute(value=x, attr=op),
+                                                           args=pos, keywords=kw), attr="mean"),
+                          args=[], keywords=[]):
+                if op == "rolling" and len(pos) == 1 and not kw:
+                    return (_integer(pos[0]) or 0) > 0 and vector(x)
+                if op == "ewm" and not pos and len(kw) == 2:
+                    params = {k.arg: k.value for k in kw}
+                    return (set(params) == {"span", "adjust"} and (_integer(params["span"]) or 0) > 0
+                            and isinstance(params["adjust"], ast.Constant)
+                            and type(params["adjust"].value) is bool and vector(x))
+        return False
+
+    def number(node):
+        return isinstance(node, ast.Constant) and type(node.value) in (int, float)
+
+    for step in steps[:-1]:
+        match step:
+            case ast.Assign(targets=[ast.Name(id=name)], value=value):
+                if name in {frame, result, symbol, data, "float", args.args[0].arg} or not vector(value):
+                    return None
+                variables.add(name)
+            case _:
+                return None
+    if not vector(output):
+        return None
+    dates = next(iter(frames.values())).index
+    for df in frames.values():
+        if (type(df) is not pd.DataFrame or not df.index.equals(dates) or not df.columns.is_unique
+                or any(c not in df or df[c].dtype not in (np.dtype("float64"), np.dtype("int64")) for c in fields)):
+            return None
+    signals = method(frames)
+    values = {}
+    for symbol, series in signals.items():
+        weights = series.fillna(0).astype(float).rename(None)
+        if not np.isfinite(weights).all():
+            return None
+        values[symbol] = weights
+    return values
+
+
+def _window_signals(engine, frames):
+    """Recognize pure per-symbol window comparisons without running Python on future bars."""
+    import inspect
+    import operator
+    import textwrap
+
+    import numpy as np
+    import pandas as pd
+
+    method = getattr(engine, "generate", None)
+    if not inspect.ismethod(method) or method.__func__.__closure__ or hasattr(method, "__wrapped__"):
+        return None
+    try:
+        tree = ast.parse(textwrap.dedent(inspect.getsource(method)))
+    except (OSError, TypeError, SyntaxError):
+        return None
+    loop = _trailing_loop(method, tree.body, frames)
+    if loop is not None:
+        return loop
+    # Accept only a direct return of {symbol: expr for symbol, frame
+    # in frames.items()}. Anything with other statements stays on prefixes.
+    match tree.body:
+        case [ast.FunctionDef(decorator_list=[], args=args, body=[ast.Return(value=comp)])]:
+            if (len(args.args) != 2 or args.posonlyargs or args.kwonlyargs
+                    or any(a.arg == "float" for a in args.args)):
+                return None
+        case _:
+            return None
+    match comp:
+        case ast.DictComp(key=ast.Name(id=key), value=expr, generators=[ast.comprehension(
+            ifs=[], is_async=0, target=ast.Tuple(elts=[ast.Name(id=s), ast.Name(id=f)]),
+            iter=ast.Call(func=ast.Attribute(value=ast.Name(id=data), attr="items"), args=[], keywords=[]),
+        )]):
+            if key != s or data != args.args[1].arg or len({s, f, "float"}) != 3:
+                return None
+        case _:
+            return None
+    scale = 1.0
+    if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Mult) and isinstance(expr.right, ast.Constant):
+        scale = expr.right.value
+        if type(scale) not in (int, float) or not 0 <= scale <= 1:
+            return None
+        expr = expr.left
+    if (isinstance(expr, ast.Call) and isinstance(expr.func, ast.Attribute) and expr.func.attr == "astype"
+            and not expr.keywords and len(expr.args) == 1 and isinstance(expr.args[0], ast.Name)
+            and expr.args[0].id == "float" and method.__globals__.get("float", float) is float
+            and method.__func__.__builtins__.get("float") is float):
+        expr = expr.func.value
+    if not isinstance(expr, ast.Compare) or len(expr.ops) != 1:
+        return None
+    compare = {ast.Gt: operator.gt, ast.Lt: operator.lt, ast.GtE: operator.ge, ast.LtE: operator.le}.get(type(expr.ops[0]))
+    if not compare:
+        return None
+
+    def window(node):
+        if (isinstance(node, ast.Call) and not node.args and not node.keywords
+                and isinstance(node.func, ast.Attribute) and node.func.attr == "mean"):
+            match node.func.value:
+                case ast.Call(func=ast.Attribute(value=base, attr="rolling"), args=[ast.Constant(value=n)], keywords=[]) if type(n) is int and n > 0:
+                    return base, n
+                case ast.Call(func=ast.Attribute(value=base, attr="expanding"), args=[], keywords=[]):
+                    return base, "expanding"
+                case base:
+                    return base, "prefix"
+        return node, None
+
+    left, lhs = window(expr.left)
+    right, rhs = window(expr.comparators[0])
+    if ast.dump(left) != ast.dump(right):
+        return None
+    match left:
+        case ast.Attribute(value=ast.Name(id=name), attr=field) | ast.Subscript(value=ast.Name(id=name), slice=ast.Constant(value=field)):
+            if name != f or field not in ("open", "high", "low", "close", "volume"):
+                return None
+        case _:
+            return None
+
+    def mean(series, kind):
+        if kind is None:
+            return series
+        if isinstance(kind, int):
+            return series.rolling(kind).mean()
+        return series.expanding().mean()
+
+    results = {}
+    dates = next(iter(frames.values())).index
+    for symbol, frame in frames.items():
+        if (type(frame) is not pd.DataFrame or frame.empty or not frame.index.equals(dates)
+                or not frame.columns.is_unique or field not in frame or frame[field].dtype != np.dtype("float64")):
+            return None
+        series = frame[field]
+        if not np.isfinite(series).all() or series.abs().max() > np.finfo(float).max / len(series):
+            return None
+        a, b = mean(series, lhs), mean(series, rhs)
+        signals = compare(a, b)
+        if "prefix" in (lhs, rhs) and lhs != rhs:
+            # Series.mean and expanding.mean use different summation orders.
+            # Resolve close decisions via the exact original prefix reduction.
+            tolerance = series.abs().cummax() * (8 * np.finfo(float).eps * np.arange(1, len(series) + 1))
+            for i in np.flatnonzero((a - b).abs() <= tolerance):
+                value = series.iloc[:i + 1].mean()
+                signals.iloc[i] = compare(value if lhs == "prefix" else a.iloc[i],
+                                          value if rhs == "prefix" else b.iloc[i])
+        results[symbol] = (signals.astype(float) * scale).rename(None)
+    return results
+
+
+def causal_daily_signals(engine, frames):
+    """Evaluate a Python strategy on completed prefixes, as in daily Paper.
+
+    Args:
+        engine: Initialized SignalEngine before its first generate call.
+        frames: Native bar histories keyed by signal symbol.
+
+    Returns:
+        Signal series indexed by decision day. The engine still applies its
+        one-bar execution delay. No earlier decision is revised by later data.
+
+    Raises:
+        ValueError: The strategy omits a decision or returns invalid weights.
+    """
+    import math
+
+    import pandas as pd
+
+    if not frames:
+        return {}
+    dates = next(iter(frames.values())).index
+    for frame in frames.values():
+        index = frame.index
+        if not index.is_monotonic_increasing or not index.is_unique or index.hasnans:
+            raise ValueError("Signal history needs unique, increasing decision dates")
+        if not index.equals(dates):
+            dates = dates.union(index)
+    if isinstance(engine, ReplayStrategy) and engine.require_all_symbols:
+        # Paper serializes daily OHLCV only, in this order. A vendor's
+        # additional columns and index resolution must not change a decision.
+        columns = ("open", "high", "low", "close", "volume")
+        aligned = {}
+        for code, frame in frames.items():
+            view = frame.loc[:, [k for k in columns if k in frame]].copy()
+            view.columns.name = None
+            if isinstance(view.index, pd.DatetimeIndex):
+                view.index = view.index.as_unit("ns")
+            aligned[code] = view
+        frames = aligned
+    prototype = engine.prototype if isinstance(engine, ReplayStrategy) else engine
+    # Fast trailing expressions must see the same numeric types as isolated
+    # decisions. In particular integer volume products can otherwise overflow.
+    fast_inputs = frames
+    if isinstance(engine, ReplayStrategy):
+        fast_inputs = {
+            s: f.astype({key: float for key in ("open", "high", "low", "close", "volume") if key in f})
+            for s, f in frames.items()
+        }
+    fast = _window_signals(prototype, fast_inputs)
+    if fast is not None:
+        return fast
+    # Resolve the cutoffs once. Each symbol keeps its own sessions and the
+    # strategy still sees a private copy, even when it mutates its input.
+    ends = {s: f.index.searchsorted(dates, side="right") for s, f in frames.items()}
+    values = {}
+    for i, day in enumerate(dates):
+        if any(end[i] == 0 for end in ends.values()):
+            continue
+        history = {}
+        for s, f in frames.items():
+            prefix = f.iloc[:ends[s][i]].copy()
+            prefix.index = prefix.index.copy(deep=True)
+            history[s] = prefix
+        result = verified_signals(engine, history)
+        if not isinstance(result, dict) or not result or not set(result) <= frames.keys():
+            raise ValueError("SignalEngine.generate must return series keyed by input symbol")
+        if isinstance(engine, ReplayStrategy) and engine.require_all_symbols and result.keys() != frames.keys():
+            raise ValueError(f"Cash SignalEngine must return a series for each symbol on {day}")
+        for symbol, series in result.items():
+            end = ends[symbol]
+            if i and end[i] == end[i - 1]:
+                continue
+            if not isinstance(series, pd.Series) or not series.index.is_unique or day not in series.index:
+                raise ValueError(f"Missing or duplicate signal for {symbol} on {day}")
+            value = series.at[day]
+            weight = 0.0 if pd.isna(value) else float(value)
+            if not math.isfinite(weight):
+                raise ValueError(f"Nonfinite signal for {symbol} on {day}")
+            if symbol not in values:
+                values[symbol] = [math.nan] * len(frames[symbol])
+            values[symbol][end[i] - 1] = weight
+    return {s: pd.Series(rows, index=frames[s].index, dtype=float) for s, rows in values.items()}

@@ -1,8 +1,9 @@
 """Saved-account adapter for both daily and intraday execution decisions."""
 
-import json
 from decimal import Decimal
 from uuid import uuid4
+
+from src.research_lab.provenance import evidence_json
 
 from . import fx
 from .fees import calculate
@@ -49,7 +50,7 @@ def book(ledger, account, order, day, instant, price, source) -> bool:
     qty = order["qty"]
     buying = order["side"] == "buy"
     fee = calculate(
-        json.loads(order["fee_params"]),
+        evidence_json(order["fee_params"]),
         order["market"],
         day,
         order["side"],

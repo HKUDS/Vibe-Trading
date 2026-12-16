@@ -63,7 +63,7 @@ import { LlmUsagePanel } from "@/components/run/LlmUsagePanel";
 import { PositionsTab } from "@/components/run/PositionsTab";
 import { KeyValueTable, RunCardPanel, RunCardStat, formatRunCardValue } from "@/components/run/RunCard";
 import { isDateColumn } from "@/lib/positions";
-import { runTrades, useReportStatus } from "@/lib/runReports";
+import { personalMarketLabel, runTrades, useReportStatus } from "@/lib/runReports";
 
 const rehypePlugins = [rehypeHighlight];
 
@@ -219,6 +219,9 @@ export function RunDetail() {
     ]).then(([r, c]) => {
       if (runGenerationRef.current !== generation) return;
       setRun(r);
+      if (r?.run_card?.schema_version === "personal-v1" && requestedInitialTab === "chart") {
+        setTab("runCard");
+      }
       setCode(c || {});
       const firstSymbol = r?.chart_symbols?.[0] || Object.keys(r?.price_series || {})[0] || "";
       setSelectedSymbol(firstSymbol);
@@ -419,13 +422,13 @@ export function RunDetail() {
             </button>
           </div>
         )}
-        {!variant && runId && run.metrics && (
+        {!variant && runId && (run.metrics || run.run_card?.schema_version === "personal-v1") && (
           <button type="button" className="text-sm font-medium text-primary hover:underline"
             onClick={() => navigate(`/paper-trading?run=${encodeURIComponent(runId)}${reportPin ? "&report_sha256=" + encodeURIComponent(reportPin) : ""}`)}>
             {t("paper.fromRun")}
           </button>
         )}
-        {!variant && runId && <LinkedProjects runId={runId} />}
+        {!variant && runId && <LinkedProjects runId={runId} allowLink reportPin={reportPin} />}
         {displayedMetrics && observations > 0 && (
           <p className={cn("text-xs", shortSample ? "text-warning" : "text-muted-foreground")}>
             {t("reports.sample", {count: observations})}
@@ -1042,6 +1045,19 @@ function formatSigned(value: number, suffix = ""): string {
   return `${value > 0 ? "+" : ""}${value.toFixed(2)}${suffix}`;
 }
 
+// Personal ledgers settle each fill to cents in one market currency.
+// Missing or finer-grained fees must not produce a partial total.
+function personalFeeTotal(trades: Array<Record<string, string>>): number | null {
+  let cents = 0;
+  for (const trade of trades) {
+    const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(trade.fee ?? "");
+    if (!match) return null;
+    cents += Number(match[1] + (match[2] ?? "").padEnd(2, "0"));
+    if (!Number.isSafeInteger(cents)) return null;
+  }
+  return cents / 100;
+}
+
 function TradesTab({ run }: { run: RunData }) {
   const [sideFilter, setSideFilter] = useState<"" | "BUY" | "SELL">("");
   const [symbolFilter, setSymbolFilter] = useState("");
@@ -1058,7 +1074,10 @@ function TradesTab({ run }: { run: RunData }) {
   // Same code order as the Chart tab's symbol list, so a symbol sits in the
   // same place on both tabs and does not move when the time order flips.
   const symbols = [...new Set(trades.map((tr) => tr.code).filter(Boolean))].sort();
+  const personal = run.run_card?.schema_version === "personal-v1";
+  const market = personalMarketLabel(run);
   const hasFee = trades.some(tr => parseTradeNumber(tr.fee) != null);
+  const hasReason = !personal || trades.some(tr => tr.reason);
   const hasPnl = trades.some((tr) => parseTradeNumber(tr.pnl) != null);
   const hasReturnPct = trades.some((tr) => parseTradeNumber(tr.return_pct) != null);
   const hasHoldingDays = trades.some((tr) => (tr.holding_days ?? "") !== "");
@@ -1072,6 +1091,7 @@ function TradesTab({ run }: { run: RunData }) {
   const totalPnl = hasPnl
     ? filtered.reduce((sum, tr) => sum + (parseTradeNumber(tr.pnl) ?? 0), 0)
     : null;
+  const totalFees = personal && filtered.length ? personalFeeTotal(filtered) : null;
   const visible = filtered.slice(0, visibleCount);
   const remaining = filtered.length - visible.length;
 
@@ -1084,8 +1104,15 @@ function TradesTab({ run }: { run: RunData }) {
   return (
     <div className="p-4 space-y-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted-foreground">
+        {personal && <span className="font-medium text-foreground">
+          {i18n.t("runDetail.simulatedFills")}
+          {market && <> · {market}</>}
+        </span>}
         <span className="font-medium text-foreground">{i18n.t("runDetail.tradesCount", { count: filtered.length })}</span>
         <span>{i18n.t("runDetail.sideSummary", { buy: buys, sell: sells })}</span>
+        {totalFees != null && <span className="tabular-nums">
+          {i18n.t("portfolio.attribution.fees")} · {totalFees.toLocaleString(i18n.language, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+        </span>}
         {totalPnl != null && (
           <span className="inline-flex items-center gap-1">
             {i18n.t("runDetail.totalPnl")}
@@ -1163,7 +1190,7 @@ function TradesTab({ run }: { run: RunData }) {
               {hasPnl && <th className="py-2 pr-4 text-right">{i18n.t("runDetail.pnl")}</th>}
               {hasReturnPct && <th className="py-2 pr-4 text-right">{i18n.t("runDetail.returnPct")}</th>}
               {hasHoldingDays && <th className="py-2 pr-4 text-right">{i18n.t("runDetail.holdingDays")}</th>}
-              <th className="py-2">{i18n.t("runDetail.reason")}</th>
+              {hasReason && <th className="py-2">{i18n.t("runDetail.reason")}</th>}
             </tr>
           </thead>
           <tbody>
@@ -1201,7 +1228,7 @@ function TradesTab({ run }: { run: RunData }) {
                   {hasHoldingDays && (
                     <td className="py-2 pr-4 text-right font-mono tabular-nums text-muted-foreground">{tr.holding_days ?? "—"}</td>
                   )}
-                  <td className="py-2 text-xs text-muted-foreground">{tr.reason}</td>
+                  {hasReason && <td className="py-2 text-xs text-muted-foreground">{tr.reason}</td>}
                 </tr>
               );
             })}

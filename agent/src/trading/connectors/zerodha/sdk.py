@@ -27,16 +27,18 @@ structurally refused (paper profile only).
 
 from __future__ import annotations
 
-from src.trading.connectors._shared import broker_float as _num
+from src.trading.connectors._shared import save_private_config
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Mapping
 
 from src.config.paths import get_runtime_root
-from src.trading.connectors._shared import SIMULATED_ORDER_PREFIX, cancel_simulated_order, save_private_config
+from src.trading.local_orders import LocalOrders
+from src.trading.connectors.zerodha.directory import search_instruments as search_instruments
+from src.trading.connectors._book_reads import day_fills, numeric, order_state
 
 CONFIG_FILENAME = "zerodha.json"
 
@@ -50,6 +52,9 @@ KITE_HIST_BASE = "https://api.kite.trade"
 
 #: India Standard Time (Kite timestamps are IST).
 _IST = timezone(timedelta(hours=5, minutes=30))
+
+_local = LocalOrders("zerodha")
+simulated_orders = _local.simulated_orders
 
 _PAPER_ONLY_ERROR = (
     "Zerodha connector is paper-only: Kite exposes no runtime paper/live "
@@ -79,9 +84,9 @@ class ZerodhaExchange:
 class ZerodhaConfig:
     """Zerodha connector connection settings."""
 
-    api_key: str = ""
-    api_secret: str = ""
-    access_token: str = ""
+    api_key: str = field(default="", repr=False)
+    api_secret: str = field(default="", repr=False)
+    access_token: str = field(default="", repr=False)
     profile: str = "paper"
     timeout: float = 15.0
     readonly: bool = True
@@ -189,6 +194,14 @@ def _require_kite():
     return KiteConnect
 
 
+def _installed() -> bool:
+    try:
+        _require_kite()
+    except ZerodhaDependencyError:
+        return False
+    return True
+
+
 def zerodha_available() -> bool:
     """True only when ``kiteconnect`` is importable AND credentials exist.
 
@@ -199,9 +212,7 @@ def zerodha_available() -> bool:
     contract: available only when the SDK is importable AND a broker is
     configured.
     """
-    try:
-        _require_kite()
-    except ZerodhaDependencyError:
+    if not _installed():
         return False
     cfg = load_config()
     return bool(cfg.api_key and cfg.access_token)
@@ -215,6 +226,40 @@ def _public_config(cfg: ZerodhaConfig) -> dict[str, Any]:
     }
 
 
+def _complete(section):
+    """Reject partial books even when the surrounding request succeeded."""
+    return (
+        isinstance(section, dict)
+        and str(section.get("status", "")).strip().lower() not in ("partial", "incomplete", "error", "failed", "false")
+        and section.get("complete", True) is True and section.get("success", True) is True
+        and not any(section.get(key) for key in (
+            "error", "errors", "error_code", "error_type", "partial", "truncated",
+            "has_more", "hasMore", "next", "next_cursor", "nextCursor", "next_page_token", "nextPageToken",
+        ))
+    )
+
+
+def _guard_reads(kite):
+    """Inspect the raw response before KiteConnect discards everything except data."""
+    session = getattr(kite, "reqsession", None)
+    request = getattr(session, "request", None)
+    if not callable(request):
+        raise ZerodhaConfigError("Unsupported Kite SDK session. Check the kiteconnect installation.")
+
+    def checked(method, url, **kwargs):
+        kwargs["allow_redirects"] = False
+        response = request(method, url, **kwargs)
+        if response.status_code != 200:
+            raise ValueError("Invalid Kite HTTP response")
+        if "json" in response.headers.get("Content-Type", "").lower():
+            envelope = response.json()
+            if not _complete(envelope) or envelope.get("status") != "success":
+                raise ValueError("Incomplete Kite response")
+        return response
+
+    session.request = checked
+
+
 def _login(cfg: ZerodhaConfig):
     """Return an authenticated KiteConnect client (access_token set)."""
     KiteConnect = _require_kite()
@@ -223,13 +268,14 @@ def _login(cfg: ZerodhaConfig):
     kite = KiteConnect(api_key=cfg.api_key)
     if cfg.access_token:
         kite.set_access_token(cfg.access_token)
-    elif cfg.api_secret:
+    else:
         # Without a request token we cannot mint a fresh access token headlessly;
         # the user must supply either access_token or run the login helper.
         raise ZerodhaConfigError(
             "access_token is required (Kite login needs an interactive "
             "request-token exchange; supply access_token directly)"
         )
+    _guard_reads(kite)
     return kite
 
 
@@ -238,10 +284,10 @@ def check_status(config: ZerodhaConfig | None = None) -> dict[str, Any]:
     report: dict[str, Any] = {
         "status": "ok",
         "config": _public_config(cfg),
-        "sdk": {"package": "kiteconnect", "installed": zerodha_available()},
+        "sdk": {"package": "kiteconnect", "installed": _installed()},
+        "configured": bool(cfg.api_key and cfg.access_token),
         "paper_guard": "simulated_locally",
         "host": KITE_HIST_BASE,
-        "brokerage": "Zerodha equity delivery ₹0; intraday 0.03% / ₹20 flat",
     }
     missing = []
     if not cfg.api_key:
@@ -250,12 +296,15 @@ def check_status(config: ZerodhaConfig | None = None) -> dict[str, Any]:
         missing.append("access_token")
     if missing:
         report["status"] = "error"
+        report["error_code"] = "credentials_missing"
         report["error"] = f"Zerodha connector not configured: missing {', '.join(missing)}."
         return report
     if not report["sdk"]["installed"]:
         report["status"] = "error"
+        report["error_code"] = "sdk_missing"
         report["error"] = "Optional dependency missing: install with `pip install \"vibe-trading-ai[zerodha]\"`"
         return report
+    report["connection_state"] = "setup_checked"
     return report
 
 
@@ -308,7 +357,8 @@ def get_historical_bars(
     # cap: 60 days of 1m candles is already ~22k rows, and Kite's own
     # retention for these is bounded anyway. 60minute/day paginate past their
     # caps, so a 1h request is no longer truncated to 5 days.
-    end = datetime.now(timezone.utc)
+    # Kite serializes the wall clock without a UTC offset.
+    end = datetime.now(_IST).replace(microsecond=0)
     cap = _KITE_MAX_SPAN_DAYS[interval]
     window = min(limit * 2, 4000)
     if interval in ("minute", "5minute", "15minute", "30minute"):
@@ -324,7 +374,7 @@ def get_historical_bars(
     bars: list[dict[str, Any]] = []
     # Paginate in per-interval chunks (Kite hard cap per request).
     chunk_start = start
-    while chunk_start < end:
+    while chunk_start <= end:
         chunk_end = min(chunk_start + timedelta(days=cap), end)
         try:
             rows = kite.historical_data(
@@ -333,23 +383,28 @@ def get_historical_bars(
                 to_date=chunk_end,
                 interval=interval,
             )
-        except Exception as exc:  # noqa: BLE001 — one bad symbol never aborts
-            return {"status": "error", "error": str(exc), "symbol": clean}
+        except Exception:
+            return _invalid("history", clean)
+        if not isinstance(rows, list):
+            return _invalid("history", clean)
         for r in rows:
+            if not isinstance(r, Mapping) or not all(
+                numeric(r.get(key)) for key in ("open", "high", "low", "close")
+            ) or not numeric(r.get("volume"), whole=True):
+                return _invalid("history", clean)
             ts_epoch = _bar_epoch(r.get("date"), day_bar=(interval == "day"))
             if ts_epoch is None:
-                continue
+                return _invalid("history", clean)
             bars.append({
                 "time": ts_epoch,
-                "open": float(r.get("open", 0)),
-                "high": float(r.get("high", 0)),
-                "low": float(r.get("low", 0)),
-                "close": float(r.get("close", 0)),
-                "volume": int(r.get("volume", 0)),
+                "open": float(r["open"]),
+                "high": float(r["high"]),
+                "low": float(r["low"]),
+                "close": float(r["close"]),
+                "volume": int(Decimal(str(r["volume"]))),
             })
-        # Kite's from/to dates are inclusive; advance a full day so the
-        # boundary candle is not fetched twice by the next chunk.
-        chunk_start = chunk_end + timedelta(days=1)
+        # Inclusive bounds have second precision for intraday requests.
+        chunk_start = chunk_end + (timedelta(days=1) if interval == "day" else timedelta(seconds=1))
 
     if not bars:
         return {"status": "ok", "symbol": clean, "exchange": exchange, "period": period, "bars": []}
@@ -381,7 +436,7 @@ def _symbol_to_token(kite, symbol: str, exchange: str) -> int:
             instruments = tuple(kite.instruments(exchange=exchange) or ())
         except Exception as exc:
             raise ZerodhaConfigError(
-                f"failed to fetch {exchange} instrument list: {exc}"
+                f"failed to fetch {exchange} instrument list. Check access and retry."
             ) from exc
         _INSTRUMENT_CACHE[exchange] = instruments
     for inst in instruments:
@@ -404,9 +459,15 @@ def get_quote(
         return {"status": "error", "error": str(exc), "symbol": clean}
     try:
         q = kite.quote([f"{exchange}:{clean}"])
-        last = q.get(f"{exchange}:{clean}", {})
-    except Exception as exc:
-        return {"status": "error", "error": str(exc), "symbol": clean}
+        last = q.get(f"{exchange}:{clean}")
+        if not isinstance(last, dict) or not numeric(last.get("last_price")) or float(last["last_price"]) <= 0:
+            return _invalid("quote", clean)
+        ohlc = last.get("ohlc")
+        if (not isinstance(ohlc, dict) or not all(numeric(ohlc.get(k)) for k in ("open", "high", "low", "close"))
+                or not numeric(last.get("volume"), whole=True) or float(last["volume"]) < 0):
+            return _invalid("quote", clean)
+    except Exception:
+        return _invalid("quote", clean)
     return {
         "status": "ok",
         "symbol": clean,
@@ -422,12 +483,20 @@ def get_quote(
     }
 
 
-def _as_list(value: Any) -> list[Any]:
-    if value is None:
-        return []
-    if isinstance(value, (list, tuple)):
-        return list(value)
-    return [value]
+def _optional(value, *, whole=False):
+    """Keep missing readings distinct from zero and reject malformed values."""
+    if value is None or value == "":
+        return None
+    if not numeric(value, whole=whole):
+        raise ValueError("Invalid Kite number")
+    return int(float(value)) if whole else float(value)
+
+
+def _invalid(book, symbol=None):
+    error = {"status": "error", "error": f"Invalid Kite {book} response. Check account access and retry."}
+    if symbol:
+        error["symbol"] = symbol
+    return error
 
 
 def get_account_snapshot(config: ZerodhaConfig | None = None) -> dict[str, Any]:
@@ -438,26 +507,32 @@ def get_account_snapshot(config: ZerodhaConfig | None = None) -> dict[str, Any]:
         margins = kite.margins()
     except ZerodhaConfigError as exc:
         return {"status": "error", "error": str(exc)}
-    except Exception as exc:  # noqa: BLE001 — one bad read never aborts
-        return {"status": "error", "error": str(exc)}
-    equity = margins.get("equity", {}) if isinstance(margins, dict) else {}
-    available = equity.get("available", {}) or {}
-    utilised = equity.get("utilised", {}) or {}
-    return {
-        "status": "ok",
-        "profile": cfg.profile,
-        "is_paper": cfg.is_paper,
-        "host": KITE_HIST_BASE,
-        "brokerage": "Zerodha equity delivery ₹0; intraday 0.03% / ₹20 flat",
-        "account": {
-            "currency": "INR",
-            "cash": _num(available.get("cash")),
-            "margin_available": _num(equity.get("net")),
-            "margin_used": _num(utilised.get("margins")),
-            "collateral": _num(available.get("collateral")),
-            "payin": _num(available.get("intraday_payin")),
-        },
-    }
+    except Exception:
+        return _invalid("margin")
+    equity = margins.get("equity", {}) if _complete(margins) else {}
+    if not _complete(equity) or not numeric(equity.get("net")):
+        return _invalid("margin")
+    available = equity.get("available")
+    utilised = equity.get("utilised", {})
+    if not _complete(available) or not numeric(available.get("cash")) or not _complete(utilised):
+        return _invalid("margin")
+    try:
+        return {
+            "status": "ok",
+            "profile": cfg.profile,
+            "is_paper": cfg.is_paper,
+            "host": KITE_HIST_BASE,
+            "account": {
+                "currency": "INR",
+                "cash": float(available["cash"]),
+                "margin_available": float(equity["net"]),
+                "margin_used": _optional(utilised.get("margins")),
+                "collateral": _optional(available.get("collateral")),
+                "payin": _optional(available.get("intraday_payin")),
+            },
+        }
+    except ValueError:
+        return _invalid("margin")
 
 
 def get_positions(config: ZerodhaConfig | None = None) -> dict[str, Any]:
@@ -468,23 +543,34 @@ def get_positions(config: ZerodhaConfig | None = None) -> dict[str, Any]:
         positions = kite.positions()
     except ZerodhaConfigError as exc:
         return {"status": "error", "error": str(exc)}
-    except Exception as exc:  # noqa: BLE001 — one bad read never aborts
-        return {"status": "error", "error": str(exc)}
-    raw = positions.get("net", []) if isinstance(positions, dict) else positions
-    rows = []
-    for item in _as_list(raw):
-        rows.append({
-            "symbol": item.get("tradingsymbol", ""),
-            "exchange": item.get("exchange", ""),
-            "product_type": item.get("product", ""),
-            "quantity": int(_num(item.get("quantity", 0))),
-            "average_cost": _num(item.get("average_price", 0)),
-            "ltp": _num(item.get("last_price", 0)),
-            "unrealized_pnl": _num(item.get("unrealised", 0)),
-            "realized_pnl": _num(item.get("realised", 0)),
-            "overnight_quantity": int(_num(item.get("overnight_quantity", 0))),
-            "multiplier": _num(item.get("multiplier", 1)),
-        })
+    except Exception:
+        return _invalid("positions")
+    raw = positions.get("net") if _complete(positions) else None
+    if not isinstance(raw, list):
+        return _invalid("positions")
+    try:
+        rows = []
+        for item in raw:
+            if (not _complete(item) or not isinstance(item.get("tradingsymbol"), str) or not item["tradingsymbol"].strip()
+                    or not numeric(item.get("quantity"), whole=True)):
+                return _invalid("positions")
+            multiplier = _optional(item.get("multiplier"))
+            if multiplier is not None and multiplier <= 0:
+                return _invalid("positions")
+            rows.append({
+                "symbol": item["tradingsymbol"],
+                "exchange": item.get("exchange", ""),
+                "product_type": item.get("product", ""),
+                "quantity": int(float(item["quantity"])),
+                "average_cost": _optional(item.get("average_price")),
+                "ltp": _optional(item.get("last_price")),
+                "unrealized_pnl": _optional(item.get("unrealised")),
+                "realized_pnl": _optional(item.get("realised")),
+                "overnight_quantity": _optional(item.get("overnight_quantity"), whole=True),
+                "multiplier": multiplier,
+            })
+    except ValueError:
+        return _invalid("positions")
     return {"status": "ok", "profile": cfg.profile, "is_paper": cfg.is_paper, "positions": rows}
 
 
@@ -500,35 +586,71 @@ def get_open_orders(
         orders = kite.orders()
     except ZerodhaConfigError as exc:
         return {"status": "error", "error": str(exc)}
-    except Exception as exc:  # noqa: BLE001 — one bad read never aborts
-        return {"status": "error", "error": str(exc)}
+    except Exception:
+        return _invalid("orders")
     open_orders: list[dict[str, Any]] = []
-    executions: list[dict[str, Any]] = []
-    for item in _as_list(orders):
-        status = str(item.get("status", "")).upper()
+    all_orders = []
+    if not isinstance(orders, list):
+        return _invalid("orders")
+    seen = set()
+    for item in orders:
+        if (not _complete(item) or not all(isinstance(item.get(k), str) and item[k].strip()
+                                           for k in ("order_id", "tradingsymbol"))
+                or item["order_id"] in seen or item.get("transaction_type") not in ("BUY", "SELL")
+                or not numeric(item.get("quantity"), whole=True)):
+            return _invalid("orders")
+        seen.add(item["order_id"])
+        status = order_state(item.get("status"))
+        qty = int(float(item["quantity"]))
+        try:
+            filled = _optional(item.get("filled_quantity"), whole=True)
+            price = _optional(item.get("price"))
+        except ValueError:
+            return _invalid("orders")
+        if (status is None or qty <= 0 or (filled is not None and not 0 <= filled <= qty)
+                or (status == "filled" and filled != qty)
+                or (include_executions and filled is None)):
+            return _invalid("orders")
         order = {
             "order_id": item.get("order_id", ""),
             "symbol": item.get("tradingsymbol", ""),
             "exchange": item.get("exchange", ""),
             "side": "buy" if str(item.get("transaction_type", "")).upper() == "BUY" else "sell",
             "order_type": str(item.get("order_type", "")).lower(),
-            "quantity": int(_num(item.get("quantity", 0))),
-            "filled_qty": int(_num(item.get("filled_quantity", 0))),
-            "price": _num(item.get("price", 0)),
+            "quantity": qty,
+            "filled_qty": filled,
+            "price": price,
             "status": item.get("status", ""),
             "product_type": item.get("product", ""),
         }
-        if status in ("OPEN", "PENDING", "TRIGGER_PENDING"):
+        if status == "open":
             open_orders.append(order)
-        elif include_executions and status in ("COMPLETE", "FILLED"):
-            executions.append(order)
+        all_orders.append(order)
     result: dict[str, Any] = {
         "status": "ok",
         "profile": cfg.profile,
         "is_paper": cfg.is_paper,
         "open_orders": open_orders,
+        "execution_scope": "zerodha_today",
     }
     if include_executions:
+        try:
+            trades = kite.trades()
+        except Exception:
+            return _invalid("trades")
+        if not isinstance(trades, list) or any(
+            not _complete(row) or row.get("transaction_type") not in ("BUY", "SELL") for row in trades
+        ):
+            return _invalid("trades")
+        executions = day_fills(all_orders, [
+            dict(order_id=row.get("order_id"), trade_id=row.get("trade_id"),
+                 exchange=row.get("exchange"), symbol=row.get("tradingsymbol"),
+                 side=row["transaction_type"].lower(), quantity=row.get("quantity"),
+                 price=row.get("average_price"), filled_at=str(row.get("fill_timestamp") or "") or None)
+            for row in trades
+        ])
+        if executions is None:
+            return _invalid("trades")
         result["executions"] = executions
     return result
 
@@ -556,10 +678,6 @@ def place_order(
     if not cfg.is_paper:
         return {"status": "error", "error": _PAPER_ONLY_ERROR}
 
-    # ``notional`` and ``time_in_force`` are part of the uniform service.py
-    # surface but meaningless for a locally simulated paper fill.
-    del notional, time_in_force
-
     clean_symbol = str(symbol or "").strip().upper()
     if not clean_symbol:
         return {"status": "error", "error": "symbol is required"}
@@ -568,7 +686,7 @@ def place_order(
     side_map = {"BUY": "B", "SELL": "S", "B": "B", "S": "S"}
     if side_token not in side_map:
         return {"status": "error", "error": "side must be 'buy' or 'sell'"}
-    buy_or_sell = side_map[side_token]
+    side_token = "BUY" if side_map[side_token] == "B" else "SELL"
 
     try:
         amount = Decimal(str(quantity))
@@ -577,23 +695,12 @@ def place_order(
         valid_quantity = False
     if not valid_quantity:
         return {"status": "error", "error": "quantity must be a positive whole number of shares"}
-    qty = int(amount)
-
-    return {
-        "status": "ok",
-        "order_id": f"{SIMULATED_ORDER_PREFIX}{clean_symbol}-{buy_or_sell}-{qty}",
-        "symbol": clean_symbol,
-        "side": side_token.lower(),
-        "profile": cfg.profile,
-        "is_paper": True,
-        "paper_guard": "simulated_locally",
-        "order_type": order_type.lower(),
-        "quantity": qty,
-        "limit_price": float(limit_price) if limit_price is not None else None,
-        "order_status": "simulated_fill",
-        "exchange": exchange,
-        "product_type": product_type,
-    }
+    kind = str(order_type or "").strip().lower()
+    return _local.place(
+        cfg, symbol=clean_symbol, side=side_token.lower(), quantity=int(amount), notional=notional,
+        order_type=kind, limit_price=limit_price, time_in_force=time_in_force,
+        exchange=exchange, product_type=product_type,
+    )
 
 
 def cancel_order(
@@ -612,4 +719,4 @@ def cancel_order(
     if not cfg.is_paper:
         return {"status": "error", "error": _PAPER_ONLY_ERROR}
 
-    return cancel_simulated_order(order_id, symbol, profile=cfg.profile)
+    return _local.cancel(cfg, order_id, symbol)

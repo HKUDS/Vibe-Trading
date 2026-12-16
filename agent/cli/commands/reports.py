@@ -15,7 +15,7 @@ def register(subparsers):
     subparsers.add_parser("setup-status", help="Check local configuration without contacting external services")
     parser = subparsers.add_parser("reports", help="List published reports or export one pinned result")
     parser.add_argument(
-        "--source", choices=("agent", "desk", "backtest", "portfolio"), help="Limit results to a source"
+        "--source", choices=("agent", "desk", "backtest", "portfolio", "research", "review"), help="Limit results to a source"
     )
     parser.add_argument("--limit", type=int, default=30, help="Results per page (1 to 100)")
     parser.add_argument("--offset", type=int, default=0, help="Matching results to skip")

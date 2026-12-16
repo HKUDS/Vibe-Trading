@@ -1,7 +1,7 @@
 """Tests for FutuLoader — all Futu API calls are mocked.
 
-futu-api is not installed in CI, so we stub ``sys.modules['futu']`` before
-importing the loader.  Every external call goes through the stub.
+futu-api is not installed in CI, so we stub ``sys.modules['futu']`` inside
+each loader test.  Every external call goes through the stub.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import pytest
 
 
 # ---------------------------------------------------------------------------
-# Stub futu before importing loader
+# Define the test-local futu stub
 # ---------------------------------------------------------------------------
 
 
@@ -33,7 +33,6 @@ class _KLType:
 _futu_stub = MagicMock()
 _futu_stub.RET_OK = 0
 _futu_stub.KLType = _KLType
-sys.modules.setdefault("futu", _futu_stub)
 
 from backtest.loaders.futu import (  # noqa: E402
     FutuLoader,
@@ -50,8 +49,9 @@ from backtest.loaders.base import NoAvailableSourceError  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
-def reset_futu_mock():
+def reset_futu_mock(monkeypatch):
     """Ensure the futu stub is clean before and after every test."""
+    monkeypatch.setitem(sys.modules, "futu", _futu_stub)
     _futu_stub.OpenQuoteContext.reset_mock()
     _futu_stub.OpenQuoteContext.side_effect = None
     yield
@@ -342,3 +342,36 @@ class TestFetch:
 
         assert len(result["700.HK"]) == 1
         assert result["700.HK"].iloc[0]["close"] == 360.0
+
+
+    def test_repeated_page_key_fails_closed(self, loader, mock_ctx):
+        mock_ctx.request_history_kline.return_value = (0, _make_kline_df(), b"again")
+        with pytest.raises(NoAvailableSourceError, match="Repeated Futu"):
+            loader.fetch(["700.HK"], "2024-01-02", "2024-01-02", interval="1m")
+        assert mock_ctx.request_history_kline.call_count == 2
+        mock_ctx.close.assert_called_once()
+
+    @pytest.mark.parametrize("fault", [None, "nan", "duplicate", "gap", "fraction"])
+    def test_hk_close_labels_and_volume(self, loader, mock_ctx, fault):
+        times = pd.date_range("2024-01-02 09:30", "2024-01-02 12:00", freq="min").append(
+            pd.date_range("2024-01-02 13:01", "2024-01-02 16:00", freq="min")
+        )
+        data = pd.DataFrame(dict(time_key=times, open=10, high=11, low=9, close=10, volume=100.0))
+        data.loc[1, "volume"] = 0
+        if fault in {"nan", "fraction"}:
+            data.loc[3, "volume"] = float("nan") if fault == "nan" else 0.1
+        start = {"duplicate": 49, "gap": 51}.get(fault, 50)
+        mock_ctx.request_history_kline.side_effect = [(0, data.iloc[:50], b"page"), (0, data.iloc[start:], None)]
+
+        def fetch():
+            return loader.fetch(["700.HK"], "2024-01-02", "2024-01-02", interval="1m")
+
+        if fault:
+            with pytest.raises(ValueError, match="volume|Duplicate|grid mismatch"):
+                fetch()
+            return
+        frame = fetch()["700.HK"]
+        assert len(frame) == 330 and frame.iloc[0].volume == 0
+        assert frame.attrs["coverage_verified"] and frame.attrs["excluded_auction_points"] == 1
+        assert frame.index[0].isoformat() == "2024-01-02T09:30:00+08:00"
+        assert frame.index[150].isoformat() == "2024-01-02T13:00:00+08:00"

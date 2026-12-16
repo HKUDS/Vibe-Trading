@@ -37,6 +37,7 @@ def _proposal(proposal_id: str) -> dict[str, object]:
                 "daily_trade_cap": 2,
                 "leverage": "none",
                 "instruments": ["equity"],
+                "universe": ["AAPL"],
                 "asset_classes": ["us_equity"],
                 "exclude_symbols": ["GME"],
             }
@@ -179,3 +180,155 @@ def test_commit_mandate_persists_an_explicit_exposure_narrowing(live_runtime: Pa
 def test_cap_mapping_distinguishes_zero_from_an_unspecified_limit(profile, expected) -> None:
     caps = _profile_to_hard_caps(profile)
     assert (caps["account_funding_usd"], caps["max_order_notional_usd"], caps["max_total_exposure_usd"]) == expected
+
+
+@pytest.mark.parametrize("field", ["account_funding_usd", "max_total_exposure_usd"])
+@pytest.mark.parametrize("origin", ["broker", "proposal"])
+def test_both_sets_of_caps_apply_independently(live_runtime, field, origin):
+    pid = "mp_" + "f" * 32
+    proposal = _proposal(pid)
+    proposal["ceilings"][field] = 499 if origin == "proposal" else 500
+    save_proposal(proposal)
+    with pytest.raises(CommitError, match="exceeds the account ceilings"):
+        commit_mandate(proposal_id=pid, ordinal=1, adjustments=None, consent_ack=True, broker="robinhood",
+                       account_ref="acct-ok", ceilings_ref={field: 499 if origin == "broker" else 501})
+    assert not (live_runtime / "live" / "robinhood" / "mandate.json").exists()
+
+
+def test_lower_funding_basis_survives_proposal_and_commit(live_runtime):
+    from src.tools.propose_mandate_tool import ProposeMandateProfilesTool
+
+    proposal = json.loads(ProposeMandateProfilesTool().execute(
+        broker="robinhood", ceilings={"account_funding_usd": 500.25, "max_total_exposure_usd": 900.75,
+                                     "leverage": 2, "universe": ["AAPL"]},
+    ))
+    assert all(p["account_funding_usd"] == 500.25 for p in proposal["profiles"])
+    commit_mandate(proposal_id=proposal["proposal_id"], ordinal=1, adjustments=None,
+                   consent_ack=True, broker="robinhood", account_ref="acct-ok")
+    caps = json.loads((live_runtime / "live" / "robinhood" / "mandate.json").read_text())["hard_caps"]
+    assert caps["account_funding_usd"] == 500.25
+    assert caps["max_total_exposure_usd"] == 900.75
+
+
+@pytest.mark.parametrize("field,value", [
+    ("account_funding_usd", True), ("max_total_exposure_usd", float("inf")),
+    ("max_order_usd", -1), ("leverage", float("nan")), ("daily_trade_cap", False), ("daily_trade_cap", 1.5),
+])
+def test_invalid_limits_are_rejected_before_persisting_a_proposal(live_runtime, field, value):
+    from src.tools.propose_mandate_tool import ProposeMandateProfilesTool
+
+    result = json.loads(ProposeMandateProfilesTool().execute(
+        broker="robinhood", ceilings={"account_funding_usd": 500, field: value},
+    ))
+    assert result["status"] == "error" and "proposal_id" not in result
+
+
+def test_margin_alias_does_not_render_a_cash_only_proposal(live_runtime):
+    from src.tools.propose_mandate_tool import ProposeMandateProfilesTool
+
+    result = json.loads(ProposeMandateProfilesTool().execute(
+        broker="robinhood", ceilings={"account_funding_usd": 500, "max_leverage": 2},
+    ))
+    assert result["account"]["type"] == "margin"
+    assert all(p["leverage"] == 2 and "cash-only" not in p.get("notes", "") for p in result["profiles"])
+
+
+@pytest.mark.parametrize("overrides", [
+    {"ordinal": True}, {"ordinal": 1.0}, {"lifetime_days": True},
+    {"lifetime_days": 1.5}, {"lifetime_days": 0}, {"lifetime_days": 366},
+    {"adjustments": {"daily_trade_cap": 1.5}},
+    {"adjustments": {"ordinal": 0}},
+])
+def test_commit_rejects_ambiguous_consent(live_runtime, overrides):
+    proposal_id = "mp_" + "b" * 32
+    save_proposal(_proposal(proposal_id))
+    params = dict(ordinal=1, adjustments=None, consent_ack=True, broker="robinhood", account_ref="acct-ok")
+    with pytest.raises(CommitError):
+        commit_mandate(proposal_id=proposal_id, **{**params, **overrides})
+    assert load_mandate("robinhood") is None
+
+
+def test_concurrent_commit_consumes_proposal_once(live_runtime, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from src.live.mandate import commit
+
+    pid = "mp_" + "c" * 32
+    save_proposal(_proposal(pid))
+    loaded = Barrier(2)
+    read = commit._load_proposal
+
+    def simultaneous_read(*args):
+        proposal = read(*args)
+        loaded.wait(timeout=10)
+        return proposal
+
+    monkeypatch.setattr(commit, "_load_proposal", simultaneous_read)
+
+    def submit(account):
+        try:
+            return commit_mandate(proposal_id=pid, ordinal=1, adjustments=None, consent_ack=True,
+                                  broker="robinhood", account_ref=account)
+        except CommitError:
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(submit, ["acct-a", "acct-b"]))
+    assert sum(result is not None for result in results) == 1
+    root = live_runtime / "live" / "robinhood"
+    record, = (root / "consent").glob("*.json")
+    assert json.loads(record.read_text())["account_ref"] == json.loads(
+        (root / "mandate.json").read_text()
+    )["consent"]["account_ref"]
+
+
+def test_failed_publication_preserves_previous_mandate_and_consumes_proposal(live_runtime, monkeypatch):
+    from src.live.mandate import commit
+
+    root = live_runtime / "live" / "robinhood"
+    mandate = root / "mandate.json"
+    first, second = ("mp_" + letter * 32 for letter in "de")
+    params = dict(ordinal=1, adjustments=None, consent_ack=True, broker="robinhood")
+    save_proposal(_proposal(first))
+    commit_mandate(proposal_id=first, account_ref="first", **params)
+    before = mandate.read_bytes()
+    save_proposal(_proposal(second))
+    replace = os.replace
+
+    def reject_publication(src, dst):
+        if dst == mandate:
+            assert Path(src).read_bytes() != before
+            raise OSError("publication failed")
+        replace(src, dst)
+
+    monkeypatch.setattr(commit.os, "replace", reject_publication)
+    with pytest.raises(OSError, match="publication failed"):
+        commit_mandate(proposal_id=second, account_ref="second", **params)
+    with pytest.raises(CommitError, match="not live"):
+        commit_mandate(proposal_id=second, account_ref="second", **params)
+    assert mandate.read_bytes() == before
+    assert not list(root.rglob("*.tmp"))
+
+
+@pytest.mark.parametrize("stage", ["proposal", "account_ref", "max_trades_per_day"])
+def test_duplicate_authorization_field_never_grants_access(live_runtime, stage):
+    proposal_id = "mp_" + "f" * 32
+    save_proposal(_proposal(proposal_id))
+    root = live_runtime / "live" / "robinhood"
+    args = dict(proposal_id=proposal_id, ordinal=1, adjustments=None, consent_ack=True,
+                broker="robinhood", account_ref="acct-ok")
+    if stage == "proposal":
+        path = root / "proposals" / f"{proposal_id}.json"
+        path.write_text(path.read_text().replace('"broker":', '"broker":"other","broker":'))
+        with pytest.raises(CommitError):
+            commit_mandate(**args)
+        assert not (root / "mandate.json").exists()
+        return
+    commit_mandate(**args)
+    assert load_mandate("robinhood") is not None
+    path = root / "mandate.json"
+    field = json.dumps(stage) + ":"
+    first = '"other"' if stage == "account_ref" else "0"
+    path.write_text(path.read_text().replace(field, field + first + "," + field))
+    assert load_mandate("robinhood") is None

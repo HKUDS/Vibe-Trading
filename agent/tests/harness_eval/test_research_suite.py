@@ -15,6 +15,19 @@ from evals.harness.measurements import validate_measurements
 RESEARCH_CASES = [key for key in case_paths() if key.startswith("research.")]
 
 
+def test_case_discovery_under_fixtures_parent(tmp_path, monkeypatch):
+    """Only fixture directories inside the case library contain non-case JSON."""
+    import shutil
+    from evals.harness import suite
+
+    installed = tmp_path / "fixtures" / "installed" / "evals" / "harness"
+    shutil.copytree(Path(suite.__file__).parent / "cases", installed / "cases")
+    monkeypatch.setattr(suite, "__file__", str(installed / "suite.py"))
+    cases = case_paths()
+    assert "identity.a_h.explicit_a_share.v1" in cases
+    assert "research.no_trades.v1" in cases
+
+
 def _write(path, value):
     path.write_text(json.dumps(value), encoding="utf-8")
 
@@ -199,3 +212,51 @@ def test_replay_suite_validates_all_bindings_before_running(monkeypatch):
     with pytest.raises(ValueError, match=r"binding\[1\]\.run_dir"):
         replay_suite([{"case_id": "x", "run_dir": "/tmp/run"}, {"case_id": "y"}])
     assert not called
+
+
+@pytest.mark.parametrize("redirect", ["file", "directory", "cycle", "dangling"])
+def test_replay_refuses_redirected_measurements_even_inside_run(tmp_path, redirect):
+    identifier = "research.no_trades.v1"
+    make_bundle(tmp_path, load_case(case_paths()[identifier]))
+    task = tmp_path / "artifacts/task_result.json"
+    original = task.parent if redirect == "directory" else task
+    target = tmp_path / "copy.json"
+    original.rename(target)
+    destination = {"cycle": original, "dangling": tmp_path / "missing.json"}.get(redirect, target)
+    original.symlink_to(destination, target_is_directory=redirect == "directory")
+    assert replay_run(tmp_path, [identifier])["evaluation_status"] == "invalid_artifact"
+    original.unlink()
+    target.rename(original)
+    assert replay_run(tmp_path, [identifier])["evaluation_status"] == "passed"
+
+
+@pytest.mark.parametrize("name,contents", [
+    ("artifacts/task_result.json", '{"trade_count":9,"trade_count":0,"win_rate":null}'),
+    ("artifacts/task_result.json", '{"trade_count":0,"win_rate":null,"detail":{"x":1,"x":2}}'),
+    ("state.json", '{"status":"failed","status":"success"}'),
+])
+def test_replay_rejects_duplicate_json_fields(tmp_path, name, contents):
+    identifier = "research.no_trades.v1"
+    make_bundle(tmp_path, load_case(case_paths()[identifier]))
+    (tmp_path / name).write_text(contents)
+    assert replay_run(tmp_path, [identifier])["evaluation_status"] == "invalid_artifact"
+
+
+@pytest.mark.parametrize("text", ["value,value\n9,0\n", "value\n0,9\n", "value,trade\n0\n"])
+def test_replay_rejects_ambiguous_measurement_columns(tmp_path, text):
+    from dataclasses import replace
+    from evals.harness.artifacts import ArtifactBundle
+    from evals.harness.measurements import measurement_verdicts
+    from evals.harness.schema import VerdictStatus
+
+    case = load_case(case_paths()["research.no_trades.v1"])
+    case = replace(case, expect={"measurements": [
+        {"artifact": "metrics.csv", "field": "value", "operator": "approx", "expected": 0},
+    ]})
+    path = tmp_path / "metrics.csv"
+    path.write_text(text)
+    verdict, = measurement_verdicts(case, ArtifactBundle.load(tmp_path))
+    assert verdict.status == VerdictStatus.INVALID_ARTIFACT
+    path.write_text("value,trade\n0,1\n")
+    valid, = measurement_verdicts(case, ArtifactBundle.load(tmp_path))
+    assert valid.status == VerdictStatus.PASS

@@ -1,10 +1,14 @@
 import { MemoryRouter, Routes, Route, useLocation } from "react-router";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { PaperTrading } from "../PaperTrading";
 import { paperApi, personalApi, combineShadows } from "@/lib/api";
 
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }),
+}));
+vi.mock("@/components/projects/LinkResearch", () => ({
+  LinkResearch: ({ evidence, origin }: { evidence: unknown; origin?: unknown }) =>
+    <output data-testid="paper-link" data-origin={JSON.stringify(origin)}>{JSON.stringify(evidence)}</output>,
 }));
 vi.mock("@/lib/api", () => ({
   combineShadows: vi.fn(),
@@ -101,6 +105,8 @@ test("a forward comparison cannot detach its source or show unearned historical 
     ...account,
     mode: "strategy",
     comparison: {
+      opening_basis: "portfolio_snapshot",
+      segments: [{version: "v1", portfolio_captured_at: "2026-01-05T22:30:00Z", opening_journal_version: "savedjournal123"}],
       source_id: "journal",
       version: "v1",
       anchor: "2026-01-05",
@@ -119,6 +125,9 @@ test("a forward comparison cannot detach its source or show unearned historical 
     target: { value: account.id },
   });
   expect(await screen.findByText(/paper.waiting/)).toBeInTheDocument();
+  expect(screen.getByText(/paper.openingChecked/)).toHaveTextContent("paper.activityJournal");
+  expect(screen.getByText("2026-01-05T22:30:00Z")).toBeVisible();
+  expect(screen.getByText("savedjourn")).toBeVisible();
   expect(
     screen.queryByRole("button", { name: "paper.detach" }),
   ).not.toBeInTheDocument();
@@ -144,6 +153,8 @@ test("combines only selected shadow accounts in the requested reporting currency
     curve: [],
     difference_pp: null,
     reason: "waiting_for_common_marks",
+    accounts: [{account_id: "second", currency: "HKD", anchor: "2026-01-05", through: null,
+      reason: "cashflow_break", stopped: true}],
   });
   renderPage();
   fireEvent.click((await screen.findAllByText("paper.combine"))[0]);
@@ -151,7 +162,47 @@ test("combines only selected shadow accounts in the requested reporting currency
   fireEvent.click(screen.getByRole("checkbox", { name: /Other/ }));
   fireEvent.click(screen.getByRole("button", { name: "paper.combine" }));
   expect(await screen.findByText("paper.waiting")).toBeInTheDocument();
+  expect(screen.getByText("portfolio.comparison.flowBreak")).toBeInTheDocument();
+  expect(screen.getByText(/paper.trackingEnded/)).toBeInTheDocument();
   expect(combineShadows).toHaveBeenCalledWith(["paper-1", "second"], "USD");
+  vi.mocked(combineShadows).mockResolvedValueOnce({
+    currency: "USD", anchor: "2025-12-31", through: null, curve: [], difference_pp: null,
+    reason: "journal_conflicting_mark", conflict: {market: "us", symbol: "SPY.US", date: "2026-01-02"},
+  });
+  fireEvent.click(screen.getByRole("button", { name: "paper.combine" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "portfolio.attribution.conflictingMark US · SPY.US · 2026-01-02",
+  );
+  const amounts = {
+    equity_gap: { opening_gap: 0, fees_saved: 1, unmatched_cash: -10, price_effect: null, matched_sides: 0,
+      position_change: 2, dividend_effect: 0, fractional_cash: 0, fx_effect: 2, unexplained: 0, gap: -5 },
+    real: { opening: 200, transfers: 4, local_pnl: 10, fx_effect: -24, closing: 190 },
+    paper: { opening: 200, transfers: 4, local_pnl: 3, fx_effect: -22, closing: 185 },
+  };
+  vi.mocked(combineShadows).mockResolvedValue({
+    currency: "USD", anchor: "2026-01-05", through: "2026-01-07", reason: "missing_fx",
+    difference_pp: -2.5, real_nav: 190, paper_nav: 185,
+    curve: [{ date: "2026-01-07", fx_date: "2026-01-05", real: -0.07, paper: -0.095 }],
+    accounts: [{ account_id: "second", currency: "HKD", anchor: "2026-01-02", through: "2026-01-09",
+      reason: "nonpositive_base", stopped: false, reporting: amounts,
+      native: { ...amounts, equity_gap: { ...amounts.equity_gap, gap: -50 } } }],
+    attribution: { ...amounts, opening_fx_date: "2026-01-03", by_currency: { HKD: amounts } },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "paper.combine" }));
+  expect(await screen.findByText("paper.missingFx")).toBeInTheDocument();
+  expect(screen.getByText("2026-01-03 → 2026-01-05")).toBeInTheDocument();
+  fireEvent.click(screen.getByText("HKD → USD"));
+  expect(screen.getAllByText("-5.00 USD")).toHaveLength(3);
+  expect(screen.getByText("paper.nonpositiveBase")).toBeInTheDocument();
+  expect(screen.getByText("2026-01-02 → 2026-01-09")).toBeInTheDocument();
+  fireEvent.click(screen.getByText("Other", {selector:"bdi"}));
+  fireEvent.click(screen.getByText("HKD", {selector:"summary"}));
+  expect(screen.getByText("-50.00 HKD")).toBeVisible();
+  expect(screen.getAllByText("paper.gapFx")[1].nextElementSibling).toHaveTextContent("+2.00 USD");
+  expect(screen.getAllByText("paper.noPriceMatch")).toHaveLength(4);
+  expect(screen.getAllByText("paper.fxEffect")[1].closest("tr")).toHaveTextContent("-24-22");
+  fireEvent.click(screen.getByRole("checkbox", { name: /Other/ }));
+  expect(screen.queryByText("paper.fxEffect")).not.toBeInTheDocument();
 });
 
 it("shows the worker diagnosis without requesting another settlement", async () => {
@@ -209,4 +260,259 @@ test("snapshot creation is explicit and scoped to a new account", async () => {
   await screen.findByText(/paper.saved/);
   expect(paperApi.write).toHaveBeenCalledWith({action:"create",base_currency:"CNY",label:"Test",
     interval:"1D",automatic:false,snapshot:{cash:100000,positions:[]},request_id:expect.any(String)});
+});
+
+test("holdout links the generated report only for the selected journal version", async () => {
+  vi.mocked(personalApi.list).mockResolvedValue([version, { ...version, version: "v2" }]);
+  vi.mocked(personalApi.execute).mockResolvedValue({
+    version: "v1", run_id: "personal-test", report_sha256: "abc",
+    metrics: { total_return: 0.04, max_drawdown: -0.03, total_trades: 5, gross_turnover: 1, fees: 2 },
+  });
+  renderPage();
+  fireEvent.click(screen.getByRole("button", { name: "paper.personal" }));
+  fireEvent.click(await screen.findByRole("button", { name: "paper.journalBacktest" }));
+  expect(await screen.findByRole("link", { name: /reports.fullReport/ })).toHaveAttribute(
+    "href", "/runs/personal-test?report_sha256=abc",
+  );
+  expect(personalApi.execute).toHaveBeenCalledWith({
+    action: "backtest", version: "v1", source_id: "journal", robustness: true,
+  });
+  fireEvent.change(screen.getByRole("combobox", { name: /paper.personal/ }), { target: { value: "v2" } });
+  expect(screen.queryByText(/reports.fullReport/)).toBeNull();
+  expect(paperApi.write).not.toHaveBeenCalled();
+});
+
+test("a pinned handoff verifies before offering manual Paper creation", async () => {
+  const pin = "a".repeat(64);
+  vi.mocked(paperApi.preview).mockResolvedValue({
+    version: "v1", symbols: ["AAPL.US"],
+    differences: { market: "us", backtest_slippage: 0.001, whole_shares: true },
+  });
+  vi.mocked(paperApi.write).mockResolvedValue({ id: account.id });
+  renderPage("/paper-trading?run=trial&report_sha256=" + pin);
+  expect(await screen.findByText("AAPL.US")).toBeInTheDocument();
+  expect(paperApi.preview).toHaveBeenCalledWith("trial", pin);
+  expect(paperApi.write).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText("paper.label"), { target: { value: "Trial" } });
+  fireEvent.change(screen.getByLabelText(/paper.cash · USD/), { target: { value: "1250" } });
+  fireEvent.click(screen.getByRole("button", { name: /paper.create ·/ }));
+  expect(paperApi.write).toHaveBeenCalledWith({
+    action: "create", strategy_ref: "trial", report_sha256: pin, automatic: false,
+    label: "Trial", cash: "1250", base_currency: "USD", start: "next_session", request_id: expect.any(String),
+  });
+  expect(await screen.findByText("paper.accounts · " + account.id)).toBeInTheDocument();
+});
+
+test("changed evidence cannot fall back to an unpinned strategy", async () => {
+  vi.mocked(paperApi.preview).mockRejectedValue(new Error("Changed"));
+  renderPage("/paper-trading?run=trial&report_sha256=" + "b".repeat(64));
+  expect(await screen.findByText("projects.changedEvidence")).toBeInTheDocument();
+  expect(screen.queryByText(/paper.fromRun/)).toBeNull();
+  expect(paperApi.write).not.toHaveBeenCalled();
+});
+
+test("explains why the last captured day has no return or balance", async () => {
+  vi.mocked(paperApi.get).mockResolvedValue({
+    ...account,
+    nav: [{ date: "2026-12-08", gap: "invalid", nav_base: null, cash_base: null,
+      provisional: 0, hindsight: 0, isolation_level: "builtin" }],
+    report: { ...account.report, gap: { date: "2026-12-08", reason: "invalid" } },
+  });
+  renderPage();
+  expect(await screen.findByText("2026-12-08 · portfolio.comparison.invalidClose")).toBeInTheDocument();
+  expect(screen.getByText("paper.nav").nextElementSibling).toHaveTextContent("—");
+});
+
+const equityOption = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/echarts", () => ({
+  echarts: { init: () => ({ setOption: equityOption, dispose: vi.fn(), resize: vi.fn() }) },
+}));
+
+test("a pending transfer date breaks the chart without plotting zero or an estimated close", async () => {
+  const point = { cash_base: "100", provisional: 0, hindsight: 0, isolation_level: "builtin" };
+  vi.mocked(paperApi.get).mockResolvedValue({
+    ...account,
+    nav: [
+      { ...point, date: "2026-12-07", nav_base: "100" },
+      { ...point, date: "2026-12-08", nav_base: "125", provisional: 1, gap: "pending" },
+      { ...point, date: "2026-12-09", nav_base: "200",
+        dividend_receivable: { total: 10, rate_date: null, legs: [{ currency: "USD", amount: 10, value: 10, rate: 1 }] } },
+    ],
+    report: { ...account.report, gap: { date: "2026-12-08", reason: "pending" } },
+  });
+  renderPage();
+  expect(await screen.findByText("2026-12-08 · portfolio.comparison.pending")).toBeInTheDocument();
+  expect(screen.getByText(/paper.dividendOutstanding/)).toHaveTextContent(/USD.*10.00/);
+  expect(equityOption.mock.calls[0]?.[0].series[0]).toMatchObject({
+    data: [100, null, 200], connectNulls: false,
+  });
+});
+
+test("an invalid latest journal cannot supply a tracking balance or hide a valid version", async () => {
+  vi.mocked(personalApi.list).mockResolvedValue([
+    { ...version, version: "bad", error: "journal_evidence_unavailable", run_id: null, model: null },
+    version,
+  ]);
+  renderPage();
+  fireEvent.click(screen.getByRole("button", { name: "paper.personal" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("paper.journalUnavailable");
+  expect(screen.getByRole("alert")).toHaveTextContent("journa / bad");
+  expect(screen.getByRole("option", { name: /journa.*v1/ })).toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: /bad|paper.journalExtend/ })).toBeNull();
+  expect(screen.queryByRole("link", { name: /paper.track/ })).toBeNull();
+  expect(screen.getByRole("button", { name: "paper.journalBacktest" })).toBeInTheDocument();
+  expect(personalApi.execute).not.toHaveBeenCalled();
+});
+
+test("links only the active Paper binding even when another version appears last", async () => {
+  const active = { binding_id: "a".repeat(32), sha256: "b".repeat(64), stored_at_utc: "" };
+  vi.mocked(paperApi.get).mockResolvedValue({
+    ...account, mode: "strategy", binding_id: active.binding_id,
+    versions: [active, { ...active, binding_id: "c".repeat(32), sha256: "d".repeat(64) }],
+  });
+  renderPage();
+  expect(JSON.parse((await screen.findByTestId("paper-link")).textContent!)).toEqual({
+    paper_account_id: account.id, binding_id: active.binding_id, version: active.sha256,
+  });
+});
+
+test("cannot link a Paper strategy with missing version evidence", async () => {
+  vi.mocked(paperApi.get).mockResolvedValue({ ...account, mode: "strategy", binding_id: "unknown" });
+  renderPage();
+  await screen.findByText(account.id);
+  expect(screen.queryByTestId("paper-link")).toBeNull();
+});
+
+test("personal review shows disconnected real periods beside a continuous Paper return", async () => {
+  vi.mocked(personalApi.list).mockResolvedValue([version]);
+  vi.mocked(personalApi.execute).mockResolvedValue({
+    version: "v1",
+    windows: [{
+      test_start: "2025-07-08", test_end: "2025-07-11", real_return: null, paper_return: .02,
+      real_periods: [
+        { start: "2025-07-08", end: "2025-07-08", sessions: 1, funded: false },
+        { start: "2025-07-09", end: "2025-07-11", sessions: 3, funded: true, twr: .05, max_drawdown: -.03 },
+      ],
+    }],
+  });
+  renderPage("/paper-trading?personal");
+  fireEvent.click(await screen.findByRole("button", { name: "paper.review" }));
+  expect((await screen.findByText("portfolio.attribution.gap")).closest("tr")).toHaveTextContent("2025-07-08");
+  expect(screen.getByText("2025-07-09 – 2025-07-11").closest("tr")).toHaveTextContent("5%-3%");
+  expect(screen.getByRole("heading", { name: /paper.title.*2%/ })).toBeInTheDocument();
+  expect(screen.getAllByRole("table")).toHaveLength(1);
+});
+
+test("forward comparison keeps both return periods after a withdrawal without a full-window spread", async () => {
+  const periods = [
+    { start: "2026-01-06", end: "2026-01-06", sessions: 1, funded: false },
+    { start: "2026-01-07", end: "2026-01-07", sessions: 1, funded: true, twr: 0.02, max_drawdown: 0 },
+  ] as const;
+  vi.mocked(paperApi.get).mockResolvedValue({
+    ...account, mode: "strategy",
+    comparison: {
+      source_id: "journal", version: "v1", anchor: "2026-01-05",
+      real_through: "2026-01-07", paper_through: "2026-01-07", through: "2026-01-07",
+      curve: periods.map(p => ({ date: p.start, real: null, paper: null })),
+      reason: null, stopped: false, difference_pp: null,
+      real_periods: [...periods], paper_periods: [...periods],
+    },
+  });
+  renderPage();
+  await screen.findByRole("option", { name: "Example · USD" });
+  fireEvent.change(screen.getByLabelText("paper.accounts"), { target: { value: account.id } });
+  expect(await screen.findAllByText("portfolio.attribution.gap")).toHaveLength(2);
+  expect(screen.getAllByText("2%")).toHaveLength(2);
+  expect(screen.queryByText(/paper.gap/)).not.toBeInTheDocument();
+});
+
+test("keeps a single verified close visible without carrying it into the latest NAV", async () => {
+  const pending = { cash_base: null, nav_base: null, provisional: 1, hindsight: 0, isolation_level: null, gap: "pending" as const };
+  vi.mocked(paperApi.get).mockResolvedValue({
+    ...account,
+    nav: [
+      { ...pending, date: "2026-12-07" },
+      { date: "2026-12-08", nav_base: "101", cash_base: "101", provisional: 0, hindsight: 0, isolation_level: "builtin" },
+      { ...pending, date: "2026-12-09" },
+    ],
+    report: { ...account.report, gap: { date: "2026-12-07", reason: "pending" } },
+  });
+  renderPage();
+  expect(await screen.findByText("2026-12-08 · 101 USD")).toBeVisible();
+  expect(screen.getByText("paper.nav").nextElementSibling).toHaveTextContent("—");
+  const option = equityOption.mock.calls[0][0];
+  expect(option.series[0]).toMatchObject({ data: [null, 101, null], showAllSymbol: true, connectNulls: false });
+  expect(option.tooltip.valueFormatter(null)).toBe("—");
+  expect(option.tooltip.valueFormatter(101)).toBe("101 USD");
+});
+
+test("a failed refresh retires the previously loaded account and its action links", async () => {
+  renderPage();
+  await screen.findByText(account.id);
+  vi.mocked(paperApi.get).mockRejectedValueOnce(new Error("Refresh unavailable"));
+  fireEvent(document, new Event("visibilitychange"));
+  expect(await screen.findByText("Refresh unavailable")).toBeVisible();
+  expect(screen.queryByText(account.id)).toBeNull();
+  expect(screen.queryByText("paper.nav")).toBeNull();
+  expect(paperApi.write).not.toHaveBeenCalled();
+});
+
+test("keeps an unavailable link unselected until the intended account is visible", async () => {
+  const target = { ...account, id: "hidden-123", hidden: 1, label: "Hidden" };
+  vi.mocked(paperApi.list).mockResolvedValueOnce([account]).mockResolvedValueOnce([account, target]);
+  vi.mocked(paperApi.get).mockResolvedValue(target);
+  renderPage("/paper-trading?account=hidden-123");
+  await screen.findByText(/Example · USD/);
+  expect(screen.getByLabelText("paper.accounts")).toHaveValue("");
+  expect(paperApi.get).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByLabelText("paper.showHidden"));
+  expect(await screen.findByText(target.id)).toBeVisible();
+  expect(paperApi.get).toHaveBeenCalledTimes(1);
+  expect(paperApi.get).toHaveBeenCalledWith(target.id);
+  fireEvent.click(screen.getByLabelText("paper.showHidden"));
+  expect(screen.queryByText(target.id)).toBeNull();
+  expect(paperApi.write).not.toHaveBeenCalled();
+});
+
+test("a rejected journal identifies the unfunded session and offers no strategy actions", async () => {
+  vi.mocked(personalApi.list).mockResolvedValue([{
+    ...version, model: null, run_id: null,
+    quarters: ["2025Q3", "2025Q4"].map(quarter => ({
+      quarter, passed: false, reason: "journal_nonpositive_capital: 2026-01-02",
+    })),
+  }]);
+  renderPage("/paper-trading?personal");
+  expect(await screen.findByText(/paper.unfundedActivity/)).toHaveTextContent("2026-01-02");
+  expect(screen.queryByText(/journal_nonpositive_capital/)).toBeNull();
+  expect(screen.queryByRole("link", { name: /paper.track/ })).toBeNull();
+  expect(personalApi.execute).not.toHaveBeenCalled();
+});
+
+test.each(["binding=old&version=v1", "binding=current&version=v2", "binding=current&version=v1&version=v2"])("stale or ambiguous project links hide the current strategy (%s)", async query => {
+  const active = { binding_id: "current", sha256: "v1", stored_at_utc: "" };
+  vi.mocked(paperApi.get).mockResolvedValue({ ...account, mode: "strategy", binding_id: active.binding_id, versions: [active] });
+  renderPage("/paper-trading?account=" + account.id + "&" + query);
+  expect(await screen.findByRole("alert")).toHaveTextContent("projects.changedEvidence");
+  expect(screen.queryByTestId("paper-link")).toBeNull();
+  expect(paperApi.write).not.toHaveBeenCalled();
+});
+
+test("keeps the project and hypothesis for explicit linking after creation", async () => {
+  const pin = "a".repeat(64);
+  const active = { binding_id: "current", sha256: "v1", stored_at_utc: "" };
+  const result = { ...account, mode: "strategy" as const, binding_id: active.binding_id, versions: [active] };
+  vi.mocked(paperApi.get).mockResolvedValue(result);
+  vi.mocked(paperApi.write).mockResolvedValue(result);
+  vi.mocked(paperApi.preview).mockResolvedValue({
+    version: "v1", symbols: ["AAPL.US"], differences: { market: "us", backtest_slippage: 0.001, whole_shares: true },
+  });
+  renderPage("/paper-trading?run=trial&report_sha256=" + pin + "&project=prj_1&idea=idea_2");
+  await screen.findByText("AAPL.US");
+  fireEvent.change(screen.getByLabelText("paper.label"), { target: { value: "Trial" } });
+  fireEvent.change(screen.getByLabelText(/paper.cash · USD/), { target: { value: "1250" } });
+  fireEvent.click(screen.getByRole("button", { name: /paper.create ·/ }));
+  await waitFor(() => expect(screen.getByTestId("paper-link")).toHaveAttribute("data-origin",
+    JSON.stringify({ project: "prj_1", idea: "idea_2", run: "trial", report: pin })));
+  expect(paperApi.write).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(paperApi.write).mock.calls[0][0]).not.toHaveProperty("project");
 });

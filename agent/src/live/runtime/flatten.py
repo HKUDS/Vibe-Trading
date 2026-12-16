@@ -13,16 +13,9 @@ Cancel-before-flatten ordering is deliberate: a resting order left live while we
 flatten could fill against our closing trade and re-open exposure. Cancelling
 first quiesces the book, then the position sweep closes what is actually held.
 
-**Per-mandate flatten flag (SPEC §7.5 #6 "optionally, per mandate").** The frozen
-:class:`~src.live.mandate.model.Mandate` has no flatten field today (its
-``HardCaps`` carry only ceilings). Until the mandate schema grows one, flattening
-defaults to **OFF** (cancel-only) — the safe default, since auto-submitting market
-exits is itself a trading action the user may not have authorized. Callers can
-opt in explicitly via ``allow_flatten=True``; and if a future mandate schema adds
-a truthy ``flatten_on_halt`` attribute, it is honored automatically (read
-defensively via ``getattr`` so this module needs no edit when the field lands).
-TODO(live-runtime): once ``Mandate``/``HardCaps`` gains a first-class
-``flatten_on_halt`` flag, drop the ``getattr`` probe and read it directly.
+**Per-mandate flatten flag (SPEC §7.5 #6).** Cancel only by default. Automatic
+exits require a current, supported mandate with explicit opt-in. Callers can
+also supply an explicit boolean override.
 
 **No-retry (SPEC §8.5).** Trading is not idempotent. A broker call that errors is
 recorded and we move on — it is NEVER retried, exactly like ``mcp._call_tool``.
@@ -38,9 +31,12 @@ from __future__ import annotations
 
 import logging
 import math
+from collections import Counter
+from datetime import datetime, timezone
 from typing import Any, Callable
 
 from src.live.audit import LiveActionEvent, write_live_action
+from src.live.mandate.model import MANDATE_SCHEMA_VERSION, consent_current
 from src.live.mandate.store import load_mandate
 
 logger = logging.getLogger(__name__)
@@ -120,43 +116,38 @@ def flatten_and_cancel(
         "errors": [],
     }
 
-    _cancel_resting_orders(broker, submit, read_open_orders, report)
+    mandate = load_mandate(broker)
+    from_mandate = allow_flatten is None
 
-    do_flatten = _resolve_allow_flatten(broker, allow_flatten)
-    if not do_flatten:
-        report["flatten_skipped_reason"] = "mandate forbids flatten (cancel-only)"
-        logger.warning(
-            "live preemptive sweep (broker=%s): cancel-only, flatten not permitted",
-            broker,
+    def unchanged(phase):
+        # A cancellation may still reduce risk after expiry. A new closing
+        # order needs current consent even when a previous close succeeded.
+        if load_mandate(broker) != mandate:
+            reason = "Mandate changed during halt sweep. Check the original broker account."
+        elif (phase == "read_positions" and from_mandate
+              and not consent_current(mandate.consent, datetime.now(timezone.utc))):
+            reason = "Consent is no longer current. Check remaining positions at the broker."
+        else:
+            return True
+        report["flatten_skipped_reason"] = reason
+        report["errors"].append({"phase": phase, "error": reason})
+        return False
+
+    _cancel_resting_orders(broker, submit, read_open_orders, report, unchanged)
+    if report["flatten_skipped_reason"] or not unchanged("read_open_orders"):
+        return report
+    if allow_flatten is None:
+        allow_flatten = (
+            mandate is not None and mandate.schema_version == MANDATE_SCHEMA_VERSION
+            and mandate.flatten_on_halt is True and consent_current(mandate.consent, datetime.now(timezone.utc))
         )
+    if allow_flatten is not True:
+        report["flatten_skipped_reason"] = "mandate forbids flatten (cancel-only)"
+        logger.warning("live preemptive sweep (broker=%s): cancel-only, flatten not permitted", broker)
         return report
 
-    _flatten_open_positions(broker, submit, read_positions, report)
+    _flatten_open_positions(broker, submit, read_positions, report, unchanged)
     return report
-
-
-def _resolve_allow_flatten(broker: str, allow_flatten: bool | None) -> bool:
-    """Decide whether positions may be flattened on this trip.
-
-    An explicit ``allow_flatten`` argument always wins. Otherwise the active
-    mandate is consulted for a (future) ``flatten_on_halt`` attribute, defaulting
-    to ``False`` (cancel-only) — the safe default and the current behavior, since
-    the frozen mandate schema has no such field yet (see module docstring).
-
-    Args:
-        broker: Broker key used to load the mandate.
-        allow_flatten: Caller override, or ``None`` to defer to the mandate.
-
-    Returns:
-        ``True`` if positions should be flattened, else ``False``.
-    """
-    if allow_flatten is not None:
-        return allow_flatten
-    mandate = load_mandate(broker)
-    if mandate is None:
-        # No valid mandate on file → fail-closed to cancel-only.
-        return False
-    return bool(getattr(mandate, "flatten_on_halt", False))
 
 
 def _read_broker_state(
@@ -187,7 +178,7 @@ def _read_broker_state(
     except Exception as exc:  # noqa: BLE001 — broker read must not abort the sweep
         report["errors"].append({"phase": phase, "error": str(exc)})
         return None
-    envelope_error = _error_envelope_message(response)
+    envelope_error = _read_envelope_error(response)
     if envelope_error is not None:
         report["errors"].append({"phase": phase, "error": envelope_error})
         return None
@@ -234,11 +225,13 @@ def _cancel_resting_orders(
     submit: SubmitFn,
     read_open_orders: ReadOpenOrdersFn,
     report: dict[str, Any],
+    unchanged: Callable[[str], bool],
 ) -> None:
     """Cancel every resting/open order, auditing each call (no retry on error).
 
     Args:
         broker: Broker key for audit stamping.
+        unchanged: Recheck the mandate before each broker call.
         submit: Injected broker callable (receives a cancel request dict).
         read_open_orders: Injected broker callable returning open-order dicts.
         report: Mutated in place — successful ids appended to
@@ -250,6 +243,7 @@ def _cancel_resting_orders(
     if open_orders is None:
         return
 
+    seen_ids: set[str] = set()
     for order in open_orders:
         if not isinstance(order, dict):
             report["errors"].append(
@@ -273,7 +267,13 @@ def _cancel_resting_orders(
                 }
             )
             continue
+        # A duplicate row must never retry a failed or uncertain cancel.
+        if order_id in seen_ids:
+            continue
+        seen_ids.add(order_id)
         request = {"action": "cancel", "order_id": order_id}
+        if not unchanged("read_open_orders"):
+            return
         report["side_effects_attempted"] = True
         try:
             response = submit(request)
@@ -291,7 +291,7 @@ def _cancel_resting_orders(
                 str(exc),
             )
             continue
-        envelope_error = _error_envelope_message(response)
+        envelope_error = _sweep_receipt_error(response, request)
         if envelope_error is not None:
             report["errors"].append(
                 {"phase": "cancel", "order_id": order_id, "error": envelope_error}
@@ -323,6 +323,7 @@ def _flatten_open_positions(
     submit: SubmitFn,
     read_positions: ReadPositionsFn,
     report: dict[str, Any],
+    unchanged: Callable[[str], bool],
 ) -> None:
     """Submit a closing order for each open position, auditing each (no retry).
 
@@ -331,6 +332,7 @@ def _flatten_open_positions(
 
     Args:
         broker: Broker key for audit stamping.
+        unchanged: Recheck the mandate before each broker call.
         submit: Injected broker callable (receives a closing order dict).
         read_positions: Injected broker callable returning position dicts.
         report: Mutated in place — accepted closes appended to
@@ -340,6 +342,18 @@ def _flatten_open_positions(
     if positions is None:
         return
 
+    # A close is keyed by symbol alone. Inspect the whole read before
+    # dispatch so even the first ambiguous row cannot trigger an order.
+    counts = Counter(
+        row["symbol"].strip().upper() for row in positions
+        if isinstance(row, dict) and isinstance(row.get("symbol"), str)
+    )
+    for key, count in counts.items():
+        if key and count > 1:
+            report["errors"].append({
+                "phase": "read_positions", "symbol": key,
+                "error": f"duplicate position for {key}. Check the quantity at the broker.",
+            })
     for position in positions:
         if not isinstance(position, dict):
             report["errors"].append(
@@ -350,6 +364,8 @@ def _flatten_open_positions(
             )
             continue
         symbol = position.get("symbol")
+        if isinstance(symbol, str) and symbol.strip() and counts[symbol.strip().upper()] > 1:
+            continue
         qty = _coerce_position_qty(position.get("qty"))
         if qty is None:
             report["errors"].append(
@@ -360,6 +376,14 @@ def _flatten_open_positions(
                 }
             )
             continue
+        if "broker_type" in position:
+            expected = "long" if qty > 0 else "short" if qty < 0 else "empty"
+            if position["broker_type"] != expected:
+                report["errors"].append({
+                    "phase": "read_positions", "symbol": symbol,
+                    "error": f"Ambiguous position direction for {symbol}. Check both sides at the broker.",
+                })
+                continue
         if qty == 0.0:
             continue
         if not isinstance(symbol, str) or not symbol.strip():
@@ -377,6 +401,8 @@ def _flatten_open_positions(
             "type": "market",
         }
         intent = f"flatten {symbol}: {side} {close_qty} @ market"
+        if not unchanged("read_positions"):
+            return
         report["side_effects_attempted"] = True
         try:
             response = submit(request)
@@ -394,7 +420,7 @@ def _flatten_open_positions(
                 str(exc),
             )
             continue
-        envelope_error = _error_envelope_message(response)
+        envelope_error = _sweep_receipt_error(response, request)
         if envelope_error is not None:
             report["errors"].append(
                 {"phase": "flatten", "symbol": symbol, "error": envelope_error}
@@ -448,35 +474,51 @@ def _coerce_position_qty(raw: Any) -> float | None:
     return qty if math.isfinite(qty) else None
 
 
-def _error_envelope_message(response: Any) -> str | None:
-    """Return the error string when a broker call failed via envelope.
-
-    The MCP adapter converts a failed remote call into
-    ``{"status": "error", "error": ...}`` instead of raising, so a returned
-    dict is not proof the broker accepted the request. Treating that
-    envelope as success would audit a resting order as cancelled while it
-    stays live, which is the failure the sweep exists to prevent.
-
-    A *nested* broker-level failure is just as dangerous: the MCP transport
-    succeeded, but the connector/broker rejected the order inside its own
-    payload (``{"status": "ok", "data": {"status": "error", ...}}`` or
-    ``{"status": "ok", "data": {"ok": False, ...}}``). Only the top level was
-    checked before, so such a rejection was recorded as accepted and the
-    sweep latched with a live order still resting.
-    """
+def _read_envelope_error(response: Any) -> str | None:
+    """Read calls can return bare lists or wrapped records without order receipts."""
     if isinstance(response, dict):
-        if response.get("status") == "error":
-            return str(response.get("error") or "broker returned an error envelope")
-        data = response.get("data")
-        if isinstance(data, dict):
-            if data.get("status") == "error":
-                return str(data.get("error") or "broker returned an error envelope")
-            if data.get("ok") is False:
-                return str(
-                    data.get("error")
-                    or data.get("message")
-                    or "broker rejected the request"
-                )
+        for row in (response, response.get("data"), response.get("structured_content")):
+            if isinstance(row, dict) and (
+                row.get("status", "ok") != "ok" or row.get("ok", True) is not True
+                or row.get("success", True) is not True or row.get("error")
+            ):
+                return str(row.get("error") or row.get("message") or "broker read failed")
+    return None
+
+
+def _sweep_receipt_error(response: Any, request: dict[str, Any]) -> str | None:
+    """Require a matching broker receipt before reporting a sweep success.
+
+    MCP status describes transport. An acknowledged cancel request alone
+    does not establish cancellation. Unknown replies still latch the sweep.
+    """
+    unknown = "Unconfirmed broker response. Check the order at the broker before taking further action."
+    if not isinstance(response, dict):
+        return unknown
+    cancel = request["action"] == "cancel"
+    allowed = ("cancelled", "canceled") if cancel else ("accepted", "filled")
+    payloads = [response[key] for key in ("structured_content", "data") if key in response]
+    order_id = request.get("order_id")
+    for row in [response, *payloads]:
+        if not isinstance(row, dict):
+            return unknown
+        if (row.get("error") or row.get("errors") or row.get("ok", True) is not True
+                or row.get("success", True) is not True or row.get("status", "ok") not in ("ok", *allowed)):
+            return str(row.get("error") or row.get("message") or unknown)
+        if "order_id" in row:
+            if order_id is None:
+                order_id = row["order_id"]
+            if not isinstance(order_id, str) or not order_id.strip() or row["order_id"] != order_id:
+                return unknown
+        if not cancel and any(key in row and row[key] != request[key] for key in ("symbol", "side")):
+            return unknown
+        if "state" in row and row["state"] not in allowed:
+            return unknown
+    for receipt in payloads or [response]:
+        if receipt.get("state", receipt.get("status")) not in allowed:
+            return unknown
+        if "order_id" not in receipt or (not cancel and ("symbol" not in receipt or "side" not in receipt)):
+            return unknown
     return None
 
 

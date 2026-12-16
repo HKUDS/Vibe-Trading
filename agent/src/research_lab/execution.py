@@ -6,10 +6,9 @@ from src.tools.path_utils import FileRoots
 
 import ast
 import hashlib
+import io
 import json
 import math
-import os
-import shutil
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +29,7 @@ from backtest.frozen import (
 )
 from src.config.paths import get_runs_dir
 from src.core.runner import Runner
+from src.research_lab.provenance import evidence_json, _file, trial_files
 from src.tools.backtest_tool import _backtest_timeout_seconds
 from src.tools.path_utils import safe_run_dir
 
@@ -74,8 +74,33 @@ def constructor_defaults(source: str) -> dict[str, Any]:
     return {}
 
 
+def _freeze_byma_kinds(run, config, entries, symbols):
+    """Carry forward the verified vendor classification without querying Yahoo again."""
+    needed = {s.upper() for s in symbols if s.upper().endswith(".BA")}
+    if not needed:
+        return
+    instruments = {k.upper(): v for k, v in (config.get("ar_instruments") or {}).items()}
+    missing = {s for s in needed if "kind" not in instruments.get(s, {})}
+    if not missing:
+        return
+    name = "artifacts/byma_preparation.json"
+    if name not in entries or not (run / name).is_file():
+        raise ValueError("Missing BYMA preparation evidence. Regenerate the source run.")
+    data = _file(run, name).read_bytes()
+    if hashlib.sha256(data).hexdigest() != entries[name]["sha256"]:
+        raise ValueError("BYMA preparation evidence changed. Regenerate the source run.")
+    kinds = evidence_json(data).get("ar_instrument_kinds", {})
+    for symbol in missing:
+        # Only a local share can have inferred terms. A CEDEAR must already
+        # have explicit underlying and ratio history in the signed config.
+        if not isinstance(kinds, dict) or kinds.get(symbol) != "share":
+            raise ValueError(f"{symbol}: missing frozen BYMA instrument kind. Regenerate the source run.")
+        instruments.setdefault(symbol, {})["kind"] = "share"
+    config["ar_instruments"] = instruments
+
+
 def freeze_run(
-    run: Path, destination: Path, *, use_evaluation_calendar: bool = False
+    run: Path, destination: Path, *, use_evaluation_calendar: bool = False, source_card_sha256: str | None = None
 ) -> tuple[dict, Path, pd.DatetimeIndex, str]:
     """Copy verified engine inputs and strategy, retaining every exported field.
 
@@ -83,20 +108,31 @@ def freeze_run(
         run: Completed source run.
         destination: New experiment root.
         use_evaluation_calendar: Use the source run's manifested scored dates.
+        source_card_sha256: Optional expected hash of the exact card read here.
 
     Returns:
-        Original config, sealed data manifest, study calendar and strategy hash.
+        Verified config with resolved instrument metadata, sealed data manifest, study calendar and strategy hash.
 
     Raises:
         ValueError: If inputs are incomplete, changed or cannot be reproduced.
     """
+    from backtest.engines._market_hooks import strip_local_prefix
+
     for relative in ("config.json", "run_card.json", "code/signal_engine.py"):
-        if not (run / relative).resolve().is_relative_to(run.resolve()):
-            raise ValueError(f"source file escapes its run: {relative}")
+        try:
+            _file(run, relative)
+        except ValueError as exc:
+            raise ValueError(f"source file missing, redirected or escapes its run: {relative}") from exc
     config_bytes = (run / "config.json").read_bytes()
-    config = json.loads(config_bytes)
-    card = json.loads((run / "run_card.json").read_text(encoding="utf-8"))
+    config = evidence_json(config_bytes)
+    raw_card = (run / "run_card.json").read_bytes()
+    if source_card_sha256 is not None and hashlib.sha256(raw_card).hexdigest() != source_card_sha256:
+        raise ValueError("Source report changed. Select the original backtest.")
+    card = evidence_json(raw_card)
+    provenance = card.get("reproducibility", {})
     entries = {row["path"]: row for row in card.get("artifacts", [])}
+    if len(entries) != len(card.get("artifacts", [])):
+        raise ValueError("Source card contains duplicate artifacts. Rerun the backtest.")
     timezones = card.get("calendar_timezones", {})
     if not isinstance(timezones, dict):
         raise ValueError("invalid calendar timezone metadata")
@@ -110,9 +146,10 @@ def freeze_run(
     from backtest.runner import _validate_signal_engine_source
 
     _validate_signal_engine_source(code)
-    wanted = [symbol.removeprefix("local:") for symbol in config["codes"]]
+    wanted = [strip_local_prefix(symbol) for symbol in config["codes"]]
     if not wanted or len(wanted) != len(set(wanted)):
         raise ValueError("source run must declare distinct instrument codes")
+    _freeze_byma_kinds(run, config, entries, wanted)
     groups = validate_calendar_groups(card.get("calendar_timezone_groups"), wanted)
     unsupported = card.get("unsupported_calendar_timezones", [])
     if not isinstance(unsupported, list) or any(not isinstance(path, str) for path in unsupported):
@@ -128,10 +165,9 @@ def freeze_run(
     (snapshot / "config.json").write_bytes(config_bytes)
     for index, symbol in enumerate(wanted):
         relative = f"artifacts/ohlcv_{symbol}.csv"
-        path = (run / relative).resolve()
-        if not path.is_relative_to(run.resolve()) or relative not in entries:
+        if relative not in entries:
             raise ValueError(f"source run has no manifested price snapshot for {symbol}; rerun its backtest")
-        raw = path.read_bytes()
+        raw = _file(run, relative).read_bytes()
         if hashlib.sha256(raw).hexdigest() != entries[relative]["sha256"]:
             raise ValueError(f"source price snapshot changed: {symbol}")
         zone = calendar_timezone(timezones, relative)
@@ -161,7 +197,7 @@ def freeze_run(
                 calendar = pd.DatetimeIndex(instants)
         filename = f"frame-{index}.csv"
         (snapshot / filename).write_bytes(raw)
-        frames[symbol] = {"path": filename, "sha256": digest(snapshot / filename), "rows": len(frame)}
+        frames[symbol] = {"path": filename, "sha256": entries[relative]["sha256"], "rows": len(frame)}
         if zone is not None:
             frames[symbol]["timezone"] = zone
         if relative in currencies:
@@ -171,6 +207,10 @@ def freeze_run(
     strategy_hash = hashlib.sha256(strategy_bytes).hexdigest()
     if strategy_entry is None or strategy_hash != strategy_entry["sha256"]:
         raise ValueError("source strategy changed since its completed backtest; rerun it before studying it")
+    if "strategy_runtime" in provenance:
+        from backtest.strategy_replay import verify_runtime
+
+        verify_runtime({"_strategy_runtime": provenance["strategy_runtime"]}, strategy_bytes.decode("utf-8"))
     (snapshot / "signal_engine.py").write_bytes(strategy_bytes)
     manifest = {
         "schema_version": 1,
@@ -195,6 +235,9 @@ def freeze_run(
         if not isinstance(ticker, str) or not ticker or ticker != card.get("metrics", {}).get("benchmark_ticker"):
             raise ValueError("source benchmark prices do not match its recorded ticker")
         entry = entries[BENCHMARK_PRICE_ARTIFACT]
+        if not (run / BENCHMARK_PRICE_ARTIFACT).is_file():
+            raise ValueError("frozen input is missing: benchmark")
+        _file(run, BENCHMARK_PRICE_ARTIFACT)
         raw = read_frozen_input(run, entry, "benchmark")
         prices = read_benchmark_prices(raw, reference.get("timezone"))
         (snapshot / BENCHMARK_PRICE_FILENAME).write_bytes(raw)
@@ -217,12 +260,11 @@ def freeze_run(
     )
     relative = "artifacts/equity.csv"
     if use_evaluation_calendar and (declared or relative in entries):
-        equity = (run / relative).resolve()
-        if relative not in entries or not equity.is_relative_to(run.resolve()) or not equity.is_file():
+        if relative not in entries or not (run / relative).is_file():
             raise ValueError(
                 "source run has no manifested evaluation calendar; rerun it before studying it"
             )
-        raw_equity = equity.read_bytes()
+        raw_equity = _file(run, relative).read_bytes()
         equity_hash = hashlib.sha256(raw_equity).hexdigest()
         if equity_hash != entries[relative]["sha256"]:
             raise ValueError(
@@ -252,41 +294,69 @@ def _snapshot_price_entries(manifest: dict):
         yield reference, True
 
 
-def trial(study: Path, name: str, config: dict, manifest: Path, *, parameters: dict | None = None) -> dict:
-    """Execute a real sandboxed engine trial and return persisted measurements."""
+def trial(
+    study: Path, name: str, config: dict, manifest: Path, *,
+    parameters: dict | None = None, expected_manifest: str | None = None,
+) -> dict:
+    """Execute a sandboxed engine trial using the study's frozen inputs.
+
+    Args:
+        study: Directory containing the frozen snapshot.
+        name: Trial directory name within the study.
+        config: Trial settings and evaluation window.
+        manifest: Path to the study price manifest.
+        parameters: Candidate overrides for this trial.
+        expected_manifest: Digest recorded before any study progress callbacks.
+
+    Returns:
+        Engine measurements and hashes of the trial evidence.
+
+    Raises:
+        ValueError: An input, result or calendar cannot be verified.
+    """
+    from backtest.engines._market_hooks import strip_local_prefix
+
+    parent_bytes = _file(study, "snapshot/manifest.json").read_bytes()
+    parent_hash = hashlib.sha256(parent_bytes).hexdigest()
+    if manifest != study / "snapshot/manifest.json" or (expected_manifest is not None and parent_hash != expected_manifest):
+        raise ValueError("Study input manifest changed before trial execution. Rerun the study.")
+    parent_snapshot = evidence_json(parent_bytes)
+    strategy = _file(study, "snapshot/signal_engine.py").read_bytes()
+    if hashlib.sha256(strategy).hexdigest() != parent_snapshot["strategy_sha256"]:
+        raise ValueError("Study strategy changed before trial execution. Rerun the study.")
     root = study / "trials" / name
     root.mkdir(parents=True)
     (root / "code").mkdir()
-    (root / "code/signal_engine.py").write_bytes((manifest.parent / "signal_engine.py").read_bytes())
+    (root / "code/signal_engine.py").write_bytes(strategy)
     settings = dict(config)
     # These are experiments, not evidence writes for the parent's registered
     # strategy. Keep the engine itself and all execution rules unchanged.
     for key in ("artifact_id", "strategy_adaptation", "validation"):
         settings.pop(key, None)
-    settings["codes"] = [code.removeprefix("local:") for code in settings["codes"]]
+    settings["codes"] = [strip_local_prefix(code) for code in settings["codes"]]
     # The trial-local files must obey the same cutoff as data_map. Otherwise
     # a strategy loading its own snapshot could accidentally see future bars
     # even though the normal loader returns a correctly truncated frame.
     local_snapshot = root / "snapshot"
     local_snapshot.mkdir()
-    parent_bytes = manifest.read_bytes()
-    parent_hash = hashlib.sha256(parent_bytes).hexdigest()
-    parent_snapshot = json.loads(parent_bytes)
-    frozen = json.loads(parent_bytes)
+    frozen = evidence_json(parent_bytes)
     for entry, is_benchmark in _snapshot_price_entries(frozen):
-        source = manifest.parent / entry["path"]
-        target = local_snapshot / entry["path"]
-        raw = read_frozen_input(manifest.parent, entry, "benchmark" if is_benchmark else "portfolio")
+        filename = entry["path"]
+        if not isinstance(filename, str) or Path(filename).name != filename or filename in {"", ".", ".."}:
+            raise ValueError("Invalid frozen price filename")
+        label = "benchmark" if is_benchmark else "portfolio"
+        if not (manifest.parent / filename).is_file():
+            raise ValueError(f"frozen input is missing: {label}")
+        _file(manifest.parent, filename)
+        target = local_snapshot / filename
+        raw = read_frozen_input(manifest.parent, entry, label)
         if is_benchmark:
             frame = read_benchmark_prices(raw, entry.get("timezone"))
         else:
             frame = read_calendar_csv(raw, calendar_timezone(entry))
         visible = slice_calendar(frame, settings["start_date"], settings["end_date"])
         if len(visible) == len(frame):
-            try:
-                os.link(source, target)
-            except OSError:
-                shutil.copyfile(source, target)
+            target.write_bytes(raw)
         elif is_benchmark:
             write_benchmark_prices(target, visible)
         else:
@@ -296,10 +366,13 @@ def trial(study: Path, name: str, config: dict, manifest: Path, *, parameters: d
     frozen["visible_window"] = {key: settings[key] for key in ("start_date", "end_date")}
     local_manifest = local_snapshot / "manifest.json"
     local_manifest.write_text(json.dumps(frozen, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+    manifest_hash = digest(local_manifest)
     settings["frozen_data_manifest"] = str(local_manifest)
     if parameters is not None:
         settings["signal_parameters"] = {**settings.get("signal_parameters", {}), **parameters}
-    (root / "config.json").write_text(json.dumps(settings, indent=2, allow_nan=False), encoding="utf-8")
+    config_bytes = json.dumps(settings, indent=2, allow_nan=False).encode()
+    config_hash = hashlib.sha256(config_bytes).hexdigest()
+    (root / "config.json").write_bytes(config_bytes)
     agent = Path(__file__).resolve().parents[2]
     process = Runner(timeout=_backtest_timeout_seconds()).execute(
         agent / "backtest/runner.py",
@@ -309,20 +382,32 @@ def trial(study: Path, name: str, config: dict, manifest: Path, *, parameters: d
     )
     if not process.success:
         raise ValueError(f"trial {name} failed; inspect its logs in {root}")
-    if digest(manifest) != parent_hash or digest(manifest.parent / "signal_engine.py") != parent_snapshot["strategy_sha256"]:
+    if (digest(_file(study, "snapshot/manifest.json")) != parent_hash
+            or digest(_file(study, "snapshot/signal_engine.py")) != parent_snapshot["strategy_sha256"]):
         raise ValueError("sealed manifest or strategy changed during trial execution")
     for entry, _ in _snapshot_price_entries(parent_snapshot):
-        path = manifest.parent / entry["path"]
-        if not path.is_file() or digest(path) != entry["sha256"]:
+        path = _file(manifest.parent, entry["path"])
+        if digest(path) != entry["sha256"]:
             raise ValueError("sealed prices changed during trial execution")
-    card = json.loads((root / "run_card.json").read_text(encoding="utf-8"))
+    card_bytes = _file(root, "run_card.json").read_bytes()
+    card = evidence_json(card_bytes)
+    hashes = trial_files(card, parent_snapshot["strategy_sha256"], config_hash)
+    if digest(_file(root, "snapshot/manifest.json")) != manifest_hash:
+        raise ValueError("Frozen trial inputs changed. Rerun the study.")
+
+    def measurement(relative):
+        data = _file(root, relative).read_bytes()
+        if hashlib.sha256(data).hexdigest() != hashes[relative]:
+            raise ValueError("Trial measurements changed. Rerun the study.")
+        return data
+
     timezones = card.get("calendar_timezones", {})
     if not isinstance(timezones, dict):
         raise ValueError("invalid calendar timezone metadata")
     equity = read_calendar_csv(
-        (root / "artifacts/equity.csv").read_bytes(), calendar_timezone(timezones, "artifacts/equity.csv")
+        measurement("artifacts/equity.csv"), calendar_timezone(timezones, "artifacts/equity.csv")
     )
-    raw_metrics = pd.read_csv(root / "artifacts/metrics.csv").iloc[0]
+    raw_metrics = pd.read_csv(io.BytesIO(measurement("artifacts/metrics.csv"))).iloc[0]
     metrics = {
         name: float(raw_metrics[name])
         for name in (
@@ -350,7 +435,10 @@ def trial(study: Path, name: str, config: dict, manifest: Path, *, parameters: d
         benchmark["frozen_input_used"] = "benchmark_input" in card
     return {
         "run_dir": str(root),
+        "evidence": {"card_sha256": hashlib.sha256(card_bytes).hexdigest(), "manifest_sha256": manifest_hash,
+                     "config_sha256": config_hash},
         "metrics": metrics,
+        "execution": card.get("alpha_portfolio", {}).get("execution", card.get("cash_execution")),
         "equity": equity,
         "benchmark": benchmark or None,
         "config": settings,

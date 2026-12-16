@@ -11,9 +11,10 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Literal, Mapping, Self
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.live.paths import broker_dir
+from src.live.state_json import decode_state
 
 _FILENAME = "pending_action.json"
 
@@ -141,7 +142,8 @@ class RecoveredPositionEvidence(BaseModel):
 class PendingAction(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
-    schema_version: Literal[1]
+    schema_version: Literal[1, 2]
+    account_digest: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     broker: Literal["alpaca"]
     action_id: str = Field(pattern=r"^act_[0-9a-f]{32}$")
     phase: Literal[
@@ -159,6 +161,8 @@ class PendingAction(BaseModel):
 
     @model_validator(mode="after")
     def validate_evidence(self) -> Self:
+        if (self.schema_version == 2) != (self.account_digest is not None):
+            raise ValueError("pending account binding does not match the schema")
         if self.created_at.tzinfo is None:
             raise ValueError("created_at requires a timezone")
         if self.pre_position_qty is not None:
@@ -235,11 +239,13 @@ def new_pending_order(
     request: Mapping[str, object],
     *,
     pre_position_qty: str | float | int | None,
+    account_digest: str,
 ) -> PendingAction:
     """Build the redaction-safe marker written immediately before submission."""
     key = _broker_key(broker)
     return PendingAction(
-        schema_version=1,
+        schema_version=2,
+        account_digest=account_digest,
         broker=key,
         action_id=f"act_{uuid.uuid4().hex}",
         phase="pending_write",
@@ -271,11 +277,14 @@ def load_pending_action(broker: str) -> PendingAction | None:
         payload = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return None
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         raise PendingActionError("pending action cannot be read") from exc
     try:
+        # Strict JSON-mode validation accepts the persisted ISO datetime.
+        # Pydantic alone would silently discard earlier duplicate fields.
+        decode_state(payload)
         return PendingAction.model_validate_json(payload)
-    except ValidationError as exc:
+    except ValueError as exc:
         raise PendingActionError("pending action has an invalid schema") from exc
 
 

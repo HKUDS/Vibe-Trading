@@ -14,6 +14,8 @@ from src.live.classification import ToolClass
 BINANCE_TOOL_CLASS: dict[str, ToolClass] = {
     # READ
     "fetch_balance": ToolClass.READ,
+    "privateGetOpenOrders": ToolClass.READ,
+    "privateGetMyTrades": ToolClass.READ,
     "fetch_open_orders": ToolClass.READ,
     "fetch_my_trades": ToolClass.READ,
     "fetch_ticker": ToolClass.READ,

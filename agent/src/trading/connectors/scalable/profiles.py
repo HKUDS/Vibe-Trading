@@ -39,8 +39,8 @@ SCALABLE_PROFILES: tuple[TradingProfile, ...] = (
         readonly=True,
         config={"server": "scalable"},
         notes=(
-            "Reads a Scalable Capital account through their Agentic Investing MCP "
-            "(desktop OAuth, enabled under Profile > Security). Scalable has no "
+            "Maps quote requests to Scalable Capital’s Agentic Investing MCP "
+            "(desktop OAuth, enabled under Profile > Security). Account and position reads are unavailable. Scalable has no "
             "paper account, so this connector ships read-only: no built-in profile "
             "places orders, and the order-path tools (preview_* / submit_* / "
             "cancel_order) are pinned WRITE and stay out of the enabled allowlist."

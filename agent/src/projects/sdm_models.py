@@ -163,6 +163,7 @@ class BenchResult:
     test_end: str | None = None
     run_dir: str | None = None
     created_at: str = ""
+    launch_sha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -179,6 +180,7 @@ class DecaySnapshot:
     consecutive_warnings: int = 0
     detail: str | None = None
     created_at: str = ""
+    definition_sha256: str | None = None
 
 
 # ---------------------------------------------------------------------------

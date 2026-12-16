@@ -115,6 +115,15 @@ def test_longbridge_cash_survives_store_api_context_and_cli(tmp_path, capsys, mo
     assert details[0]["cash_infos"][1]["available_cash"] == -500
     assert details[0]["cash_infos"][0]["withdraw_cash"] is None
     assert details[0]["remaining_finance_amount"] == 0
+    view = service.accounts(anonymize=True)["accounts"][0]
+    breakdown = view["cash_breakdown"]
+    assert len(breakdown["legs"]) == 1 and breakdown["legs"][0]["amount"] == 7300
+    assert breakdown["disclosures"] == [
+        dict(reporting_currency="HKD", currency="USD", available_cash=1000, frozen_cash=0, settling_cash=0),
+        dict(reporting_currency="HKD", currency="HKD", available_cash=-500, withdraw_cash=-600,
+             frozen_cash=500, settling_cash=-200),
+    ]
+    assert view["cash"] == pytest.approx(7300 / 7.8)
     assert service.latest()["accounts"][0]["balance_details"] == details
     assert service.analysis_context()["account_allocation"][0]["balance_details"] == details
 
@@ -142,3 +151,18 @@ def test_longbridge_cash_survives_store_api_context_and_cli(tmp_path, capsys, mo
         response = client.get("/api/portfolio")
     assert response.status_code == 200
     assert response.json()["snapshot"]["accounts"][0]["balance_details"] == details
+
+
+def test_reported_cash_preserves_currency_liabilities_without_inventing_a_zero(monkeypatch, tmp_path):
+    from src.portfolio.accounts import account_overview
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    account = dict(source_id="test", broker="longbridge", label="Test", status="ok", total_usd=80,
+                   cash_usd=80, reported_cash={"HKD": "-156", "USD": "100"}, include_cash=True)
+    snapshot = dict(accounts=[account], created_at="2026-01-07", fx=dict(stale=False, rates={"HKD": 7.8, "USD": 1}))
+    row, = account_overview(snapshot)["accounts"]
+    assert row["cash_breakdown"]["legs"][0]["value"] == -20
+    account["include_cash"] = False
+    account["cash_usd"] = 0
+    row = account_overview(snapshot)["accounts"][0]
+    assert row["cash"] is None and row["cash_breakdown"] is None

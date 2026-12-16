@@ -1,3 +1,4 @@
+import { ResearchRecords } from "@/components/projects/ResearchRecords";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
@@ -188,6 +189,7 @@ function ProjectDetailView({ projectId }: { projectId: string }) {
   const request = useRef(0);
   const ideaId = searchParams.get("idea");
   const noteId = searchParams.get("note");
+  const selectedSeries = noteId?.split("@")[0].replace(/_r[0-9]+$/, "");
 
   const load = useCallback(async () => {
     const id = ++request.current;
@@ -244,13 +246,20 @@ function ProjectDetailView({ projectId }: { projectId: string }) {
   }
 
   const project = detail?.project;
+  const notePanel = noteId && (
+    <NotePanel key={projectId + ":" + noteId} projectId={projectId} noteId={noteId} onClose={() => select(null)} onChanged={() => void load()} />
+  );
+  const standaloneFiling = !detail && !ideaId && noteId?.includes("@");
   return (
     <div className="min-h-screen p-6 lg:p-8">
       <div className="mx-auto flex w-full max-w-7xl flex-col gap-6">
         <Link to="/projects" className="inline-flex w-fit items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
           <ArrowLeft className="h-4 w-4 rtl:rotate-180" aria-hidden />{t("projects.back")}
         </Link>
-        {error && <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">{error}</div>}
+        {error && <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+          {standaloneFiling ? t("projects.loadError") : error}
+        </div>}
+        {standaloneFiling && notePanel}
         {project && detail && (
           <>
             <section className="border-b pb-6">
@@ -297,6 +306,8 @@ function ProjectDetailView({ projectId }: { projectId: string }) {
               )}
               {project.status === "archived" && <p className="mt-3 rounded-md border border-warning/40 bg-warning/10 p-2 text-xs">{t("projects.archivedBanner")}</p>}
             </section>
+
+            <ResearchRecords detail={detail} />
 
             <div className="grid gap-6 lg:grid-cols-[minmax(280px,0.8fr)_minmax(0,1.6fr)]">
               <div className="space-y-6">
@@ -345,8 +356,8 @@ function ProjectDetailView({ projectId }: { projectId: string }) {
                   <ul className="space-y-2">
                     {detail.notes.map((note) => (
                       <li key={note.note_id}>
-                        <button type="button" aria-current={noteId === note.note_id ? "true" : undefined} onClick={() => select("note", note.note_id)}
-                          className={`w-full rounded-lg border p-3 text-start transition hover:bg-muted/50 ${noteId === note.note_id ? "border-primary/50 bg-primary/5" : ""}`}>
+                        <button type="button" aria-current={selectedSeries === note.note_id ? "true" : undefined} onClick={() => select("note", note.note_id)}
+                          className={`w-full rounded-lg border p-3 text-start transition hover:bg-muted/50 ${selectedSeries === note.note_id ? "border-primary/50 bg-primary/5" : ""}`}>
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="font-medium">{note.subject}</span>
                             <span className="text-xs text-muted-foreground">r{note.revision}</span>
@@ -376,9 +387,7 @@ function ProjectDetailView({ projectId }: { projectId: string }) {
               <div>
                 {ideaId ? (
                   <IdeaPanel key={ideaId} ideaId={ideaId} onClose={() => select(null)} onChanged={() => void load()} />
-                ) : noteId ? (
-                  <NotePanel key={noteId} noteId={noteId} onClose={() => select(null)} onChanged={() => void load()} />
-                ) : (
+                ) : notePanel || (
                   <p className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">{t("projects.selectHint")}</p>
                 )}
               </div>

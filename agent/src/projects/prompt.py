@@ -92,6 +92,14 @@ def system_block(store: Any, project: Any) -> str:
         "`project`; load both with load_tools(names=[\"project\", \"project_write\"]) when they are not "
         "loaded. A save without project_id goes to this project.",
         "- When a saved result rests on runs this session produced, link them (`project_write` action `link`).",
+        f"- Start a review with project(action='get', id='{record.project_id}'). Skip unavailable research links "
+        "and explain the gaps. For each available study pass its study_id and report_sha256 to "
+        "research_lab(action='show', request={'job_id': study_id, 'report_sha256': report_sha256}). "
+        "For relevant investigation_revision references, use project(action='get', id=investigation_revision) "
+        "and check investigation_check for changed or missing receipts, daily market files, snapshots and reports. "
+        "For filed reviews compare review_checks idea_status separately from receipt and report status. "
+        "Use paper_account(action='show', account_id=account_id) for linked simulations. Exclude provisional "
+        "and hindsight closes. Cite each source ID and date.",
         "- Saved ideas, notes and run snapshots are earlier work, not evidence from this turn: re-fetch any "
         "price or figure before using it.",
     ]

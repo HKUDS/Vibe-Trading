@@ -82,6 +82,10 @@ Note: PnL uses FIFO lot matching; unmatched open positions are excluded from
 win rate / PnL ratio (only closed round-trips count). Drawdown starts from
 zero realized PnL, so the first losing close counts.
 
+Use one fee total or separate components. Report any missing dividend credits.
+`total_dividends` sums the cash amounts. `total_pnl` deducts the dividend fees
+as well as the matched trading fees. Do not deduct the same fee again.
+
 For mixed-currency journals, `total_pnl`, `total_dividends`, `max_drawdown`
 and `profit_loss_ratio` are currency-keyed objects. Present each currency
 separately; never add their values or average their ratios. Dividend-only

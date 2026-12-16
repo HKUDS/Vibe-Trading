@@ -231,7 +231,9 @@ class SymbolSearchTool(BaseTool):
         "with their market, in the project's symbol convention (A-shares "
         "600519.SH, Hong Kong 00700.HK, U.S. AAPL.US, Canada TD.TO/PNG.V, plus "
         "crypto/index/FX from "
-        "Yahoo). Exact crypto pairs are checked against the active Binance "
+        "Yahoo). With a KIS read-only profile, use six digits and .KS or .KQ for exact stock directory lookups. "
+        "For read-only Zerodha, mStock or Shoonya use an exact .NS or .BO ticker. "
+        "Exact crypto pairs are checked against the active Binance "
         "profile; other queries search Eastmoney (China/HK/US names and tickers) and Yahoo "
         "(global) and, for U.S. equities, attaches the SEC CIK. Use this to turn "
         "an ambiguous name into a concrete symbol before calling get_market_data "
@@ -271,7 +273,9 @@ class SymbolSearchTool(BaseTool):
     repeatable = True
     reuse_session_identity = True
 
-    @public_data_read()
+    # Selection and terminal catalogs can change between identical queries.
+    # The gateway key only captures explicit arguments and market routing.
+    @public_data_read(cacheable=False)
     def execute(self, **kwargs: Any) -> str:
         """Fan out across providers and return a merged candidate envelope.
 
@@ -308,7 +312,11 @@ class SymbolSearchTool(BaseTool):
         if connector_source is not None and connector_status is not None:
             sources[connector_source] = connector_status
             candidates.extend(connector_hits)
-        if connector_source == "mt5":
+        if (connector_source in {"mt5", "upbit", "okx-paper-sdk", "okx-live-sdk-readonly",
+                                 "binance-paper-sdk", "binance-live-sdk-readonly",
+                                 "zerodha-paper-sdk", "zerodha-live-sdk-readonly", "mstock-live-rest-readonly",
+                                 "shoonya-paper-sdk", "shoonya-live-sdk-readonly", "kis-paper-sdk", "kis-live-sdk-readonly"}
+                or (connector_source == "dhan" and connector_hits)):
             # Broker-native identities must never be substituted by web search.
             return json.dumps({
                 "ok": True, "market": "multi", "source": "symbol_search",
@@ -419,6 +427,10 @@ class SymbolSearchTool(BaseTool):
                 {**candidate, "symbol": explicit_us} for candidate in candidates
                 if str(candidate.get("symbol") or "").upper() in spellings
             ]
+
+        if connector_source == "dhan":
+            # A web fallback can confirm the listing, never a near match on another venue.
+            candidates = [c for c in candidates if str(c.get("symbol") or "").upper() == query.upper()]
 
         merged = _merge_candidates(candidates)
         merged, sources["sec_edgar"] = _enrich_us_cik(merged)
@@ -591,7 +603,7 @@ def _search_selected_connector(
     query: str,
     limit: int,
 ) -> tuple[List[Dict[str, Any]], str | None, str | None]:
-    """Resolve an explicit pair against the active crypto connector, if supported."""
+    """Resolve an explicit instrument against the selected connector, if supported."""
     crypto_pair = _canonical_crypto_pair(query)
     mt5_pair = _metal_or_fx_legs(query)
     # Lazy imports keep the generic symbol tool usable when optional connector
@@ -606,9 +618,26 @@ def _search_selected_connector(
         logger.debug("selected connector lookup failed for %r: %s", query, exc)
         return [], None, None
 
+    equity = ((profile.connector in {"shoonya", "zerodha", "mstock"} and query.upper().endswith((".NS", ".BO")))
+              or (profile.connector == "kis" and query.upper().endswith((".KS", ".KQ"))))
+    if profile.readonly and (equity or (profile.connector in {"binance", "okx"} and crypto_pair)):
+        from src.trading.evidence import public_listing
+
+        try:
+            directory = public_listing(profile.id, query if equity else crypto_pair)
+        except ValueError:
+            return [], profile.id, "connector search failed"
+        hits = [{**row, "source": profile.connector, "profile_id": profile.id}
+                for row in directory["instruments"]]
+        return hits, profile.id, "ok"
+
     if profile.connector == "binance" and crypto_pair is None:
         return [], None, None
-    if profile.connector not in {"binance", "mt5"}:
+    if profile.connector == "dhan" and not query.upper().endswith((".NS", ".BO")):
+        return [], None, None
+    if profile.connector == "upbit" and not query.upper().startswith(("KRW-", "KRW/")):
+        return [], None, None
+    if profile.connector not in {"binance", "mt5", "dhan", "upbit"}:
         return [], None, None
 
     source = profile.connector
@@ -620,7 +649,7 @@ def _search_selected_connector(
         )
     except Exception as exc:  # noqa: BLE001 - one search source is non-fatal
         logger.debug("%s instrument search failed (%s)", source, type(exc).__name__)
-        message = "connector search failed" if source == "mt5" else f"connector search failed: {exc}"
+        message = "connector search failed" if source in {"mt5", "dhan", "upbit"} else f"connector search failed: {exc}"
         return [], source, message
 
     if not isinstance(payload, dict) or str(payload.get("status")).casefold() != "ok":
@@ -634,6 +663,19 @@ def _search_selected_connector(
     rows = payload.get("instruments")
     rows = rows if isinstance(rows, list) else []
     candidates: List[Dict[str, Any]] = []
+    if profile.connector == "upbit":
+        requested = query.strip().upper().replace("/", "-")
+        if len(rows) == 1 and isinstance(rows[0], dict) and rows[0].get("symbol") == requested and rows[0].get("exchange") == "UPBIT":
+            candidates.append({**rows[0], "source": source, "profile_id": profile.id})
+        return candidates, source, "ok"
+    if profile.connector == "dhan":
+        requested = query.strip().upper()
+        exchange = "NSE" if requested.endswith(".NS") else "BSE"
+        for row in rows:
+            if (isinstance(row, dict) and row.get("symbol") == requested
+                    and row.get("exchange") == exchange and row.get("exchange_segment") == exchange + "_EQ"):
+                candidates.append({**row, "source": source, "profile_id": profile.id})
+        return candidates, source, "ok"
     if profile.connector == "mt5":
         requested_base = "".join(mt5_pair) if mt5_pair else query.strip().upper()
         for row in rows:

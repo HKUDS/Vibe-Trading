@@ -74,7 +74,10 @@ export const ScheduledResearchProposalCard = memo(function ScheduledResearchProp
         </div>
       </div>
 
-      {isCreate && (
+      {job.project_id && <p className="mt-3 break-all text-sm">
+        {i18n.t("scheduled.projectSummary")} <bdi dir="ltr">{job.project_id}</bdi>
+      </p>}
+      {job.schedule && job.delivery && (
         <dl className="mt-4 grid gap-2 rounded-xl bg-muted/40 p-3 text-sm sm:grid-cols-2">
           <div>
             <dt className="text-muted-foreground">{i18n.t("scheduled.proposalCadence")}</dt>

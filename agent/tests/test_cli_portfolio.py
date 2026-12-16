@@ -152,6 +152,7 @@ def test_sources_marks_selected_and_credentialed_rows(capsys) -> None:
             "connector": "mybroker",
             "environment": "live",
             "transport": "local_plugin",
+            "portfolio_compatibility": {"level": "experimental"},
             "selected": False,
             "credentials_configured": True,
         },
@@ -161,6 +162,7 @@ def test_sources_marks_selected_and_credentialed_rows(capsys) -> None:
     assert rc == _cmd_common.EXIT_SUCCESS
     assert "ibkr-live" in out and "mybroker-live" in out
     assert "local_plugin" in out
+    assert out.count("experimental") == 1 and "configured" in out
     assert "*" in out  # the selected marker
 
 
@@ -190,3 +192,51 @@ def test_parser_registers_the_portfolio_subcommands() -> None:
     for sub in ("show", "refresh", "sources"):
         args = parser.parse_args(["portfolio", sub])
         assert args.command == "portfolio" and args.portfolio_command == sub
+
+
+def test_duplicate_binding_cli_and_agent(tmp_path, monkeypatch, capsys):
+    import json
+    from src.portfolio.config import PortfolioSettingsStore
+    from src.tools.portfolio_tool import PortfolioSummaryTool
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    settings = PortfolioSettingsStore()
+    registry = settings.connection_store
+    assert registry.path.parent == tmp_path
+    row = registry.create("private-demo", "longbridge-live-sdk-readonly", "Demo")
+    settings.save({"sources": [{"connection_id": row.id}]})
+    registry._write([row, row])
+    for command in ("refresh", "sources"):
+        result = _cmd_portfolio._dispatch_portfolio(Namespace(portfolio_command=command))
+        assert result == _cmd_common.EXIT_RUN_FAILED
+        assert "private-demo" in capsys.readouterr().out
+    output = PortfolioSummaryTool().execute(history_limit=10)
+    assert json.loads(output)["error_code"] == "duplicate_connection_id"
+    assert "private-demo" not in output
+
+
+def test_show_does_not_report_partial_marks_as_total_weight(capsys):
+    partial = dict(_SNAPSHOT["combined_holdings"][0], market_value_usd=120, valuation_incomplete=True)
+    service = _Service(snapshot=dict(_SNAPSHOT, combined_holdings=[partial]))
+    for identifier in (None, "abc"):
+        assert _cmd_portfolio.cmd_portfolio_show(service, snapshot_id=identifier) == _cmd_common.EXIT_SUCCESS
+        out = capsys.readouterr().out
+        assert "AAPL" in out and "8.0%" not in out and "120.00" not in out and "250.00" not in out
+
+
+def test_invalid_source_switch_cli_and_agent(tmp_path, monkeypatch, capsys):
+    import json
+    from src.portfolio.config import PortfolioSettingsStore
+    from src.tools.portfolio_tool import PortfolioSummaryTool
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    settings = PortfolioSettingsStore()
+    settings.connection_store.create("private-demo", "alpaca-live-sdk-readonly", "Private")
+    settings.path.write_text(json.dumps({"sources": [{"connection_id": "private-demo", "enabled": "false"}]}))
+    for command in ("refresh", "sources"):
+        result = _cmd_portfolio._dispatch_portfolio(Namespace(portfolio_command=command))
+        assert result == _cmd_common.EXIT_RUN_FAILED
+        assert "enabled" in capsys.readouterr().out
+    output = PortfolioSummaryTool().execute(history_limit=10)
+    assert json.loads(output)["error_code"] == "invalid_portfolio_scope"
+    assert "private-demo" not in output

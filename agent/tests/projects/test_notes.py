@@ -282,3 +282,111 @@ def test_a_multi_word_query_matches_terms_in_any_order(store) -> None:
     assert len(store.index.search("notes", query="pboc  dividend")) == 1
     assert store.index.search("notes", query="dividend bitcoin") == [], "every term must occur"
     assert store.index.search("notes", query="100%") == [], "a LIKE wildcard in a term is literal"
+
+
+def test_investigation_needs_its_own_link_and_intact_revision(home, store, project):
+    from dataclasses import replace
+    from hashlib import sha256
+
+    from src.projects.lifecycle import investigation_check
+
+    run = home / "runs" / "control"
+    run.mkdir(parents=True)
+    (run / "run_card.json").write_bytes(b"{}")
+    digest = sha256(b"{}").hexdigest()
+    revision, _ = _save(store, project, source="user", verification_status="unverified",
+                        evidence=[{"kind": "investigation", "ticket_id": "1" * 32,
+                                   "receipt_sha256": "a" * 64, "variants": [
+                                       {"run_id": "control", "report_sha256": digest},
+                                       {"run_id": "control"},
+                                   ]}])
+    edge = dict(kind="run", dst={"root": "runs", "path": run.name}, attrs={"report_sha256": digest})
+    store.add_edge(project.project_id, src=project.project_id, **edge)
+    first = investigation_check(store, revision)
+    assert first["receipt"] == "unavailable"
+    assert [r["status"] for r in first["reports"]] == ["unavailable", "no_baseline"]
+    store.add_edge(project.project_id, src=revision.note_id, **edge)
+    current = investigation_check(store, revision)
+    assert current["reports"][0]["status"] == "matches" and current["reports"][0]["checked_files"] == 0
+    assert current["reports"][1]["status"] == "no_baseline"
+    assert investigation_check(store, replace(revision, content="Changed")) == {
+        "receipt": "invalid_revision", "reports": [],
+    }
+
+
+@pytest.mark.parametrize("damage", ["header", "nested", "body"])
+def test_filed_review_rejects_ambiguous_project_metadata(store, project, damage):
+    links = [{"kind": "run", "edge_id": "test", "report_sha256": "a" * 64, "available_at_filing": True}]
+    first, _ = _save(store, project, review_links=links)
+    second, _ = _save(store, project, note_id=first.note_id, review_links=links, session_id="new-session")
+    path = store.project_dir(project.project_id) / "notes" / first.note_id / "r0002.md"
+    raw = path.read_text()
+    if damage == "header":
+        changed = raw.replace("review_links: ", "review_links: []\nreview_links: ")
+    elif damage == "nested":
+        changed = raw.replace('"available_at_filing": true', '"available_at_filing": false, "available_at_filing": true')
+    else:
+        changed = raw.replace("---\n", '---\ncontent: "Another conclusion"\n', 1)
+    assert changed != raw
+    path.write_text(changed)
+    with pytest.raises(ValueError, match="Filed review changed"):
+        store.filed_revision(second.filed_reference)
+    assert store.filed_revision(first.filed_reference) == (first, None)
+    with pytest.raises(ValueError, match="changed note history"):
+        store.export_note(first.note_id)
+    path.write_text(raw)
+    assert store.filed_revision(second.filed_reference) == (second, [first, second])
+
+
+@pytest.mark.parametrize("file", ["idea", "links", "launch"])
+def test_ambiguous_hypothesis_or_launch_cannot_select_last_value(store, project, file):
+    from src.projects.runrefs import RunRef
+
+    pid = project.project_id
+    idea = store.create_idea(pid, kind="strategy", title="Costs", universe="US")
+    ref = RunRef("runs", "costs")
+    pin = {"launch_sha256": "a" * 64, "report_sha256": "b" * 64}
+    store.run_launch(idea, ref, save=pin)
+    store.add_edge(pid, kind="run", src=idea.idea_id, dst=ref.to_dict(), attrs=pin)
+    folder = store.project_dir(pid)
+    if file == "idea":
+        path = folder / "ideas" / (idea.idea_id + ".md")
+        before, after = "title: ", 'title: "Different"\ntitle: '
+    else:
+        path = next((folder / "ideas").glob("*.launches/*.json")) if file == "launch" else folder / "links.jsonl"
+        before, after = '"report_sha256":', '"report_sha256": "different", "report_sha256":'
+    raw = path.read_text()
+    assert before in raw
+    path.write_text(raw.replace(before, after))
+    with pytest.raises(ValueError, match="Duplicate"):
+        if file == "idea":
+            store.get_idea(idea.idea_id)
+        elif file == "links":
+            store.edges(pid)
+        else:
+            store.run_launch(idea, ref)
+
+
+def test_rebuild_after_interrupted_review_preserves_pinned_access_and_retries(store, project):
+    from src.projects.store import ProjectStore
+
+    first, _ = _save(store, project, review_links=[])
+    second, _ = _save(store, project, note_id=first.note_id, session_id="next", review_links=[])
+    path = store.project_dir(project.project_id) / "notes" / first.note_id / "r0002.md"
+    original = path.read_text()
+    path.write_text(original.replace("review_links: ", "review_links: []\nreview_links: "))
+    marker = store.root / "index.stale"
+    marker.touch()
+    reopened = ProjectStore(store.root)
+    try:
+        assert marker.exists()
+        assert reopened.filed_revision(first.filed_reference) == (first, None)
+        with pytest.raises(ValueError, match="changed note history"):
+            reopened.search("notes")
+        assert marker.exists()
+        path.write_text(original)
+        assert reopened.search("notes")[0]["note_id"] == second.note_id
+        assert not marker.exists()
+        assert reopened.filed_revision(second.filed_reference)[0] == second
+    finally:
+        reopened.close()

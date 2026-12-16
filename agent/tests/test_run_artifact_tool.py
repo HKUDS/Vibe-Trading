@@ -620,3 +620,11 @@ def test_oversized_json_meta_reports_size_without_content(run_dir):
     assert result["content_omitted"] is True
     assert result["format"] == "json"
     assert "json" not in result
+
+
+def test_duplicate_metric_never_returns_partial_json(run_dir: Path) -> None:
+    artifact = "artifacts/validation.json"
+    (run_dir / artifact).write_text('{"metrics":{"score":9,"score":1}}')
+    _write_run_card(run_dir, [_manifest_entry(run_dir, artifact)])
+    result = json.loads(read_run_artifact(str(run_dir), artifact, roots=FileRoots.from_config(get_env_config().api)))
+    assert "json" not in result and "Duplicate JSON field" in result["error"]

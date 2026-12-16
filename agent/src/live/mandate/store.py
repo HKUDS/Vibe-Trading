@@ -21,8 +21,9 @@ coerced here).
 
 from __future__ import annotations
 
-import json
 import logging
+import math
+from datetime import datetime
 
 from src.live.mandate.model import (
     AssetClass,
@@ -31,12 +32,32 @@ from src.live.mandate.model import (
     InstrumentType,
     Mandate,
     UniverseConstraint,
+    mandate_symbols,
 )
 from src.live.paths import broker_dir
+from src.live.state_json import decode_state
 
 logger = logging.getLogger(__name__)
 
 _MANDATE_FILENAME = "mandate.json"
+
+
+def mandate_absent(broker: str) -> bool:
+    """Distinguish a missing mandate from one that failed validation.
+
+    Args:
+        broker: Broker key used to locate the committed record.
+
+    Returns:
+        True only when there is no directory entry for the mandate.
+    """
+    try:
+        (broker_dir(broker) / _MANDATE_FILENAME).lstat()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return False
 
 
 def load_mandate(broker: str) -> Mandate | None:
@@ -59,13 +80,17 @@ def load_mandate(broker: str) -> Mandate | None:
     if not path.is_file():
         return None
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = decode_state(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         logger.warning("live mandate for %s is unreadable/invalid JSON: %s", broker, exc)
         return None
     try:
-        return _parse_mandate(raw)
-    except (KeyError, TypeError, ValueError) as exc:
+        mandate = _parse_mandate(raw)
+        if mandate.consent.broker != broker.strip().lower():
+            logger.warning("live mandate broker mismatch for %s", broker)
+            return None
+        return mandate
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
         logger.warning("live mandate for %s failed structural validation: %s", broker, exc)
         return None
 
@@ -85,38 +110,59 @@ def _parse_mandate(raw: object) -> Mandate:
     universe = _require_dict(raw["universe"], "universe")
     consent = _require_dict(raw["consent"], "consent")
 
+    for section, key in (
+        (caps, "allowed_instruments"),
+        (universe, "asset_classes"),
+        (universe, "exclude_symbols"),
+    ):
+        if not isinstance(section[key], list) or not all(
+            isinstance(item, str) and item.strip() for item in section[key]
+        ):
+            raise ValueError(f"{key} must be a string array")
+    for key in ("broker", "account_ref", "consent_token_sha256", "created_at", "expires_at"):
+        if not isinstance(consent[key], str):
+            raise ValueError(f"{key} must be a string")
+    for key in ("created_at", "expires_at"):
+        datetime.fromisoformat(consent[key])
+    if not isinstance(raw.get("flatten_on_halt", False), bool):
+        raise ValueError("flatten_on_halt must be boolean")
+    for count in (raw["schema_version"], caps["max_trades_per_day"]):
+        if type(count) is not int or count < 0 or not math.isfinite(count):
+            raise ValueError("expected a nonnegative integer")
+
     hard_caps = HardCaps(
-        account_funding_usd=float(caps["account_funding_usd"]),
-        max_order_notional_usd=float(caps["max_order_notional_usd"]),
-        max_total_exposure_usd=float(caps["max_total_exposure_usd"]),
-        max_leverage=float(caps["max_leverage"]),
+        account_funding_usd=_limit(caps["account_funding_usd"]),
+        max_order_notional_usd=_limit(caps["max_order_notional_usd"]),
+        max_total_exposure_usd=_limit(caps["max_total_exposure_usd"]),
+        max_leverage=_limit(caps["max_leverage"]),
         allowed_instruments=tuple(
             InstrumentType(value) for value in caps["allowed_instruments"]
         ),
-        max_trades_per_day=int(caps["max_trades_per_day"]),
+        max_trades_per_day=caps["max_trades_per_day"],
     )
     universe_constraint = UniverseConstraint(
         asset_classes=tuple(AssetClass(value) for value in universe["asset_classes"]),
         min_market_cap_usd=_opt_float(universe["min_market_cap_usd"]),
         min_avg_daily_volume_usd=_opt_float(universe["min_avg_daily_volume_usd"]),
-        exclude_symbols=tuple(str(value) for value in universe["exclude_symbols"]),
+        allowed_symbols=mandate_symbols(universe.get("allowed_symbols", [])),
+        exclude_symbols=tuple(universe["exclude_symbols"]),
     )
     consent_meta = ConsentMeta(
-        created_at=str(consent["created_at"]),
-        consent_token_sha256=str(consent["consent_token_sha256"]),
-        broker=str(consent["broker"]),
-        account_ref=str(consent["account_ref"]),
-        expires_at=str(consent["expires_at"]),
+        created_at=consent["created_at"],
+        consent_token_sha256=consent["consent_token_sha256"],
+        broker=consent["broker"],
+        account_ref=consent["account_ref"],
+        expires_at=consent["expires_at"],
     )
     return Mandate(
-        schema_version=int(raw["schema_version"]),
+        schema_version=raw["schema_version"],
         hard_caps=hard_caps,
         universe=universe_constraint,
         consent=consent_meta,
         # Optional per-mandate halt-behavior flag (SPEC §7.5 #6). Absent on an
         # old mandate.json → False (cancel-only, the safe default), keeping the
         # read backward-compatible. Read on a halt trip by src.live.runtime.flatten.
-        flatten_on_halt=bool(raw.get("flatten_on_halt", False)),
+        flatten_on_halt=raw.get("flatten_on_halt", False),
     )
 
 
@@ -129,4 +175,11 @@ def _require_dict(value: object, field: str) -> dict:
 
 def _opt_float(value: object) -> float | None:
     """Coerce an optional numeric field to ``float | None``."""
-    return None if value is None else float(value)
+    return None if value is None else _limit(value)
+
+
+def _limit(value: object) -> float:
+    """Validate a JSON limit without treating booleans or strings as numbers."""
+    if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+        raise ValueError("expected a finite nonnegative limit")
+    return float(value)

@@ -27,3 +27,10 @@ history:
     - {from: 2015-02-13, etf_stamp_exempt: true}
     - {from: 2021-08-01, hk_stamp_tax: "0.0013"}
     - {from: 2023-11-17, hk_stamp_tax: "0.001"}
+
+# Local share trades. Keep previously captured engine and legacy_v1 orders unchanged.
+# https://www.hkex.com.hk/Services/Rules-and-Forms-and-Fees/Fees/Securities-%28Hong-Kong%29/Trading/Transaction
+# https://www.hkex.com.hk/-/media/HKEX-Market/Services/Circulars-and-Notices/Participant-and-Members-Circulars/HKSCC/2025/ce_HKSCC_SET_022_2025.pdf
+hk_exchange:
+  - {from: 2023-01-01, trading: "0.0000565", sfc: "0.000027", afrc: "0.0000015", settlement: "0.00002", minimum: "2", maximum: "100"}
+  - {from: 2025-06-30, trading: "0.0000565", sfc: "0.000027", afrc: "0.0000015", settlement: "0.000042"}

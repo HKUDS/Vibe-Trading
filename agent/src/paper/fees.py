@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP
 from pathlib import Path
 
 import yaml
@@ -70,7 +70,8 @@ def snapshot(schedule: str, market: str, overrides: dict) -> dict:
 
 
 def calculate(params: dict, market: str, day: date, side: str,
-              quantity: int, price: Decimal, *, is_etf: bool = False) -> Fee:
+              quantity: int | Decimal, price: Decimal, *, is_etf: bool = False,
+              order_notional: Decimal | None = None) -> Fee:
     """Calculate one execution using date-effective terms and the order snapshot.
 
     Args:
@@ -81,6 +82,7 @@ def calculate(params: dict, market: str, day: date, side: str,
         quantity: Number of shares.
         price: Decimal execution price.
         is_etf: Apply fund-specific statutory exemptions.
+        order_notional: Exact price times quantity summed over a split order.
 
     Returns:
         Fee total in minor units and its component breakdown.
@@ -92,14 +94,26 @@ def calculate(params: dict, market: str, day: date, side: str,
             break
         resolved.update({key: value for key, value in period.items() if key != "from"})
     resolved.update(params["overrides"])
-    return _fee_components(resolved, market, side, quantity, price, is_etf=is_etf,
-                           whole_stamp=schedule == "legacy_v1")
+    if market == "us" and "us_terms" in params:
+        resolved.update(params["us_terms"])
+    if market == "hk" and params.get("hk_exchange"):
+        terms = next((row for row in reversed(_CONFIG["hk_exchange"]) if row["from"] <= day), None)
+        if not terms:
+            raise ValueError("Missing exchange fee history for this Hong Kong trade")
+        resolved["hk_exchange"] = terms
+    fee = _fee_components(resolved, market, side, quantity, price, is_etf=is_etf,
+                          whole_stamp=schedule == "legacy_v1", order_notional=order_notional)
+    multiplier = decimal(params.get("execution_cost_multiplier", 1))
+    if multiplier == 1:
+        return fee
+    scaled = {key: amount * multiplier for key, amount in fee.breakdown.items()}
+    return Fee(money(sum(scaled.values(), _ZERO)), scaled)
 
 
 def _fee_components(resolved, market, side, quantity, price, *, is_etf=False,
-                    whole_stamp=False, sec_on_buy=False) -> Fee:
+                    whole_stamp=False, sec_on_buy=False, order_notional=None) -> Fee:
     """Price a fill using already resolved terms, independent of ledger storage."""
-    notional = quantity * price
+    notional = quantity * price if order_notional is None else order_notional
 
     def rate(key):
         return decimal(resolved.get(key, "0"))
@@ -121,9 +135,28 @@ def _fee_components(resolved, market, side, quantity, price, *, is_etf=False,
             "levy": notional * rate("hk_levy"),
             "settlement": notional * rate("hk_settlement"),
         }
+        if terms := resolved.get("hk_exchange"):
+            components["stamp_tax"] = stamp.quantize(Decimal(1), rounding=ROUND_CEILING)
+            components["commission"] = money(components["commission"])
+            del components["levy"]
+            for name in ("trading", "sfc", "afrc", "settlement"):
+                components[name] = money(notional * decimal(terms[name]))
+            if "minimum" in terms:
+                components["settlement"] = min(decimal(terms["maximum"]), max(
+                    decimal(terms["minimum"]), components["settlement"]
+                ))
     else:
         components = {
             "commission": max(rate("commission_min"), quantity * rate("commission_per_share")),
             "sec_fee": notional * rate("sec_fee_rate") if side == "sell" or sec_on_buy else _ZERO,
         }
+        if resolved.get("sec_rounding") == "ceil_cent":
+            components["sec_fee"] = components["sec_fee"].quantize(_CENT, rounding=ROUND_CEILING)
+        if "commission_cap_rate" in resolved:
+            components["commission"] = min(components["commission"], notional * rate("commission_cap_rate"))
+        if "taf_per_share" in resolved:
+            components["taf"] = (
+                min(quantity * rate("taf_per_share"), rate("taf_cap"))
+                if side == "sell" and price >= rate("taf_per_share") else _ZERO
+            )
     return Fee(money(sum(components.values(), _ZERO)), components)

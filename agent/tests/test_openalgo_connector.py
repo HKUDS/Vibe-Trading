@@ -530,7 +530,7 @@ def test_only_the_live_environment_is_accepted():
 
 
 def test_vault_connection_supplies_host_and_key_and_cli_renders_books(
-    tmp_path, monkeypatch, capsys
+    monkeypatch, capsys, tmp_path
 ):
     from cli.commands import connectors
     from src.trading import connections
@@ -541,9 +541,9 @@ def test_vault_connection_supplies_host_and_key_and_cli_renders_books(
             assert set(fields) == {"host_url", "api_key"}
             return {"host_url": HOST, "api_key": KEY}
 
-    store = connections.ConnectionStore(tmp_path / "connections.json", credential_store=Vault())
-    store.create("openalgo-main", PROFILE, "openalgo")
-    monkeypatch.setattr(connections, "ConnectionStore", lambda: store)
+    registry = connections.ConnectionStore(tmp_path / "connections.json", credential_store=Vault())
+    registry.create("openalgo-main", PROFILE, "openalgo")
+    monkeypatch.setattr(connections, "ConnectionStore", lambda: registry)
     _replay(
         monkeypatch,
         {
@@ -563,6 +563,25 @@ def test_vault_connection_supplies_host_and_key_and_cli_renders_books(
     output = capsys.readouterr().out
     assert "available_cash" in output and "320.66" in output
     assert KEY not in output
+    from src.tools.trading_connector_tool import TradingOrdersTool
+
+    for mode, label in (("live", "live broker"), ("analyze", "Analyzer sandbox")):
+        _replay(monkeypatch, {"orderbook": "orderbook_" + mode, "tradebook": "tradebook_" + mode})
+        options = dict(connection_id="openalgo-main", include_executions=True)
+        assert connectors.cmd_connector_orders(PROFILE, **options) == 0
+        output = capsys.readouterr().out
+        agent = json.loads(TradingOrdersTool().execute(connection=PROFILE, **options))
+        assert label in output and agent["openalgo_mode"] == mode
+        assert "today's book only" in output and agent["execution_scope"] == "openalgo_today"
+        assert "average_price" in output and KEY not in output + json.dumps(agent)
+        if mode == "live":
+            assert "trigger_price" in output and "1180.1" in output
+    monkeypatch.setitem(FIXTURES, "invalid", {"status": "success", "data": {"orders": [{}]}})
+    _replay(monkeypatch, {"orderbook": "invalid"})
+    assert connectors.cmd_connector_orders(PROFILE, **options) != 0
+    assert "No open orders" not in capsys.readouterr().out
+    assert json.loads(TradingOrdersTool().execute(connection=PROFILE, **options))["status"] == "error"
+
     with pytest.raises(ValueError, match="OS credential vault"):
         service.get_positions(
             PROFILE, connection_id="openalgo-main", host_url="https://evil.test"
@@ -582,3 +601,231 @@ def test_real_connection_store_accepts_reads_but_portfolio_rejects_them(tmp_path
         parse_settings(
             {"sources": [{"connection_id": "openalgo-main"}]}, connection_store=store
         )
+
+
+@pytest.mark.parametrize("flag,label,positions", [
+    (True, "analyze", "positionbook_live"),
+    (False, "live", "positionbook_analyze"),
+    (True, "live", "positionbook_analyze"),
+    (False, "analyze", "positionbook_live"),
+    ("false", "live", "positionbook_live"),
+    (0, "live", "positionbook_live"),
+    (None, None, "positionbook_live"),
+    (False, None, "positionbook_live"),
+])
+def test_check_rejects_unproven_or_changed_mode(monkeypatch, flag, label, positions):
+    analyzer = {"status": "success", "data": {"analyze_mode": flag, "mode": label}}
+    monkeypatch.setitem(FIXTURES, "probe", analyzer)
+    _replay(monkeypatch, {"ping": "ping", "analyzer": "probe", "positionbook": positions})
+    result = service.check_connection(PROFILE, **CREDS)
+    assert result["status"] == "error"
+    assert result["error_code"] == "openalgo_mode_unconfirmed"
+    assert not result.get("read_verified") and KEY not in json.dumps(result)
+
+
+@pytest.mark.parametrize("bad", [
+    {}, {"symbol": ""}, {"exchange": None}, {"quantity": False}, {"quantity": "NaN"},
+    {"quantity": 10**400},
+])
+def test_unmapped_positions_cannot_verify_a_read(monkeypatch, bad):
+    row = {**FIXTURES["positionbook_live"]["data"][0], **bad} if bad else {}
+    monkeypatch.setitem(FIXTURES, "broken", {"status": "success", "data": [row]})
+    _replay(monkeypatch, {"ping": "ping", "analyzer": "analyzer_live",
+                          "positionbook": "broken", "holdings": "holdings_live"})
+    assert sdk.check_status(_config())["status"] == "error"
+    with pytest.raises(sdk.OpenAlgoAPIError, match="positionbook"):
+        sdk.get_positions(_config())
+
+
+@pytest.mark.parametrize("mode,state", [("live", "positions_checked"), ("analyze", "sandbox_positions_checked")])
+def test_empty_book_preserves_verified_scope(monkeypatch, mode, state):
+    from src.trading.verification import diagnostic_summary
+
+    monkeypatch.setitem(FIXTURES, "empty", {**FIXTURES["positionbook_" + mode], "data": []})
+    _replay(monkeypatch, {"ping": "ping", "analyzer": "analyzer_" + mode, "positionbook": "empty"})
+    report = service.check_connection(PROFILE, **CREDS)
+    summary = diagnostic_summary(service.profile_by_id(PROFILE), report)
+    assert summary["connection_state"] == state
+    assert summary["status"] == "ok" and KEY not in json.dumps(summary)
+
+
+@pytest.mark.parametrize("analyzer,expected", [
+    ("analyzer_analyze", "sandbox_positions_checked"), ("analyzer_live", "error"),
+    ("conflicting_position", "error"), ("conflicting_ping", "error"),
+])
+def test_saved_analyzer_scope_reaches_api_agent_and_cli(monkeypatch, tmp_path, capsys, analyzer, expected):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from cli.commands.connectors import cmd_connector_check
+    from src.api import connection_routes
+    from src.tools.trading_connector_tool import TradingCheckTool
+    from src.trading import connections
+
+    class Vault:
+        def load(self, connection_id, fields):
+            assert connection_id == "local-oa" and set(fields) == set(CREDS)
+            return CREDS.copy()
+
+    store = connections.ConnectionStore(tmp_path / "connections.json", credential_store=Vault())
+    store.create("local-oa", PROFILE, "OpenAlgo")
+    monkeypatch.setattr(connections, "ConnectionStore", lambda: store)
+    monkeypatch.setattr(connection_routes, "ConnectionStore", lambda: store)
+    app = FastAPI()
+    connection_routes.register_connection_routes(app)
+    positions = "positionbook_analyze"
+    if analyzer == "conflicting_ping":
+        analyzer = "analyzer_analyze"
+        monkeypatch.setitem(FIXTURES, "ping", {"status": "success", "data": {"mode": "live"}})
+    if analyzer == "conflicting_position":
+        positions = "conflict"
+        analyzer = "analyzer_analyze"
+        payload = json.loads(json.dumps(FIXTURES["positionbook_analyze"]))
+        payload["data"][0]["mode"] = "live"
+        monkeypatch.setitem(FIXTURES, positions, payload)
+    _replay(monkeypatch, {"ping": "ping", "analyzer": analyzer, "positionbook": positions})
+    response = TestClient(app).post("/api/connections/local-oa/check")
+    tool = TradingCheckTool().execute(connection=PROFILE, connection_id="local-oa")
+    code = cmd_connector_check(PROFILE, connection_id="local-oa")
+    output = capsys.readouterr().out
+    assert KEY not in output + tool + response.text
+    for summary in (response.json()["report"], json.loads(tool)):
+        assert summary["connection_state"] == expected
+        assert summary["order_access_verified"] is False
+        assert summary["environment"] == "live"
+    if expected == "error":
+        assert code != 0 and "openalgo_mode_unconfirmed" in output
+    else:
+        assert code == 0 and "Sandbox positions only" in output
+
+
+@pytest.mark.parametrize("mode", ["live", "analyze"])
+@pytest.mark.parametrize("book,bad", [
+    ("orderbook", {"order_status": None}),
+    ("orderbook", {"order_status": "unmapped"}),
+    ("orderbook", {"orderid": ""}),
+    ("orderbook", {"quantity": "NaN"}),
+    ("orderbook", {"action": "?"}),
+    ("orderbook", {"symbol": None}),
+    ("tradebook", {"orderid": None}),
+    ("tradebook", {"average_price": "inf"}),
+    ("tradebook", {"quantity": 0}),
+    ("tradebook", {"exchange": ""}),
+    ("tradebook", {"action": None}),
+])
+def test_invalid_activity_never_reports_a_clean_book(monkeypatch, mode, book, bad):
+    endpoints = {key: key + "_" + mode for key in ("orderbook", "tradebook")}
+    payload = json.loads(json.dumps(FIXTURES[endpoints[book]]))
+    rows = payload["data"]["orders"] if book == "orderbook" else payload["data"]
+    rows[-1].update(bad)
+    monkeypatch.setitem(FIXTURES, "broken", payload)
+    _replay(monkeypatch, {**endpoints, book: "broken"})
+    with pytest.raises(sdk.OpenAlgoAPIError, match=book):
+        service.get_open_orders(PROFILE, include_executions=True, **CREDS)
+
+
+def test_openalgo_preserves_split_fills_and_empty_orders(monkeypatch):
+    orders = FIXTURES["orderbook_live"]
+    trades = FIXTURES["tradebook_live"]
+    first = trades["data"][0]
+    monkeypatch.setitem(FIXTURES, "empty", {**orders, "data": {"orders": [], "statistics": {"total_open_orders": 0}}})
+    monkeypatch.setitem(FIXTURES, "split", {**trades, "data": [first, {**first, "timestamp": "13:58:05"}]})
+    _replay(monkeypatch, {"orderbook": "empty", "tradebook": "split"})
+    result = service.get_open_orders(PROFILE, include_executions=True, **CREDS)
+    assert result["open_orders"] == result["orders"] == []
+    assert [row["timestamp"] for row in result["executions"]] == ["13:58:03", "13:58:05"]
+
+
+@pytest.mark.parametrize("duplicate", [True, False])
+def test_openalgo_rejects_duplicate_or_missing_order(monkeypatch, duplicate):
+    payload = json.loads(json.dumps(FIXTURES["orderbook_live"]))
+    rows = payload["data"]["orders"]
+    if duplicate:
+        rows.append(rows[-1])
+    else:
+        rows.pop()
+    monkeypatch.setitem(FIXTURES, "incomplete", payload)
+    _replay(monkeypatch, {"orderbook": "incomplete"})
+    with pytest.raises(sdk.OpenAlgoAPIError, match="orderbook"):
+        service.get_open_orders(PROFILE, **CREDS)
+
+
+@pytest.mark.parametrize("count", [0, 1, 2, 3, None, False, 1.5])
+def test_openalgo_order_count_keeps_pending_stops(monkeypatch, count):
+    payload = json.loads(json.dumps(FIXTURES["orderbook_live"]))
+    payload["data"]["statistics"]["total_open_orders"] = count
+    monkeypatch.setitem(FIXTURES, "summary", payload)
+    _replay(monkeypatch, {"orderbook": "summary"})
+    if count in (1, 2):
+        assert len(service.get_open_orders(PROFILE, **CREDS)["open_orders"]) == 2
+    else:
+        with pytest.raises(sdk.OpenAlgoAPIError, match="orderbook count"):
+            service.get_open_orders(PROFILE, **CREDS)
+
+
+@pytest.mark.parametrize("mode", ["live", "analyze"])
+@pytest.mark.parametrize("book", ["orderbook", "tradebook"])
+@pytest.mark.parametrize("change", ["envelope", "data", "row", "error", "partial", "cursor"])
+def test_conflicting_or_incomplete_activity_is_not_a_verified_book(monkeypatch, mode, book, change):
+    endpoints = {name: name + "_" + mode for name in ("orderbook", "tradebook")}
+    payload = json.loads(json.dumps(FIXTURES[endpoints[book]]))
+    data = payload["data"]
+    rows = data["orders"] if book == "orderbook" else data
+    if change == "envelope":
+        payload["analyze_mode"] = mode == "live"
+    elif change == "data":
+        (data if isinstance(data, dict) else rows[0])["mode"] = "live" if mode == "analyze" else "analyze"
+    elif change == "row":
+        rows[-1]["analyze_mode"] = mode == "live"
+    elif change == "error":
+        payload["error"] = KEY
+    elif change == "partial":
+        payload["complete"] = False
+    else:
+        (data if isinstance(data, dict) else payload)["next_cursor"] = KEY
+    monkeypatch.setitem(FIXTURES, "ambiguous", payload)
+    _replay(monkeypatch, {**endpoints, book: "ambiguous"})
+    with pytest.raises(sdk.OpenAlgoAPIError) as failure:
+        service.get_open_orders(PROFILE, include_executions=True, **CREDS)
+    assert KEY not in str(failure.value)
+
+
+@pytest.mark.parametrize("endpoint", ["ping", "analyzer", "positionbook"])
+def test_incomplete_connection_probe_cannot_verify_positions(monkeypatch, endpoint):
+    endpoints = {"ping": "ping", "analyzer": "analyzer_live", "positionbook": "positionbook_live"}
+    monkeypatch.setitem(FIXTURES, "broken", {**FIXTURES[endpoints[endpoint]], "partial": True})
+    _replay(monkeypatch, {**endpoints, endpoint: "broken"})
+    result = sdk.check_status(_config())
+    assert result["status"] == "error" and not result.get("read_verified")
+
+
+def test_analyzer_sandbox_marker_cannot_verify_live_positions(monkeypatch):
+    monkeypatch.setitem(FIXTURES, "contradiction", {**FIXTURES["analyzer_live"], "mode": "analyze"})
+    _replay(monkeypatch, {"ping": "ping", "analyzer": "contradiction", "positionbook": "positionbook_live"})
+    result = sdk.check_status(_config())
+    assert result["status"] == "error" and result["error_code"] == "openalgo_mode_unconfirmed"
+
+
+@pytest.mark.parametrize("mode,change", [
+    ("live", {"mode": "analyze"}), ("live", {"analyze_mode": True}),
+    ("analyze", {"mode": "live"}), ("analyze", {"analyze_mode": False}),
+])
+def test_nested_ping_cannot_contradict_position_mode(monkeypatch, mode, change):
+    ping = FIXTURES["ping"]
+    monkeypatch.setitem(FIXTURES, "conflict", {**ping, "data": {**ping["data"], **change}})
+    _replay(monkeypatch, {"ping": "conflict", "analyzer": "analyzer_" + mode, "positionbook": "positionbook_" + mode})
+    result = sdk.check_status(_config())
+    assert result["status"] == "error" and result["error_code"] == "openalgo_mode_unconfirmed"
+
+
+@pytest.mark.parametrize("change", [
+    {"read_verified": False}, {"read_verified": 1}, {"analyze_mode": True},
+    {"openalgo_mode": "analyze"}, {"connection_state": "sandbox_positions_checked"},
+    {"connection_state": "connected"}, {"connection_state": "account_checked", "account": {"id": "private"}},
+])
+def test_summary_rejects_inconsistent_position_proof(monkeypatch, change):
+    from src.trading.verification import diagnostic_summary
+
+    _replay(monkeypatch, {"ping": "ping", "analyzer": "analyzer_live", "positionbook": "positionbook_live"})
+    report = service.check_connection(PROFILE, **CREDS)
+    summary = diagnostic_summary(service.profile_by_id(PROFILE), {**report, **change})
+    assert summary["status"] == summary["connection_state"] == "error"

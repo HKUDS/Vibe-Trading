@@ -30,7 +30,9 @@ def _patch(monkeypatch, *, port_open=True, installed=True, snapshot=None, raises
     def _snapshot(config=None):
         if raises is not None:
             raise raises
-        return snapshot or {"acc_id": 42}
+        if snapshot is not None:
+            return snapshot
+        return {"status": "ok", "profile": config.profile, "trd_env": config.trd_env_name, "acc_id": 42}
 
     monkeypatch.setattr(futu_sdk, "get_account_snapshot", _snapshot)
 
@@ -74,3 +76,18 @@ def test_every_emitted_value_survives_the_route_vocabulary(monkeypatch, cfg):
         assert report["connection_state"] in _CONNECTION_STATES
         if report["error_code"] is not None:
             assert report["error_code"] in _ERROR_CODES
+
+
+@pytest.mark.parametrize("change", [
+    {"acc_id": 43}, {"acc_id": True}, {"acc_id": 2**64}, {"acc_id": None},
+    {"profile": "live-readonly"}, {"trd_env": "REAL"}, {"status": "pending"},
+])
+def test_opend_rejects_wrong_account_or_environment(monkeypatch, change):
+    cfg = futu_sdk.FutuConfig(acc_id=42)
+    snapshot = dict(status="ok", profile=cfg.profile, trd_env=cfg.trd_env_name, acc_id=42)
+    _patch(monkeypatch, snapshot=snapshot)
+    assert futu_sdk.check_status(cfg)["account"]["acc_id"] == 42
+    snapshot.update(change)
+    report = futu_sdk.check_status(cfg)
+    assert report["status"] == report["connection_state"] == "error"
+    assert report["error_code"] == "broker_error" and "account" not in report

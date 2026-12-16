@@ -985,3 +985,19 @@ def test_bse_920_codes_qualify_as_beijing():
     assert _qualify_a_share("920001") == "920001.BJ"
     assert _qualify_a_share("430047") == "430047.BJ"
     assert _resolve_code("920001") == "920001"
+
+
+def test_mixed_fee_components_and_dividend_fee_reconcile_to_realized_cash(tmp_path):
+    path = tmp_path / "cash.csv"
+    path.write_text(
+        "datetime,symbol,side,qty,price,amount,commission,platform fee\n"
+        "2025-11-03T10:00:00,AAPL.US,buy,10,50,500,1,2\n"
+        "2025-11-14T09:00:00,AAPL.US,dividend,10,50,7,1,0\n"
+        "2025-11-18T10:00:00,AAPL.US,sell,10,55,550,1,2\n"
+    )
+    from src.tools.trade_journal_parsers import records_to_dataframe
+
+    _, records = parse_file(path)
+    report = _compute_profile(records_to_dataframe(records))
+    assert report["total_dividends"] == 7
+    assert report["total_pnl"] == 50 + 7 - 3 - 1 - 3

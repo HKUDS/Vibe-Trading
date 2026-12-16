@@ -10,6 +10,7 @@ import pytest
 
 from src.research_lab.models import CostRequest, WalkForwardRequest
 from src.research_lab.studies import cost_sensitivity, walk_forward
+from src.research_lab.provenance import check_study_files
 
 
 @pytest.fixture
@@ -78,6 +79,7 @@ def test_cost_study_reexecutes_same_frozen_data(saved_run, tmp_path):
     result = cost_sensitivity(
         CostRequest(
             run_dir=str(saved_run),
+            source_card_sha256=hashlib.sha256((saved_run / "run_card.json").read_bytes()).hexdigest(),
             scenarios=[
                 {"name": "base"},
                 {"name": "adverse", "extra_slippage_bps": 100},
@@ -90,6 +92,39 @@ def test_cost_study_reexecutes_same_frozen_data(saved_run, tmp_path):
     assert result["rows"][1]["total_return"] < result["rows"][0]["total_return"]
     assert result["rows"][1]["final_value"] < result["rows"][0]["final_value"]
     assert result["input_manifest_sha256"]
+    root = tmp_path / "cost-study"
+    assert set(result["trial_evidence"]) == {"cost-0", "cost-1"}
+    parent = root / "snapshot/frame-0.csv"
+    first = root / "trials/cost-0/snapshot/frame-0.csv"
+    second = root / "trials/cost-1/snapshot/frame-0.csv"
+    assert not first.samefile(parent) and not first.samefile(second)
+    initial = parent.read_bytes()
+    first.write_bytes(initial + b"!")
+    assert parent.read_bytes() == second.read_bytes() == initial
+    with pytest.raises(ValueError, match="Study files"):
+        check_study_files(root, result)
+    first.write_bytes(initial)
+    assert check_study_files(root, result) > 4
+    pins = result["trial_evidence"]["cost-1"]
+    settings = (root / "trials/cost-1/config.json").read_bytes()
+    assert pins["config_sha256"] == hashlib.sha256(settings).hexdigest()
+    pins["config_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="Study files"):
+        check_study_files(root, result)
+    # Earlier reports only pinned the card, not the submitted settings.
+    del pins["config_sha256"]
+    assert check_study_files(root, result) > 4
+    for name in ("run_card.json", "snapshot/manifest.json", "artifacts/metrics.csv"):
+        path = root / "trials/cost-1" / name
+        original = path.read_bytes()
+        path.write_bytes(original[:-1] + b"!")
+        with pytest.raises(ValueError, match="Study files"):
+            check_study_files(root, result)
+        path.write_bytes(original)
+    frame = root / "snapshot/frame-0.csv"
+    frame.write_bytes(frame.read_bytes() + b"!")
+    with pytest.raises(ValueError, match="Study files"):
+        check_study_files(root, result)
 
 
 def test_cost_study_completes_when_annualisation_overflows(tmp_path, monkeypatch):
@@ -387,12 +422,74 @@ def test_walk_forward_api_exports_oos_equity_and_fold_audit_csv(saved_run, tmp_p
     result = state["result"]
     artifact = service.job_root(state["id"]) / "oos_equity.csv"
     expected = artifact.read_bytes()
+    assert check_study_files(artifact.parent, result) > 4
+    plan_path = artifact.parent / "sealed_plan.json"
+    saved_plan = plan_path.read_bytes()
+    plan = json.loads(saved_plan)
+    del plan["sha256"]
+    plan["input_manifest_sha256"] = "0" * 64
+    seal = hashlib.sha256(json.dumps(plan, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    plan_path.write_text(json.dumps(dict(plan, sha256=seal)))
+    with pytest.raises(ValueError, match="Study files"):
+        check_study_files(artifact.parent, dict(result, plan_sha256=seal,
+            folds=[dict(f, plan_sha256=seal) for f in result["folds"]],
+            holdout=dict(result["holdout"], plan_sha256=seal)))
+    plan_path.write_bytes(saved_plan)
+    for name in ("sealed_plan.json", "selection-holdout.json"):
+        path = artifact.parent / name
+        original = path.read_bytes()
+        path.write_bytes(b"{}")
+        with pytest.raises(ValueError, match="Study files"):
+            check_study_files(artifact.parent, result)
+        path.write_bytes(original)
     app = FastAPI()
     register_research_lab_routes(app, lambda: None, lambda: None)
 
     with TestClient(app) as client:
         path = f"/api/research-lab/jobs/{state['id']}/report"
+        from src.tools.research_lab_tool import ResearchLabTool
+
+        pin = state["report_sha256"]
+        info = path.removesuffix("/report")
+        check = client.get(info).json()["evidence_check"]
+        assert check == {"status": "verified", "checked_files": check_study_files(artifact.parent, result)}
         assert client.get(path).json()["kind"] == "walk_forward"
+        for fmt in ("json", "oos_equity_csv", "folds_csv"):
+            assert client.get(path, params={"format": fmt, "report_sha256": pin}).is_success
+            assert client.get(path, params={"format": fmt, "report_sha256": "a" * 64}).status_code == 409
+        for source_file in (saved_run / "run_card.json", saved_run / "code/signal_engine.py"):
+            original = source_file.read_bytes()
+            source_file.write_bytes(original + b" ")
+            review = client.get(info).json()
+            assert review["source_check"]["status"] == "unavailable"
+            assert review["evidence_check"] == check
+            assert client.get(path, params={"report_sha256": pin}).content == (artifact.parent / "report.json").read_bytes()
+            for fmt in ("folds_csv", "oos_equity_csv"):
+                assert client.get(path, params={"format": fmt}).status_code == 409
+                assert client.get(path, params={"format": fmt, "report_sha256": pin}).status_code == 409
+            tool = ResearchLabTool()
+            payload = {"job_id": state["id"]}
+            assert json.loads(tool.execute(action="show", request=payload))["source_check"]["status"] == "unavailable"
+            assert json.loads(tool.execute(action="show", request={**payload, "report_sha256": pin}))["status"] == "error"
+            source_file.write_bytes(original)
+            restored = client.get(info).json()["source_check"]
+            assert restored["status"] == "verified" and restored["checked_files"] > 1
+            assert "source_check" not in json.loads((artifact.parent / "study.json").read_bytes())
+        selected = artifact.parent / "selection-holdout.json"
+        saved = selected.read_bytes()
+        selected.write_bytes(b"{}")
+        assert client.get(info).json()["evidence_check"]["status"] == "unavailable"
+        archive = client.get(path, params={"report_sha256": pin})
+        assert archive.content == (artifact.parent / "report.json").read_bytes()
+        assert hashlib.sha256(archive.content).hexdigest() == pin
+        assert client.get(path, params={"format": "folds_csv", "report_sha256": pin}).status_code == 409
+        tool = ResearchLabTool()
+        payload = {"job_id": state["id"]}
+        assert json.loads(tool.execute(action="show", request=payload))["evidence_check"]["status"] == "unavailable"
+        assert json.loads(tool.execute(action="show", request={**payload, "report_sha256": pin}))["status"] == "error"
+        selected.write_bytes(saved)
+        assert client.get(info).json()["evidence_check"] == check
+        assert "evidence_check" not in json.loads((artifact.parent / "study.json").read_bytes())
         response = client.get(path, params={"format": "oos_equity_csv"})
         assert response.status_code == 200
         assert response.headers["content-type"].startswith("text/csv")
@@ -403,6 +500,12 @@ def test_walk_forward_api_exports_oos_equity_and_fold_audit_csv(saved_run, tmp_p
         assert fold_response.headers["content-type"].startswith("text/csv")
         assert "attachment" in fold_response.headers["content-disposition"]
         assert client.get(path, params={"format": "unknown"}).status_code == 422
+        artifact.write_bytes(expected + b"altered")
+        assert client.get(path, params={"format": "oos_equity_csv"}).status_code == 409
+        assert client.get(path).json()["kind"] == "walk_forward"
+        artifact.unlink()
+        artifact.symlink_to(service.job_root(state["id"]) / "report.json")
+        assert client.get(path, params={"format": "oos_equity_csv"}).status_code == 409
 
     rows = list(csv.DictReader(io.StringIO(expected.decode())))
     assert len(rows) == result["oos_bars"]
@@ -539,7 +642,8 @@ def test_walk_forward_rejects_a_candidate_scored_on_a_different_calendar(
         saved_run / "artifacts/equity.csv", index_col=0, parse_dates=True,
     )
 
-    def trial(root, name, config, manifest, *, parameters):
+    def trial(root, name, config, manifest, *, parameters, expected_manifest):
+        assert expected_manifest == hashlib.sha256(manifest.read_bytes()).hexdigest()
         assert "train" in name
         return {
             "equity": evaluated.iloc[1:5],
@@ -914,3 +1018,188 @@ def test_declared_frozen_benchmark_rejects_unusable_evaluation_window(tmp_path):
 
     with pytest.raises(ValueError, match="frozen benchmark.*lacks usable prices in the evaluation window"):
         GlobalEquityEngine(config).run_backtest(config, loader, FlatSignal(), tmp_path)
+
+
+@pytest.mark.parametrize("relative", [
+    "code/signal_engine.py", "config.json", "artifacts/metrics.csv", "artifacts/equity.csv",
+])
+def test_trial_cannot_reseal_modified_inputs(saved_run, tmp_path, monkeypatch, relative):
+    from src.research_lab.execution import Runner, freeze_run, trial
+
+    study = tmp_path / "study"
+    config, manifest, _, _ = freeze_run(saved_run, study)
+    execute = Runner.execute
+
+    def changed(self, script, root, **kwargs):
+        target = root / relative
+        if relative == "config.json":
+            settings = json.loads(target.read_bytes())
+            settings["initial_cash"] *= 2
+            target.write_text(json.dumps(settings))
+        elif relative.startswith("code/"):
+            target.write_text(target.read_text().replace("direction=1", "direction=-1"))
+        process = execute(self, script, root, **kwargs)
+        if relative.startswith("artifacts/"):
+            target.write_bytes(target.read_bytes() + b"\n")
+        return process
+
+    monkeypatch.setattr(Runner, "execute", changed)
+    with pytest.raises(ValueError, match="measurements" if relative.startswith("artifacts/") else "trial inputs"):
+        trial(study, "changed", config, manifest)
+
+
+def test_delayed_claim_preserves_first_report_and_project_link(saved_run, tmp_path, monkeypatch):
+    import shutil
+    from src.projects import shared
+    from src.projects.runrefs import to_ref
+    from src.research_lab import service
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    monkeypatch.setenv("VIBE_TRADING_ALLOWED_FILE_ROOTS", str(tmp_path))
+    source = service.get_runs_dir() / "cost-baseline"
+    shutil.copytree(saved_run, source)
+    shared.reset()
+    try:
+        store = shared.get_store()
+        project = store.create_project("Costs", "")
+        idea = store.create_idea(project.project_id, kind="hypothesis", title="Cost sensitivity")
+        store.add_edge(project.project_id, kind="run", src=idea.idea_id, dst=to_ref(source).to_dict())
+        job = service.create_job("cost_sensitivity", {
+            "run_dir": str(source),
+            "scenarios": [{"name": "base"}, {"name": "adverse", "extra_slippage_bps": 100}],
+        })
+        identifier = job["id"]
+        first = service.execute_job(identifier)
+        assert first["status"] == "completed", first.get("error")
+        root = service.job_root(identifier)
+        before = (root / "report.json").read_bytes()
+        # Resume a second caller that observed pending before the first claim.
+        original = service.get_job
+        pending = [job]
+        with monkeypatch.context() as delayed:
+            delayed.setattr(service, "get_job", lambda key: pending.pop() if pending else original(key))
+            assert service.execute_job(identifier) == first
+        assert (root / "report.json").read_bytes() == before
+        shared.reset()
+        links = shared.get_store().edges(project.project_id, kind="run", src=idea.idea_id)
+        studies = [edge for edge in links if edge.attrs.get("study_id") == identifier]
+        assert len(studies) == 1
+        reviewed = service.review_job(identifier, studies[0].attrs["report_sha256"])
+        assert reviewed["evidence_check"]["status"] == reviewed["source_check"]["status"] == "verified"
+        base, adverse = reviewed["result"]["rows"]
+        assert adverse["final_value"] < base["final_value"]
+    finally:
+        shared.reset()
+
+
+def test_portfolio_followup_rechecks_engine_report_and_equity(saved_run, tmp_path, monkeypatch):
+    from src.config.paths import get_runs_dir
+    from src.scheduling import inbox, inbox_worker, inquiry
+    from tests.test_research_inbox import _us_weight_ticket, _complete_portfolio_fixture
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    _, ticket, _ = _us_weight_ticket("agent", "auto")
+    run = "20261216_120000_" + ticket["id"][:10]
+    folder = get_runs_dir() / run
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    saved_run.rename(folder)
+    card = folder / "run_card.json"
+    raw = card.read_bytes()
+    report = json.loads(raw)
+    equity = folder / "artifacts/equity.csv"
+    assert any(entry["path"] == "artifacts/equity.csv" for entry in report["artifacts"])
+    from src.agent.tools import ToolRegistry
+    from src.config.accessor import get_env_config
+    from src.product.tool_policy import ToolPolicy
+    from src.tools.backtest_summary import build_backtest_summary
+
+    summary = build_backtest_summary(folder)
+    assert summary["metrics"]["total_return"] == report["metrics"]["total_return"]
+    request = inbox.Request(kind="agent", objective="Check prices", symbol="AAPL.US",
+                            start="2026-01-01", end="2026-02-18")
+    policy = ToolPolicy.from_config(get_env_config())
+
+    def observe():
+        registry = inquiry._ResearchTools(policy, request, folder)
+        with monkeypatch.context() as patch:
+            patch.setattr(ToolRegistry, "execute", lambda *a: json.dumps(dict(status="ok", summary=summary)))
+            response = json.loads(registry.execute("backtest", {}))
+        return registry, response
+
+    registry, response = observe()
+    assert response["status"] == "ok" and len(registry.variants) == 1
+    assert registry.variants[0]["report_sha256"] == hashlib.sha256(raw).hexdigest()
+    result = dict(summary="Review the backtest", evidence=registry.observations, market_run=run,
+                  timeline=registry.timeline, variants=registry.variants)
+    with monkeypatch.context() as change:
+        change.setitem(summary["metrics"], "total_return", 123456)
+        invalid, response = observe()
+        assert response["status"] == "error" and not invalid.observations and not invalid.variants
+    _complete_portfolio_fixture(ticket, "matched", result)
+
+    def follow(parent):
+        key = inbox.steer(parent, inbox.Direction(message="Check the previous report"))
+        with inbox._db() as db:
+            return db.execute("SELECT * FROM tickets WHERE id=?", (key,)).fetchone()
+
+    child = follow(ticket["id"])
+    _complete_portfolio_fixture(child, "followup", {"summary": "Checked the report"})
+    evidence, = inbox.investigation_note(child["id"])["evidence"]
+    pending = follow(child["id"])
+    assert inbox.receipt_checks(evidence)["prior_receipts"] == "matches"
+    monkeypatch.setattr(inquiry, "investigate", lambda *a, **kw: pytest.fail("changed report reached model"))
+    for file in (card, equity):
+        original = file.read_bytes()
+        file.write_bytes(original + b" ")
+        assert inbox.receipt_checks(evidence)["prior_receipts"] != "matches"
+        with pytest.raises(inbox.WeightRevoked):
+            follow(ticket["id"])
+        if file == equity:
+            invalid, response = observe()
+            assert response["status"] == "error" and invalid.timeline[0]["status"] == "failed"
+            inbox_worker._complete(pending)
+            with inbox._db() as db:
+                saved = db.execute("SELECT state,reason,run_id FROM tickets WHERE id=?", (pending["id"],)).fetchone()
+                assert tuple(saved) == ("cancelled", "weight_revoked", None)
+        file.write_bytes(original)
+        assert inbox.receipt_checks(evidence)["prior_receipts"] == "matches"
+
+
+@pytest.mark.parametrize("mode", ["cost", "walk"])
+def test_first_trial_cannot_adopt_a_replaced_manifest(saved_run, tmp_path, monkeypatch, mode):
+    from src.core.runner import Runner
+
+    root = tmp_path / "study"
+    def replace_manifest(_):
+        path = root / "snapshot/manifest.json"
+        path.write_bytes(path.read_bytes() + b" ")
+
+    monkeypatch.setattr(Runner, "execute", lambda *a, **kw: pytest.fail("unsealed trial dispatched"))
+    with pytest.raises(ValueError, match="manifest changed"):
+        if mode == "cost":
+            cost_sensitivity(CostRequest(run_dir=str(saved_run), scenarios=[{"name": "baseline"}]),
+                             root, replace_manifest)
+        else:
+            walk_forward(WalkForwardRequest(run_dir=str(saved_run), train_bars=5, test_bars=3,
+                                            objective="total_return", candidates=[{"name": "baseline"}]),
+                         root, replace_manifest)
+
+
+def test_freeze_requires_original_files_and_unambiguous_card(saved_run, tmp_path):
+    from src.research_lab.execution import freeze_run
+
+    for relative in ("config.json", "code/signal_engine.py", "artifacts/ohlcv_AAPL.US.csv", "artifacts", "run_card.json"):
+        path = saved_run / relative
+        backup = path.with_name("same-bytes")
+        path.rename(backup)
+        path.symlink_to(backup, target_is_directory=backup.is_dir())
+        with pytest.raises(ValueError, match="redirect|Redirect"):
+            freeze_run(saved_run, tmp_path / ("study-" + path.name))
+        path.unlink()
+        backup.rename(path)
+    path = saved_run / "run_card.json"
+    card = json.loads(path.read_bytes())
+    card["artifacts"].append(card["artifacts"][0])
+    path.write_text(json.dumps(card))
+    with pytest.raises(ValueError, match="duplicate"):
+        freeze_run(saved_run, tmp_path / "duplicate")

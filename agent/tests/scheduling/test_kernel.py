@@ -147,6 +147,35 @@ def test_request_wake_shortens_a_long_sleep() -> None:
     assert len(ticks) >= 2
 
 
+def test_consecutive_woken_ticks_can_request_another_pass() -> None:
+    """A busy consumer keeps draining until it has no further work."""
+    async def scenario():
+        ticks = []
+        drained = asyncio.Event()
+
+        async def tick(now):
+            ticks.append(now)
+            if len(ticks) < 6:
+                kernel.request_wake()
+                kernel.request_wake()
+                # Let the loop deliver the requests before this tick returns.
+                await asyncio.sleep(0)
+            else:
+                drained.set()
+
+        kernel = SchedulerKernel(tick_interval_ms=60_000, on_tick=tick)
+        kernel.start()
+        try:
+            await asyncio.wait_for(drained.wait(), timeout=5)
+            for _ in range(5):
+                await asyncio.sleep(0)
+            assert len(ticks) == 6
+        finally:
+            await kernel.stop()
+
+    asyncio.run(scenario())
+
+
 def test_request_wake_from_another_thread_wakes_the_loop() -> None:
     """The real cross-thread path: call_soon_threadsafe onto the running loop."""
     ticks: list[int] = []

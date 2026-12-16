@@ -218,7 +218,7 @@ def test_builtin_sdk_connection_rejects_partial_vault_set(tmp_path, monkeypatch)
 def test_mcp_connector_discovery_exposes_onboarding_contract_without_values():
     from src.tools.trading_connector_tool import TradingConnectionsTool
 
-    payload = json.loads(TradingConnectionsTool().execute())
+    payload = json.loads(TradingConnectionsTool().execute(profile_id="okx-live-sdk-readonly"))
     okx = next(profile for profile in payload["profiles"] if profile["id"] == "okx-live-sdk-readonly")
 
     assert okx["onboarding"]["dependency"] == "python-okx"
@@ -311,3 +311,59 @@ def test_every_sdk_connector_declares_an_override_allowlist():
         "_allowed_override_keys fails closed, so their per-call overrides are "
         "silently dropped — declare _OVERRIDE_KEYS."
     )
+
+
+@pytest.mark.parametrize("profile", ["alpaca-paper-sdk", "alpaca-live-sdk-readonly"])
+def test_alpaca_tap_cannot_replace_a_named_vault(tmp_path, monkeypatch, profile):
+    from src.trading import connections, service, tap_forward
+    from src.trading.verification import bound_check, ConnectionChanged
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    monkeypatch.setattr(tap_forward, "_ENV_CANDIDATES", ())
+    monkeypatch.delenv("TAP_PROXY_URL", raising=False)
+    monkeypatch.delenv("TAP_AGENT_KEY", raising=False)
+    store, credentials = _vault_store(tmp_path, "vault", profile)
+    monkeypatch.setattr(connections, "ConnectionStore", lambda: store)
+    values = {"api_key": "fixture-id", "secret_key": "fixture-secret"}
+    store.save_credentials(store.get("vault"), values)
+    store.create("proxy", profile, "Proxy")
+    calls = []
+
+    def read(target, method, body, headers):
+        calls.append((target, headers))
+        return {"ok": True, "body": []}
+
+    monkeypatch.setattr(tap_forward, "forward", read)
+    sdk = service._sdk_module("alpaca")
+    saved = service._sdk_config(service.profile_by_id(profile), sdk, {"connection_id": "vault"})
+    assert saved.api_key == values["api_key"] and saved.secret_key == values["secret_key"]
+    assert not sdk._uses_tap(saved)
+    original = {row.id: row.binding_key for row in store.list()}
+    monkeypatch.setenv("TAP_PROXY_URL", "https://example.invalid")
+    monkeypatch.setenv("TAP_AGENT_KEY", "fixture-agent")
+    monkeypatch.setenv("TAP_ALPACA_CREDENTIAL", "first")
+    with pytest.raises(ValueError, match="TAP"):
+        service.get_positions(profile, connection_id="vault")
+    # Enabling TAP after resolution must not redirect an in-flight vault call.
+    with pytest.raises(ValueError, match="TAP"):
+        sdk.get_positions(saved.with_overrides(feed="iex"))
+    assert calls == []
+    assert all(store.get(key).binding_key != pin for key, pin in original.items())
+    assert service.get_positions(profile, connection_id="proxy")["positions"] == []
+    assert calls[0][1]["APCA-API-KEY-ID"] == "<CREDENTIAL:first.key_id>"
+    assert "fixture-" not in str(calls)
+    for field, value in [("TAP_ALPACA_CREDENTIAL", "second"), ("TAP_PROXY_URL", "https://other.invalid"),
+                         ("TAP_AGENT_KEY", "fixture-other")]:
+        before = store.get("proxy").binding_key
+
+        def changed(*args, **kwargs):
+            monkeypatch.setenv(field, value)
+            return {"status": "ok"}
+
+        with pytest.raises(ConnectionChanged):
+            bound_check(changed, profile, registry=store, connection_id="proxy")
+        assert store.get("proxy").binding_key != before
+    credentials.save("proxy", values)
+    with pytest.raises(ValueError, match="TAP"):
+        service.get_positions(profile, connection_id="proxy")
+    assert len(calls) == 1

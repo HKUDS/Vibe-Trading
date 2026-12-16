@@ -58,6 +58,7 @@ def _valid_mandate_state(broker: str = "robinhood") -> api_server.ActiveMandateS
             max_leverage=1.0,
             max_trades_per_day=5,
             allowed_instruments=["equity"],
+            allowed_symbols=["AAPL"],
             account_funding_usd=5000.0,
         ),
     )
@@ -218,6 +219,17 @@ def test_runner_start_rejects_readonly_connector_without_runner(
     detail = response.json()["detail"].lower()
     assert "ibkr" in detail
     assert "runner" in detail
+
+
+def test_runner_start_requires_approved_symbols(tmp_path: Path, monkeypatch) -> None:
+    client = _client(tmp_path, monkeypatch)
+    state = _valid_mandate_state()
+    state.limits.allowed_symbols.clear()
+    monkeypatch.setattr(api_server, "_active_mandate_state", lambda broker: state)
+    response = client.post("/live/runner/start", json={"broker": "robinhood"})
+    assert response.status_code == 409
+    assert "approved symbols" in response.json()["detail"]
+    assert not api_server._runner_tasks
 
 
 def test_runner_start_blocked_by_kill_switch(tmp_path: Path, monkeypatch) -> None:
@@ -1181,3 +1193,48 @@ def test_build_live_runner_read_error_envelope_raises(tmp_path, monkeypatch) -> 
     runner = api_server._build_live_runner("robinhood")
     with pytest.raises(RuntimeError, match="connection reset while reading positions"):
         runner._read_positions()
+
+
+@pytest.mark.parametrize(("expiry", "expired"), [
+    ("2099-01-01T00:00:00Z", False),
+    ("2099-01-01T00:00:00", False),
+    ("2001-01-01T00:00:00+08:00", True),
+    ("malformed", True),
+    ("", True),
+])
+def test_runner_start_requires_parsed_expiry(tmp_path, monkeypatch, expiry, expired):
+    client = _client(tmp_path, monkeypatch)
+    state = _valid_mandate_state()
+    state.expires_at = expiry
+    mandate = SimpleNamespace(schema_version=1, consent=state, hard_caps=state.limits, universe=state.limits)
+    monkeypatch.setattr("src.live.mandate.store.load_mandate", lambda broker: mandate)
+    monkeypatch.setattr(api_server, "_build_live_runner", lambda broker: pytest.fail("runner construction"))
+    observed = api_server._active_mandate_state("robinhood")
+    assert observed.expired is expired
+    if expired:
+        response = client.post("/live/runner/start", json={"broker": "robinhood"})
+        assert response.status_code == 409
+        assert "expired" in response.json()["detail"]
+        assert not api_server._runner_tasks
+    else:
+        assert observed.expires_in_seconds > 0
+
+
+def test_unknown_schema_cannot_start_runner(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+    mandate = SimpleNamespace(schema_version=999)
+    monkeypatch.setattr("src.live.mandate.store.load_mandate", lambda broker: mandate)
+    assert api_server._active_mandate_state("robinhood") is None
+    assert client.post("/live/runner/start", json={"broker": "robinhood"}).status_code == 409
+    assert not api_server._runner_tasks
+
+
+def test_future_consent_cannot_start_runner(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+    state = _valid_mandate_state()
+    state.created_at = "2098-01-01T00:00:00Z"
+    mandate = SimpleNamespace(schema_version=1, consent=state, hard_caps=state.limits, universe=state.limits)
+    monkeypatch.setattr("src.live.mandate.store.load_mandate", lambda broker: mandate)
+    monkeypatch.setattr(api_server, "_build_live_runner", lambda broker: pytest.fail("runner construction"))
+    assert client.post("/live/runner/start", json={"broker": "robinhood"}).status_code == 409
+    assert not api_server._runner_tasks

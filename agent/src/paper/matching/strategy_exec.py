@@ -269,18 +269,33 @@ def _child_main(conn: Any, payload: dict[str, Any]) -> None:
     # any Exception → ("error", day, class name) and exit.  KeyboardInterrupt
     # /SystemExit deliberately propagate (operator signals, not strategy
     # errors) — the parent reads the dead pipe as StrategyProcessError.
+    from copy import deepcopy
+    from backtest.strategy_replay import strategy_inputs
+
+    def fresh():
+        module = _load_validated_source(payload["source"], payload["filename"])
+        with strategy_inputs():
+            return StrategyExecutor(getattr(module, "SignalEngine", None), orders=True)
+
     days = payload["days"]
     try:
-        module = _load_validated_source(payload["source"], payload["filename"])
-        executor = StrategyExecutor(getattr(module, "SignalEngine", None), orders=True)
+        executor = fresh()
     except Exception as exc:
         conn.send(("error", days[0], type(exc).__name__))
         return
     conn.send(("ready",))
-    for day in days:
+    for index, day in enumerate(days):
         try:
             state, frames = conn.recv()
-            orders = executor.execute(day, frames, account=state, symbols=payload["symbols"])
+            # Preserve ledger state only, so splitting a multiday call at a
+            # restart cannot change an order through Python object lifetime.
+            if index:
+                executor = fresh()
+            repeated = fresh()
+            with strategy_inputs():
+                orders = executor.execute(day, deepcopy(frames), account=deepcopy(state), symbols=payload["symbols"])
+                if orders != repeated.execute(day, frames, account=state, symbols=payload["symbols"]):
+                    raise StrategyContractError("non_reproducible_strategy: repeated orders differ")
         except Exception as exc:
             conn.send(("error", day, type(exc).__name__))
             return
