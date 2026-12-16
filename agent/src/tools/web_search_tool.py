@@ -239,11 +239,21 @@ class WebSearchTool(BaseTool):
         except ImportError:
             return json.dumps({"status": "error", "error": "Install ddgs to enable web search."})
 
+        search_options = {"backend": backends}
         last_error: Exception | None = None
         for attempt in range(1, _MAX_ATTEMPTS + 1):
             try:
                 with DDGS() as client:
-                    raw = list(client.text(query, max_results=max_results, backend=backends))
+                    try:
+                        hits = client.text(query, max_results=max_results, **search_options)
+                    except TypeError as exc:
+                        if not search_options or "unexpected keyword argument 'backend'" not in str(exc):
+                            raise
+                        # Older DDGS clients only support their default engine.
+                        search_options = {}
+                        backends = "duckduckgo"
+                        hits = client.text(query, max_results=max_results)
+                    raw = list(hits)
             except Exception as exc:  # noqa: BLE001 — surface a clean error to the agent
                 # An empty aggregator answer says nothing about the fallback
                 # sources. Treat its exception and an empty list identically.

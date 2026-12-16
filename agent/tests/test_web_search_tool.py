@@ -176,13 +176,17 @@ def test_nonempty_ddgs_does_not_invoke_fallbacks(monkeypatch):
 
 
 def test_backend_compatibility_failure_is_not_empty_success(monkeypatch):
+    attempts = []
+
     def text_impl(query, max_results, **kwargs):
+        attempts.append(kwargs)
         raise TypeError("unsupported client signature")
 
     with _patch_ddgs(monkeypatch, text_impl):
         out = json.loads(WebSearchTool().execute(query="quarterly earnings"))
     assert out["status"] == "error"
     assert "unsupported client signature" in out["error"]
+    assert attempts and all("backend" in kwargs for kwargs in attempts)
 
 
 def test_persistent_failure_returns_actionable_error(monkeypatch):

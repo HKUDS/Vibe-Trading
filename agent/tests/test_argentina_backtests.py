@@ -314,7 +314,11 @@ def test_frozen_research_lab_replay_keeps_the_ars_declaration(tmp_path, monkeypa
     from src.research_lab.execution import freeze_run, trial
 
     frame = _frame("2024-06-03", "2024-06-28", 26000.0, 0.001)
-    config = _config(["YPFD.BA"], "2024-06-01", "2024-06-28", position_adjustment="hold")
+    # The replay subprocess cannot inherit _run's in-process Yahoo stub.
+    config = _config(
+        ["YPFD.BA"], "2024-06-01", "2024-06-28", position_adjustment="hold",
+        ar_instruments={"YPFD.BA": {"kind": "share"}},
+    )
     _, ledger, _, run_dir = _run(tmp_path, monkeypatch, config, {"YPFD.BA": frame})
     card = json.loads((run_dir / "run_card.json").read_text())
     assert card["quote_currencies"] == {"artifacts/ohlcv_YPFD.BA.csv": "ARS"}
