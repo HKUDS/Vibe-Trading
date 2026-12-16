@@ -12,12 +12,19 @@ from src.tools import (
     block_trades_tool as block,
     lockup_expiry_tool as lockup,
     margin_trading_tool as margin,
+    market_screener_tool as screener,
+    fred_macro_tool as fred,
     research_reports_tool as research,
+    sector_tool as sector,
     shareholder_count_tool as shareholder,
+    stock_profile_tool as profile,
 )
 
 
-_TOOLS = ("block", "shareholder", "lockup", "margin", "research")
+_TOOLS = (
+    "block", "shareholder", "lockup", "margin", "research",
+    "screener", "membership", "ranking", "fred", "profile",
+)
 
 
 def _strict_result(output):
@@ -39,6 +46,14 @@ def _observation(name, result):
         return data["records"][0]["free_ratio"]
     if name == "margin":
         return data["rows"][0]["financing_balance"]
+    if name == "screener":
+        return data["rows"][0]["price"]
+    if name in ("membership", "ranking"):
+        return data["boards"][0]["price" if name == "membership" else "index"]
+    if name == "fred":
+        return data["observations"][0]["value"]
+    if name == "profile":
+        return data["sections"]["financials"]["currentPrice"]
     return data["reports"][0]["eps_forecast"]["this_year"]
 
 
@@ -59,16 +74,39 @@ def source(monkeypatch, tmp_path):
             "FREE_RATIO": state.value, "DATE": "2024-01-03",
             "SCODE": "600519", "RZYE": state.value,
             "title": "研报标题", "predictThisYearEps": state.value,
+            "f12": "600519", "f14": "公司名称", "f2": state.value,
         }
+        if "clist/get" in args[0] or "slist/get" in args[0]:
+            return {"data": {"diff": [row]}}
+        if "fred/series/observations" in args[0]:
+            return {"observations": [{"date": "2024-01-01", "value": state.value}]}
         return {"success": True, "result": {"data": [row], "count": 1}, "data": [row]}
 
-    for module in (eastmoney_client, block, shareholder, research):
+    def get_summary(*args, **kwargs):
+        state.calls += 1
+        # Yahoo exposes native numeric cells rather than numeric strings.
+        value = float(state.value) if state.value is not None else None
+        return {"financialData": {"currentPrice": {"raw": value}}}
+
+    for module in (eastmoney_client, block, shareholder, research, screener, sector):
         monkeypatch.setattr(module, "get_json", get_json)
+    monkeypatch.setattr(fred, "throttled_get_json", get_json)
+    monkeypatch.setattr(profile, "get_quote_summary", get_summary)
+    monkeypatch.setattr(sector, "resolve_secid", lambda code: "1.600519")
+    monkeypatch.setenv("FRED_API_KEY", "test-fred-key")
     monkeypatch.setattr(research, "_fetch_consensus_eps", lambda code: [])
     return state
 
 
 def _execute(name):
+    if name == "screener":
+        return _strict_result(screener.MarketScreenerTool().execute(market="a"))
+    if name in ("membership", "ranking"):
+        return _strict_result(sector.SectorInfoTool().execute(code="600519.SH", mode=name))
+    if name == "fred":
+        return _strict_result(fred.FredMacroTool().execute(series_id="CPIAUCSL"))
+    if name == "profile":
+        return _strict_result(profile.StockProfileTool().execute(ticker="AAPL.US"))
     tool = {
         "block": block.BlockTradesTool,
         "shareholder": shareholder.ShareholderCountTool,
@@ -95,12 +133,15 @@ def test_bad_provider_numbers_are_refetched_with_the_same_arguments(name, bad, s
     assert _observation(name, second) == 0.0
     assert source.calls > first_calls
 
-    # A healthy result still follows the ordinary cache policy.
+    # A healthy result still follows the reader's ordinary cache policy.
     second_calls = source.calls
     source.value = 99
     third = _execute(name)
-    assert _observation(name, third) == 0.0
-    assert source.calls == second_calls
+    assert _observation(name, third) == (99 if name == "fred" else 0.0)
+    if name == "fred":
+        assert source.calls > second_calls  # Credential-scoped FRED stays uncached.
+    else:
+        assert source.calls == second_calls
 
 
 @pytest.mark.parametrize("name", _TOOLS)
@@ -112,7 +153,19 @@ def test_normal_missing_and_finite_numbers_keep_the_success_contract(name, value
     assert _observation(name, result) == value
     first_calls = source.calls
     assert _execute(name) == result
-    assert source.calls == first_calls
+    if name == "fred":
+        assert source.calls > first_calls
+    else:
+        assert source.calls == first_calls
+
+
+@pytest.mark.parametrize("name", ["screener", "membership", "ranking", "fred"])
+@pytest.mark.parametrize("missing", ["", "-", "."])
+def test_provider_missing_markers_keep_their_gap_semantics(name, missing, source):
+    source.value = missing
+    result = _execute(name)
+    assert "complete" not in result
+    assert _observation(name, result) is None
 
 
 @pytest.mark.parametrize("failure", ["exception", "empty"])

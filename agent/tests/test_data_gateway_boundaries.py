@@ -250,7 +250,7 @@ def test_frontend_fetches_are_central_backend_clients():
             continue
         if re.search(r"\bfetch\s*\(", path.read_text()):
             found.add(path.relative_to(ROOT / "frontend/src").as_posix())
-    assert found == {"lib/api.ts", "lib/apiAuth.ts"}
+    assert found == {"lib/apiTransport.ts"}
 
 
 def test_mcp_has_no_private_provider_sdk_acquisition():

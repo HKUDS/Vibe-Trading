@@ -1,6 +1,9 @@
 /** Bound the full fetch and body read for both API calls and SSE ticket exchange. */
+// Larger delays overflow the signed 32-bit timer range and can fire immediately.
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
 const configuredTimeout = Number(import.meta.env.VITE_API_TIMEOUT_MS);
-export const REQUEST_TIMEOUT_MS = Number.isFinite(configuredTimeout) && configuredTimeout > 0
+export const REQUEST_TIMEOUT_MS = Number.isFinite(configuredTimeout)
+  && configuredTimeout > 0 && configuredTimeout <= MAX_TIMER_DELAY_MS
   ? configuredTimeout : 120_000;
 
 export class RequestTimeoutError extends Error {}

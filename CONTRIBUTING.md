@@ -34,7 +34,8 @@ and manually dispatched CI runs use the full test matrix.
 
 The Web UI bounds API requests (including reading the response body) to two
 minutes by default. Set `VITE_API_TIMEOUT_MS` in `frontend/.env.local` before
-starting Vite or building the frontend to change this limit. Conversation-list
+starting Vite or building the frontend to change this limit. Values above 2,147,483,647 ms
+exceed the timer range and fall back to two minutes. Conversation-list
 requests use at most 15 seconds so an unavailable backend shows a connection
 error and a retry action promptly. Timed-out writes are never retried
 automatically: the server may still be processing them, so check the current

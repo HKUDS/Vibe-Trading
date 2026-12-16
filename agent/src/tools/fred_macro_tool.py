@@ -19,7 +19,6 @@ never hit un-throttled.
 from __future__ import annotations
 
 
-import json
 import logging
 from functools import partial
 from typing import Any
@@ -30,6 +29,8 @@ from src.tools.report_cells import clean_date
 from src.tools.tool_errors import tool_error as _error
 from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
+from src.utils.json_values import dump_market_result
+from src.utils.numeric import optional_float
 from src.config.accessor import get_env_config
 from src.config.limits import TOOL_RESULT_LIMIT
 
@@ -49,9 +50,6 @@ _FRED_TIMEOUT_S = 15.0
 _DEFAULT_LIMIT = 2000
 _MAX_LIMIT = 5000
 _clamp_limit = partial(clamp_limit, default=_DEFAULT_LIMIT, maximum=_MAX_LIMIT)
-
-# FRED's sentinel for a missing value within an otherwise valid series.
-_MISSING_VALUE = "."
 
 
 class FredMacroTool(BaseTool):
@@ -206,7 +204,7 @@ class FredMacroTool(BaseTool):
                     f"due to the {reason}; {remedy}"
                 )
             data["observations"] = capped
-            result = json.dumps({"ok": True, "market": "US", "source": "fred", "data": data}, ensure_ascii=False)
+            result = dump_market_result({"ok": True, "market": "US", "source": "fred", "data": data})
             if len(result) <= TOOL_RESULT_LIMIT:
                 return result
             if count <= 1:
@@ -258,18 +256,4 @@ def _normalize_observation(row: Any) -> dict | None:
     date = clean_date(row.get("date"))
     if date is None:
         return None
-    return {"date": date, "value": _to_number(row.get("value"))}
-
-
-def _to_number(value: Any) -> float | None:
-    """Coerce a FRED value cell to ``float``, or ``None`` for gaps / non-numerics.
-
-    FRED encodes a missing reading as the string ``"."``; that and any other
-    non-numeric cell map to ``None`` so downstream consumers see an explicit gap.
-    """
-    if value is None or value == "" or value == _MISSING_VALUE:
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
+    return {"date": date, "value": optional_float(row.get("value"))}
