@@ -69,18 +69,9 @@
 </p>
 
 ## 📰 新闻
-- **2026-12-16** 🔔 **后台任务通知、报告导出与首次配置**
-  - **[任务通知](guides/cli-and-api.md#task-notifications)** — 可用 Telegram、Discord 或邮件接收研究结果和失败提醒。关闭浏览器后需保持服务运行。点击通知记录可回到原任务。
-  - **[报告库](guides/cli-and-api.md#reports-and-exports)** — 统一筛选 Agent、Desk、回测和账户持仓报告，按选定版本导出。源数据有变化时，系统会提示刷新后再下载。
-  - **[设置](guides/cli-and-api.md#web-ui-settings)** — 首次使用先配置模型，再按需检查数据源、券商连接和通知。
+- **2026-12-16** 🔔 **后台通知、报告导出与投资组合历史** — 只要服务器在线，关掉浏览器也能通过 Telegram、Discord 或邮件收到[研究结果和失败提醒](guides/cli-and-api.md#task-notifications)，从通知记录可回到原任务。[报告库](guides/cli-and-api.md#reports-and-exports)支持筛选 Agent、Desk、回测和持仓报告，按选定版本导出，源数据变动后需刷新再下载。切换券商账户后，持仓、净值曲线和报告只显示与当前账户匹配的数据。旧版快照保留在本地，可用 `vibe-trading portfolio recover` 逐份核对来源后恢复。[首次配置向导](guides/cli-and-api.md#web-ui-settings)从模型开始，按需设置数据源、券商连接和通知。
 
-- **2026-12-15** 🔄 **双工 Agent 架构与事件驱动投研** — [Web 对话与 `vibe-trading duplex`](guides/cli-and-api.md#keep-chatting-during-a-task) 将前台对话与后台工具执行解耦。会话队列持久化中途指令，Agent 在下一次模型请求和工具调度前检查新增输入。
-  - **后台执行与主动唤醒** — 支持异步执行的行情查询、财报检索和回测默认在 5 秒后转入后台。新指令可提前触发切换。任务完成后，系统将结果送回原会话。会话空闲时，多个相近的完成事件可合并为一次摘要，减少模型调用。
-  - **跨进程执行与[统一任务收件箱](guides/cli-and-api.md#research-task-inbox)** — 独立 Worker 从 SQLite 持久化队列领取任务。收件箱集中展示待确认事项、执行状态和回测报告。[自托管部署](guides/cli-and-api.md#run-on-a-server-while-the-client-is-offline)支持客户端离线后继续执行已提交到常在线服务器的任务。
-  - **[事件驱动研究](guides/cli-and-api.md#ask-a-question-when-an-event-arrives)** — 订阅规则可根据区间收益率、最大回撤或外部事件触发研究。规则默认要求确认，也可启用自动执行。Agent 根据每轮结果选择下一步分析，受事件去重、冷却时间和调用预算约束。
-  - **[自动化调度](guides/cli-and-api.md#scheduled-research)** — 服务在线时，新建模拟账户和影子账户默认每日自动结算，新投资观点在 1、3、6 个月后复盘。可按任务查看宿主状态、上次结果和下次执行时间。旧版定时研究任务迁移后保持暂停。自动研究和摘要可能产生模型费用。
-  - **Alpha Zoo 与模拟交易** — 用 [`alpha bench --costs`](guides/research.md#strategy--backtesting) 回放样本内信息比率最高的因子，对比扣除滑点、市场冲击和融券费用前后的收益。5 分钟模拟交易中，同一标的的订单在每根 K 线内共用一个成交量上限。
-  - **Desk** — 同一步骤的所有席位和重试共用该步骤的预算。原 `/swarm` 命令已下线，请改用 `/desk`。历史报告仍可在 Desk 查看。
+- **2026-12-15** 🔄 **双工 Agent 架构与事件驱动投研** — 在 [Web 对话或 `vibe-trading duplex`](guides/cli-and-api.md#keep-chatting-during-a-task) 中可随时追加指令。支持异步执行的行情查询、财报检索和回测默认 5 秒后转入后台，新指令可提前触发，结果回到原会话。[任务收件箱](guides/cli-and-api.md#research-task-inbox)汇集待确认事项、进度和报告，提交到[常在线服务器](guides/cli-and-api.md#run-on-a-server-while-the-client-is-offline)的任务在客户端离线后继续运行。[区间收益率、最大回撤或外部事件](guides/cli-and-api.md#ask-a-question-when-an-event-arrives)可触发研究，默认需确认，也可开启自动执行。服务在线时，[自动化调度](guides/cli-and-api.md#scheduled-research)默认每日结算新建模拟账户和影子账户，在 1、3、6 个月后复盘新投资观点。旧任务迁移后保持暂停，自动研究和摘要可能产生模型费用。[`alpha bench --costs`](guides/research.md#strategy--backtesting) 回放样本内信息比率最高的因子，对比扣除滑点、市场冲击和融券费前后的收益。5 分钟模拟交易中，同一标的的订单共用每根 K 线的成交量上限。`/desk` 取代 `/swarm`，保留历史报告，同一步骤的席位和重试共用预算。
 
 - **2026-12-14** 🧩 **Desk 支持按需组队和独立复核** — 点击「让 Agent 组队」，或在画布上拖拽角色、锁定步骤并保存流程。研究途中，分析师可以临时邀请专家，用一次模型调用独立复算。Desk 按同一门槛核对基础与压力情景，投委会主席可只负责最终判断和成稿。中断后可复用已校验的成果继续研究。 [Desk 预览版指南](guides/research.md#desk-workflows)
 
