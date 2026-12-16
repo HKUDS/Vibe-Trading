@@ -982,3 +982,27 @@ def test_history_uses_the_saved_hkd_rate(tmp_path, rate, expected):
     assert point["total_hkd"] == expected
     assert point["total_usd"] == "100"
     assert point["total_cny"] == "700"
+
+
+def test_failed_refresh_never_inherits_another_accounts_success_time(tmp_path):
+    from dataclasses import replace
+
+    service, accounts = _pinned_service(tmp_path, "300")
+    original = service.refresh()
+    service.store.save_snapshot(dict(original, snapshot_id="unverified", created_at="2099-01-01T00:00:00+00:00"))
+    registry = service.settings_store.connection_store
+    old = registry.get("ibkr")
+    registry.save(replace(old, endpoint={"host": "replacement.example", "port": 4002}))
+    healthy = accounts.pop(old.profile_id)
+
+    def failed_row():
+        row = next(a for a in service.refresh()["accounts"] if a["source_id"] == "ibkr")
+        assert row["status"] == "error" and row["total_usd"] is None
+        return row
+
+    assert failed_row()["last_success_at"] is None
+    accounts[old.profile_id] = healthy
+    current = service.refresh()
+    del accounts[old.profile_id]
+    assert failed_row()["last_success_at"] == current["created_at"]
+    assert service.store.get(original["snapshot_id"]) == original

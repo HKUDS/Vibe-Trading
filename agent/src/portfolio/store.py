@@ -283,50 +283,35 @@ class PortfolioStore:
                     break
         return list(reversed(history))
 
-    def latest_successful_source(self, source_id: str) -> dict[str, Any] | None:
-        """Return the newest successfully read payload for one configured source.
-
-        Only accounts with status ``ok`` qualify, so a run of failed refreshes
-        keeps pointing back at the original successful observation and its real
-        ``last_success_at`` timestamp. The payload is used to report *when* a
-        failed source was last healthy; it is never added back into a snapshot's
-        totals.
+    def last_success_at(self, source_id: str, binding: str | None) -> str | None:
+        """Return the last healthy read for this account, even across failed refreshes.
 
         Args:
-            source_id: The configured source id (the local connection id).
+            source_id: Local source identifier, which can be reused.
+            binding: Source identity captured at the start of the refresh.
 
         Returns:
-            A dict with ``created_at``, ``account`` and ``positions`` for the
-            newest successful observation, or ``None`` if there is none.
+            The latest matching success time, or None without a verified observation.
         """
+        if not binding:
+            return None
         with self._connect() as db:
             rows = db.execute("""
-                SELECT created_at, payload
-                FROM portfolio_snapshots
+                SELECT id, created_at, payload, bindings FROM portfolio_snapshots
+                JOIN portfolio_report_scopes ON snapshot_id=id
                 ORDER BY created_at DESC LIMIT 2000
-                """).fetchall()
-        for row in rows:
-            payload = json.loads(row["payload"])
-            account = next(
-                (
-                    item
-                    for item in payload.get("accounts", [])
-                    if (item.get("source_id") or item.get("broker")) == source_id
-                    and item.get("status") == "ok"
-                ),
-                None,
-            )
-            if account is None:
-                continue
-            return {
-                "created_at": str(account.get("last_success_at") or row["created_at"]),
-                "account": account,
-                "positions": [
-                    item
-                    for item in payload.get("positions", [])
-                    if (item.get("source_id") or item.get("broker")) == source_id
-                ],
-            }
+            """)
+            for row in rows:
+                scope = json.loads(row["bindings"])
+                if not isinstance(scope, dict) or scope.get(source_id) != binding:
+                    continue
+                payload = json.loads(row["payload"])
+                if payload.get("snapshot_id") != row["id"]:
+                    continue
+                for account in payload.get("accounts", []):
+                    if ((account.get("source_id") or account.get("broker")) == source_id
+                            and account.get("status") == "ok"):
+                        return str(account.get("last_success_at") or row["created_at"])
         return None
 
     def load_fx(self, base: str, quote: str) -> tuple[str, str] | None:

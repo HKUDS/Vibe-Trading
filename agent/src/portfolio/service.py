@@ -570,7 +570,7 @@ class PortfolioService:
                 profile_id = connection.profile_id
                 broker = profile.connector
             if result["status"] != "ok":
-                accounts.append(self._failed_account(source, profile_id, profile, result))
+                accounts.append(self._failed_account(source, profile_id, profile, result, bindings.get(source.id)))
                 continue
             try:
                 broker_positions = [
@@ -617,7 +617,7 @@ class PortfolioService:
                 }
                 accounts.append(
                     self._failed_account(
-                        source, profile_id, profile, failure
+                        source, profile_id, profile, failure, bindings.get(source.id)
                     )
                 )
                 if self._progress_callback is not None:
@@ -719,6 +719,7 @@ class PortfolioService:
         profile_id: str | None,
         profile: TradingProfile | None,
         result: dict[str, Any],
+        binding: str | None,
     ) -> dict[str, Any]:
         """Build the account row for a source that could not be read.
 
@@ -732,11 +733,11 @@ class PortfolioService:
             profile_id: The connection's connector profile id.
             profile: The resolved connector profile.
             result: The captured failure carrying ``error`` and ``error_code``.
+            binding: Identity captured before reading the source, if available.
 
         Returns:
             An account row with status ``error`` and no monetary value.
         """
-        cached = self.store.latest_successful_source(source.id)
         return {
             "source_id": source.id,
             "profile_id": profile_id,
@@ -748,7 +749,7 @@ class PortfolioService:
             "error_code": result.get("error_code"),
             "failure_kind": result.get("failure_kind", "transient"),
             "reconnect_required": bool(result.get("reconnect_required")),
-            "last_success_at": cached["created_at"] if cached is not None else None,
+            "last_success_at": self.store.last_success_at(source.id, binding),
             "total_usd": None,
             "total_cny": None,
             "total_display": None,
