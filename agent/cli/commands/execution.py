@@ -666,7 +666,6 @@ def _execute_prompt(
     max_iter: int,
     *,
     session_id: str,
-    start: float,
     json_mode: bool,
     no_rich: bool,
     run_id: str | None = None,
@@ -691,7 +690,7 @@ def _execute_prompt(
                 result = _run_agent(
                     prompt, max_iter=max_iter, dashboard=dashboard, session_id=session_id, **run_options
                 )
-                dashboard.finish(result, common.time.perf_counter() - start)
+                dashboard.finish(result)
     except KeyboardInterrupt:
         if json_mode:
             _print_json_result({
@@ -738,7 +737,7 @@ def cmd_run(prompt: str, max_iter: int, *, json_mode: bool = False, no_rich: boo
     if failed is not None:
         return failed
     result = _execute_prompt(
-        prompt, max_iter, session_id=session_id, start=start, json_mode=json_mode, no_rich=no_rich,
+        prompt, max_iter, session_id=session_id, json_mode=json_mode, no_rich=no_rich,
     )
     if result is None:
         return common.EXIT_RUN_FAILED
@@ -815,7 +814,7 @@ def cmd_continue(
             common.console.print(f"[dim]Continue {run_id}:[/dim] {prompt[:120]}\n")
     start = common.time.perf_counter()
     result = _execute_prompt(
-        prompt, max_iter, session_id=session_id, start=start, json_mode=json_mode,
+        prompt, max_iter, session_id=session_id, json_mode=json_mode,
         no_rich=no_rich, run_id=run_id, run_dir=str(trace_dir),
     )
     if result is None:
