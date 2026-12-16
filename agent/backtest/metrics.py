@@ -583,9 +583,14 @@ def calc_metrics(
         downside_deviation = (
             float(np.sqrt((downside**2).sum() / len(port_ret)))
             if len(downside) > 0
-            else 1e-10  # Preserve the existing no-downside fallback.
+            else 0.0
         )
-        sortino = float(port_ret.mean() / (downside_deviation + 1e-10) * np.sqrt(bpy))
+        # Undefined downside dispersion gets the same sentinel as Sharpe/IR.
+        sortino = (
+            float(port_mean / downside_deviation * np.sqrt(bpy))
+            if downside_deviation > _DEGENERATE_DISPERSION_ATOL
+            else 0.0
+        )
     else:
         sortino = 0.0
     if not np.isfinite(sortino):
