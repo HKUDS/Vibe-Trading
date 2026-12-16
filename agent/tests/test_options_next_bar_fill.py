@@ -290,3 +290,40 @@ def test_unpriced_signal_counts_as_a_rejected_open_only_when_it_opens(
 
     assert trades["side"].tolist() == ["reject"]
     assert metrics.iloc[0]["options_rejected_opens"] == counted
+
+
+def test_future_closes_cannot_rewrite_an_option_order(tmp_path: Path) -> None:
+    class MeanEngine:
+        def generate(self, data_map):
+            frame = data_map["SPY"]
+            orders = [
+                _signal(str(day.date())).generate({})[0]
+                for day in frame.index[frame.close > frame.close.mean()]
+            ]
+            # The execution price and subsequent calls must use the original data.
+            frame["close"] = 1
+            return orders
+
+    class Loader:
+        name = "local"
+
+        def fetch(self, codes, start_date, end_date):
+            return {"SPY": _BARS.loc[:end_date].copy()}
+
+    for end in ("2025-01-03", "2025-01-06"):
+        run_options_backtest(
+            dict(codes=["SPY"], start_date="2025-01-01", end_date=end, engine="options",
+                 source="local", options_config={"risk_free_rate": 0.0, "default_iv": 0.3}),
+            Loader(), MeanEngine(), tmp_path / end,
+        )
+        trades = pd.read_csv(tmp_path / end / "artifacts/trades.csv")
+        assert trades.timestamp.tolist() == ["2025-01-03"]
+        assert trades.price.iloc[0] == pytest.approx(_fill_price(_DATES[2], 0.3), abs=0.0001)
+
+
+def test_same_day_fill_string_cannot_enable_legacy_fill(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="same_day_fill must be a boolean"):
+        run_options_backtest(
+            {"codes": ["SPY"], "options_config": {"same_day_fill": "false"}},
+            _FlatLoader(), _signal("2025-01-02"), tmp_path,
+        )

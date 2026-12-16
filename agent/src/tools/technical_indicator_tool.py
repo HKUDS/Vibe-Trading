@@ -19,7 +19,7 @@ import pandas as pd
 from src.agent.tools import BaseTool
 from src.market_data import fetch_market_data
 from src.quantlib.indicators import compute_rsi as _compute_wilder_rsi
-from src.tools.market_data_tool import _canonicalize_interval
+from src.tools.market_data_tool import _canonicalize_interval, _matches_daily_window, _WINDOW_ERROR
 
 logger = logging.getLogger(__name__)
 
@@ -280,6 +280,8 @@ class TechnicalIndicatorTool(BaseTool):
     already do.
     """
 
+    research_window = None
+    save_research_inputs = None
     name = "technical_indicators"
     description = (
         "Compute common technical indicators (RSI, MACD, Bollinger Bands, "
@@ -373,8 +375,15 @@ class TechnicalIndicatorTool(BaseTool):
         days = lookback * _CALENDAR_DAYS_PER_BAR.get(interval, 2)
         start_date = (reference_date - timedelta(days=days)).isoformat()
 
+        source = {}
+        if self.research_window:
+            symbol, start, end, price_source = self.research_window
+            start_date, end_date = start.isoformat(), end.isoformat()
+            source["source"] = price_source
+
         try:
             data = fetch_market_data(
+                **source,
                 codes=[symbol],
                 start_date=start_date,
                 end_date=end_date,
@@ -390,7 +399,13 @@ class TechnicalIndicatorTool(BaseTool):
             logger.debug("fetch_market_data failed for %s: %s", symbol, exc)
             return json.dumps({"ok": False, "error": f"Failed to fetch data: {exc}"})
 
+        if self.research_window and not _matches_daily_window(data, self.research_window):
+            return json.dumps({"ok": False, "error": _WINDOW_ERROR})
         df = data.get(symbol)
+        if self.research_window:
+            # A mix of session dates and midnight ISO strings otherwise
+            # causes pandas to silently drop one of the two formats.
+            df = [dict(row, trade_date=row["trade_date"][:10]) for row in df]
         if df is None:
             return json.dumps({"ok": False, "error": f"No data returned for {symbol}"})
         if isinstance(df, pd.DataFrame) and df.empty:
@@ -455,8 +470,12 @@ class TechnicalIndicatorTool(BaseTool):
             else None
         )
 
+        inputs = {}
+        if self.save_research_inputs:
+            inputs = self.save_research_inputs(data)
         return json.dumps(
             {
+                **inputs,
                 "ok": True,
                 "symbol": symbol,
                 "interval": interval,

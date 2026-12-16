@@ -7,7 +7,6 @@ equity.
 
 from __future__ import annotations
 
-from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
 import numpy as np
@@ -15,11 +14,11 @@ import pandas as pd
 import pytest
 
 from backtest.engines.options_portfolio import run_options_backtest
+from backtest.runner import _load_module_from_file, _validate_signal_engine_class
 
 _PATH = Path(__file__).parents[1] / "src" / "skills" / "options-strategy" / "example_signal_engine.py"
-_spec = spec_from_file_location("options_strategy_engines", _PATH)
-engines = module_from_spec(_spec)
-_spec.loader.exec_module(engines)
+engines = _load_module_from_file(_PATH, "options_strategy_engines")
+_validate_signal_engine_class(engines.SignalEngine)
 
 _DATES = pd.bdate_range("2023-01-02", periods=260)
 _CLOSE = 100 * np.exp(np.cumsum(np.random.default_rng(7).normal(0.0003, 0.012, len(_DATES))))
@@ -40,8 +39,9 @@ class _Loader:
 
 @pytest.mark.parametrize("name", sorted(engines.ENGINES))
 def test_engine_runs_and_settles(tmp_path: Path, name: str) -> None:
-    engine = engines.ENGINES[name](**_OPTS, commission=0.01, capital=100_000,
-                                   start_date="2023-03-01")
+    engine = engines.SignalEngine(
+        strategy=name, **_OPTS, commission=0.01, capital=100_000, start_date="2023-03-01",
+    )
     config = {
         "codes": ["SPY"], "start_date": "2023-01-02", "end_date": "2023-12-29",
         "initial_cash": 100_000, "commission": 0.01,

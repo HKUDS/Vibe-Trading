@@ -8,7 +8,7 @@ import sqlite3
 
 from src.config.paths import get_runtime_root, get_swarm_runs_dir
 from src.notifications.contracts import record
-from src.scheduling.inbox import _db
+from src.scheduling.inbox import _db, _owner_action
 
 log = logging.getLogger(__name__)
 
@@ -148,25 +148,24 @@ def current(row):
     if source == "inbox":
         with _db() as db:
             task = db.execute(
-                """SELECT t.state,t.rule,t.tries,t.payload,p.enabled,p.spec FROM tickets t
+                """SELECT t.state,t.rule,t.tries,p.enabled FROM tickets t
                               LEFT JOIN policies p ON p.id=t.rule WHERE t.id=?""",
                 (key,),
             ).fetchone()
         attempt = json.loads(row["detail"]).get("attempt")
         if not task or task["state"] != row["kind"] or (attempt is not None and task["tries"] != attempt):
             return False
-        # A private owner scope from a newer installation cannot be
-        # re-authorized by this worker, even if its rule link was removed.
-        payload = json.loads(task["payload"])
-        if not isinstance(payload, dict) or any(k.startswith("portfolio_") for k in payload):
+        # Older portfolio follow-ups may lack a rule link. The owner
+        # check below distinguishes them from unrelated manual tickets.
+        if task["rule"] and not task["enabled"]:
             return False
-        if task["rule"]:
-            if not task["enabled"]:
-                return False
-            spec = json.loads(task["spec"])
-            if not isinstance(spec, dict) or str(spec.get("topic", "")).startswith("portfolio_"):
-                return False
-        return True
+        # Portfolio scope can change independently of the rule. Reuse the
+        # inbox check outside its transaction and release the lock before I/O.
+        try:
+            with _owner_action(key):
+                return True
+        except ValueError:
+            return False
     if source in ("paper", "shadow"):
         path = get_runtime_root() / "paper/paper.db"
         if not path.is_file():

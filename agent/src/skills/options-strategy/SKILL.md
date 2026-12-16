@@ -77,9 +77,19 @@ Iron Condor opening signal:
 }
 ```
 
-Ready-made engines for covered call, cash-secured put, iron condor,
-vol-gated short strangle and protective put live in
-`example_signal_engine.py` next to this file.
+Copy `example_signal_engine.py` to `code/signal_engine.py`. Set
+`signal_parameters.strategy` to `iron_condor` (default), `cash_secured_put`,
+`vol_gated_strangle`, `covered_call` or `protective_put`. These daily examples
+size positions from decision prices. Match the run's capital, commission,
+rate and volatility assumptions in `signal_parameters`. They use synthetic
+maturities and a unit multiplier. The last two approximate shares with a
+near-zero-strike call expiring 50 years after the first bar. Any run with
+`margin_enabled` disabled assumes unconstrained buying power.
+
+The simulator calls a fresh strategy on history through each underlying's
+last observed bar of the day. Return an empty list during insufficient warmup.
+Only instructions dated for that decision are accepted. Set expiries from
+known contract terms or a calendar. Future rows and the run's end are unavailable.
 
 ## `config.json` Format
 

@@ -21,6 +21,7 @@ the per-leg vol every pricing site must agree on.
 import json
 import math
 import sys
+from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -29,6 +30,7 @@ import numpy as np
 import pandas as pd
 
 from backtest.engines.base import evaluation_start_index
+from backtest.signal_timing import verified_signals
 from backtest.metric_keys import validate_metric_keys
 from backtest.metrics import effective_bars_per_year, period_returns
 from src.quantlib.options import bs_greeks, bs_price, normalise_option_type
@@ -262,6 +264,8 @@ def run_options_backtest(
     iv_skew = options_cfg.get("iv_skew", 0.0)         # v2: smile skew param (0 = flat)
     iv_curvature = options_cfg.get("iv_curvature", 0.0)  # v2: smile curvature
     same_day_fill = options_cfg.get("same_day_fill", False)
+    if not isinstance(same_day_fill, bool):
+        raise ValueError("options_config.same_day_fill must be a boolean")
     default_iv = options_cfg.get("default_iv", 0.3)
     if not math.isfinite(default_iv) or default_iv <= 0.0:
         raise ValueError("options_config.default_iv must be a finite, positive float")
@@ -286,44 +290,23 @@ def run_options_backtest(
             df["close"], default_iv=default_iv, bars_per_year=bars_per_year
         )
 
-    # Generate trade signals
-    signals = engine.generate(data_map)
-
     # Build trading date sequence
+    if len({frame.index.tz is None for frame in data_map.values()}) > 1:
+        raise ValueError("Cannot align option bars with and without time zones")
     all_dates = set()
     for df in data_map.values():
         all_dates.update(df.index)
     full_dates = sorted(all_dates)
 
-    # Warm-up bars primed the signal engine above; from here they do not exist,
-    # so nothing they contain reaches a fill, the equity curve or a metric. The
-    # full range stays available for the previous-bar lookup, so a signal dated
-    # the last warm-up bar fills on the first evaluated bar -- the equity
-    # engines' convention (the warm-up cut is applied after the signal shift).
-    warmup_end = evaluation_start_index(config, pd.DatetimeIndex(full_dates))
+    # The last warmup decision can fill on the first evaluated bar. Use
+    # instants to align mixed clocks, keeping local dates for each decision.
+    mixed_zones = len({str(frame.index.tz) for frame in data_map.values()}) > 1
+    clock = pd.to_datetime(full_dates, utc=True) if mixed_zones else pd.DatetimeIndex(full_dates)
+    warmup_end = evaluation_start_index(config, clock)
     dates = full_dates[warmup_end:]
-
-    # Schedule every instruction on its own underlying's bars (#2532). The run
-    # walks the union calendar, but a date only another underlying traded
-    # holds no close for this one: deciding or filling there would price the
-    # leg off a stale close. A fill that lands in the warm-up never happens.
-    # An instruction dated a run bar its underlying did not trade is refused
-    # on that bar; a date with no run bar at all never reaches the run.
-    run_bar_by_date = {str(pd.Timestamp(bar).date()): pd.Timestamp(bar) for bar in full_dates}
-    fills_by_bar: Dict[pd.Timestamp, List[Dict[str, Any]]] = {}
-    unpriced_by_bar: Dict[pd.Timestamp, List[Dict[str, Any]]] = {}
-    for sig in signals:
-        underlying = sig.get("underlying", codes[0] if codes else "")
-        frame = data_map.get(underlying)
-        decision_date = sig.get("date", "")
-        fill_bar = _fill_bar(frame, decision_date, same_day_fill)
-        if fill_bar is not None:
-            if dates and fill_bar >= dates[0]:
-                fills_by_bar.setdefault(fill_bar, []).append(sig)
-            continue
-        run_bar = run_bar_by_date.get(decision_date)
-        if run_bar is not None and dates and run_bar >= dates[0] and not _has_bar_on(frame, decision_date):
-            unpriced_by_bar.setdefault(run_bar, []).append(sig)
+    fills_by_bar, unpriced_by_bar = _schedule_instructions(
+        engine, data_map, codes[0] if codes else "", dates, full_dates, same_day_fill
+    )
 
     # Day-by-day simulation
     cash = float(initial_cash)
@@ -744,48 +727,50 @@ def run_options_backtest(
 # ─── Helpers ─────────────────────────────────────────────────────────────────
 
 
-def _has_bar_on(frame: Optional[pd.DataFrame], decision_date: str) -> bool:
-    """Return whether an underlying has a bar dated ``decision_date``.
+def _schedule_instructions(engine, frames, default_code, dates, timeline, same_day):
+    """Accept each dated decision only at its underlying's own last bar that day.
 
-    Args:
-        frame: The underlying's bars, or ``None`` when it was not loaded.
-        decision_date: A ``YYYY-MM-DD`` date in the underlying's calendar zone.
-
-    Returns:
-        True when one of its bars falls on that date.
+    Use future timestamps only to route a committed instruction to a fill.
+    The strategy sees private, completed prefixes, including warmup. A later
+    invocation cannot add, revise or cancel an earlier decision.
     """
-    return frame is not None and any(str(bar.date()) == decision_date for bar in frame.index)
-
-
-def _fill_bar(
-    frame: Optional[pd.DataFrame], decision_date: str, same_day_fill: bool,
-) -> Optional[pd.Timestamp]:
-    """Return the bar an instruction fills on, read off its underlying's bars.
-
-    Signals are dated the bar they were computed on and fill end-of-day on
-    the underlying's next close (#1293); ``same_day_fill`` fills on the
-    decision close itself. Both closes must be the underlying's own: the
-    run's union calendar contains dates only another underlying traded.
-
-    Args:
-        frame: The underlying's bars, or ``None`` when it was not loaded.
-        decision_date: The instruction's ``date`` (``YYYY-MM-DD``), read in
-            the underlying's own calendar zone.
-        same_day_fill: Fill on the decision bar instead of the next one.
-
-    Returns:
-        The fill bar's timestamp, or ``None`` when the underlying has no close
-        on the decision date or no bar after it.
-    """
-    if frame is None or frame.empty:
-        return None
-    index = frame.index.sort_values()
-    decided = [i for i, bar in enumerate(index) if str(bar.date()) == decision_date]
-    if not decided:
-        return None
-    # The last bar of the decision date carries that date's closing data.
-    fill = decided[-1] if same_day_fill else decided[-1] + 1
-    return pd.Timestamp(index[fill]) if fill < len(index) else None
+    fills, missing = {}, {}
+    if not dates:
+        return fills, missing
+    closes = {}
+    cutoffs = set()
+    for code, frame in frames.items():
+        index = frame.index
+        if not index.is_monotonic_increasing or not index.is_unique or index.hasnans:
+            raise ValueError(f"Option history needs unique increasing bar times for {code}")
+        local = {bar.date().isoformat(): i for i, bar in enumerate(index)}
+        closes[code] = local
+        cutoffs.update(index[i] for i in local.values())
+    # Preserve explicit refusals on days only another underlying traded.
+    union_close = {bar.date().isoformat(): bar for bar in timeline}
+    cutoffs.update(union_close.values())
+    for cutoff in sorted(cutoffs):
+        history = {}
+        for code, frame in frames.items():
+            end = frame.index.searchsorted(cutoff, side="right")
+            prefix = frame.iloc[:end].copy()
+            prefix.index = prefix.index.copy(deep=True)
+            history[code] = prefix
+        for sig in verified_signals(engine, history, options=True):
+            code = sig.get("underlying", default_code)
+            day = sig.get("date", "")
+            i = closes.get(code, {}).get(day)
+            if i is None:
+                if cutoff >= dates[0] and union_close.get(day) == cutoff:
+                    missing.setdefault(cutoff, []).append(deepcopy(sig))
+                continue
+            index = frames[code].index
+            if index[i] != cutoff:
+                continue
+            j = i if same_day else i + 1
+            if j < len(index) and index[j] >= dates[0]:
+                fills.setdefault(index[j], []).append(deepcopy(sig))
+    return fills, missing
 
 
 def _find_matching_position(
