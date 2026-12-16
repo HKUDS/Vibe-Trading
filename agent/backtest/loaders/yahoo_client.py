@@ -36,7 +36,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
-from backtest.loaders._numeric import optional_float
+from src.utils.numeric import optional_float
 from backtest.loaders._http import (
     resolve_min_interval,
     throttled_get,

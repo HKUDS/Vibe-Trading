@@ -64,16 +64,6 @@ def _read_prompt_source(
         return None, "Prompt input cancelled."
 
 
-def _ensure_cli_env() -> None:
-    """Load dotenv values before a CLI path reads configuration."""
-    try:
-        from src.providers.settings import _ensure_dotenv
-
-        _ensure_dotenv()
-    except Exception:
-        pass
-
-
 def _format_tool_call_args(tool: str, args: common.Dict[str, str]) -> str:
     """Smart-format tool argument summary."""
     if tool == "load_skill":

@@ -1,4 +1,4 @@
-'Regression: ``alpha bench`` / ``alpha compare`` must load .env before config reads.\n\nThe ``alpha`` dispatch path skips ``cli.commands.execution._ensure_cli_env``, so the\npip-installed CLI never loaded ``~/.vibe-trading/.env`` on this path and the\ncsi300 universe failed with "TUSHARE_TOKEN not in agent/.env or environment".\n'
+"""Alpha bench and compare must load dotenv before reading configuration."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import os
 
 import pytest
 
+from src.config import dotenv
 from src.factors import cli_handlers
 
 
@@ -164,7 +165,7 @@ def test_load_cli_env_swallows_dotenv_errors(monkeypatch):
         raise RuntimeError("dotenv unreadable")
 
     monkeypatch.setattr(settings, "_ensure_dotenv", boom)
-    cli_handlers._load_cli_env()  # must not raise
+    dotenv.load_cli_env()  # must not raise
 
 
 def test_load_cli_env_reads_dotenv_file(monkeypatch, tmp_path):
@@ -172,15 +173,15 @@ def test_load_cli_env_reads_dotenv_file(monkeypatch, tmp_path):
 
     from src.config.accessor import get_env_config
 
-    dotenv = tmp_path / ".env"
+    env_file = tmp_path / ".env"
     token = "cli_dotenv_regression_token"
-    dotenv.write_text(f"TUSHARE_TOKEN={token}\n", encoding="utf-8")
+    env_file.write_text(f"TUSHARE_TOKEN={token}\n", encoding="utf-8")
     monkeypatch.delenv("TUSHARE_TOKEN", raising=False)
-    monkeypatch.setattr(_provider_configuration, "_ENV_CANDIDATES", [dotenv])
+    monkeypatch.setattr(_provider_configuration, "_ENV_CANDIDATES", [env_file])
     monkeypatch.setattr(_provider_configuration, "_dotenv_loaded", False)
 
     try:
-        cli_handlers._load_cli_env()
+        dotenv.load_cli_env()
         assert os.environ.get("TUSHARE_TOKEN") == token
         assert get_env_config().data.tushare_token == token
     finally:

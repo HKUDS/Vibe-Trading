@@ -7,7 +7,7 @@ from src.providers.registry import get_provider_capabilities, provider_names, pr
 from src.product.tool_policy import ToolPolicy
 
 from cli.commands import common
-from cli.commands import execution
+from src.config import dotenv
 from cli.commands import inspection
 
 def _provider_env(provider: str | None) -> tuple[str | None, str | None, bool]:
@@ -29,7 +29,7 @@ def _provider_env(provider: str | None) -> tuple[str | None, str | None, bool]:
 
 def _show_settings() -> None:
     """Show current runtime settings."""
-    execution._ensure_cli_env()
+    dotenv.load_cli_env()
     term_width = inspection._terminal_width()
     compact = term_width < 104
     value_limit = max(18, min(56, term_width - 28))

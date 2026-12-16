@@ -26,6 +26,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from src.config import dotenv
+
 # Silence the noisy ConstantInputWarning that scipy emits from spearmanr when
 # the IC slice has zero variance (very common in alpha bench loops).
 try:
@@ -80,15 +82,6 @@ from src.factors.universes.registry import (
 # We treat ``<repo>`` (and any subdirectory thereof) as the write-allow root.
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 
-
-def _load_cli_env() -> None:
-    'Load dotenv values before a CLI path reads configuration.\n\n    The ``alpha`` dispatch path skips ``cli.commands.execution._ensure_cli_env``, so\n    ``alpha bench`` / ``alpha compare`` must load ``~/.vibe-trading/.env``\n    themselves before reading credentials.\n    '
-    try:
-        from src.providers.settings import _ensure_dotenv
-
-        _ensure_dotenv()
-    except Exception:
-        pass
 
 # Cross-sectional benchmark universes with a panel loader.
 _UNIVERSE_CHOICES = panel_universe_keys()
@@ -560,7 +553,7 @@ def cmd_alpha_bench(args: argparse.Namespace) -> int:
     stream Rich progress, then renders the HTML report via helpers imported
     from ``src.tools.alpha_bench_tool`` (we do NOT modify that module).
     """
-    _load_cli_env()
+    dotenv.load_cli_env()
     try:
         from src.tools.alpha_bench_tool import _MAX_HORIZON
 
@@ -888,7 +881,7 @@ def cmd_alpha_compare(args: argparse.Namespace) -> int:
     restricted via ``run_bench(only=...)`` — so comparing three alphas does
     not bench all 191 in their zoo.
     """
-    _load_cli_env()
+    dotenv.load_cli_env()
     try:
         reg = Registry()
         if getattr(args, "compare_all", False):

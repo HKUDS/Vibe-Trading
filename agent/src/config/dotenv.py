@@ -8,6 +8,17 @@ from pathlib import Path
 from typing import Dict
 
 
+def load_cli_env() -> None:
+    """Load dotenv before CLI configuration reads when the provider is available."""
+    try:
+        from src.providers.settings import _ensure_dotenv
+
+        _ensure_dotenv()
+    except Exception:
+        # Commands that need no credentials still work without provider extras.
+        pass
+
+
 def _atomic_write_secret(path: Path, content: str, *, allow_in_place: bool = True) -> None:
     """Write *content* to *path* atomically with 0600 permissions.
 

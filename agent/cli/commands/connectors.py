@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from cli.commands import common
-from cli.commands import execution
+from src.config import dotenv
 from cli.commands import live
 
 def _profile_id(value: common.Optional[str]) -> common.Optional[str]:
@@ -1163,7 +1163,7 @@ def _dispatch_live_connector(profile_id: common.Optional[str], action: str) -> i
 
 def _dispatch_connector(args: common.argparse.Namespace) -> int:
     """Route parsed ``connector`` subcommands."""
-    execution._ensure_cli_env()
+    dotenv.load_cli_env()
     sub = getattr(args, "connector_command", None)
     if sub == "list":
         return cmd_connector_list()

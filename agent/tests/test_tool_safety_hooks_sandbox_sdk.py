@@ -230,9 +230,10 @@ def test_deferred_exposure_keeps_host_denials_and_resource_bindings(tmp_path):
     assert runtime._background_manager is parent.background
 
 
-def test_nonfinite_hook_timeout_does_not_deny_a_healthy_command(tmp_path, monkeypatch):
+@pytest.mark.parametrize("raw", ["inf", "1e300"])
+def test_invalid_hook_timeout_does_not_deny_a_healthy_command(tmp_path, monkeypatch, raw):
     _write_hooks(tmp_path, "PreToolUse", "printf '{}'")
-    monkeypatch.setenv("VIBE_TRADING_HOOK_TIMEOUT_SECONDS", "inf")
+    monkeypatch.setenv("VIBE_TRADING_HOOK_TIMEOUT_SECONDS", raw)
     manager = HookManager(tmp_path)
     assert manager.timeout_seconds == 10
     assert not manager.run("PreToolUse", {"tool_name": "x"}).denied

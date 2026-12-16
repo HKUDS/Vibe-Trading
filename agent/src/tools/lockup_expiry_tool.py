@@ -24,6 +24,7 @@ from backtest.loaders import eastmoney_client
 from src.tools.tool_errors import tool_error
 from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
+from src.utils.numeric import optional_float
 
 logger = logging.getLogger(__name__)
 
@@ -120,16 +121,6 @@ def _select_sort(code: str | None) -> tuple[str, str]:
     return "FREE_DATE", "1"
 
 
-def _to_float(value: Any) -> float | None:
-    """Best-effort float coercion; ``None`` for missing/garbage values."""
-    if value is None:
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
-
-
 def _shape_record(raw: Any) -> dict[str, Any] | None:
     """Project one Eastmoney report row into our compact record shape.
 
@@ -153,12 +144,12 @@ def _shape_record(raw: Any) -> dict[str, Any] | None:
         # RPT_LIFT_STAGE's FREE_SHARES is the float the unlock is measured
         # against (FREE_RATIO = CURRENT_FREE_SHARES / FREE_SHARES), not the
         # unlock: 603162 on 2026-09-21 unlocked 232.88 of 42,489.17 (万股).
-        "free_shares": _to_float(raw.get("CURRENT_FREE_SHARES")),
-        "able_free_shares": _to_float(raw.get("ABLE_FREE_SHARES")),
-        "float_shares": _to_float(raw.get("FREE_SHARES")),
-        "lift_market_cap": _to_float(raw.get("LIFT_MARKET_CAP")),
-        "free_ratio": _to_float(raw.get("FREE_RATIO")),
-        "total_ratio": _to_float(raw.get("TOTAL_RATIO")),
+        "free_shares": optional_float(raw.get("CURRENT_FREE_SHARES")),
+        "able_free_shares": optional_float(raw.get("ABLE_FREE_SHARES")),
+        "float_shares": optional_float(raw.get("FREE_SHARES")),
+        "lift_market_cap": optional_float(raw.get("LIFT_MARKET_CAP")),
+        "free_ratio": optional_float(raw.get("FREE_RATIO")),
+        "total_ratio": optional_float(raw.get("TOTAL_RATIO")),
     }
 
 

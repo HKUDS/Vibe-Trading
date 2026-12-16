@@ -29,6 +29,7 @@ from src.config.accessor import (
     get_env_value,
     reset_env_config,
 )
+from src.config.limits import MAX_WAIT_SECONDS
 from src.config.env_schema import (
     APIConfig,
     AgentTuningConfig,
@@ -611,8 +612,8 @@ class TestSubModelDirectConstruction:
         assert not hasattr(cfg, "unknown_field")
 
 
-@pytest.mark.parametrize("raw", ["nan", "inf", "-inf", "1e400"])
-def test_nonfinite_timeouts_use_finite_defaults(monkeypatch, raw):
+@pytest.mark.parametrize("raw", ["nan", "inf", "-inf", "1e400", "1e300", str(MAX_WAIT_SECONDS + 1)])
+def test_unusable_timeouts_use_finite_defaults(monkeypatch, raw):
     from src.tools.backtest_tool import _backtest_timeout_seconds
 
     for name in ("TOOL", "LLM", "RUN_STALL", "HOOK"):
@@ -622,3 +623,18 @@ def test_nonfinite_timeouts_use_finite_defaults(monkeypatch, raw):
     assert tuning.vibe_trading_llm_timeout_seconds == 300
     assert tuning.vibe_trading_run_stall_timeout_seconds == 1800
     assert APIConfig().vibe_trading_hook_timeout_seconds == 10
+
+
+@pytest.mark.parametrize("seconds", [0, 0.25, MAX_WAIT_SECONDS])
+def test_representable_tool_waits_keep_their_semantics(monkeypatch, seconds):
+    from src.tools.backtest_tool import _backtest_timeout_seconds
+
+    monkeypatch.setenv("VIBE_TRADING_TOOL_TIMEOUT_SECONDS", str(seconds))
+    assert _backtest_timeout_seconds() == (seconds or None)
+
+
+def test_integer_timeout_overflow_uses_defaults(monkeypatch):
+    monkeypatch.setenv("TIMEOUT_SECONDS", str(MAX_WAIT_SECONDS + 1))
+    monkeypatch.setenv("VIBE_LIVE_AUTHORIZE_TIMEOUT_SECONDS", "9" * 400)
+    assert get_env_config().llm.timeout_seconds == 120
+    assert get_env_config().agent_tuning.vibe_live_authorize_timeout_s == 300

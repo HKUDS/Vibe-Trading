@@ -86,9 +86,9 @@ _KERNEL_FNS = {
 }
 _LEGACY_FNS = {
     "next_due": lambda: legacy_executor.next_due,
-    "next_cron_due": lambda: legacy_executor._next_cron_due,
-    "local_wall": lambda: legacy_executor._local_wall_time_to_epoch_ms,
-    "day_matches": lambda: legacy_executor._day_matches,
+    "next_cron_due": lambda: legacy_executor.next_cron_due,
+    "local_wall": lambda: legacy_executor.local_wall_time_to_epoch_ms,
+    "day_matches": lambda: legacy_executor.day_matches,
     "parse_cron_field": lambda: legacy_models.parse_cron_field,
     "validate_schedule": lambda: legacy_models.validate_schedule,
     "validate_timezone": lambda: legacy_models.validate_timezone,
@@ -100,9 +100,10 @@ _CONSTS = {
         lambda: [list(b) for b in triggers.CRON_BOUNDS],
         lambda: [list(b) for b in legacy_models.CRON_BOUNDS],
     ),
+    # Retain the original fixture label from before extraction.
     "_CRON_SEARCH_LIMIT_DAYS": (
-        lambda: triggers._CRON_SEARCH_LIMIT_DAYS,
-        lambda: legacy_executor._CRON_SEARCH_LIMIT_DAYS,
+        lambda: triggers.CRON_SEARCH_LIMIT_DAYS,
+        lambda: legacy_executor.CRON_SEARCH_LIMIT_DAYS,
     ),
 }
 
@@ -161,12 +162,9 @@ def test_golden_matrix_meets_plan_coverage():
     [
         "next_due",
         "next_cron_due",
-        "_next_cron_due",
         "local_wall_time_to_epoch_ms",
-        "_local_wall_time_to_epoch_ms",
         "day_matches",
-        "_day_matches",
-        "_CRON_SEARCH_LIMIT_DAYS",
+        "CRON_SEARCH_LIMIT_DAYS",
     ],
 )
 def test_executor_reexports_are_the_kernel_objects(name):
@@ -188,11 +186,8 @@ def test_models_reexports_are_the_kernel_objects(name):
     assert getattr(legacy_models, name) is getattr(triggers, name)
 
 
-def test_underscore_aliases_are_the_public_functions():
-    assert triggers._next_cron_due is triggers.next_cron_due
-    assert triggers._local_wall_time_to_epoch_ms is triggers.local_wall_time_to_epoch_ms
-    assert triggers._day_matches is triggers.day_matches
-    assert triggers._CRON_SEARCH_LIMIT_DAYS == triggers.CRON_SEARCH_LIMIT_DAYS == 6 * 366 + 1
+def test_cron_search_window():
+    assert triggers.CRON_SEARCH_LIMIT_DAYS == 6 * 366 + 1
 
 
 def test_dow_seven_still_rejected_by_kernel_and_legacy_path():

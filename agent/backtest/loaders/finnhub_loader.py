@@ -26,7 +26,7 @@ from typing import Any, Dict, List, Optional
 
 import pandas as pd
 
-from backtest.loaders._numeric import optional_float
+from src.utils.numeric import optional_float
 from backtest.loaders._http import resolve_min_interval, throttled_get_json
 from backtest.loaders.base import _fetch_cached_batch, validate_date_range
 from backtest.loaders.registry import register

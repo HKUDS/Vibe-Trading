@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from src.config.accessor import get_env_value
+from src.config.limits import MAX_WAIT_SECONDS
 from src.config.paths import get_runtime_root
 
 logger = logging.getLogger(__name__)
@@ -124,8 +125,8 @@ class HookManager:
             )
         try:
             seconds = float(configured_timeout)
-            if not math.isfinite(seconds):
-                raise ValueError("Hook timeout must be finite")
+            if not math.isfinite(seconds) or seconds > MAX_WAIT_SECONDS:
+                raise ValueError("Hook timeout exceeds the supported wait range")
             self.timeout_seconds = max(0.01, seconds)
         except (TypeError, ValueError, OverflowError):
             logger.warning("Ignoring invalid hook timeout %r", configured_timeout)

@@ -323,15 +323,6 @@ def day_matches(dt: date, doms: set[int] | None, months: set[int] | None, dows: 
     return day_of_month_matches and day_of_week_matches
 
 
-# Legacy private spellings from ``src/scheduled_research/executor.py``, kept as
-# aliases so every existing import path (and every monkeypatch-free test that
-# references them) keeps working unchanged.
-_CRON_SEARCH_LIMIT_DAYS = CRON_SEARCH_LIMIT_DAYS
-_next_cron_due = next_cron_due
-_local_wall_time_to_epoch_ms = local_wall_time_to_epoch_ms
-_day_matches = day_matches
-
-
 # ---------------------------------------------------------------------------
 # once / interval:<ms> trigger kind (live-runtime dialect, NEW — not wired)
 # ---------------------------------------------------------------------------
@@ -421,9 +412,4 @@ __all__ = [
     "validate_schedule_timezone",
     "validate_timezone",
     "validate_timezone_shape",
-    # legacy private aliases
-    "_CRON_SEARCH_LIMIT_DAYS",
-    "_day_matches",
-    "_local_wall_time_to_epoch_ms",
-    "_next_cron_due",
 ]
