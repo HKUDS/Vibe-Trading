@@ -76,6 +76,17 @@ def test_read_url_adds_security_warning_to_external_content(
     assert result["security_warnings"][0]["field"] == "content"
 
 
+@pytest.fixture
+def no_search_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    """DDGS compatibility tests must never send the sample query to a live engine."""
+    def forbidden(*args, **kwargs):
+        pytest.fail("DDGS compatibility unexpectedly reached a network fallback")
+
+    monkeypatch.setattr(web_search_tool, "_sogou_search", forbidden)
+    monkeypatch.setattr(web_search_tool, "_bing_cn_search", forbidden)
+
+
+@pytest.mark.usefixtures("no_search_fallback")
 def test_web_search_adds_security_warning_to_snippets(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -141,6 +152,7 @@ def test_web_search_retries_configured_backends_after_transient_failure(
     assert FakeDDGS.calls == ["google, bing", "google, bing"]
 
 
+@pytest.mark.usefixtures("no_search_fallback")
 def test_web_search_retries_without_backend_when_ddgs_rejects_backend_kw(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

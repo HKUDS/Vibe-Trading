@@ -433,6 +433,42 @@ def test_sdk_retry_coverage_is_preserved(stream):
     assert len(requests) == 3
 
 
+def test_sdk_retry_wait_can_interrupt_before_resending():
+    """A stopped stream must not issue the next SDK attempt."""
+    import httpx
+
+    from src.providers.adapters.openai import ChatOpenAIWithReasoning
+    from src.providers.stream_guard import StreamInterrupted, _stream_retry_wait
+
+    requests = []
+    delays = []
+
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(429, headers={"retry-after-ms": "250"})
+
+    def stop(delay):
+        delays.append(delay)
+        raise StreamInterrupted("cancelled")
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as transport:
+        adapter = ChatOpenAIWithReasoning(
+            model="gpt-test", api_key="offline", base_url="https://example.invalid/v1",
+            http_client=transport, max_retries=2,
+        )
+        token = _stream_retry_wait.set(stop)
+        try:
+            with pytest.raises(StreamInterrupted, match="cancelled"):
+                adapter.root_client.chat.completions.create(
+                    model="gpt-test", messages=[{"role": "user", "content": "Hi"}], stream=True,
+                )
+        finally:
+            _stream_retry_wait.reset(token)
+
+    assert delays == [0.25]
+    assert len(requests) == 1
+
+
 @pytest.mark.parametrize("adapter_kind", ["compatible", "native"])
 @pytest.mark.parametrize("terminal", [True, False])
 @pytest.mark.parametrize("tool_call", [True, False])

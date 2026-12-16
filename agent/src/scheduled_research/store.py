@@ -53,6 +53,17 @@ class ScheduledResearchJobStore:
         path = path or _default_store_path()
         self.path = path.with_suffix(".db") if path.suffix == ".json" else path
 
+    def _has_store(self) -> bool:
+        """Only treat a missing database and missing legacy file as an empty store."""
+        # Path.exists() also suppresses permission and I/O errors on Python 3.14.
+        for path in (self.path, self.path.with_suffix(".json")):
+            try:
+                path.stat()
+            except FileNotFoundError:
+                continue
+            return True
+        return False
+
     @contextmanager
     def _connection(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -141,6 +152,8 @@ class ScheduledResearchJobStore:
         Raises:
             LegacyImportError: When the first SQLite import cannot read the old store.
         """
+        if not self._has_store():
+            return {}
         with self._connection() as db:
             return {key: self._decode(raw)
                     for key, raw in db.execute("SELECT id,row FROM jobs")}
@@ -207,6 +220,8 @@ class ScheduledResearchJobStore:
         Returns:
             The matching job or ``None``.
         """
+        if not self._has_store():
+            return None
         with self._connection() as db:
             row = db.execute("SELECT row FROM jobs WHERE id=?", (job_id,)).fetchone()
             return self._decode(row[0]) if row else None

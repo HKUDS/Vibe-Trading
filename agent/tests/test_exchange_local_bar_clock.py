@@ -16,12 +16,13 @@ import io
 import json
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from backtest.loaders import base, eastmoney_client, registry, yahoo_loader
+from backtest.loaders import _udf, base, eastmoney_client, registry, yahoo_loader
 from backtest.loaders.base import label_intraday_bars
 from backtest.loaders.eastmoney_loader import DataLoader as EastmoneyLoader
 from backtest.loaders.yahoo_loader import DataLoader as YahooLoader
@@ -62,6 +63,7 @@ def test_every_registered_loader_declares_its_intraday_clock():
 
 def test_every_intraday_loader_labels_through_the_shared_helper():
     registry._ensure_registered()
+    udf_codes = {"nobitex": "BTCIRT", "wallex": "BTCTMN"}
     for name, cls in registry.LOADER_REGISTRY.items():
         try:
             intraday_source_clock(name)
@@ -69,6 +71,21 @@ def test_every_intraday_loader_labels_through_the_shared_helper():
             continue  # declared daily-only
         if name == "baostock":
             continue  # its intraday rows come from the history adapter, checked below
+        # These loaders delegate to a module outside their class hierarchy.
+        if name in udf_codes:
+            code = udf_codes[name]
+            frame = _frame(["2026-01-05 13:10"])
+            with (
+                patch.object(_udf, "cached_loader_fetch", return_value=frame),
+                patch.object(_udf, "label_intraday_bars", wraps=label_intraday_bars) as label,
+            ):
+                bars = cls().fetch([code], "2026-01-05", "2026-01-06", interval="1m")
+            label.assert_called_once_with(
+                frame, source=name, code=code, interval="1m",
+                start_date="2026-01-05", end_date="2026-01-06",
+            )
+            assert bars[code].index[0] == pd.Timestamp("2026-01-05 13:10", tz="UTC")
+            continue
         source = "".join(
             inspect.getsource(sys.modules[klass.__module__])
             for klass in cls.__mro__ if klass.__module__.startswith("backtest.")

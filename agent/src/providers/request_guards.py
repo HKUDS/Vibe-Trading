@@ -73,12 +73,12 @@ def _guard_openai_retry_wait(sdk: Any) -> None:
     if original_sleep is None:
         return
 
-    def sleep_for_retry(*, retries_taken, max_retries, options, response):
+    def sleep_for_retry(*, retries_taken, max_retries, options, response, **metadata):
         wait = _stream_retry_wait.get()
         if wait is None:
             return original_sleep(
                 retries_taken=retries_taken, max_retries=max_retries,
-                options=options, response=response,
+                options=options, response=response, **metadata,
             )
         delay = sdk._calculate_retry_timeout(
             max_retries - retries_taken, options, response.headers if response is not None else None,

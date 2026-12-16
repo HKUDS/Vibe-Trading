@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -171,6 +172,14 @@ class TestScheduledResearchJobStore:
     def test_load_missing_file_returns_empty_dict(self, tmp_path: Path) -> None:
         store = ScheduledResearchJobStore(path=tmp_path / "jobs.json")
         assert store.load() == {}
+
+    def test_inaccessible_store_is_not_empty(self, tmp_path: Path) -> None:
+        store = ScheduledResearchJobStore(path=tmp_path / "jobs.db")
+        with patch.object(Path, "stat", side_effect=PermissionError("denied")):
+            with pytest.raises(PermissionError):
+                store.load()
+            with pytest.raises(PermissionError):
+                store.get("job")
 
     def test_upsert_then_list(self, tmp_path: Path) -> None:
         store = ScheduledResearchJobStore(path=tmp_path / "jobs.json")
