@@ -29,6 +29,11 @@ CREATE TABLE IF NOT EXISTS tickets(
  kind TEXT, symbol TEXT, payload TEXT, result TEXT, run_id TEXT,
  session TEXT, attempt TEXT, event TEXT, rule TEXT, started REAL, tries INTEGER DEFAULT 0, emitted INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS completed_results(ticket TEXT PRIMARY KEY, digest TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS legacy_completed_results(ticket TEXT PRIMARY KEY);
+INSERT OR IGNORE INTO legacy_completed_results(ticket)
+ SELECT id FROM tickets WHERE state='completed'
+ AND NOT EXISTS(SELECT 1 FROM completed_results c WHERE c.ticket=tickets.id)
+ AND (SELECT user_version FROM pragma_user_version)<5;
 CREATE INDEX IF NOT EXISTS queue ON tickets(state,created);
 CREATE INDEX IF NOT EXISTS linked ON tickets(session,attempt,kind) WHERE session IS NOT NULL;
 CREATE INDEX IF NOT EXISTS work_links ON tickets(json_extract(payload,'$.work_id')) WHERE kind GLOB 'chat_*';
@@ -214,7 +219,7 @@ def _folder():
 
 @contextmanager
 def _db(write=False):
-    with open_queue(_folder() / "inbox.db", _SCHEMA, 4) as db:
+    with open_queue(_folder() / "inbox.db", _SCHEMA, 5) as db:
         if write:
             db.execute("BEGIN IMMEDIATE")
         yield db
@@ -858,16 +863,26 @@ def _result_digest(ticket, row, result):
 
 
 def _matches_completion(db, ticket, row):
-    """A pre-upgrade receipt has only the independent digest pinned at filing."""
+    """Require current completion digests while preserving pre-upgrade receipts."""
     pin = db.execute("SELECT digest FROM completed_results WHERE ticket=?", (ticket,)).fetchone()
-    return pin is None or pin[0] == _result_digest(ticket, row, row["result"])
+    if pin is not None:
+        return pin[0] == _result_digest(ticket, row, row["result"])
+    state = db.execute("SELECT state FROM tickets WHERE id=?", (ticket,)).fetchone()
+    if state is None:
+        return False
+    if state[0] != "completed":
+        return True
+    # Read-only project checks must also work before the queue is upgraded.
+    if db.execute("PRAGMA user_version").fetchone()[0] < 5:
+        return True
+    return db.execute("SELECT 1 FROM legacy_completed_results WHERE ticket=?", (ticket,)).fetchone() is not None
 
 
 def _checked_result(db, ticket, row, *, completed_agent=False):
     """Keep damaged receipts out of the inbox, follow-ups and local triggers."""
     try:
         if not _matches_completion(db, ticket, row):
-            raise ValueError("Research result changed. Review the original run and repeat the study.")
+            raise ValueError("Research result changed or its completion evidence is missing. Review the original run and repeat the study.")
         result = evidence_json(row["result"]) if row["result"] is not None else None
         if result is not None:
             if not isinstance(result, dict):

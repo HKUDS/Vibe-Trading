@@ -267,6 +267,8 @@ def test_inbox_investigation_owner_export_with_pinned_variant(client, tmp_path, 
                   timeline=[{"private": "private-worker-state"}])
     with inbox._db(True) as db:
         db.execute("UPDATE tickets SET state='completed',result=? WHERE id=?", (json.dumps(result), ticket))
+        # This historical weight trigger has neither a pair fingerprint nor a worker digest.
+        db.execute("INSERT INTO legacy_completed_results(ticket) VALUES(?)", (ticket,))
     from src.config.accessor import get_env_config
     from src.tools.path_utils import FileRoots
     writer = ProjectWriteTool(roots=FileRoots.from_config(get_env_config().api))
@@ -419,8 +421,20 @@ def test_followup_checks_earlier_receipts_independently(client, monkeypatch, leg
     # A real legacy follow-up predates both the parent reference and the worker digest.
     with inbox._db(True) as db:
         db.execute("DELETE FROM completed_results WHERE ticket=?", (last,))
+    with pytest.raises(ValueError, match="Research result changed"):
+        inbox.investigation_note(last)
+    with inbox._db(True) as db:
+        db.execute("INSERT INTO legacy_completed_results(ticket) VALUES(?)", (last,))
     legacy = inbox.investigation_note(last)["evidence"][0]
     assert inbox.receipt_checks(legacy)["prior_receipts"] == "no_baseline"
+
+
+def _complete_manual_investigation(ticket):
+    from src.scheduling import inbox, inbox_worker
+
+    with inbox._db() as db:
+        row = db.execute("SELECT * FROM tickets WHERE id=?", (ticket,)).fetchone()
+    inbox_worker._save_receipt(row, "completed", "manual", {"summary": "Original conclusion"})
 
 
 def test_investigation_retry_reopens_the_exact_note_after_owner_edits(client, capsys):
@@ -433,9 +447,7 @@ def test_investigation_retry_reopens_the_exact_note_after_owner_edits(client, ca
     ticket = inbox.submit(inbox.Request(
         kind="agent", symbol="AAPL.US", objective="Explain the move", start="2026-10-01", end="2026-11-30",
     ))
-    with inbox._db(True) as db:
-        db.execute("UPDATE tickets SET state='completed',result=? WHERE id=?",
-                   (json.dumps({"summary": "Original conclusion"}), ticket))
+    _complete_manual_investigation(ticket)
 
     def file_note():
         response = client.post("/api/projects/links", json={"id": pid, "runs": [{"investigation_id": ticket}]})
@@ -689,9 +701,7 @@ def test_review_checks_original_investigation_after_note_edit_and_receipt_change
     ticket = inbox.submit(inbox.Request(
         kind="agent", symbol="AAPL.US", objective="Explain the move", start="2026-10-01", end="2026-11-30",
     ))
-    with inbox._db(True) as db:
-        db.execute("UPDATE tickets SET state='completed',result=? WHERE id=?",
-                   (json.dumps({"summary": "Original conclusion"}), ticket))
+    _complete_manual_investigation(ticket)
     linked, = client.post("/api/projects/links", json={"id": pid, "runs": [{"investigation_id": ticket}]}).json()["linked"]
     project = json.loads(ProjectTool().execute(action="get", id=pid))
     note = linked["note_id"]

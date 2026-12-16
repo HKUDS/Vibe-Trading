@@ -67,6 +67,8 @@ def valid_spot_quote(quote) -> bool:
             return False
         for suffix in ("", "_24h"):
             low, high = values.get("low" + suffix), values.get("high" + suffix)
+            if low is not None and high is not None and low > high:
+                return False
             for price in (values.get("last"), values.get("open" + suffix)):
                 if price is not None and ((low is not None and price < low) or (high is not None and price > high)):
                     return False

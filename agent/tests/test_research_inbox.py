@@ -18,6 +18,17 @@ def isolated(monkeypatch, tmp_path):
     monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
 
 
+def _complete_current_fixture(key, result):
+    """Persist current receipts through the worker's real commit path."""
+    with i._db() as db:
+        row = db.execute("SELECT * FROM tickets WHERE id=?", (key,)).fetchone()
+        portfolio = row["rule"] and i._weight_rule(db, row["rule"])
+    if portfolio:
+        _complete_portfolio_fixture(row, "matched", result)
+    else:
+        w._save_receipt(row, "completed", "matched", result)
+
+
 def rule(**kwargs):
     return i.Rule(
         **dict(dict(source="earnings", topic="surprise", symbol="AAPL.US", kind="backtest", threshold=8), **kwargs)
@@ -154,13 +165,12 @@ def test_local_outbox_preserves_historical_cutoff_and_does_not_recurse():
     i.subscribe(rule(mode="auto", source="local", topic="return_pct"))
     i.subscribe(rule(mode="auto", source="local", topic="drawdown_pct"))
     parent = i.submit(i.Request(symbol="AAPL.US", kind="research", start="2025-01-02", end="2025-12-31"))
-    with i._db(True) as db:
-        db.execute("UPDATE tickets SET state='completed',result=? WHERE id=?", ('{"AAPL.US":{"return_pct":9}}', parent))
+    _complete_current_fixture(parent, {"AAPL.US": {"return_pct": 9}})
     w._emit()
     (child,) = i.snapshot("active")["items"]
     assert child["end"] == "2025-12-31"
+    _complete_current_fixture(child["id"], {"max_drawdown": -0.2})
     with i._db(True) as db:
-        db.execute("UPDATE tickets SET state='completed',result=? WHERE id=?", ('{"max_drawdown":-0.2}', child["id"]))
         db.execute("UPDATE tickets SET emitted=0 WHERE id=?", (parent,))
     w._emit()
     assert i.snapshot()["total"] == 2
@@ -604,9 +614,7 @@ def test_paused_weight_review_requires_resume_and_does_not_revive_queued_tasks()
 
 def test_pausing_weight_rule_stops_followup_and_blocks_pending_retry():
     rule_id, ticket, _ = _queue_portfolio_change()
-    with i._db(True) as db:
-        db.execute("UPDATE tickets SET state='completed',result=? WHERE id=?",
-                   ('{"summary":"Check the change"}', ticket["id"]))
+    _complete_current_fixture(ticket["id"], {"summary": "Check the change"})
     message = i.Direction(message="Compare")
     child = i.steer(ticket["id"], message)
     with i._db(True) as db:
@@ -773,13 +781,10 @@ def test_opend_login_change_revokes_research(monkeypatch, mid_request, restored)
     '  ',
 ])
 def test_call_text_cannot_be_filed_as_an_investigation(bad):
-    import json
 
     ticket = i.submit(i.Request(kind="agent", objective="Check", symbol="AAPL.US",
                                 start="2025-01-02", end="2025-12-31"))
-    with i._db(True) as db:
-        db.execute("UPDATE tickets SET state='completed',result=? WHERE id=?",
-                   (json.dumps({"summary": bad, "evidence": ["financial_rigor"]}), ticket))
+    _complete_current_fixture(ticket, {"summary": bad, "evidence": ["financial_rigor"]})
     with pytest.raises(ValueError, match="Missing investigation conclusions"):
         i.investigation_note(ticket)
     assert i._has_conclusion("The tool_call used percentage points. The conclusion is uncertain.")
@@ -807,9 +812,7 @@ def test_plain_weight_note_checks_snapshots_without_disclosing_effects(share, mo
     from src.portfolio.store import PortfolioStore
 
     key, ticket, _ = _queue_portfolio_change(share=share)
-    with i._db(True) as db:
-        db.execute("UPDATE tickets SET state='completed',result=? WHERE id=?",
-                   (json.dumps({"summary": "Check weight"}), ticket["id"]))
+    _complete_current_fixture(ticket["id"], {"summary": "Check weight"})
     evidence, = i.investigation_note(ticket["id"])["evidence"]
     assert "weight_effects" not in evidence and "weight_reconciliation" not in evidence
     assert evidence["weight_change"] == i.snapshot()["items"][0]["weight_change"] == {
@@ -846,9 +849,7 @@ def test_project_filing_rechecks_breakdown_and_requires_distinct_owner_opt_in(mo
     client = TestClient(api_server.app, client=("127.0.0.1", 50000))
     pid = client.post("/api/projects", json={"name": "Impact", "question": "Why?"}).json()["project"]["project_id"]
     rule_id, ticket, settings = _queue_portfolio_change()
-    with i._db(True) as db:
-        db.execute("UPDATE tickets SET state='completed',result=? WHERE id=?",
-                   (json.dumps({"summary": "Review", "model": "test"}), ticket["id"]))
+    _complete_current_fixture(ticket["id"], {"summary": "Review", "model": "test"})
     item, = i.snapshot()["items"]
     spec = {"investigation_id": ticket["id"], "receipt_sha256": item["receipt_sha256"]}
 
@@ -1143,10 +1144,10 @@ def test_other_chat_sees_weight_status_without_model_prose_or_rule_inputs():
     key, ticket, _ = _queue_portfolio_change()
     normal = i.submit(i.Request(kind="agent", objective="Public study", symbol="AAPL.US",
                                 start="2025-01-02", end="2025-12-31"))
-    with i._db(True) as db:
-        for task, summary in [(ticket["id"], "FX contributed 3.75 points"), (normal, "Public finding")]:
-            db.execute("UPDATE tickets SET state='completed',result=?,run_id=? WHERE id=?",
-                       (json.dumps({"summary": summary}), "run-" + task, task))
+    for task, summary in [(ticket["id"], "FX contributed 3.75 points"), (normal, "Public finding")]:
+        _complete_current_fixture(task, {"summary": summary})
+        with i._db(True) as db:
+            db.execute("UPDATE tickets SET run_id=? WHERE id=?", ("run-" + task, task))
     child = i.steer(ticket["id"], i.Direction(message="Check the confidential FX figure"))
     feed = json.loads(ScheduledResearchTool().execute(action="inbox"))
     tasks = {t["id"]: t for t in feed["items"]}
@@ -1251,7 +1252,6 @@ def test_worker_drain_keeps_delivering_weight_cancellation(monkeypatch):
 
 
 def test_project_scans_card_numbers_but_accepts_verified_inbox_ids():
-    import json
     from src.projects import shared
     from src.projects.store import ProjectRefused
 
@@ -1261,8 +1261,8 @@ def test_project_scans_card_numbers_but_accepts_verified_inbox_ids():
     # An ordinary 32-digit hexadecimal identifier can contain a Luhn-valid substring.
     known = "abcdefab4111111111111111abcdefab"
     with i._db(True) as db:
-        db.execute("UPDATE tickets SET id=?,state='completed',result=? WHERE id=?",
-                   (known, json.dumps({"summary": "Checked", "model": "test"}), ticket))
+        db.execute("UPDATE tickets SET id=? WHERE id=?", (known, ticket))
+    _complete_current_fixture(known, {"summary": "Checked", "model": "test"})
     try:
         store = shared.get_store()
         project = store.create_project(name="Review", question="What changed?")
@@ -1431,7 +1431,6 @@ def test_portfolio_research_cannot_borrow_consent_from_another_rule(monkeypatch,
 @pytest.mark.parametrize("upgrade", ["valuation", "reader"])
 def test_portfolio_upgrade_invalidates_filed_review_without_rewriting_note(monkeypatch, upgrade):
     from dataclasses import replace
-    import json
     import api_server
     from src.portfolio import compatibility, service, store
     from src.projects import shared
@@ -1443,9 +1442,7 @@ def test_portfolio_upgrade_invalidates_filed_review_without_rewriting_note(monke
     client = TestClient(api_server.app, client=("127.0.0.1", 50000))
     pid = client.post("/api/projects", json={"name": "Weights", "question": "Change?"}).json()["project"]["project_id"]
     _, ticket, _ = _queue_portfolio_change()
-    with i._db(True) as db:
-        db.execute("UPDATE tickets SET state='completed',result=? WHERE id=?",
-                   (json.dumps({"summary": "Historical conclusion"}), ticket["id"]))
+    _complete_current_fixture(ticket["id"], {"summary": "Historical conclusion"})
     spec = {"investigation_id": ticket["id"], "include_weight_effects": True}
     linked, = client.post("/api/projects/links", json={"id": pid, "runs": [spec]}).json()["linked"]
     note_id = linked["note_id"]
@@ -1761,6 +1758,7 @@ def test_legacy_daily_observations_have_no_file_baseline():
     with i._db(True) as db:
         legacy = {"summary": "Check prices", "evidence": ["get_market_data"]}
         db.execute("UPDATE tickets SET state='completed',result=? WHERE id=?", (json.dumps(legacy), ticket["id"]))
+        db.execute("PRAGMA user_version=4")  # This fixture predates completion digests.
     with pytest.raises(i.WeightRevoked, match="weight_revoked"):
         i.steer(ticket["id"], i.Direction(message="Continue without a baseline"))
     evidence, = i.investigation_note(ticket["id"])["evidence"]
@@ -1822,6 +1820,7 @@ def test_orphaned_portfolio_research_stays_private_in_other_chats(lost):
             db.execute("UPDATE tickets SET event=NULL,rule=NULL")
         if lost == "legacy":
             db.execute("UPDATE tickets SET rule=NULL,payload=json_remove(payload,'$.portfolio_consent')")
+        db.execute("PRAGMA user_version=4")  # Historical orphan, without an independent completion pin.
     item, = json.loads(ScheduledResearchTool().execute(action="inbox"))["items"]
     assert item["id"] == ticket["id"] and item["state"] == "completed"
     assert not {"symbol", "result", "event", "objective", "receipt_sha256"}.intersection(item)
@@ -1989,7 +1988,7 @@ def test_pre_upgrade_investigation_survives_first_read_without_rewriting_its_rec
     assert i.snapshot()["items"][0]["receipt_sha256"] == digest
     assert i.investigation_note(key, expected=digest)["content"].endswith("Historical")
     with i._db() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
         assert not db.execute("SELECT * FROM completed_results").fetchall()
     assert i.steer(key, i.Direction(message="Review the evidence"))
 
@@ -2055,3 +2054,59 @@ def test_subscription_input_refuses_ambiguous_mode_before_storage(capsys):
         assert client.get("/api/inbox").json()["rules"] == []
         assert cli.run("subscribe", spec.model_dump_json()) == 0
         assert client.get("/api/inbox").json()["rules"][0]["mode"] == "review"
+
+
+@pytest.mark.parametrize("replacement", [None, "Changed after completion"])
+def test_current_receipt_without_its_digest_cannot_become_legacy(replacement):
+    import json
+
+    key = i.submit(i.Request(kind="agent", objective="Audit", symbol="AAPL.US",
+                             start="2025-01-02", end="2025-12-31"))
+    with i._db() as db:
+        row = db.execute("SELECT * FROM tickets WHERE id=?", (key,)).fetchone()
+    w._save_receipt(row, "completed", "manual", {"summary": "Original"})
+    original = i.investigation_note(key)
+    with i._db(True) as db:
+        db.execute("DELETE FROM completed_results WHERE ticket=?", (key,))
+        if replacement:
+            db.execute("UPDATE tickets SET result=? WHERE id=?", (json.dumps({"summary": replacement}), key))
+    assert i.receipt_status(key, original["evidence"][0]["receipt_sha256"]) != "matches"
+    with pytest.raises(ValueError):
+        i.investigation_note(key)
+    with pytest.raises(ValueError):
+        i.steer(key, i.Direction(message="Continue"))
+    item, = i.snapshot()["items"]
+    assert item["evidence_unavailable"] and not item.get("result")
+
+
+def test_version_four_unpinned_receipt_keeps_its_original_compatibility():
+    key = i.submit(i.Request(kind="agent", objective="Historical", symbol="AAPL.US",
+                             start="2025-01-02", end="2025-12-31"))
+    with i._db(True) as db:
+        db.execute("UPDATE tickets SET state='completed',result=? WHERE id=?", ('{"summary":"Historical"}', key))
+        digest = i._receipt_hash(db.execute(i._INVESTIGATION_QUERY, (key,)).fetchone())
+        db.execute("DROP TABLE IF EXISTS legacy_completed_results")
+        db.execute("PRAGMA user_version=4")
+    assert i.receipt_status(key, digest) == "matches"
+    assert i.investigation_note(key, expected=digest)["content"].endswith("Historical")
+    assert i.receipt_status(key, digest) == "matches"
+    with i._db() as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert db.execute("SELECT ticket FROM legacy_completed_results WHERE ticket=?", (key,)).fetchone()
+
+
+def test_replayed_upgrade_cannot_grant_a_current_receipt_legacy_exemption():
+    key = i.submit(i.Request(kind="agent", objective="Audit", symbol="AAPL.US",
+                             start="2025-01-02", end="2025-12-31"))
+    with i._db() as db:
+        row = db.execute("SELECT * FROM tickets WHERE id=?", (key,)).fetchone()
+    w._save_receipt(row, "completed", "manual", {"summary": "Original"})
+    with i._db() as db:
+        db.execute("DELETE FROM completed_results WHERE ticket=?", (key,))
+        db.commit()
+        # Another opener may have checked version 4 before the first upgrade
+        # committed. Its schema script must observe version 5 inside the lock.
+        db.executescript("BEGIN IMMEDIATE;\n" + i._SCHEMA + "\nCOMMIT;")
+        assert not db.execute("SELECT 1 FROM legacy_completed_results WHERE ticket=?", (key,)).fetchone()
+    with pytest.raises(ValueError):
+        i.investigation_note(key)

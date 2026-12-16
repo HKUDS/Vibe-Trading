@@ -414,6 +414,7 @@ def _save_receipt(row, state, reason, result, checked_body=None):
         if state == "completed":
             db.execute("INSERT INTO completed_results(ticket,digest) VALUES(?,?)",
                        (row["id"], _result_digest(row["id"], row, raw)))
+            db.execute("DELETE FROM legacy_completed_results WHERE ticket=?", (row["id"],))
         _notice(db, row["id"])
         if row["kind"] == "agent" and state == "completed":
             from src.scheduling.inbox import _continuation

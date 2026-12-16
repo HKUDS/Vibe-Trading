@@ -1,7 +1,7 @@
 """Pure daily-bar execution rules and order-size validation."""
 
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 
@@ -48,16 +48,6 @@ def size_allowed(instrument: Instrument, side: str, qty: int, held: int,
     if side == "sell" and (qty == held or qty == held % step):
         return True
     return qty >= minimum and qty % step == 0
-
-
-def gap_band(instrument: Instrument, day: date) -> Decimal | None:
-    """Return the gap detector's band, allowing 20% for any mainland ETF."""
-    if instrument.market != "cn_a":
-        return None
-    if instrument.is_etf:
-        return decimal(_CONFIG["etf_gap_band"])
-    segment = _segment(_board(instrument), day)
-    return decimal(segment["band"]) if segment else None
 
 
 def _board(instrument):
