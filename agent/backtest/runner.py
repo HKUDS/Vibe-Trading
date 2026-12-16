@@ -52,7 +52,6 @@ from backtest.loaders.base import (
 # from ``backtest.runner``.
 from backtest.engines._market_hooks import (  # noqa: F401  (re-exported)
     _detect_market,
-    _detect_submarket,
     _is_china_futures,
     matched_market,
     strip_local_prefix,
@@ -912,9 +911,8 @@ def _validate_signal_engine_class(engine_cls) -> None:
 
 
 # --- Market detection ---
-# ``_MARKET_PATTERNS``, ``_detect_market``, ``_is_china_futures``,
-# ``_detect_submarket`` are imported from ``_market_hooks`` above and
-# re-exported here for back-compat (swarm/grounding.py, tests).
+# Symbol-classification helpers imported from ``_market_hooks`` also serve
+# callers that still import them from this module.
 
 # Source labels for metadata only. Only the registry may choose a loader.
 _MARKET_TO_SOURCE = {

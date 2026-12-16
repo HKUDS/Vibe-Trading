@@ -21,9 +21,12 @@ from __future__ import annotations
 
 import json
 import logging
+from functools import partial
 from typing import Any
 
 from backtest.loaders._http import resolve_min_interval, throttled_get_json
+from src.tools._result_paging import clamp_limit
+from src.tools.report_cells import clean_date
 from src.tools.tool_errors import tool_error as _error
 from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
@@ -45,6 +48,7 @@ _FRED_TIMEOUT_S = 15.0
 # payload. The most recent observations are kept when the cap is exceeded.
 _DEFAULT_LIMIT = 2000
 _MAX_LIMIT = 5000
+_clamp_limit = partial(clamp_limit, default=_DEFAULT_LIMIT, maximum=_MAX_LIMIT)
 
 # FRED's sentinel for a missing value within an otherwise valid series.
 _MISSING_VALUE = "."
@@ -150,10 +154,10 @@ class FredMacroTool(BaseTool):
             "api_key": api_key,
             "file_type": "json",
         }
-        start_date = _clean_date(kwargs.get("start_date"))
+        start_date = clean_date(kwargs.get("start_date"))
         if start_date is not None:
             params["observation_start"] = start_date
-        end_date = _clean_date(kwargs.get("end_date"))
+        end_date = clean_date(kwargs.get("end_date"))
         if end_date is not None:
             params["observation_end"] = end_date
 
@@ -251,26 +255,10 @@ def _normalize_observation(row: Any) -> dict | None:
     """
     if not isinstance(row, dict):
         return None
-    date = _clean_date(row.get("date"))
+    date = clean_date(row.get("date"))
     if date is None:
         return None
     return {"date": date, "value": _to_number(row.get("value"))}
-
-
-def _clamp_limit(value: Any) -> int:
-    """Coerce a requested observation count into the supported range."""
-    try:
-        n = int(value)
-    except (TypeError, ValueError, OverflowError):
-        return _DEFAULT_LIMIT
-    return max(1, min(n, _MAX_LIMIT))
-
-
-def _clean_date(value: Any) -> str | None:
-    """Trim a date cell to its ``YYYY-MM-DD`` form, or ``None`` when absent/blank."""
-    if not isinstance(value, str) or not value.strip():
-        return None
-    return value.strip().split(" ", 1)[0]
 
 
 def _to_number(value: Any) -> float | None:

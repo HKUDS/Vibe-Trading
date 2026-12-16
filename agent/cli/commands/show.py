@@ -4,15 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from rich.console import Console
 from rich.text import Text
 
 from cli.theme import get_console
 
 
-def _resolve_console() -> Console:
-    """Return the shared CLI console."""
-    return get_console()
 
 
 def cmd_show(ctx: Any = None, *args: str) -> int:  # noqa: ARG001
@@ -26,7 +22,7 @@ def cmd_show(ctx: Any = None, *args: str) -> int:  # noqa: ARG001
         Zero when the inspection handler returns, or one if the ID is omitted or inspection raises
         an exception.
     """
-    console = _resolve_console()
+    console = get_console()
     if not args:
         console.print(Text("Usage: /show <run_id>", style="bold red"))
         return 1
@@ -50,7 +46,7 @@ def cmd_skill(ctx: Any = None, *args: str) -> int:  # noqa: ARG001
     Returns:
         Zero after listing skills, or one if the listing raises an exception.
     """
-    console = _resolve_console()
+    console = get_console()
     if args:
         console.print(Text("Usage: /skill", style="bold red"))
         return 1
@@ -74,7 +70,7 @@ def cmd_pine(ctx: Any = None, *args: str) -> int:  # noqa: ARG001
     Returns:
         Zero when the file is shown, or one for invalid input or a missing file.
     """
-    console = _resolve_console()
+    console = get_console()
     if len(args) != 1:
         console.print(Text("Usage: /pine <run_id>", style="bold red"))
         return 1
@@ -107,7 +103,7 @@ def run(ctx: Any = None, command: str = "show", *args: str) -> int:
     """
     handler = _DISPATCH.get(command)
     if handler is None:
-        console = _resolve_console()
+        console = get_console()
         console.print(Text(f"Unknown show command: /{command}", style="bold red"))
         return 1
     return handler(ctx, *args)

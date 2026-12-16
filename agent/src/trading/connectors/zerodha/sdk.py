@@ -27,7 +27,6 @@ structurally refused (paper profile only).
 
 from __future__ import annotations
 
-from src.trading.connectors._shared import broker_float as _num
 import json
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
@@ -36,7 +35,13 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from src.config.paths import get_runtime_root
-from src.trading.connectors._shared import SIMULATED_ORDER_PREFIX, cancel_simulated_order, save_private_config
+from src.trading.connectors._shared import (
+    SIMULATED_ORDER_PREFIX,
+    _as_iter,
+    broker_float as _num,
+    cancel_simulated_order,
+    save_private_config,
+)
 
 CONFIG_FILENAME = "zerodha.json"
 
@@ -64,15 +69,6 @@ class ZerodhaDependencyError(RuntimeError):
 
 class ZerodhaConfigError(RuntimeError):
     """Raised when config is missing or invalid."""
-
-
-class ZerodhaExchange:
-    NSE = "NSE"
-    BSE = "BSE"
-    NFO = "NFO"  # NSE F&O
-    BFO = "BFO"  # BSE F&O
-    CDS = "CDS"  # Currency
-    MCX = "MCX"  # Commodity
 
 
 @dataclass(frozen=True)
@@ -422,14 +418,6 @@ def get_quote(
     }
 
 
-def _as_list(value: Any) -> list[Any]:
-    if value is None:
-        return []
-    if isinstance(value, (list, tuple)):
-        return list(value)
-    return [value]
-
-
 def get_account_snapshot(config: ZerodhaConfig | None = None) -> dict[str, Any]:
     """Read fund/margin summary from Kite (equity segment)."""
     cfg = config or load_config()
@@ -472,7 +460,7 @@ def get_positions(config: ZerodhaConfig | None = None) -> dict[str, Any]:
         return {"status": "error", "error": str(exc)}
     raw = positions.get("net", []) if isinstance(positions, dict) else positions
     rows = []
-    for item in _as_list(raw):
+    for item in _as_iter(raw):
         rows.append({
             "symbol": item.get("tradingsymbol", ""),
             "exchange": item.get("exchange", ""),
@@ -504,7 +492,7 @@ def get_open_orders(
         return {"status": "error", "error": str(exc)}
     open_orders: list[dict[str, Any]] = []
     executions: list[dict[str, Any]] = []
-    for item in _as_list(orders):
+    for item in _as_iter(orders):
         status = str(item.get("status", "")).upper()
         order = {
             "order_id": item.get("order_id", ""),

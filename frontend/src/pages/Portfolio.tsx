@@ -1,3 +1,4 @@
+import { downloadBlob } from "@/lib/download";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { RebalanceProposal } from "@/components/portfolio/RebalanceProposal";
 import { useTranslation } from "react-i18next";
@@ -258,12 +259,7 @@ export function Portfolio() {
   async function download() {
     try {
       const blob = await api.downloadPortfolioCsv();
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = `portfolio-${new Date().toISOString().slice(0, 10)}.csv`;
-      anchor.click();
-      URL.revokeObjectURL(url);
+      downloadBlob(blob, `portfolio-${new Date().toISOString().slice(0, 10)}.csv`);
     } catch (err) {
       setError(err instanceof Error ? err.message : t("portfolio.page.errorExport"));
     }
@@ -274,12 +270,7 @@ export function Portfolio() {
     try {
       const result = await api.getPortfolioAnalysisContext(snapshot.snapshot_id);
       const blob = new Blob([JSON.stringify(result.context, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = `portfolio-research-${snapshot.snapshot_id}.json`;
-      anchor.click();
-      URL.revokeObjectURL(url);
+      downloadBlob(blob, `portfolio-research-${snapshot.snapshot_id}.json`);
     } catch (err) {
       setError(err instanceof Error ? err.message : t("portfolio.page.errorExport"));
     }

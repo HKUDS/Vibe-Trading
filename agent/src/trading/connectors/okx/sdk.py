@@ -24,8 +24,13 @@ from types import ModuleType
 from typing import Any, Mapping
 
 from src.config.paths import get_runtime_root
-from src.trading.connectors._shared import safe_call as _safe_call
-from src.trading.connectors._shared import save_private_config
+from src.trading.connectors._shared import (
+    _as_iter,
+    _first,
+    _obj_get,
+    safe_call as _safe_call,
+    save_private_config,
+)
 
 CONFIG_FILENAME = "okx.json"
 
@@ -640,30 +645,6 @@ def _public_config(cfg: OKXConfig) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Defensive field extraction (python-okx returns ``{"code":"0","data":[...]}``)
 # ---------------------------------------------------------------------------
-
-
-def _as_iter(value: Any) -> list[Any]:
-    if value is None:
-        return []
-    if isinstance(value, (list, tuple)):
-        return list(value)
-    return [value]
-
-
-def _obj_get(obj: Any, name: str, default: Any = None) -> Any:
-    if obj is None:
-        return default
-    if isinstance(obj, Mapping):
-        return obj.get(name, default)
-    return getattr(obj, name, default)
-
-
-def _first(obj: Any, names: tuple[str, ...], default: Any = None) -> Any:
-    for name in names:
-        value = _obj_get(obj, name, None)
-        if value is not None:
-            return value
-    return default
 
 
 def _business_error(resp: Any) -> str | None:

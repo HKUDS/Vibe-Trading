@@ -23,7 +23,6 @@ import base64
 import logging
 import mimetypes
 import os
-import re
 import time
 from collections import deque
 from contextlib import suppress
@@ -38,7 +37,7 @@ from src.channels import qq_probe
 from src.channels.bus.events import OutboundMessage
 from src.channels.bus.queue import MessageBus
 from src.channels.base import BaseChannel
-from src.channels.utils import validate_url_target
+from src.channels.utils import _sanitize_filename, validate_url_target
 
 try:
     from src.channels.utils import get_media_dir
@@ -78,18 +77,6 @@ _IMAGE_EXTS = {
     ".ico",
     ".svg",
 }
-
-# Replace unsafe characters with "_", keep Chinese and common safe punctuation.
-_SAFE_NAME_RE = re.compile(r"[^\w.\-()\[\]（）【】\u4e00-\u9fff]+", re.UNICODE)
-
-
-def _sanitize_filename(name: str) -> str:
-    """Sanitize filename to avoid traversal and problematic chars."""
-    name = (name or "").strip()
-    name = Path(name).name
-    name = _SAFE_NAME_RE.sub("_", name).strip("._ ")
-    return name
-
 
 def _is_image_name(name: str) -> bool:
     return Path(name).suffix.lower() in _IMAGE_EXTS

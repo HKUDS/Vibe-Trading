@@ -45,6 +45,20 @@ pytestmark = pytest.mark.unit
 # --------------------------------------------------------------------------- #
 
 
+def test_broker_response_coercion_preserves_zero_and_handles_missing_fields() -> None:
+    import numpy as np
+
+    from src.trading.connectors._shared import _as_iter, _first, broker_float
+
+    assert _as_iter(None) == []
+    assert _as_iter(("a", "b")) == ["a", "b"]
+    assert _as_iter({"id": 1}) == [{"id": 1}]
+    assert _first({"price": 0, "last": 10}, ("price", "last")) == 0
+    assert _first(SimpleNamespace(price=None, last=10), ("price", "last")) == 10
+    assert broker_float(np.array([1, 2]), default=-1) == -1
+    assert broker_float("", default=-1) == -1
+
+
 def test_sdk_profiles_registered() -> None:
     """All broker connectors register paper and read-only live profiles."""
     ids = {p.id for p in profiles.list_profiles()}

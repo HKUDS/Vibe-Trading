@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import datetime
+from functools import partial
 from typing import Any, Dict, List, Optional
 
 from backtest.loaders import sec_frames
@@ -34,6 +35,7 @@ from backtest.loaders.sec_edgar_client import (
     get_primary_document,
     get_submissions,
 )
+from src.tools._result_paging import clamp_limit
 from src.tools.tool_errors import tool_error as _error
 from src.agent.tools import BaseTool
 from src.data_gateway.reads import public_data_read
@@ -44,6 +46,7 @@ from src.tools.report_cells import optional_float as _to_number
 # Hard caps so a long filing history or metric series cannot bloat the payload.
 _MAX_LIMIT = 40
 _DEFAULT_LIMIT = 20
+_clamp_limit = partial(clamp_limit, default=_DEFAULT_LIMIT, maximum=_MAX_LIMIT)
 SEC_RECENT_INDEX_LIMITATION = (
     f"SEC acquisition reads at most {_MAX_LIMIT} recent submissions matching each form. "
     "Pagination stays inside that window and cannot reach older SEC submissions index files."
@@ -274,15 +277,6 @@ class SecFilingsTool(BaseTool):
             }
 
         return fit_records(filings, offset, _build, max_records=limit)
-
-
-def _clamp_limit(value: Any) -> int:
-    """Coerce a requested count into the supported ``1.._MAX_LIMIT`` range."""
-    try:
-        n = int(value)
-    except (TypeError, ValueError, OverflowError):
-        return _DEFAULT_LIMIT
-    return max(1, min(n, _MAX_LIMIT))
 
 
 def _parse_filings(

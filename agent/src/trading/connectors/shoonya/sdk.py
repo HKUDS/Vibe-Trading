@@ -18,7 +18,6 @@ data reads but simulates orders locally.
 
 from __future__ import annotations
 
-from src.trading.connectors._shared import broker_float as _to_float
 import json
 from dataclasses import asdict, dataclass
 from decimal import Decimal, InvalidOperation
@@ -27,7 +26,13 @@ from types import ModuleType
 from typing import Any, Mapping
 
 from src.config.paths import get_runtime_root
-from src.trading.connectors._shared import SIMULATED_ORDER_PREFIX, cancel_simulated_order, save_private_config
+from src.trading.connectors._shared import (
+    SIMULATED_ORDER_PREFIX,
+    _as_iter,
+    broker_float as _to_float,
+    cancel_simulated_order,
+    save_private_config,
+)
 
 CONFIG_FILENAME = "shoonya.json"
 
@@ -56,19 +61,6 @@ class ShoonyaDependencyError(RuntimeError):
 
 class ShoonyaConfigError(RuntimeError):
     """Raised when config is missing or invalid."""
-
-
-# ---------------------------------------------------------------------------
-# NSE exchange codes for Shoonya
-# ---------------------------------------------------------------------------
-
-class ShoonyaExchange:
-    NSE = "NSE"
-    NFO = "NFO"      # NSE F&O
-    BSE = "BSE"
-    BFO = "BFO"      # BSE F&O
-    CDS = "CDS"      # Currency
-    MCX = "MCX"      # Commodity
 
 
 @dataclass(frozen=True)
@@ -242,7 +234,7 @@ def get_positions(config: ShoonyaConfig | None = None) -> dict[str, Any]:
     positions = api.get_positions()
 
     rows = []
-    for item in _as_list(positions):
+    for item in _as_iter(positions):
         rows.append({
             "symbol": item.get("tsym", ""),
             "exchange": item.get("exch", ""),
@@ -275,7 +267,7 @@ def get_open_orders(
 
     open_orders = []
     executions = []
-    for item in _as_list(orders):
+    for item in _as_iter(orders):
         order_dict = _order_to_dict(item)
         status = str(item.get("status", "")).upper()
         if status in ("PENDING", "OPEN", "TRIGGER_PENDING"):
@@ -387,7 +379,7 @@ def get_historical_bars(
         return {"status": "error", "error": str(exc), "symbol": clean}
 
     bars = []
-    for item in _as_list(data):
+    for item in _as_iter(data):
         bars.append({
             "time": item.get("time", item.get("ssboe", "")),
             "open": _to_float(item.get("into", item.get("o", 0))),
@@ -606,14 +598,6 @@ def _to_int(value: Any, default: int = 0) -> int:
         return int(float(value))
     except (TypeError, ValueError):
         return default
-
-
-def _as_list(value: Any) -> list[Any]:
-    if value is None:
-        return []
-    if isinstance(value, (list, tuple)):
-        return list(value)
-    return [value]
 
 
 def _order_to_dict(item: Any) -> dict[str, Any]:

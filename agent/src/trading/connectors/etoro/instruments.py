@@ -16,6 +16,7 @@ import re
 from typing import Any
 
 from src.trading.connectors.etoro.client import (
+    _base_payload,
     EtoroAPIError,
     EtoroConfig,
     MARKET_DATA_INSTRUMENTS_PATH,
@@ -48,14 +49,6 @@ _SUPPLEMENTAL_TYPE_ALIASES: dict[str, int] = {
 }
 
 _type_catalog_cache: tuple[dict[int, str], dict[str, int]] | None = None
-
-
-def _base_payload(cfg: EtoroConfig) -> dict[str, Any]:
-    return {
-        "profile": cfg.profile,
-        "environment": cfg.environment,
-        "paper_guard": "path_separated_key_bound",
-    }
 
 
 def reset_instrument_type_cache() -> None:

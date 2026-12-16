@@ -126,9 +126,10 @@ class TestConnectorLiveDispatch:
         return _dispatch_connector(args)
 
     def test_authorize_routes_to_handler(self) -> None:
-        with patch('cli.commands.connectors.cmd_connector_authorize', return_value=0) as m:
+        with patch('cli.commands.connectors._dispatch_live_connector', return_value=0) as m:
             assert self._dispatch(["connector", "authorize", "robinhood-live-mcp"]) == 0
-        m.assert_called_once_with("robinhood-live-mcp")
+        m.assert_called_once_with("robinhood-live-mcp", "authorize")
+
 
     def test_status_routes_with_broker(self) -> None:
         with patch('cli.commands.connectors.cmd_connector_status', return_value=0) as m:
@@ -141,19 +142,22 @@ class TestConnectorLiveDispatch:
         m.assert_called_once_with(None)
 
     def test_halt_routes(self) -> None:
-        with patch('cli.commands.connectors.cmd_connector_halt', return_value=0) as m:
+        with patch('cli.commands.connectors._dispatch_live_connector', return_value=0) as m:
             self._dispatch(["connector", "halt"])
-        m.assert_called_once_with(None)
+        m.assert_called_once_with(None, "halt")
+
 
     def test_resume_routes(self) -> None:
-        with patch('cli.commands.connectors.cmd_connector_resume', return_value=0) as m:
+        with patch('cli.commands.connectors._dispatch_live_connector', return_value=0) as m:
             self._dispatch(["connector", "resume", "robinhood-live-mcp"])
-        m.assert_called_once_with("robinhood-live-mcp")
+        m.assert_called_once_with("robinhood-live-mcp", "resume")
+
 
     def test_revoke_routes(self) -> None:
-        with patch('cli.commands.connectors.cmd_connector_revoke', return_value=0) as m:
+        with patch('cli.commands.connectors._dispatch_live_connector', return_value=0) as m:
             self._dispatch(["connector", "revoke", "robinhood-live-mcp"])
-        m.assert_called_once_with("robinhood-live-mcp")
+        m.assert_called_once_with("robinhood-live-mcp", "revoke")
+
 
     def test_no_subcommand_is_usage_error(self) -> None:
         from cli.commands.common import EXIT_USAGE_ERROR
@@ -212,25 +216,26 @@ class TestConnectorHaltResume:
         self, live_root: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         from cli.commands.common import EXIT_USAGE_ERROR
-        from cli.commands.connectors import cmd_connector_halt
+        from cli.commands.connectors import _dispatch_live_connector
         from src.trading import profiles
 
         monkeypatch.setattr(profiles, "get_runtime_root", lambda: live_root)
 
-        assert cmd_connector_halt(None) == EXIT_USAGE_ERROR
+        assert _dispatch_live_connector(None, "halt") == EXIT_USAGE_ERROR
         assert not (live_root / "live" / "HALT").exists()
+
 
     def test_halt_without_profile_uses_selected_connector(
         self, live_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        from cli.commands.connectors import cmd_connector_halt
+        from cli.commands.connectors import _dispatch_live_connector
         from src.live.halt import halt_flag_set
         from src.trading import profiles
 
         monkeypatch.setattr(profiles, "get_runtime_root", lambda: live_root)
         profiles.save_selected_profile_id("robinhood-live-mcp")
 
-        assert cmd_connector_halt(None) == 0
+        assert _dispatch_live_connector(None, "halt") == 0
         assert (live_root / "live" / "robinhood" / "HALT").exists()
         assert not (live_root / "live" / "HALT").exists()
         assert halt_flag_set("robinhood") is True
@@ -239,27 +244,29 @@ class TestConnectorHaltResume:
         assert "vibe-trading connector resume" in out
         assert "vibe-trading live" not in out
 
+
     def test_resume_without_profile_uses_selected_connector(
         self, live_root: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from cli.commands.connectors import cmd_connector_halt
-        from cli.commands.connectors import cmd_connector_resume
+        from cli.commands.connectors import _dispatch_live_connector
         from src.live.halt import halt_flag_set
         from src.trading import profiles
 
         monkeypatch.setattr(profiles, "get_runtime_root", lambda: live_root)
         profiles.save_selected_profile_id("robinhood-live-mcp")
 
-        cmd_connector_halt(None)
-        assert cmd_connector_resume(None) == 0
+        _dispatch_live_connector(None, "halt")
+        assert _dispatch_live_connector(None, "resume") == 0
         assert halt_flag_set("robinhood") is False
+
 
     def test_halt_with_explicit_non_live_profile_fails(self, live_root: Path) -> None:
         from cli.commands.common import EXIT_USAGE_ERROR
-        from cli.commands.connectors import cmd_connector_halt
+        from cli.commands.connectors import _dispatch_live_connector
 
-        assert cmd_connector_halt("ibkr-paper-local") == EXIT_USAGE_ERROR
+        assert _dispatch_live_connector("ibkr-paper-local", "halt") == EXIT_USAGE_ERROR
         assert not (live_root / "live" / "HALT").exists()
+
 
 
 # ---------------------------------------------------------------------------

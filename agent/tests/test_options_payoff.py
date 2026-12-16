@@ -8,10 +8,7 @@ import pytest
 from backtest.engines.options_portfolio import bs_price
 from backtest.options_payoff import (
     OptionLeg,
-    bull_call_spread,
     expiry_payoff,
-    iron_condor,
-    long_straddle,
     scenario_grid,
 )
 
@@ -69,7 +66,7 @@ def test_short_put_breakeven_and_zero_spot_floor() -> None:
 
 def test_bull_call_spread_shape() -> None:
     """A bull call spread has analytic capped loss, profit, and one root."""
-    legs = bull_call_spread(95.0, 105.0)
+    legs = [OptionLeg("call", 95.0, 1), OptionLeg("call", 105.0, -1)]
     report = expiry_payoff(
         legs,
         _grid(),
@@ -148,7 +145,7 @@ def test_entry_commission_matches_options_engine_cash_semantics() -> None:
 
 def test_long_straddle_two_breakevens() -> None:
     """A long straddle has one root on either side of its strike."""
-    legs = long_straddle(100.0)
+    legs = [OptionLeg("call", 100.0, 1), OptionLeg("put", 100.0, 1)]
     report = expiry_payoff(
         legs,
         _grid(),
@@ -167,7 +164,10 @@ def test_long_straddle_two_breakevens() -> None:
 
 def test_iron_condor_max_profit_inside_body() -> None:
     """A short iron condor keeps its entry credit between the body strikes."""
-    legs = iron_condor(90.0, 95.0, 105.0, 110.0)
+    legs = [
+        OptionLeg("put", 90.0, 1), OptionLeg("put", 95.0, -1),
+        OptionLeg("call", 105.0, -1), OptionLeg("call", 110.0, 1),
+    ]
     report = expiry_payoff(
         legs,
         _grid(),
@@ -201,7 +201,7 @@ def test_naked_short_call_marks_unbounded_loss() -> None:
 
 def test_scenario_entry_cell_equals_negative_entry_commission() -> None:
     """The entry scenario includes the same opening fee as the engine."""
-    legs = long_straddle(100.0)
+    legs = [OptionLeg("call", 100.0, 1), OptionLeg("put", 100.0, 1)]
     spots = np.array([95.0, 100.0, 105.0])
     ivs = np.array([0.2, IV, 0.4])
     commission_rate = 0.001
@@ -243,13 +243,3 @@ def test_rejects_invalid_legs_and_grids(legs: list[OptionLeg], grid: np.ndarray,
             entry_spot=100.0,
             time_to_expiry=TIME_TO_EXPIRY,
         )
-
-
-def test_preset_validations() -> None:
-    """Strategy helpers reject reversed strikes and non-positive quantities."""
-    with pytest.raises(ValueError):
-        bull_call_spread(105.0, 95.0)
-    with pytest.raises(ValueError):
-        iron_condor(95.0, 90.0, 105.0, 110.0)
-    with pytest.raises(ValueError):
-        long_straddle(100.0, qty=0)

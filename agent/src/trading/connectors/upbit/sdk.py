@@ -25,7 +25,7 @@ from urllib.parse import urlencode
 import requests
 
 from src.config.paths import get_runtime_root
-from src.trading.connectors._shared import save_private_config
+from src.trading.connectors._shared import _as_iter, broker_float as _as_float, save_private_config
 
 CONFIG_FILENAME = "upbit.json"
 
@@ -273,7 +273,7 @@ def get_open_orders(
 ) -> dict[str, Any]:
     """Fetch open (waiting) orders and optionally recently closed ones."""
     cfg = config or load_config()
-    open_rows = _as_list(_request(cfg, "GET", "/orders/open"))
+    open_rows = _as_iter(_request(cfg, "GET", "/orders/open"))
     result: dict[str, Any] = {
         "status": "ok",
         "profile": cfg.profile,
@@ -281,7 +281,7 @@ def get_open_orders(
         "open_orders": [_order_to_dict(item) for item in open_rows],
     }
     if include_executions:
-        closed_rows = _as_list(_request(cfg, "GET", "/orders/closed"))
+        closed_rows = _as_iter(_request(cfg, "GET", "/orders/closed"))
         result["executions"] = [_order_to_dict(item) for item in closed_rows]
     return result
 
@@ -296,7 +296,7 @@ def get_quote(symbol: str, *, config: UpbitConfig | None = None, **_: Any) -> di
     except UpbitAPIError as exc:
         return {"status": "error", "error": str(exc), "symbol": symbol}
 
-    row = _as_list(rows)[0] if _as_list(rows) else {}
+    row = _as_iter(rows)[0] if _as_iter(rows) else {}
     return {
         "status": "ok",
         "symbol": market,
@@ -360,7 +360,7 @@ def get_historical_bars(
     except UpbitAPIError as exc:
         return {"status": "error", "error": str(exc), "symbol": market}
 
-    bars = [_candle_to_dict(item) for item in reversed(_as_list(rows))]
+    bars = [_candle_to_dict(item) for item in reversed(_as_iter(rows))]
     return {"status": "ok", "symbol": market, "period": period, "bars": bars}
 
 
@@ -543,7 +543,7 @@ def _require_jwt() -> ModuleType:
 
 
 def _accounts(cfg: UpbitConfig) -> list[Any]:
-    return _as_list(_request(cfg, "GET", "/accounts"))
+    return _as_iter(_request(cfg, "GET", "/accounts"))
 
 
 def _auth_headers(cfg: UpbitConfig, params: Mapping[str, Any] | None) -> dict[str, str]:
@@ -637,21 +637,6 @@ def _public_config(cfg: UpbitConfig) -> dict[str, Any]:
 def _normalize_market(symbol: str | None) -> str:
     """Normalize a market code: uppercase, ``/`` → ``-`` (Upbit uses ``QUOTE-BASE``)."""
     return str(symbol or "").strip().upper().replace("/", "-")
-
-
-def _as_list(value: Any) -> list[Any]:
-    if value is None:
-        return []
-    if isinstance(value, (list, tuple)):
-        return list(value)
-    return [value]
-
-
-def _as_float(value: Any) -> float:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return 0.0
 
 
 def _order_to_dict(item: Any) -> dict[str, Any]:

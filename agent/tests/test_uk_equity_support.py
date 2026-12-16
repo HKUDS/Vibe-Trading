@@ -14,7 +14,7 @@ import pandas as pd
 import pytest
 
 from backtest.engines.global_equity import GlobalEquityEngine
-from backtest.engines._market_hooks import _detect_market, _detect_submarket, code_currency
+from backtest.engines._market_hooks import _detect_market, code_currency
 from backtest.loaders.base import (
     is_lse_symbol,
     normalize_lse_quote_currency,
@@ -47,15 +47,6 @@ class TestUKMarketClassification:
 
     def test_lowercase_classifies_as_uk_equity(self) -> None:
         assert _detect_market("shel.l") == "uk_equity"
-
-    def test_submarket_detects_uk(self) -> None:
-        assert _detect_submarket(["VOD.L", "SHEL.L"]) == "uk"
-        assert _detect_submarket(["BARC.L"]) == "uk"
-
-    def test_submarket_still_detects_other_markets(self) -> None:
-        assert _detect_submarket(["AAPL.US"]) == "us"
-        assert _detect_submarket(["TD.TO"]) == "ca"
-        assert _detect_submarket(["700.HK"]) == "hk"
 
 
 class TestUKSettlementContract:

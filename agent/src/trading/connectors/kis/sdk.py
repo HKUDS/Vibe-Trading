@@ -33,7 +33,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 from src.config.paths import get_runtime_root
-from src.trading.connectors._shared import save_private_config
+from src.trading.connectors._shared import _as_iter, broker_float as _as_float, save_private_config
 
 #: KIS dates (order history, chart ranges) are Korea Standard Time, not the
 #: machine's local clock.
@@ -289,7 +289,7 @@ def get_positions(config: KISConfig | None = None) -> dict[str, Any]:
     cfg = config or load_config()
     payload = _balance(cfg)
     rows = []
-    for item in _as_list(payload.get("output1")):
+    for item in _as_iter(payload.get("output1")):
         quantity = _as_float(item.get("hldg_qty"))
         if quantity <= 0:
             continue
@@ -349,7 +349,7 @@ def get_open_orders(
             # One venue rejecting the filter must not hide the others' fills.
             venue_errors.append(f"{exchange_id}: {exc}")
             continue
-        for item in _as_list(payload.get("output1")):
+        for item in _as_iter(payload.get("output1")):
             # odno is unique per order per day; ord_dt guards a day rollover
             # mid-call. A row without one is kept rather than silently dropped.
             key = (str(item.get("ord_dt") or ""), str(item.get("odno") or ""))
@@ -453,7 +453,7 @@ def get_historical_bars(
     except KISAPIError as exc:
         return {"status": "error", "error": str(exc), "symbol": ticker}
 
-    bars = [_bar_to_dict(item) for item in reversed(_as_list(payload.get("output2")))]
+    bars = [_bar_to_dict(item) for item in reversed(_as_iter(payload.get("output2")))]
     capped = max(int(limit), 0)
     return {"status": "ok", "symbol": ticker, "period": period, "bars": bars[-capped:] if capped else []}
 
@@ -785,7 +785,7 @@ def _get_paginated(
         last_body = body
         if not isinstance(body.get(rows_key), list):
             raise KISAPIError(f"KIS {path} returned no valid {rows_key} list; inquiry is incomplete")
-        rows.extend(_as_list(body.get(rows_key)))
+        rows.extend(_as_iter(body.get(rows_key)))
         if str(headers.get("tr_cont", "")) not in ("F", "M"):
             break
         page_params = dict(params)
@@ -906,23 +906,8 @@ def _public_config(cfg: KISConfig) -> dict[str, Any]:
 
 
 def _first_row(value: Any) -> dict[str, Any]:
-    rows = _as_list(value)
+    rows = _as_iter(value)
     return dict(rows[0]) if rows and isinstance(rows[0], Mapping) else {}
-
-
-def _as_list(value: Any) -> list[Any]:
-    if value is None:
-        return []
-    if isinstance(value, (list, tuple)):
-        return list(value)
-    return [value]
-
-
-def _as_float(value: Any) -> float:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return 0.0
 
 
 def _order_to_dict(item: Any) -> dict[str, Any]:

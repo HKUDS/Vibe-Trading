@@ -33,7 +33,7 @@ from urllib.parse import urlencode
 
 from src.config.paths import get_runtime_root
 from src.trading import tap_forward
-from src.trading.connectors._shared import save_private_config
+from src.trading.connectors._shared import _as_iter, _obj_get, save_private_config
 
 CONFIG_FILENAME = "alpaca.json"
 
@@ -868,22 +868,6 @@ def _public_config(cfg: AlpacaConfig) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Defensive field extraction
 # ---------------------------------------------------------------------------
-
-
-def _as_iter(value: Any) -> list[Any]:
-    if value is None:
-        return []
-    if isinstance(value, (list, tuple)):
-        return list(value)
-    return [value]
-
-
-def _obj_get(obj: Any, name: str, default: Any = None) -> Any:
-    if obj is None:
-        return default
-    if isinstance(obj, Mapping):
-        return obj.get(name, default)
-    return getattr(obj, name, default)
 
 
 def _position_to_dict(item: Any) -> dict[str, Any]:

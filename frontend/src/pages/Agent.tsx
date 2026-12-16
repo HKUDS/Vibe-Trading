@@ -1,3 +1,4 @@
+import { downloadBlob } from "@/lib/download";
 import { useTranslation } from 'react-i18next';
 import i18n from "@/i18n";
 import { useEffect, useRef, useState, useMemo, useCallback } from "react";
@@ -1612,12 +1613,7 @@ export function Agent() {
       }
     }
     const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `chat_${new Date().toISOString().slice(0, 10)}.md`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadBlob(blob, `chat_${new Date().toISOString().slice(0, 10)}.md`);
   }, [messages, deskRuns, t]);
 
   const groups = useMemo(() => groupMessages(messages), [messages]);

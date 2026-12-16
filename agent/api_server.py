@@ -36,29 +36,20 @@ for _s in ("stdout", "stderr"):
 from src.api.security import (  # noqa: F401, E402
     _get_cors_origins,
     _DEFAULT_CORS_ORIGINS,
-    _DEFAULT_LOOPBACK_HOSTS,
-    _SAFE_BROWSER_METHODS,
     _apply_security_headers,
-    _auth_credential_from_header_or_query,
     _consume_sse_ticket,
     _default_gateway_ips,
     _host_without_port,
-    _is_allowed_loopback_host,
     _is_local_client,
     _is_loopback_bind_host,
-    _is_loopback_origin,
     _mint_sse_ticket,
-    _origin_matches_request_host,
     _parse_cors_origins,
     _parse_extra_cors_origins,
-    _parse_extra_loopback_hosts,
     _redact_query_secrets,
-    _reject_cross_site_browser_request,
     _reject_untrusted_loopback_host,
     _require_shutdown_authorization,
     _security,
     _shell_tools_enabled_for_request,
-    _trusted_docker_loopback_ip,
     _validate_api_auth,
     install_access_log_redaction_filter,
     require_auth,
@@ -87,7 +78,6 @@ from src.api.helpers import (  # noqa: F401, E402
     _coerce_int,
     _ensure_agent_env_file,
     _format_env_value,
-    _FRONTEND_DIST,
     _is_configured_secret,
     _is_spa_html_route,
     _project_relative_path,
@@ -242,9 +232,6 @@ register_uploads_routes(app)
 
 from src.api.uploads_routes import (  # noqa: F401, E402
     MAX_UPLOAD_SIZE,
-    _BLOCKED_UPLOAD_EXT,
-    _BLOCKED_UPLOAD_NAMES,
-    _SHADOW_ID_RE,
     _UPLOAD_CHUNK_SIZE,
 )
 
@@ -254,9 +241,6 @@ register_channels_routes(app)
 from src.api.channels_config_routes import register_channels_config_routes  # noqa: E402
 register_channels_config_routes(app)
 
-from src.api.channels_routes import (  # noqa: F401, E402
-    ChannelPairingCommandRequest,
-)
 
 # --- Swarm ---
 from src.api.desk_run_routes import register_desk_run_routes  # noqa: E402
@@ -280,15 +264,9 @@ register_connection_routes(app)
 
 from src.api.live_routes import (  # noqa: F401, E402
     CommitMandateRequest,
-    LiveHaltRequest,
-    LiveAuthorizeRequest,
-    LiveRunnerControlRequest,
-    BrokerAuthState,
     MandateLimits,
     ActiveMandateState,
-    RunnerLivenessState,
     LiveBrokerStatus,
-    LiveStatusResponse,
     LiveRunnerUnavailable,
     _runner_tasks,
     _runner_factory,
@@ -296,8 +274,6 @@ from src.api.live_routes import (  # noqa: F401, E402
     _fetch_broker_ceilings,
     _live_account_choices,
     _mandate_account_ref,
-    _known_live_brokers,
-    _oauth_token_present,
     _active_mandate_state,
     _runner_liveness_state,
     _live_broker_adapter,
@@ -333,13 +309,10 @@ from src.api.scheduled_routes import register_scheduled_routes  # noqa: E402
 register_scheduled_routes(app)
 
 from src.api.scheduled_routes import (  # noqa: E402, F401
-    CreateRunFromPlaybookRequest,
     CreateScheduledRunRequest,
-    PlaybookResponse,
     ScheduledRunResponse,
     _dispatch_scheduled_research_job,
     _get_scheduled_research_executor,
-    _get_scheduled_research_store,
     _scheduled_research_scheduler_enabled,
 )
 

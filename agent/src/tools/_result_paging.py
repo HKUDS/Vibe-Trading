@@ -95,3 +95,21 @@ def fit_records(
         # Shrink proportionally to the overflow, then one further so a page of
         # unusually wide records still converges in a couple of rounds.
         count = max(1, min(count - 1, int(count * limit / len(payload))))
+
+
+def clamp_limit(value: Any, *, default: int, maximum: int) -> int:
+    """Bound a requested row count to the provider's supported range.
+
+    Args:
+        value: Requested row count.
+        default: Fallback for absent or non-numeric values.
+        maximum: Inclusive row cap.
+
+    Returns:
+        A count between one and the cap.
+    """
+    try:
+        count = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return max(1, min(count, maximum))

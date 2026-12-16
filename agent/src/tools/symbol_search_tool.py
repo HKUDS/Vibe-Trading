@@ -28,9 +28,11 @@ from __future__ import annotations
 import json
 import logging
 import re
+from functools import partial
 from typing import Any, Dict, List, Optional
 
 from backtest.loaders import eastmoney_client, sec_edgar_client, yahoo_client
+from src.tools._result_paging import clamp_limit
 from src.tools.tool_errors import tool_error as _error
 from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
@@ -207,6 +209,7 @@ _US_YAHOO_EXCHANGES = frozenset(
 # Hard caps so a broad query cannot bloat the envelope.
 _MAX_LIMIT = 25
 _DEFAULT_LIMIT = 10
+_clamp_limit = partial(clamp_limit, default=_DEFAULT_LIMIT, maximum=_MAX_LIMIT)
 # Per-source fan-out ceiling before de-dup/merge keeps each provider bounded.
 _PER_SOURCE_CAP = 25
 
@@ -442,15 +445,6 @@ class SymbolSearchTool(BaseTool):
             },
             ensure_ascii=False,
         )
-
-
-def _clamp_limit(value: Any) -> int:
-    """Coerce a requested count into the supported ``1.._MAX_LIMIT`` range."""
-    try:
-        n = int(value)
-    except (TypeError, ValueError, OverflowError):
-        return _DEFAULT_LIMIT
-    return max(1, min(n, _MAX_LIMIT))
 
 
 def _is_canadian_symbol(text: str) -> bool:

@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any
 
 from backtest.loaders._http import (
@@ -33,6 +34,8 @@ from backtest.loaders._http import (
     throttled_get,
 )
 from backtest.loaders.eastmoney_client import get_json, resolve_secid
+from src.tools._result_paging import clamp_limit
+from src.tools.report_cells import clean_date
 from src.tools.tool_errors import tool_error as _error
 from src.agent.tools import BaseTool
 from src.data_gateway.reads import public_data_read
@@ -57,6 +60,7 @@ _A_SHARE_SUFFIXES = ("SH", "SZ", "BJ")
 # Hard caps so a long history cannot bloat the payload.
 _DEFAULT_LIMIT = 20
 _MAX_LIMIT = 50
+_clamp_limit = partial(clamp_limit, default=_DEFAULT_LIMIT, maximum=_MAX_LIMIT)
 
 
 class ResearchReportsTool(BaseTool):
@@ -232,15 +236,6 @@ def _parse_date_param(value: Any, default: datetime) -> datetime | None:
         return None
 
 
-def _clamp_limit(value: Any) -> int:
-    """Coerce a requested report count into the supported ``1.._MAX_LIMIT`` range."""
-    try:
-        n = int(value)
-    except (TypeError, ValueError, OverflowError):
-        return _DEFAULT_LIMIT
-    return max(1, min(n, _MAX_LIMIT))
-
-
 def _parse_reports(payload: Any) -> list[dict]:
     """Extract per-report records from an Eastmoney reportapi payload.
 
@@ -281,7 +276,7 @@ def _normalize_report(row: Any) -> dict | None:
     if not isinstance(row, dict):
         return None
     title = _clean_text(row.get("title"))
-    publish_date = _clean_date(row.get("publishDate"))
+    publish_date = clean_date(row.get("publishDate"))
     if title is None and publish_date is None:
         return None
     return {
@@ -383,10 +378,3 @@ def _clean_text(value: Any) -> str | None:
         return None
     trimmed = value.strip()
     return trimmed or None
-
-
-def _clean_date(value: Any) -> str | None:
-    """Trim a timestamp cell to its ``YYYY-MM-DD`` date, or ``None``."""
-    if not isinstance(value, str) or not value.strip():
-        return None
-    return value.strip().split(" ", 1)[0]

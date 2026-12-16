@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any
 
 from rich.console import Console
 from rich.panel import Panel
@@ -12,11 +12,6 @@ from cli.commands.common import _dispatch_slash, queue_prompt
 from cli.theme import get_console
 
 
-def _resolve_console(console: Optional[Console] = None) -> Console:
-    """Return the shared CLI console, or a caller-supplied override."""
-    if console is not None:
-        return console
-    return get_console()
 
 
 # /model
@@ -44,7 +39,7 @@ def _change_session_model(ctx: Any, args: tuple[str, ...]) -> int:
     from src.providers.selection import ModelSelection, ModelSelectionError, validate_model_selection
     from src.session.model_selection import set_model_selection
 
-    console = _resolve_console()
+    console = get_console()
     action, rest = args[0].lower(), args[1:]
     if not (action == "clear" and not rest) and not (action == "set" and len(rest) in (2, 3)):
         console.print(Text(f"Usage: {_MODEL_USAGE}", style="bold red"))
@@ -86,7 +81,7 @@ def cmd_model(ctx: Any = None, *args: str) -> int:
     """
     if args:
         return _change_session_model(ctx, args)
-    console = _resolve_console()
+    console = get_console()
     try:
         from cli.commands.providers import _show_settings
 
@@ -131,7 +126,7 @@ def cmd_compact(ctx: Any = None, *args: str) -> int:
     Returns:
         Zero on success, or one if no session is active or compaction fails.
     """
-    console = _resolve_console()
+    console = get_console()
     session_id = getattr(ctx, "session_id", None)
     if not session_id:
         console.print(Text("Start or resume a session before using /compact.", style="bold red"))
@@ -168,17 +163,17 @@ def cmd_clear(ctx: Any = None, *args: str) -> int:  # noqa: ARG001
     Returns:
         Zero after the screen and session reset attempts.
     """
-    console = _resolve_console()
+    console = get_console()
     try:
         console.clear()
     except Exception:  # noqa: BLE001 — clear can fail on dumb terminals
         pass
-    # Reuse startup stats so the redrawn banner shows the current counts.
+    # Resolve the current model when redrawing the banner.
     try:
-        from cli.main import _collect_banner_stats
+        from cli.main import _probe_model_name
         from cli.ui.banner import print_banner
 
-        print_banner(console, **_collect_banner_stats())
+        print_banner(console, model=_probe_model_name())
     except Exception:  # noqa: BLE001
         console.print(Text("Conversation cleared.", style="dim"))
     # Start a fresh session so clearing the screen also clears model history.
@@ -203,7 +198,7 @@ def cmd_journal(ctx: Any = None, *args: str) -> int:
     Returns:
         Zero after queuing a prompt or printing instructions.
     """
-    console = _resolve_console()
+    console = get_console()
     path = " ".join(args).strip()
     if not path:
         body = Text()
@@ -231,7 +226,7 @@ def cmd_shadow(ctx: Any = None, *args: str) -> int:
     Returns:
         Zero after queuing or printing the prompt.
     """
-    console = _resolve_console()
+    console = get_console()
     path = " ".join(args).strip()
     if path:
         prompt = f"Learn my personal strategy from the trade journal at {path}. Ask for missing inputs before import. Do not start shadow tracking."
@@ -264,7 +259,7 @@ def cmd_desk(ctx: Any = None, *args: str) -> int:  # noqa: ARG001
 
         return dispatch(" ".join(args))
     except Exception as exc:  # noqa: BLE001
-        console = _resolve_console()
+        console = get_console()
         console.print(Text(f"/desk failed: {exc}", style="bold red"))
         return 1
 
@@ -279,7 +274,7 @@ def cmd_debug(ctx: Any = None, *args: str) -> int:  # noqa: ARG001
     Returns:
         Zero after toggling or one for invalid arguments or a missing interactive context.
     """
-    console = _resolve_console()
+    console = get_console()
     if args:
         console.print(Text("Usage: /debug", style="bold red"))
         return 1

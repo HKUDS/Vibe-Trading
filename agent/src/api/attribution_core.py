@@ -18,6 +18,8 @@ import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.api.helpers import finite_float
+
 # ---------------------------------------------------------------------------
 # Module constants (no magic numbers in the computation paths below)
 # ---------------------------------------------------------------------------
@@ -29,8 +31,6 @@ _ATTRIBUTION_FLOAT_DECIMALS = 6
 _ATTRIBUTION_MAX_SERIES_POINTS = 500
 #: Trailing window length (in bars) for rolling beta/alpha.
 _ATTRIBUTION_ROLLING_WINDOW = 60
-#: Minimum valid observations inside a rolling window for it to emit a point.
-_ATTRIBUTION_MIN_ROLLING_OBS = 40
 #: Minimum aligned observations for the full-sample factor regression.
 _ATTRIBUTION_MIN_FACTOR_OBS = 10
 #: Benchmark return variance below which the series is treated as constant.
@@ -70,14 +70,6 @@ _ATTRIBUTION_BARS_PER_YEAR_BY_INTERVAL = {
 # Small shared helpers
 # ---------------------------------------------------------------------------
 
-
-def _attribution_finite_float(value: Any) -> Optional[float]:
-    """Parse a finite float, returning ``None`` for invalid values."""
-    try:
-        parsed = float(value)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    return parsed if math.isfinite(parsed) else None
 
 
 def _attribution_iso_dates(values: List[Any]) -> List[str]:
@@ -201,10 +193,10 @@ def _attribution_load_equity(
         # interval, then pair that multi-bar benchmark return with one bar of
         # portfolio return below.
         dates.append(str(row.get("timestamp") or ""))
-        ret = _attribution_finite_float(row.get("ret"))
+        ret = finite_float(row.get("ret"))
         portfolio_returns.append(ret if ret is not None else float("nan"))
         if has_benchmark_column:
-            benchmark_value = _attribution_finite_float(row.get("benchmark_equity"))
+            benchmark_value = finite_float(row.get("benchmark_equity"))
             if benchmark_value is not None:
                 benchmark_all_blank = False
                 benchmark_equity.append(benchmark_value)
@@ -222,7 +214,7 @@ def _attribution_load_equity(
 
     # The first equity mark is already after the opening bar. The engine
     # records active_ret = ret - benchmark return on that same bar.
-    active = _attribution_finite_float(rows[0].get("active_ret"))
+    active = finite_float(rows[0].get("active_ret"))
     opening_return = portfolio_returns[0] - active if active is not None else 0.0
     if not math.isfinite(opening_return):
         opening_return = 0.0
@@ -272,7 +264,7 @@ def _attribution_symbol_cumulative_return(run_dir: Path, symbol: str) -> Optiona
         return None
     dated: List[Tuple[str, float]] = []
     for row in rows:
-        close = _attribution_finite_float(row.get("close"))
+        close = finite_float(row.get("close"))
         if close is not None:
             dated.append((str(row.get("trade_date") or ""), close))
     if len(dated) < 2:
@@ -306,7 +298,7 @@ def _attribution_equal_weight_returns(
             continue
         closes: List[Tuple[str, float]] = []
         for row in rows:
-            close = _attribution_finite_float(row.get("close"))
+            close = finite_float(row.get("close"))
             if close is not None:
                 closes.append((str(row.get("trade_date") or ""), close))
         if not closes:
@@ -562,7 +554,7 @@ def _attribution_load_position_weights(run_dir: Path, notes: List[str]) -> Optio
     def _row_weights(row: Dict[str, Any]) -> Dict[str, float]:
         out: Dict[str, float] = {}
         for symbol in symbols:
-            weight = _attribution_finite_float(row.get(symbol))
+            weight = finite_float(row.get(symbol))
             out[symbol] = weight if weight is not None else 0.0
         return out
 
@@ -861,7 +853,7 @@ def _build_attribution_payload(run_dir: Path) -> Dict[str, Any]:
     if isinstance(annualisation, dict):
         raw_rate = annualisation.get("bars_per_year")
         recorded_rate = (
-            None if isinstance(raw_rate, bool) else _attribution_finite_float(raw_rate)
+            None if isinstance(raw_rate, bool) else finite_float(raw_rate)
         )
         if recorded_rate is not None and recorded_rate > 0:
             bars_per_year = recorded_rate

@@ -48,7 +48,6 @@ from src.scheduled_research.models import (
 )
 from src.scheduling.triggers import first_run_at
 
-_PLAYBOOK_DIR_ENV = "VIBE_TRADING_PLAYBOOK_DIR"
 _BUNDLED_DIR = Path(__file__).resolve().parent / "playbooks"
 
 # Opening ---, the YAML block, closing ---, then the body. Deliberately stricter

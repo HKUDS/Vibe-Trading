@@ -151,3 +151,32 @@ def evidence_metadata(reg, alpha_ids, panel, universe, period, **research):
         universe=universe, period=period, factor_ids=alpha_ids, **research,
     )
     return universe_meta
+
+
+def attach_cost_replay(entry, metadata, reg, ranked, panel, universe, costs):
+    """Attach the optional execution diagnostic or mark the bench as failed.
+
+    Args:
+        entry: Benchmark result to mark on a replay failure.
+        metadata: Benchmark metadata receiving the replay.
+        reg: Factor registry used by the benchmark.
+        ranked: Rows ordered by information ratio.
+        panel: Benchmark market data.
+        universe: Benchmark universe key.
+        costs: Explicit cost assumptions, or None to omit the diagnostic.
+
+    Returns:
+        Whether the benchmark can publish its successful results.
+    """
+    if costs is None:
+        return True
+    from src.factors.cost_replay import CostScenario, replay_leader
+
+    try:
+        metadata["cost_replay"] = replay_leader(
+            reg, ranked, panel, universe, CostScenario.model_validate(costs)
+        )
+    except (KeyError, RuntimeError, ValueError) as exc:
+        entry.update(status="error", error=f"Cost replay failed: {exc}")
+        return False
+    return True

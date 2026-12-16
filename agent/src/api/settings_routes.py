@@ -48,7 +48,6 @@ from src.providers.discovery import (
     _list_provider_models,
     _validate_model_base_url,
 )
-from src.providers.registry import CATALOG_PATH
 from src.providers.selection import (
     LLM_API_KEY_PLACEHOLDERS as LLM_API_KEY_PLACEHOLDERS,
     LLM_PROVIDER_BY_NAME as LLM_PROVIDER_BY_NAME,
@@ -150,7 +149,6 @@ class UpdateDataSourceSettingsRequest(BaseModel):
 # Provider metadata (settings-exclusive)
 # ---------------------------------------------------------------------------
 
-LLM_PROVIDER_CONFIG_PATH = CATALOG_PATH
 TUSHARE_TOKEN_PLACEHOLDERS = {"", "your-tushare-token"}
 GILDATA_TOKEN_PLACEHOLDERS = {"", "your-gildata-token"}
 

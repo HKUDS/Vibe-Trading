@@ -19,18 +19,12 @@ from urllib.parse import urlparse
 from urllib.request import getproxies
 
 from src.config.paths import get_runtime_root
-from src.trading.connectors._shared import save_private_config
-from src.trading.connectors.binance.shaping import (
-    as_iter as _as_iter,
-)
+from src.trading.connectors._shared import _as_iter, _obj_get, save_private_config
 from src.trading.connectors.binance.shaping import (
     nonzero_balances as _nonzero_balances,
 )
 from src.trading.connectors.binance.shaping import (
     normalize_symbol,
-)
-from src.trading.connectors.binance.shaping import (
-    obj_get as _obj_get,
 )
 from src.trading.connectors.binance.shaping import (
     ohlcv_to_dict as _ohlcv_to_dict,

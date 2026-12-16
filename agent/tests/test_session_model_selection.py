@@ -739,7 +739,7 @@ def test_model_display_failure_does_not_print_provider_exception(monkeypatch):
     from cli.commands import chat, providers
 
     output = StringIO()
-    monkeypatch.setattr(chat, "_resolve_console", lambda: Console(file=output))
+    monkeypatch.setattr(chat, "get_console", lambda: Console(file=output))
 
     def fail():
         raise RuntimeError("private diagnostic")

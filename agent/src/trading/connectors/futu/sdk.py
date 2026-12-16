@@ -27,7 +27,6 @@ DataFrame which we convert with ``to_dict("records")`` before field mapping.
 from __future__ import annotations
 
 import json
-import socket
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -35,7 +34,7 @@ from types import ModuleType
 from typing import Any, Mapping
 
 from src.config.paths import get_runtime_root
-from src.trading.connectors._shared import save_private_config
+from src.trading.connectors._shared import save_private_config, tcp_port_open
 
 CONFIG_FILENAME = "futu.json"
 
@@ -1015,15 +1014,6 @@ def _require_futu() -> ModuleType:
     except ModuleNotFoundError as exc:
         raise FutuDependencyError("futu-api is not installed; run `pip install futu-api`.") from exc
     return futu
-
-
-def tcp_port_open(host: str, port: int, timeout: float = 0.5) -> bool:
-    """Return whether a TCP socket accepts connections."""
-    try:
-        with socket.create_connection((host, int(port)), timeout=timeout):
-            return True
-    except OSError:
-        return False
 
 
 def _assert_gateway(cfg: FutuConfig) -> None:

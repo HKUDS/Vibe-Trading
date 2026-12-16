@@ -70,7 +70,6 @@ from src.scheduling.triggers import (
 logger = logging.getLogger(__name__)
 
 DEFAULT_TICK_INTERVAL_MS = 60 * 1000
-SCHEDULER_ENABLED_ENV = "VIBE_TRADING_ENABLE_SCHEDULER"
 _MAX_PERSISTED_ERROR_CHARS = 1000
 
 #: A send that has not returned within this long is assumed to belong to a

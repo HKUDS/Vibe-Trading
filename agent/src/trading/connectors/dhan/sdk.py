@@ -18,7 +18,12 @@ from types import ModuleType
 from typing import Any, Mapping
 
 from src.config.paths import get_runtime_root
-from src.trading.connectors._shared import SIMULATED_ORDER_PREFIX, cancel_simulated_order, save_private_config
+from src.trading.connectors._shared import (
+    SIMULATED_ORDER_PREFIX,
+    _as_iter,
+    cancel_simulated_order,
+    save_private_config,
+)
 
 CONFIG_FILENAME = "dhan.json"
 
@@ -47,25 +52,6 @@ class DhanDependencyError(RuntimeError):
 
 class DhanConfigError(RuntimeError):
     """Raised when the connector configuration is missing or invalid."""
-
-
-# ---------------------------------------------------------------------------
-# NSE instrument constants for F&O
-# ---------------------------------------------------------------------------
-
-#: NSE exchange segment codes used by Dhan API.
-class DhanSegment:
-    NSE_EQ = "NSE_EQ"
-    NSE_FNO = "NSE_FNO"
-    BSE_EQ = "BSE_EQ"
-    BSE_FNO = "BSE_FNO"
-    MCX_COMM = "MCX_COMM"
-    CUR = "CUR"
-
-
-#: Common NIFTY/BANKNIFTY security IDs (Dhan uses numeric security IDs).
-NIFTY_SECURITY_ID = "13"      # NIFTY 50 index
-BANKNIFTY_SECURITY_ID = "25"  # BANK NIFTY index
 
 
 @dataclass(frozen=True)
@@ -244,7 +230,7 @@ def get_positions(config: DhanConfig | None = None) -> dict[str, Any]:
     positions = client.get_positions()
 
     rows = []
-    for item in _as_list(positions.get("data")):
+    for item in _as_iter(positions.get("data")):
         rows.append({
             "symbol": item.get("tradingSymbol", ""),
             "security_id": item.get("securityId", ""),
@@ -278,7 +264,7 @@ def get_open_orders(
 
     open_orders = []
     executions = []
-    for item in _as_list(orders.get("data")):
+    for item in _as_iter(orders.get("data")):
         order_dict = _order_to_dict(item)
         status = str(item.get("orderStatus", "")).upper()
         if status in ("PENDING", "TRANSIT", "OPEN"):
@@ -403,7 +389,7 @@ def get_historical_bars(
         return {"status": "error", "error": str(exc), "symbol": symbol}
 
     bars = []
-    for candle in _as_list(data.get("data", {}).get("candles")):
+    for candle in _as_iter(data.get("data", {}).get("candles")):
         if len(candle) >= 6:
             bars.append({
                 "time": candle[0],
@@ -571,14 +557,6 @@ def _public_config(cfg: DhanConfig) -> dict[str, Any]:
     if data.get("access_token"):
         data["access_token"] = data["access_token"][:8] + "***"
     return data
-
-
-def _as_list(value: Any) -> list[Any]:
-    if value is None:
-        return []
-    if isinstance(value, (list, tuple)):
-        return list(value)
-    return [value]
 
 
 def _safe_get(data: Any, *keys: str) -> Any:

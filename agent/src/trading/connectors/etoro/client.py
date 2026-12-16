@@ -122,6 +122,18 @@ class EtoroConfig:
 _OVERRIDE_KEYS = ("api_key", "user_key", "profile")
 
 
+def _base_payload(cfg: EtoroConfig) -> dict[str, Any]:
+    return {
+        "profile": cfg.profile,
+        "environment": cfg.environment,
+        "paper_guard": "path_separated_key_bound",
+    }
+
+
+def _error(cfg: EtoroConfig, message: str, **extra: Any) -> dict[str, Any]:
+    return {"status": "error", "error": message, **_base_payload(cfg), **extra}
+
+
 def _environment_values() -> dict[str, str]:
     data = get_env_config().data
     return {

@@ -403,7 +403,7 @@
         </article>
         <article class="module-card">
           <h3>复盘层：Shadow Account</h3>
-          <p><code>agent/src/shadow_account/</code> 从你的交易流水里提取习惯规则，回测一个“规则版的你”，再和真实交易做差异归因。</p>
+          <p><code>agent/src/personal/</code> 从交易流水中学习入场规则，再用后续历史区间验证。<code>agent/src/paper/</code> 运行本地模拟和前向影子账户，并与真实交易进行对照。</p>
         </article>
       </div>
     </section>
@@ -681,12 +681,16 @@ vibe-trading connector check</code></pre>
 
     <section id="shadow">
       <h2>8. Shadow Account</h2>
-      <p>Shadow Account 是“复盘你自己”的功能。它不是从网上找一个通用策略，而是读取你的交易流水，配对买入和卖出，找出你赚钱交易里反复出现的规则，再回测一个规则版的 shadow strategy。</p>
+      <p>Shadow Account 支持历史复盘，也支持按需开启未来跟踪。导入时需要完整交易流水、期初现金、外部资金流和流水覆盖截止日期。个人策略流程从已记录的交易中学习入场条件，明确列出离场与仓位假设，再报告规则是否通过历史验证。</p>
 
-      <p>当前交易流水解析支持若干常见券商导出格式和 generic CSV。它会输出持仓天数、胜率、盈亏比、回撤、处置效应、过度交易、追涨、锚定等行为诊断。随后 Shadow Account 会提取最多 5 条 if-then 规则，生成策略代码，跑多市场回测，最后渲染 HTML/PDF 报告。</p>
+      <p>Trade Journal 支持若干常见券商导出格式和 generic CSV，提供持仓天数、胜率、盈亏比、回撤、处置效应、过度交易、追涨、锚定等行为诊断。用 <code>paper_trade</code> 导入、复盘或回测个人策略，用 <code>paper_account</code> 读取已保存的策略版本和验证结果。历史复盘分别展示真实与模拟结果。</p>
+
+      <p>明确要求创建影子账户后才会开启前向跟踪，账户运行在本地模拟账本中。可以查看结算状态，并在共同收盘日将模拟结果与更新后的真实流水对照。历史模拟收益与前向业绩分开计算。</p>
+
+      <p>做历史复盘时，先上传文件，再将下面的 <code>UPLOADED_FILENAME</code> 替换成上传命令打印出的文件名。导入还需要你提供期初现金、外部资金流和覆盖截止日期。</p>
 
       <pre><code>vibe-trading --upload trades_export.csv
-vibe-trading run -p "Analyze my trading behavior, extract my shadow strategy, and compare it with my actual trades."</code></pre>
+vibe-trading run -p "复盘 uploads/UPLOADED_FILENAME 中的交易流水。先询问我的期初现金、外部资金流和覆盖截止日期，再对比真实与模拟结果。本次只做历史复盘。"</code></pre>
 
       <p>如果你想给某个新券商补齐这条路径，优先方向是：把官方 API 或用户导出的交易记录归一化成项目里的 <code>TradeRecord</code> 格式，然后复用现有 Trade Journal 和 Shadow Account 流程。</p>
     </section>

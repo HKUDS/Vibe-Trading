@@ -180,7 +180,7 @@ class TestFetchFallsThroughChain:
 
     def test_falls_through_to_next_loader_when_first_returns_empty(self, monkeypatch):
         from backtest.loaders import registry
-        from backtest.correlation import compute_correlation_matrix
+        from backtest.correlation import compute_correlation_analysis
 
         good_df = self._price_df()
 
@@ -214,7 +214,7 @@ class TestFetchFallsThroughChain:
             {"us_equity": ["fake_empty", "fake_good"]},
         )
 
-        result = compute_correlation_matrix(codes=["AAPL", "SPY"], days=30)
+        result = compute_correlation_analysis(codes=["AAPL", "SPY"], days=30)["correlation"]
         assert result["labels"] == ["AAPL", "SPY"]
         assert result["matrix"][0][1] == pytest.approx(1.0)  # identical series
 

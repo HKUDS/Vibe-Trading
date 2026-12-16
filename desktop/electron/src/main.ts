@@ -1,3 +1,4 @@
+import { errorText } from "./errors";
 import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { rm } from "node:fs/promises";
@@ -394,10 +395,6 @@ function safeOrigin(rawUrl: string): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 app.on("before-quit", (event) => {

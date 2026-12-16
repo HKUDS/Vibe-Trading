@@ -1,3 +1,4 @@
+import { errorText } from "./errors";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { createReadStream } from "node:fs";
@@ -316,8 +317,4 @@ async function sha256(file: string): Promise<string> {
 
 function reject(code: UpdateRejectionCode, detail: string): UpdateVerificationResult {
   return { accepted: false, code, detail };
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

@@ -32,8 +32,14 @@ from typing import Any, Mapping
 import requests
 
 from src.config.paths import get_runtime_root
-from src.trading.connectors._shared import READ_ONLY_GUARD as PAPER_GUARD
-from src.trading.connectors._shared import read_only_refusal, save_private_config
+from src.trading.connectors._shared import (
+    READ_ONLY_GUARD as PAPER_GUARD,
+    _as_iter,
+    _first,
+    _obj_get,
+    read_only_refusal,
+    save_private_config,
+)
 
 CONFIG_FILENAME = "toss.json"
 DEFAULT_BASE_URL = "https://openapi.tossinvest.com"
@@ -568,14 +574,6 @@ def _public_config(cfg: TossConfig) -> dict[str, Any]:
     return data
 
 
-def _as_iter(value: Any) -> list[Any]:
-    if value is None:
-        return []
-    if isinstance(value, (list, tuple)):
-        return list(value)
-    return [value]
-
-
 def _unwrap(payload: Any) -> Any:
     """Unwrap the Toss API's ``{"result": ...}`` envelope, present on every response."""
     if isinstance(payload, Mapping) and "result" in payload:
@@ -598,22 +596,6 @@ def _extract_items(payload: Any) -> list[Any]:
 def _first_item(payload: Any) -> Any:
     items = _extract_items(payload)
     return items[0] if items else {}
-
-
-def _obj_get(obj: Any, name: str, default: Any = None) -> Any:
-    if obj is None:
-        return default
-    if isinstance(obj, Mapping):
-        return obj.get(name, default)
-    return getattr(obj, name, default)
-
-
-def _first(obj: Any, names: tuple[str, ...], default: Any = None) -> Any:
-    for name in names:
-        value = _obj_get(obj, name, None)
-        if value is not None:
-            return value
-    return default
 
 
 def _nested(obj: Any, key: str, subkey: str, default: Any = None) -> Any:

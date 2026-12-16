@@ -1079,21 +1079,6 @@ def cmd_connector_history(
     return common.EXIT_SUCCESS
 
 
-def cmd_connector_authorize(profile_id: common.Optional[str]) -> int:
-    """Authorize a remote MCP connector profile.
-
-    Args:
-        profile_id: Live connector profile ID, or None to use the selected profile.
-
-    Returns:
-        Profile resolution error or the exit status of live authorization.
-    """
-    code, broker = live._live_profile_connector(profile_id)
-    if code != common.EXIT_SUCCESS or broker is None:
-        return code
-    return live.cmd_live_authorize(broker)
-
-
 def cmd_connector_status(profile_id: common.Optional[str]) -> int:
     """Show connector status.
 
@@ -1115,21 +1100,6 @@ def cmd_connector_status(profile_id: common.Optional[str]) -> int:
             return check_code
         return live.cmd_live_status(profile.connector)
     return cmd_connector_check(profile.id)
-
-
-def cmd_connector_start(profile_id: common.Optional[str]) -> int:
-    """Start a live remote MCP connector runner.
-
-    Args:
-        profile_id: Runner-enabled live connector profile ID, or None to use the selected profile.
-
-    Returns:
-        Profile resolution error or the exit status of the runner start request.
-    """
-    code, broker = live._live_profile_connector(profile_id, require_runner=True)
-    if code != common.EXIT_SUCCESS or broker is None:
-        return code
-    return live.cmd_live_start(broker)
 
 
 def cmd_connector_runner_settings(profile_id: common.Optional[str], settings_file: common.Optional[str] = None) -> int:
@@ -1164,64 +1134,31 @@ def cmd_connector_runner_settings(profile_id: common.Optional[str], settings_fil
     return common.EXIT_RUN_FAILED if result.get("status") == "error" else common.EXIT_SUCCESS
 
 
-def cmd_connector_stop(profile_id: common.Optional[str]) -> int:
-    """Stop a live remote MCP connector runner.
+def _dispatch_live_connector(profile_id: common.Optional[str], action: str) -> int:
+    """Resolve a live connector profile and run a lifecycle command.
 
     Args:
-        profile_id: Runner-enabled live connector profile ID, or None to use the selected profile.
+        profile_id: Explicit profile or None to use the selected profile.
+        action: authorize, start, stop, halt, resume, or revoke.
 
     Returns:
-        Profile resolution error or the exit status of the runner stop request.
+        Profile resolution error or the live handler's exit status.
     """
-    code, broker = live._live_profile_connector(profile_id, require_runner=True)
+    handlers = {
+        "authorize": live.cmd_live_authorize,
+        "start": live.cmd_live_start,
+        "stop": live.cmd_live_stop,
+        "halt": live.cmd_live_halt,
+        "resume": live.cmd_live_resume,
+        "revoke": live.cmd_live_revoke,
+    }
+    handler = handlers[action]
+    code, broker = live._live_profile_connector(
+        profile_id, require_runner=action in {"start", "stop", "halt", "resume"}
+    )
     if code != common.EXIT_SUCCESS or broker is None:
         return code
-    return live.cmd_live_stop(broker)
-
-
-def cmd_connector_halt(profile_id: common.Optional[str]) -> int:
-    """Trip the halt switch for a live remote MCP connector profile.
-
-    Args:
-        profile_id: Runner-enabled live connector profile ID, or None to use the selected profile.
-
-    Returns:
-        Profile resolution error or the exit status of the halt request.
-    """
-    code, broker = live._live_profile_connector(profile_id, require_runner=True)
-    if code != common.EXIT_SUCCESS or broker is None:
-        return code
-    return live.cmd_live_halt(broker)
-
-
-def cmd_connector_resume(profile_id: common.Optional[str]) -> int:
-    """Clear the halt switch for a live remote MCP connector profile.
-
-    Args:
-        profile_id: Runner-enabled live connector profile ID, or None to use the selected profile.
-
-    Returns:
-        Profile resolution error or the exit status of clearing the halt switch.
-    """
-    code, broker = live._live_profile_connector(profile_id, require_runner=True)
-    if code != common.EXIT_SUCCESS or broker is None:
-        return code
-    return live.cmd_live_resume(broker)
-
-
-def cmd_connector_revoke(profile_id: common.Optional[str]) -> int:
-    """Revoke a live remote MCP connector profile.
-
-    Args:
-        profile_id: Live connector profile ID, or None to use the selected profile.
-
-    Returns:
-        Profile resolution error or the exit status of revocation.
-    """
-    code, broker = live._live_profile_connector(profile_id)
-    if code != common.EXIT_SUCCESS or broker is None:
-        return code
-    return live.cmd_live_revoke(broker)
+    return handler(broker)
 
 
 def _dispatch_connector(args: common.argparse.Namespace) -> int:
@@ -1296,21 +1233,11 @@ def _dispatch_connector(args: common.argparse.Namespace) -> int:
             limit=args.bar_limit,
             **options,
         )
-    if sub == "authorize":
-        return cmd_connector_authorize(args.profile)
+    if sub in {"authorize", "start", "stop", "halt", "resume", "revoke"}:
+        return _dispatch_live_connector(args.profile, sub)
     if sub == "status":
         return cmd_connector_status(args.profile)
-    if sub == "start":
-        return cmd_connector_start(args.profile)
     if sub == "runner-settings":
         return cmd_connector_runner_settings(args.profile, args.file)
-    if sub == "stop":
-        return cmd_connector_stop(args.profile)
-    if sub == "halt":
-        return cmd_connector_halt(args.profile)
-    if sub == "resume":
-        return cmd_connector_resume(args.profile)
-    if sub == "revoke":
-        return cmd_connector_revoke(args.profile)
     common.console.print("[red]connector requires a subcommand.[/red] Try: vibe-trading connector list")
     return common.EXIT_USAGE_ERROR

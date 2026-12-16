@@ -21,7 +21,7 @@ from src.config.accessor import get_env_config
 import logging
 
 from src.run_store.store import swarm_runs_root
-from src.tools import build_filtered_registry, path_utils
+from src.tools import build_swarm_registry, path_utils
 
 
 # ---- P03-A: single source of truth -----------------------------------------
@@ -45,13 +45,13 @@ def test_swarm_runs_root_stable_and_swarm_scoped():
 
 # ---- P03-B: filtered registry must keep / not silently drop tools ----------
 def test_filtered_registry_keeps_bash_when_shell_enabled():
-    reg = build_filtered_registry(["bash", "read_file", "write_file", "load_skill"], include_shell_tools=True, policy=ToolPolicy.from_config(get_env_config()))
+    reg = build_swarm_registry(["bash", "read_file", "write_file", "load_skill"], include_shell_tools=True, policy=ToolPolicy.from_config(get_env_config()))
     assert "bash" in reg.tool_names
 
 
 def test_filtered_registry_warns_when_requested_tool_dropped(caplog):
     with caplog.at_level(logging.WARNING):
-        reg = build_filtered_registry(["bash", "read_file", "write_file"], include_shell_tools=False, policy=ToolPolicy.from_config(get_env_config()))
+        reg = build_swarm_registry(["bash", "read_file", "write_file"], include_shell_tools=False, policy=ToolPolicy.from_config(get_env_config()))
     assert "bash" not in reg.tool_names
     assert any("bash" in r.message and r.levelno >= logging.WARNING for r in caplog.records), (
         "dropping a requested tool must be logged, not silent"

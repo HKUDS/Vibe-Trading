@@ -23,8 +23,13 @@ from urllib.parse import urljoin
 import requests
 
 from src.config.paths import get_runtime_root
-from src.trading.connectors._shared import READ_ONLY_GUARD as PAPER_GUARD
-from src.trading.connectors._shared import read_only_refusal, save_private_config
+from src.trading.connectors._shared import (
+    READ_ONLY_GUARD as PAPER_GUARD,
+    _as_iter,
+    _first,
+    read_only_refusal,
+    save_private_config,
+)
 
 CONFIG_FILENAME = "trading212.json"
 DEFAULT_BASE_URL = "https://live.trading212.com"
@@ -472,14 +477,6 @@ def _unsupported_market_data(config: Trading212Config, capability: str, *, symbo
     }
 
 
-def _as_iter(value: Any) -> list[Any]:
-    if value is None:
-        return []
-    if isinstance(value, (list, tuple)):
-        return list(value)
-    return [value]
-
-
 def _extract_items(payload: Any) -> list[Any]:
     if isinstance(payload, list):
         return payload
@@ -497,22 +494,6 @@ def _mapping_or_raw(value: Any) -> dict[str, Any]:
     if value is None:
         return {}
     return {"raw": value}
-
-
-def _obj_get(obj: Any, name: str, default: Any = None) -> Any:
-    if obj is None:
-        return default
-    if isinstance(obj, Mapping):
-        return obj.get(name, default)
-    return getattr(obj, name, default)
-
-
-def _first(obj: Any, names: tuple[str, ...], default: Any = None) -> Any:
-    for name in names:
-        value = _obj_get(obj, name, None)
-        if value is not None:
-            return value
-    return default
 
 
 def _position_to_dict(item: Any) -> dict[str, Any]:

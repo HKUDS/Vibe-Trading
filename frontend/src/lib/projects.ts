@@ -1,16 +1,9 @@
+import { downloadBlob } from "@/lib/download";
 import type { IdeaRunLink, NoteExport } from "@/lib/api";
 
 /** Save a note or comparison export the backend rendered, under its own filename. */
 export function downloadExport(exported: NoteExport): void {
-  const url = URL.createObjectURL(new Blob([exported.content], { type: exported.media_type }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = exported.filename;
-  link.style.display = "none";
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
+  downloadBlob(new Blob([exported.content], { type: exported.media_type }), exported.filename);
 }
 
 /** Today as YYYY-MM-DD in the browser's zone: the default "data as of" of a new note. */

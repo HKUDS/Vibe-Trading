@@ -72,7 +72,10 @@ def _cotahist_body() -> str:
 
 
 def test_cotahist_record_is_parsed_with_implied_decimals_and_factor() -> None:
-    records = list(cotahist.parse_text(_cotahist_body()))
+    records = [
+        row for line in _cotahist_body().splitlines()
+        if (row := cotahist.parse_record(line)) is not None
+    ]
     assert len(records) == 4
     first = dict(zip(cotahist._COLUMNS, records[0]))
     assert first["trade_date"] == "2025-01-02"

@@ -1,3 +1,4 @@
+import { errorText } from "./errors";
 import { ChildProcess, spawn } from "node:child_process";
 import {
   createWriteStream,
@@ -534,8 +535,4 @@ function runTaskkill(pid: number): Promise<void> {
     killer.once("exit", () => resolve());
     killer.once("error", () => resolve());
   });
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

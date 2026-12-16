@@ -364,48 +364,6 @@ def build_registry(
     return registry
 
 
-def build_filtered_registry(
-    tool_names: list[str],
-    *,
-    policy: ToolPolicy,
-    include_shell_tools: bool = False,
-    skill_allowlist: list[str] | None = None,
-    background_manager: Any | None = None,
-    background_scope: Any | None = None,
-) -> ToolRegistry:
-    """Build a ToolRegistry with only specified tools.
-
-    Local-tools-only filtered builder. Swarm workers should call
-    :func:`build_swarm_registry` instead so they can opt into remote MCP
-    tools when the operator has configured them. This function is preserved
-    for callers that explicitly want the local-only path.
-
-    Args:
-        tool_names: Tool names to include.
-        include_shell_tools: Whether to include filtered shell execution tools.
-        skill_allowlist: When not ``None``, the ``load_skill`` tool (if
-            whitelisted) is rebuilt to refuse skill names outside this list,
-            so a documented skill boundary is enforced at runtime.
-        background_manager: Shared background task table.
-        background_scope: Owner of the background tasks this registry starts.
-
-    Returns:
-        ToolRegistry containing only the requested tools.
-    """
-    full = build_registry(
-        policy=policy,
-        include_shell_tools=include_shell_tools,
-        background_manager=background_manager,
-        background_scope=background_scope,
-    )
-    return _filter_registry(
-        full,
-        tool_names,
-        include_shell_tools=include_shell_tools,
-        skill_allowlist=skill_allowlist,
-    )
-
-
 def build_swarm_registry(
     tool_names: list[str],
     *,
@@ -537,7 +495,7 @@ def _filter_registry(
     *,
     include_shell_tools: bool,
     skill_allowlist: list[str] | None = None,
-    excluded: Callable[[BaseTool], bool] | None = None,
+    excluded: Callable[[BaseTool], bool],
 ) -> ToolRegistry:
     """Project a full registry down to a whitelist with consistent drop logging."""
     filtered = ToolRegistry(policy=full.policy)
@@ -545,7 +503,7 @@ def _filter_registry(
     filtered.hooks = getattr(full, "hooks", None)
     for name in tool_names:
         tool = full.get(name)
-        if tool is not None and excluded is not None and excluded(tool):
+        if tool is not None and excluded(tool):
             logger.warning("Requested tool %r is excluded from the worker registry.", name)
             continue
         if tool:
@@ -566,4 +524,4 @@ def _filter_registry(
     return filtered
 
 
-__all__ = ["build_registry", "build_filtered_registry", "build_swarm_registry"]
+__all__ = ["build_registry", "build_swarm_registry"]

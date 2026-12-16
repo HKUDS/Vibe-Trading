@@ -8,8 +8,7 @@ verify their publication dates. No returns or labels are used for selection.
 
 from __future__ import annotations
 
-from src.quantlib._panels import _numeric
-from src.quantlib._panels import _check_panel
+from src.quantlib._panels import _check_panel, _numeric, _positive_int
 from collections.abc import Mapping
 from dataclasses import dataclass
 from numbers import Integral, Real
@@ -52,11 +51,6 @@ def _mask(mask: pd.DataFrame | None, reference: pd.DataFrame) -> np.ndarray:
     if not aligned.isin([True, False]).all().all():
         raise ValueError("mask must have boolean values for every factor time/asset")
     return aligned.to_numpy(dtype=bool)
-
-
-def _positive_int(value: int, name: str, minimum: int = 1) -> None:
-    if isinstance(value, bool) or not isinstance(value, Integral) or value < minimum:
-        raise ValueError(f"{name} must be an integer >= {minimum}")
 
 
 def _mapping(value: Mapping[str, pd.DataFrame], name: str) -> None:

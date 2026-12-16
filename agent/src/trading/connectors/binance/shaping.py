@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
+from src.trading.connectors._shared import _obj_get
+
 
 _QUOTE_ASSETS = ("USDT", "USDC", "BUSD", "TUSD", "FDUSD", "BTC", "ETH", "BNB")
 
@@ -17,22 +19,6 @@ def normalize_symbol(symbol: str) -> str:
         if clean.endswith(quote) and len(clean) > len(quote):
             return f"{clean[: -len(quote)]}/{quote}"
     return clean
-
-
-def as_iter(value: Any) -> list[Any]:
-    if value is None:
-        return []
-    if isinstance(value, (list, tuple)):
-        return list(value)
-    return [value]
-
-
-def obj_get(obj: Any, name: str, default: Any = None) -> Any:
-    if obj is None:
-        return default
-    if isinstance(obj, Mapping):
-        return obj.get(name, default)
-    return getattr(obj, name, default)
 
 
 def to_float(value: Any) -> float | None:
@@ -67,29 +53,29 @@ def nonzero_balances(balance: Any) -> list[dict[str, Any]]:
 
 def order_to_dict(item: Any) -> dict[str, Any]:
     return {
-        "order_id": str(obj_get(item, "id", "")),
-        "symbol": obj_get(item, "symbol"),
-        "side": str(obj_get(item, "side", "")),
-        "order_type": str(obj_get(item, "type", "")),
-        "price": obj_get(item, "price"),
-        "quantity": obj_get(item, "amount"),
-        "filled": obj_get(item, "filled"),
-        "remaining": obj_get(item, "remaining"),
-        "status": str(obj_get(item, "status", "")),
-        "time": str(obj_get(item, "timestamp", "")),
+        "order_id": str(_obj_get(item, "id", "")),
+        "symbol": _obj_get(item, "symbol"),
+        "side": str(_obj_get(item, "side", "")),
+        "order_type": str(_obj_get(item, "type", "")),
+        "price": _obj_get(item, "price"),
+        "quantity": _obj_get(item, "amount"),
+        "filled": _obj_get(item, "filled"),
+        "remaining": _obj_get(item, "remaining"),
+        "status": str(_obj_get(item, "status", "")),
+        "time": str(_obj_get(item, "timestamp", "")),
     }
 
 
 def trade_to_dict(item: Any) -> dict[str, Any]:
     return {
-        "trade_id": str(obj_get(item, "id", "")),
-        "order_id": str(obj_get(item, "order", "")),
-        "symbol": obj_get(item, "symbol"),
-        "side": str(obj_get(item, "side", "")),
-        "price": obj_get(item, "price"),
-        "quantity": obj_get(item, "amount"),
-        "cost": obj_get(item, "cost"),
-        "time": str(obj_get(item, "timestamp", "")),
+        "trade_id": str(_obj_get(item, "id", "")),
+        "order_id": str(_obj_get(item, "order", "")),
+        "symbol": _obj_get(item, "symbol"),
+        "side": str(_obj_get(item, "side", "")),
+        "price": _obj_get(item, "price"),
+        "quantity": _obj_get(item, "amount"),
+        "cost": _obj_get(item, "cost"),
+        "time": str(_obj_get(item, "timestamp", "")),
     }
 
 

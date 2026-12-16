@@ -22,6 +22,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 
 from src.api._compat import _api_host, _host_validate_path_param
+from src.api.helpers import finite_float
 from src.api.run_artifacts import (
     EQUITY_CURVE_MAX_POINTS,
     build_run_preview,
@@ -46,21 +47,6 @@ _FACTOR_MAX_ROWS_PER_CSV = 5000
 _FACTOR_MAX_TOTAL_ROWS = 20_000
 _FACTOR_MAX_GROUP_COLUMNS = 100
 
-
-def _finite_float(value: Any) -> Optional[float]:
-    """Parse a finite float, returning ``None`` for invalid values.
-
-    Args:
-        value: Candidate numeric value.
-
-    Returns:
-        Parsed finite float, or ``None``.
-    """
-    try:
-        parsed = float(value)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    return parsed if math.isfinite(parsed) else None
 
 
 def _sanitize_finite_json(value: Any) -> Any:
@@ -147,7 +133,7 @@ def _load_ic_series_csv(path: Path, row_limit: int) -> Tuple[List[Dict[str, Any]
                 date_value = row.get(date_col)
                 if date_value is None:
                     continue
-                ic_value = _finite_float(row.get("IC"))
+                ic_value = finite_float(row.get("IC"))
                 if ic_value is None:
                     continue
                 rows.append({"date": date_value, "ic": ic_value})
@@ -194,7 +180,7 @@ def _load_group_equity_csv(
                     continue
                 parsed: Dict[str, Any] = {"date": date_value}
                 for col in value_cols:
-                    numeric_value = _finite_float(row.get(col))
+                    numeric_value = finite_float(row.get(col))
                     if numeric_value is not None:
                         parsed[col] = numeric_value
                 rows.append(parsed)

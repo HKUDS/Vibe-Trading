@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-from src.config.accessor import get_env_config
-from src.product.tool_policy import ToolPolicy
-
 import cli.commands.dispatch as _cmd_dispatch
 
 import importlib
@@ -75,12 +72,7 @@ _AGENT_DIR = Path(__file__).resolve().parents[1]
 _ENV_PATH = Path.home() / ".vibe-trading" / ".env"
 _PROJECT_ENV_PATH = _AGENT_DIR / ".env"
 _CWD_ENV_PATH = Path.cwd() / ".env"
-# Keep the startup banner informative if registry discovery fails.
-_FALLBACK_SKILLS = 77
-_FALLBACK_TOOLS = 31
-
-# Reuse discovery and session storage across slash commands.
-_BANNER_STATS_CACHE: Dict[str, Any] = {}
+# Reuse session storage across slash commands.
 _SESSION_STORE_CACHE: Any = None
 
 
@@ -108,58 +100,6 @@ def _probe_model_name() -> str:
         pass
     return "unset (use /model to pick one)"
 
-
-def _probe_tool_count() -> int:
-    """Count registered tools without blocking startup on import errors."""
-    try:
-        from src.tools import build_registry
-
-        return len(build_registry(policy=ToolPolicy.from_config(get_env_config())))
-    except Exception:  # noqa: BLE001 — never block startup on stats
-        return _FALLBACK_TOOLS
-
-
-def _probe_skill_count() -> int:
-    """Count bundled + user skills without blocking startup on import errors."""
-    try:
-        from src.product.resources.skills import SkillsLoader
-
-        loader = SkillsLoader()
-        return len(loader.skills)
-    except Exception:  # noqa: BLE001
-        return _FALLBACK_SKILLS
-
-
-def _probe_session_count() -> int:
-    """Count recorded sessions from the SQLite store."""
-    from src.config.paths import get_runtime_root
-
-    db_path = get_runtime_root() / "sessions.db"
-    if not db_path.exists():
-        return 0
-    try:
-        import sqlite3
-
-        with sqlite3.connect(str(db_path)) as conn:
-            row = conn.execute("SELECT COUNT(*) FROM sessions").fetchone()
-            return int(row[0]) if row else 0
-    except Exception:  # noqa: BLE001
-        return 0
-
-
-def _collect_banner_stats(*, refresh: bool = False) -> Dict[str, Any]:
-    """Return the four banner stat values, computing them at most once."""
-    if _BANNER_STATS_CACHE and not refresh:
-        return dict(_BANNER_STATS_CACHE)
-    stats: Dict[str, Any] = {
-        "model": _probe_model_name(),
-        "skills": _probe_skill_count(),
-        "tools": _probe_tool_count(),
-        "sessions": _probe_session_count(),
-    }
-    _BANNER_STATS_CACHE.clear()
-    _BANNER_STATS_CACHE.update(stats)
-    return dict(stats)
 
 
 # Routing helpers
@@ -221,10 +161,9 @@ def _first_existing_env_path() -> Path | None:
 
 
 def _show_banner() -> None:
-    """Print the welcome banner using best-effort stat probes."""
-    stats = _collect_banner_stats()
+    """Print the welcome banner with the configured model."""
     console = get_console()
-    print_banner(console, **stats)
+    print_banner(console, model=_probe_model_name())
     # Advertise connector commands without enabling live profiles (SPEC.md §9 audit).
     console.print(
         "  [dim]Live trading (opt-in, read-only by default): "

@@ -2,10 +2,11 @@
 
 import json
 import os
+import socket
 import tempfile
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 
 def safe_call(obj: Any, name: str, *args: Any, **kwargs: Any) -> Any:
@@ -135,9 +136,56 @@ def broker_float(value: Any, default: float = 0.0) -> float:
     Returns:
         Parsed float or the supplied default.
     """
-    if value is None or value == "":
-        return default
     try:
         return float(value)
     except (TypeError, ValueError):
         return default
+
+
+def _as_iter(value: Any) -> list[Any]:
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple)):
+        return list(value)
+    return [value]
+
+
+def _obj_get(obj: Any, name: str, default: Any = None) -> Any:
+    if obj is None:
+        return default
+    if isinstance(obj, Mapping):
+        return obj.get(name, default)
+    return getattr(obj, name, default)
+
+
+def tcp_port_open(host: str, port: int, timeout: float = 0.5) -> bool:
+    """Check whether a local broker gateway accepts connections.
+
+    Args:
+        host: Gateway hostname.
+        port: Gateway port.
+        timeout: Connection timeout in seconds.
+
+    Returns:
+        Whether the connection succeeded.
+    """
+    try:
+        with socket.create_connection((host, int(port)), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _first(obj: Any, names: tuple[str, ...], default: Any = None) -> Any:
+    for name in names:
+        value = _obj_get(obj, name, None)
+        if value is not None:
+            return value
+    return default
+
+
+def _optional_text(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None

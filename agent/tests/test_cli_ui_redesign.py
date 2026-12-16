@@ -78,7 +78,7 @@ def test_initial_rail_renders_status_line_without_steps() -> None:
 
 def test_banner_renders_large_logo_and_metadata() -> None:
     console = Console(record=True, force_terminal=False, color_system=None, width=100)
-    print_banner(console, model="test-model", skills=1, tools=2, sessions=0, version="9.9.9")
+    print_banner(console, model="test-model", version="9.9.9")
     out = console.export_text()
 
     assert "__      ___ _" in out

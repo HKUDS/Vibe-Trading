@@ -7,6 +7,8 @@ import uuid
 from typing import Any
 
 from src.trading.connectors.etoro.client import (
+    _base_payload,
+    _error,
     EtoroAPIError,
     EtoroConfig,
     execution_root,
@@ -15,18 +17,6 @@ from src.trading.connectors.etoro.client import (
     positions_root,
 )
 from src.trading.connectors.etoro.instruments import resolve_instrument_id, _looks_like_ticker
-
-
-def _base(cfg: EtoroConfig) -> dict[str, Any]:
-    return {
-        "profile": cfg.profile,
-        "environment": cfg.environment,
-        "paper_guard": "path_separated_key_bound",
-    }
-
-
-def _order_error(cfg: EtoroConfig, message: str, **extra: Any) -> dict[str, Any]:
-    return {"status": "error", "error": message, **_base(cfg), **extra}
 
 
 def place_order(
@@ -46,25 +36,25 @@ def place_order(
     cfg = config or load_config()
     clean_side = str(side or "").strip().lower()
     if clean_side not in ("buy", "sell"):
-        return _order_error(cfg, "side must be 'buy' or 'sell'", symbol=symbol)
+        return _error(cfg, "side must be 'buy' or 'sell'", symbol=symbol)
 
     has_qty = quantity is not None
     has_notional = notional is not None
     if has_qty == has_notional:
-        return _order_error(cfg, "exactly one of quantity or notional is required", symbol=symbol, side=clean_side)
+        return _error(cfg, "exactly one of quantity or notional is required", symbol=symbol, side=clean_side)
 
     clean_type = str(order_type or "market").strip().lower()
     if clean_type not in ("market", "limit"):
-        return _order_error(cfg, "order_type must be 'market' or 'limit'", symbol=symbol, side=clean_side)
+        return _error(cfg, "order_type must be 'market' or 'limit'", symbol=symbol, side=clean_side)
     if clean_type == "limit" and limit_price is None:
         # eToro limit orders are MIT orders keyed on TriggerRate; without one
         # the order rests untriggered while looking accepted.
-        return _order_error(cfg, "limit orders require limit_price", symbol=symbol, side=clean_side)
+        return _error(cfg, "limit orders require limit_price", symbol=symbol, side=clean_side)
 
     try:
         instrument_ref = _order_instrument_ref(symbol, cfg)
     except EtoroAPIError as exc:
-        return _order_error(cfg, str(exc), symbol=symbol, side=clean_side)
+        return _error(cfg, str(exc), symbol=symbol, side=clean_side)
 
     body: dict[str, Any] = {
         "action": "open",
@@ -87,13 +77,13 @@ def place_order(
     try:
         payload = make_client(cfg).request("POST", path, json_body=body, request_id=req_id)
     except EtoroAPIError as exc:
-        return _order_error(cfg, str(exc), symbol=symbol, side=clean_side, request_id=req_id)
+        return _error(cfg, str(exc), symbol=symbol, side=clean_side, request_id=req_id)
 
     order_id = _extract_order_id(payload)
     instrument_id = instrument_ref.get("instrumentId")
     return {
         "status": "ok",
-        **_base(cfg),
+        **_base_payload(cfg),
         "symbol": symbol,
         "instrument_id": instrument_id,
         "side": clean_side,
@@ -117,18 +107,18 @@ def cancel_order(
     cfg = config or load_config()
     clean_id = str(order_id or "").strip()
     if not clean_id:
-        return _order_error(cfg, "order_id is required", symbol=symbol)
+        return _error(cfg, "order_id is required", symbol=symbol)
 
     req_id = (request_id or str(uuid.uuid4())).strip()
     path = f"{execution_root(cfg)}/orders/{clean_id}"
     try:
         payload = make_client(cfg).request("DELETE", path, request_id=req_id)
     except EtoroAPIError as exc:
-        return _order_error(cfg, str(exc), order_id=clean_id, symbol=symbol, request_id=req_id)
+        return _error(cfg, str(exc), order_id=clean_id, symbol=symbol, request_id=req_id)
 
     return {
         "status": "ok",
-        **_base(cfg),
+        **_base_payload(cfg),
         "order_id": clean_id,
         "symbol": symbol,
         "request_id": req_id,
@@ -149,10 +139,10 @@ def close_position(
     cfg = config or load_config()
     pos_id = str(position_id).strip()
     if not pos_id:
-        return _order_error(cfg, "position_id is required")
+        return _error(cfg, "position_id is required")
 
     if instrument_id is None:
-        return _order_error(
+        return _error(
             cfg,
             "instrument_id is required by the eToro close-position contract",
             position_id=pos_id,
@@ -160,18 +150,18 @@ def close_position(
     try:
         clean_instrument_id = int(instrument_id)
     except (TypeError, ValueError, OverflowError):
-        return _order_error(cfg, "instrument_id must be a positive integer", position_id=pos_id)
+        return _error(cfg, "instrument_id must be a positive integer", position_id=pos_id)
     if clean_instrument_id <= 0:
-        return _order_error(cfg, "instrument_id must be a positive integer", position_id=pos_id)
+        return _error(cfg, "instrument_id must be a positive integer", position_id=pos_id)
 
     body: dict[str, Any] = {"InstrumentId": clean_instrument_id}
     if units_to_close is not None:
         try:
             clean_units = float(units_to_close)
         except (TypeError, ValueError, OverflowError):
-            return _order_error(cfg, "units_to_close must be a finite positive number", position_id=pos_id)
+            return _error(cfg, "units_to_close must be a finite positive number", position_id=pos_id)
         if not math.isfinite(clean_units) or clean_units <= 0:
-            return _order_error(cfg, "units_to_close must be a finite positive number", position_id=pos_id)
+            return _error(cfg, "units_to_close must be a finite positive number", position_id=pos_id)
         body["UnitsToDeduct"] = clean_units
 
     req_id = (request_id or str(uuid.uuid4())).strip()
@@ -179,11 +169,11 @@ def close_position(
     try:
         payload = make_client(cfg).request("POST", path, json_body=body, request_id=req_id)
     except EtoroAPIError as exc:
-        return _order_error(cfg, str(exc), position_id=pos_id, request_id=req_id)
+        return _error(cfg, str(exc), position_id=pos_id, request_id=req_id)
 
     return {
         "status": "ok",
-        **_base(cfg),
+        **_base_payload(cfg),
         "position_id": pos_id,
         "units_to_close": units_to_close,
         "request_id": req_id,
@@ -203,16 +193,16 @@ def cancel_close_order(
     cfg = config or load_config()
     clean_id = str(order_id or "").strip()
     if not clean_id:
-        return _order_error(cfg, "order_id is required")
+        return _error(cfg, "order_id is required")
 
     req_id = (request_id or str(uuid.uuid4())).strip()
     path = f"{execution_v1_root(cfg)}/market-close-orders/{clean_id}"
     try:
         payload = make_client(cfg).request("DELETE", path, request_id=req_id)
     except EtoroAPIError as exc:
-        return _order_error(cfg, str(exc), order_id=clean_id, request_id=req_id)
+        return _error(cfg, str(exc), order_id=clean_id, request_id=req_id)
 
-    return {"status": "ok", **_base(cfg), "order_id": clean_id, "request_id": req_id, "raw": payload}
+    return {"status": "ok", **_base_payload(cfg), "order_id": clean_id, "request_id": req_id, "raw": payload}
 
 
 def edit_position_stops(
@@ -231,7 +221,7 @@ def edit_position_stops(
     cfg = config or load_config()
     pos_id = str(position_id).strip()
     if not pos_id:
-        return _order_error(cfg, "position_id is required")
+        return _error(cfg, "position_id is required")
     if (
         stop_loss is None
         and take_profit is None
@@ -239,31 +229,31 @@ def edit_position_stops(
         and not clear_stop_loss
         and not clear_take_profit
     ):
-        return _order_error(
+        return _error(
             cfg,
             "at least one stop-loss/take-profit update is required",
         )
     if stop_loss is not None and clear_stop_loss:
-        return _order_error(cfg, "stop_loss and clear_stop_loss are mutually exclusive")
+        return _error(cfg, "stop_loss and clear_stop_loss are mutually exclusive")
     if take_profit is not None and clear_take_profit:
-        return _order_error(cfg, "take_profit and clear_take_profit are mutually exclusive")
+        return _error(cfg, "take_profit and clear_take_profit are mutually exclusive")
 
     body: dict[str, Any] = {}
     if stop_loss is not None:
         try:
             value = float(stop_loss)
         except (TypeError, ValueError, OverflowError):
-            return _order_error(cfg, "stop_loss must be a finite positive rate")
+            return _error(cfg, "stop_loss must be a finite positive rate")
         if not math.isfinite(value) or value <= 0:
-            return _order_error(cfg, "stop_loss must be a finite positive rate")
+            return _error(cfg, "stop_loss must be a finite positive rate")
         body["stopLossRate"] = value
     if take_profit is not None:
         try:
             value = float(take_profit)
         except (TypeError, ValueError, OverflowError):
-            return _order_error(cfg, "take_profit must be a finite positive rate")
+            return _error(cfg, "take_profit must be a finite positive rate")
         if not math.isfinite(value) or value <= 0:
-            return _order_error(cfg, "take_profit must be a finite positive rate")
+            return _error(cfg, "take_profit must be a finite positive rate")
         body["takeProfitRate"] = value
     if trailing_stop_loss is not None:
         body["stopLossType"] = "trailing" if trailing_stop_loss else "fixed"
@@ -277,9 +267,9 @@ def edit_position_stops(
     try:
         payload = make_client(cfg).request("PATCH", path, json_body=body, request_id=req_id)
     except EtoroAPIError as exc:
-        return _order_error(cfg, str(exc), position_id=pos_id, request_id=req_id)
+        return _error(cfg, str(exc), position_id=pos_id, request_id=req_id)
 
-    return {"status": "ok", **_base(cfg), "position_id": pos_id, "request_id": req_id, "raw": payload}
+    return {"status": "ok", **_base_payload(cfg), "position_id": pos_id, "request_id": req_id, "raw": payload}
 
 
 def _order_instrument_ref(symbol: str, cfg: EtoroConfig) -> dict[str, Any]:

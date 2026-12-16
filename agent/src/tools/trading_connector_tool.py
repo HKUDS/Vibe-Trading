@@ -12,6 +12,7 @@ from typing import Any
 
 from src.agent.tools import BaseTool
 from src.tools._arguments import boolean_argument
+from src.trading.connectors._shared import _optional_text as _connection
 from src.trading.profiles import (
     list_profiles,
     load_selected_profile_id,
@@ -48,13 +49,6 @@ from src.trading.service import (
 
 def _json_result(payload: dict[str, Any]) -> str:
     return json.dumps(payload, ensure_ascii=False)
-
-
-def _connection(value: Any) -> str | None:
-    if value is None:
-        return None
-    text = str(value).strip()
-    return text or None
 
 
 class InvalidTradingArgument(ValueError):
