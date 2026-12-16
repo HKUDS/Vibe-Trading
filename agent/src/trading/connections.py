@@ -148,6 +148,11 @@ class TradingConnection:
         return self.binding_revision.startswith("pending-")
 
     @property
+    def credentials_partial(self) -> bool:
+        """Return whether required fields are missing from the saved credentials."""
+        return self.binding_revision.startswith("partial-")
+
+    @property
     def vault_bound(self) -> bool:
         """Return whether the metadata records a committed vault binding."""
         return self.binding_revision.startswith("vault-")
@@ -223,6 +228,15 @@ class ConnectionStore:
                 return connection
         raise ValueError(f"unknown local connection: {target or '?'}")
 
+    def _locked(self):
+        from src.projects.files import locked
+
+        return locked(self.path.with_suffix(self.path.suffix + ".lock"))
+
+    def _replace(self, rows, connection):
+        others = [row for row in rows if row.id != connection.id]
+        self._write(sorted([*others, connection], key=lambda row: (row.created_at, row.id)))
+
     def save(self, connection: TradingConnection) -> TradingConnection:
         """Validate and persist a connection, replacing any row with its id.
 
@@ -237,10 +251,14 @@ class ConnectionStore:
                 invalid id, an ineligible profile, or an unusable label.
         """
         validated = self._parse(asdict(connection))
-        rows = [row for row in self.list() if row.id != validated.id]
-        rows.append(validated)
-        self._write(sorted(rows, key=lambda row: (row.created_at, row.id)))
-        return validated
+        with self._locked():
+            rows = self.list()
+            previous = next((row for row in rows if row.id == validated.id), None)
+            if previous and (previous.binding_revision != validated.binding_revision
+                             or previous.created_at != validated.created_at):
+                raise ValueError("Connection changed. Reload before editing.")
+            self._replace(rows, validated)
+            return validated
 
     def create(self, connection_id: str, profile_id: str, label: str) -> TradingConnection:
         """Create a new connection instance.
@@ -313,25 +331,39 @@ class ConnectionStore:
         connection = self.get(connection_id)
         return self.save(replace(connection, account_ref=validate_account_ref(account_ref)))
 
-    def save_credentials(self, connection_id: str, values: dict[str, str]) -> None:
+    def save_credentials(self, connection: TradingConnection, values: dict[str, str]) -> None:
         """Retire the previous report scope before changing vault credentials.
 
         Args:
-            connection_id: Connection whose credentials will change.
+            connection: Connection shown when the credentials were requested.
             values: Connector fields supplied by its owner.
 
         Raises:
             RuntimeError: Vault unavailable or credentials could not be stored.
             ValueError: Unknown connection or stale credential update.
         """
-        if not any(value.strip() for value in values.values()):
-            return
-        pending = self.save(replace(self.get(connection_id), binding_revision="pending-" + uuid4().hex))
-        self.credentials.save(connection_id, values)
-        current = self.get(connection_id)
-        if current.binding_revision != pending.binding_revision:
-            raise ValueError("Connection changed while saving credentials. Check the connection and retry.")
-        self.save(replace(current, binding_revision=uuid4().hex))
+        supplied = {name for name, value in values.items() if value.strip()}
+        with self._locked():
+            if self.get(connection.id) != connection:
+                raise ValueError("Connection changed. Reload before saving credentials.")
+            catalog = credential_field_catalog(connection.profile_id)
+            if not set(values).issubset({field["name"] for field in catalog}):
+                raise ValueError("credential payload contains fields not declared by the connector")
+            required = {field["name"] for field in catalog if field.get("required", True)}
+            if connection.credentials_pending and (not supplied or not required.issubset(supplied)):
+                raise ValueError("Credential update interrupted. Re-enter all required fields together.")
+            if not supplied:
+                return
+            rows = self.list()
+            # Invalidate reports before the first non-atomic vault write. A failed
+            # write leaves the connection pending until a complete retry.
+            self._replace(rows, replace(connection, binding_revision="pending-" + uuid4().hex))
+            self.credentials.save(connection.id, values)
+            remaining = required - supplied
+            status = self.credentials.status(connection.id, remaining) if remaining else {}
+            complete = all(status.get(name) for name in remaining)
+            prefix = "vault-" if complete else "partial-"
+            self._replace(rows, replace(connection, binding_revision=prefix + uuid4().hex))
 
     def delete(self, connection_id: str) -> None:
         """Delete a connection and any secrets stored for it.
@@ -342,10 +374,11 @@ class ConnectionStore:
         Raises:
             ValueError: If no stored connection has that id.
         """
-        connection = self.get(connection_id)
-        fields = credential_fields(connection.profile_id)
-        self.credentials.delete(connection.id, fields)
-        self._write([row for row in self.list() if row.id != connection.id])
+        with self._locked():
+            connection = self.get(connection_id)
+            fields = credential_fields(connection.profile_id)
+            self.credentials.delete(connection.id, fields)
+            self._write([row for row in self.list() if row.id != connection.id])
 
     def public_list(self) -> list[dict[str, Any]]:
         """Return UI-facing rows for every stored connection.
@@ -421,7 +454,7 @@ class ConnectionStore:
         if credential_ref != expected_ref:
             raise ValueError("connection credential_ref does not match its local transport")
         revision = raw.get("binding_revision", "")
-        if not isinstance(revision, str) or (revision and not re.fullmatch(r"(pending-|vault-)?[0-9a-f]{32}", revision)):
+        if not isinstance(revision, str) or (revision and not re.fullmatch(r"(pending-|vault-|partial-)?[0-9a-f]{32}", revision)):
             raise ValueError("invalid connection binding revision")
         account_ref = validate_account_ref(raw.get("account_ref"))
         if account_ref and not requires_account_selection(profile):

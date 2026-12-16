@@ -97,6 +97,8 @@ def _sdk_config(
     direct_secret_fields = set(fields).intersection(options)
     if direct_secret_fields:
         raise ValueError("connection-scoped credentials must come from the OS credential vault")
+    if connection.credentials_pending:
+        raise ValueError("Credential update interrupted. Re-enter all required fields together.")
     try:
         credentials = store.credentials.load(connection.id, fields) if fields else {}
     except RuntimeError:
@@ -105,6 +107,8 @@ def _sdk_config(
         # actionable keyring installation error at the credential endpoint.
         credentials = {}
     if not credentials:
+        if connection.vault_bound or connection.credentials_partial:
+            raise ValueError("Saved credentials unavailable. Unlock the OS vault or re-enter the credentials.")
         return module.build_config(profile.config, options)
 
     required = {str(field["name"]) for field in credential_field_catalog(profile.id) if field.get("required", True)}

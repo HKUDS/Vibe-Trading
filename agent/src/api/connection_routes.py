@@ -198,9 +198,7 @@ def register_connection_routes(app: FastAPI) -> None:
             instance = store()
             connection = instance.get(connection_id)
             allowed = set(credential_fields(connection.profile_id))
-            if not set(payload.values).issubset(allowed):
-                raise ValueError("credential payload contains fields not declared by the connector")
-            instance.save_credentials(connection.id, payload.values)
+            instance.save_credentials(connection, payload.values)
             return {
                 "status": "ok",
                 "credential_status": instance.credentials.status(

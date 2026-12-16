@@ -820,9 +820,90 @@ def test_changing_vault_credentials_retires_report_scope_without_exposing_values
         assert service.snapshot_by_id(sid) is None
 
     monkeypatch.setattr(registry.credentials, "save", save)
-    registry.save_credentials("binance", {"api_key": "synthetic-value"})
+    registry.save_credentials(registry.get("binance"), {"api_key": "synthetic-value", "api_secret": "synthetic-secret"})
     assert not registry.get("binance").credentials_pending
     assert "binding_revision" not in registry.get("binance").to_dict()
     assert "synthetic-value" not in registry.path.read_text()
     assert service.snapshot_by_id(sid) is None
     assert not list(service.report_history())
+
+
+def test_setup_tracks_complete_vault_writes_without_reading_secrets(client, monkeypatch):
+    from src.setup_status import _broker
+    from src.trading.connections import ConnectionStore
+    from src.trading.connectors.alpaca import sdk
+    from src.trading.credentials import CredentialStore
+    from tests.test_connection_routes import _MemoryCredentials
+
+    monkeypatch.setattr(sdk.tap_forward, "tap_enabled", lambda: False)
+    monkeypatch.setattr(sdk, "load_config", lambda: sdk.AlpacaConfig())
+    vault = _MemoryCredentials()
+    store = ConnectionStore(credential_store=CredentialStore(vault))
+    original = store.create("paper", "alpaca-paper-sdk", "Paper")
+    store.save_credentials(store.get("paper"), {"api_key": "example"})
+    assert _broker()[0] == "incomplete"
+    store.save_credentials(store.get("paper"), {"secret_key": "example"})
+    with monkeypatch.context() as patch:
+        patch.setattr(CredentialStore, "backend", property(lambda self: pytest.fail("setup opened the vault")))
+        assert _broker() == ("configured", "readonly_connection_saved")
+    with pytest.raises(ValueError, match="Connection changed"):
+        store.save(original)
+    with pytest.raises(ValueError, match="Connection changed"):
+        store.save_credentials(original, {"api_key": "stale"})
+    assert store.get("paper").vault_bound
+    assert "binding_revision" not in store.get("paper").to_dict()
+    assert "example" not in store.path.read_text()
+
+    def interrupted(*args):
+        raise RuntimeError("write interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(vault, "set_password", interrupted)
+        with pytest.raises(RuntimeError, match="interrupted"):
+            store.save_credentials(store.get("paper"), {"api_key": "replacement"})
+    assert _broker()[0] == "incomplete"
+    with pytest.raises(ValueError, match="required fields"):
+        store.save_credentials(store.get("paper"), {"secret_key": "example"})
+    store.save_credentials(store.get("paper"), {"api_key": "replacement", "secret_key": "example"})
+    assert _broker()[0] == "configured"
+
+
+def test_vault_outage_does_not_switch_accounts(client, monkeypatch):
+    from src.trading.connections import ConnectionStore
+    from src.trading.connectors.alpaca import sdk
+    from src.trading.credentials import CredentialStore
+    from src.trading.profiles import profile_by_id
+    from src.trading.service import _sdk_config
+    from tests.test_connection_routes import _MemoryCredentials
+
+    store = ConnectionStore(credential_store=CredentialStore(_MemoryCredentials()))
+    store.create("paper", "alpaca-paper-sdk", "Paper")
+    profile = profile_by_id("alpaca-paper-sdk")
+    monkeypatch.setattr(sdk, "build_config", lambda *args: "legacy")
+    monkeypatch.setattr(CredentialStore, "load", lambda *args: {})
+    assert _sdk_config(profile, sdk, {"connection_id": "paper"}) == "legacy"
+    store.save_credentials(store.get("paper"), {"api_key": "example", "secret_key": "example"})
+    with pytest.raises(ValueError, match="Unlock"):
+        _sdk_config(profile, sdk, {"connection_id": "paper"})
+
+    def unavailable(*args):
+        raise RuntimeError("vault offline")
+
+    monkeypatch.setattr(CredentialStore, "load", unavailable)
+    with pytest.raises(ValueError, match="Unlock"):
+        _sdk_config(profile, sdk, {"connection_id": "paper"})
+
+
+def test_unbound_latest_snapshot_is_retired_on_vault_change(tmp_path, monkeypatch):
+    service, _ = _pinned_service(tmp_path, "300")
+    snapshot = service.refresh()
+    legacy = dict(snapshot, snapshot_id="old-snapshot", created_at="2099-01-01T00:00:00+00:00")
+    service.store.save_snapshot(legacy)
+    assert service.latest()["snapshot_id"] == "old-snapshot"
+    assert service.export_csv()
+    registry = service.settings_store.connection_store
+    monkeypatch.setattr(registry.credentials, "save", lambda *args: None)
+    registry.save_credentials(registry.get("binance"), {"api_key": "example", "api_secret": "example"})
+    assert service.latest() is None
+    assert service.export_csv() == ""
+    assert service.store.get("old-snapshot") == legacy

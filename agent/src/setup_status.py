@@ -131,7 +131,7 @@ def _broker():
             return "incomplete", "portfolio_reads_unavailable"
         if requires_account_selection(profile) and not connection.account_ref:
             return "incomplete", "select_account"
-        if _missing_sdk_credentials(connection, profile):
+        if connection.credentials_partial or _missing_sdk_credentials(connection, profile):
             return "incomplete", "credentials_required"
     return "configured", "readonly_connection_saved"
 

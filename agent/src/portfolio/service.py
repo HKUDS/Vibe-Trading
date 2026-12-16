@@ -621,9 +621,15 @@ class PortfolioService:
         compatibility_by_source = {}
         for source in enabled_sources:
             try:
-                _, profile = self._connection_profile(source)
+                connection, profile = self._connection_profile(source)
             except ValueError:
+                if source.source_kind == "connection":
+                    return None
                 continue
+            # A legacy snapshot has no binding digest. Keep the old display
+            # only while the owner has not changed the saved credentials.
+            if scope is None and connection.binding_revision:
+                return None
             compatibility_by_source[source.id] = profile_compatibility(profile)
         snapshot["accounts"] = [
             {
