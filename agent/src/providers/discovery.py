@@ -70,14 +70,22 @@ def _model_list_url(base_url: str) -> str:
 def _validate_model_base_url(base_url: str) -> str:
     """Accept HTTP(S) provider endpoints without embedded URL credentials."""
     normalized = base_url.strip().rstrip("/")
-    parsed = urlsplit(normalized)
+    try:
+        parsed = urlsplit(normalized)
+        # urllib only validates ports when the port property is read.
+        port = parsed.port
+    except ValueError:
+        raise ValueError("Invalid provider address or port") from None
     if (
-        parsed.scheme not in {"http", "https"}
+        port == 0
+        or any(char.isspace() or ord(char) < 32 for char in normalized)
+        or parsed.scheme not in {"http", "https"}
         or not parsed.hostname
         or parsed.username is not None
         or parsed.password is not None
+        or "?" in normalized or "#" in normalized
     ):
-        raise ValueError("Provider base URL must be an HTTP(S) URL without embedded credentials")
+        raise ValueError("Provider base URL must be an HTTP(S) URL without embedded credentials, query or fragment")
     return normalized
 
 

@@ -21,7 +21,7 @@ import {
  * expandable configuration panel per channel (credentials, connection test,
  * non-destructive enable toggle) backed by GET /channels/config.
  */
-export function ChannelSettings() {
+export function ChannelSettings({ onChanged }: { onChanged?: () => void }) {
   const { t } = useTranslation();
   const [channelStatus, setChannelStatus] = useState<ChannelRuntimeStatus | null>(null);
   const [channelsConfig, setChannelsConfig] = useState<ChannelsConfigResponse | null>(null);
@@ -75,6 +75,7 @@ export function ChannelSettings() {
 
   /** Re-read runtime status + config after a panel save/toggle (hot-applied). */
   const refreshAfterChange = useCallback(async () => {
+    onChanged?.();
     const [statusResult, configResult] = await Promise.allSettled([
       api.getChannelStatus(),
       api.getChannelsConfig(),
@@ -86,7 +87,7 @@ export function ChannelSettings() {
     } else {
       setConfigFailed(true);
     }
-  }, []);
+  }, [onChanged]);
 
   const refreshChannelStatus = async () => {
     setChannelRefreshing(true);
@@ -112,6 +113,7 @@ export function ChannelSettings() {
     try {
       const updated = action === "start" ? await api.startChannels() : await api.stopChannels();
       setChannelStatus(updated);
+      onChanged?.();
       toast.success(action === "start" ? t("settings.channels.started") : t("settings.channels.stoppedToast"));
     } catch (error) {
       toast.error(`${action === "start" ? t("settings.channels.startFailed") : t("settings.channels.stopFailed")}: ${error instanceof Error ? error.message : t("settings.unknownError", { defaultValue: "Unknown error" })}`);

@@ -799,6 +799,14 @@ describe("ChannelSettings config panel", () => {
     expect(screen.queryByText(/Register on the QQ Open Platform/)).not.toBeInTheDocument();
   });
 
+  it("requests SMTP checks explicitly while preserving two-way checks", async () => {
+    await renderEmailExpanded();
+    fireEvent.click(screen.getByRole("button", {name: "Test sending only (SMTP)"}));
+    await waitFor(() => expect(apiMock.testChannel).toHaveBeenCalledWith("email", {smtp_only: true}));
+    fireEvent.click(screen.getByRole("button", {name: "Test connection (IMAP + SMTP)"}));
+    await waitFor(() => expect(apiMock.testChannel).toHaveBeenLastCalledWith("email", undefined));
+  });
+
   it("renders every Email field from the backend help_keys with localized labels", async () => {
     await renderEmailExpanded();
 

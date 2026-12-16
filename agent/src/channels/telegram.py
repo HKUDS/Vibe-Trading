@@ -13,19 +13,7 @@ from typing import Any, Literal
 from urllib.parse import urlparse
 
 from pydantic import Field, field_validator, model_validator
-from telegram import (
-    BotCommand,
-    InlineKeyboardButton,
-    InlineKeyboardMarkup,
-    ReactionTypeEmoji,
-    ReplyParameters,
-    Update,
-)
-from telegram.error import BadRequest, NetworkError, TimedOut
-from telegram.ext import Application, CallbackQueryHandler, ContextTypes, MessageHandler, filters
-from telegram.request import HTTPXRequest
-
-from src.channels.bus.events import OutboundMessage
+from src.channels.bus.events import DeliveryReceipt, OutboundMessage
 from src.channels.bus.queue import MessageBus
 from src.channels.base import BaseChannel
 
@@ -33,6 +21,26 @@ from src.channels.utils import get_media_dir
 from pydantic import BaseModel
 from src.channels.utils import validate_url_target
 from src.channels.utils import split_message
+
+try:
+    from telegram import (
+        BotCommand,
+        InlineKeyboardButton,
+        InlineKeyboardMarkup,
+        ReactionTypeEmoji,
+        ReplyParameters,
+        Update,
+    )
+    from telegram.error import BadRequest, NetworkError, TimedOut
+    from telegram.ext import Application, CallbackQueryHandler, ContextTypes, MessageHandler, filters
+    from telegram.request import HTTPXRequest
+except ModuleNotFoundError as exc:
+    if exc.name != "telegram":
+        raise
+    # Keep configuration and destination metadata readable in a base install.
+    TELEGRAM_AVAILABLE = False
+else:
+    TELEGRAM_AVAILABLE = True
 
 TELEGRAM_MAX_MESSAGE_LEN = 4000  # Telegram message character limit
 # Telegram's actual API limit is 4096; we split raw markdown at 4000 as a
@@ -464,7 +472,7 @@ class TelegramChannel(BaseChannel):
         BotCommand("dream_log", "Show the latest Dream memory change"),
         BotCommand("dream_restore", "Restore Dream memory to an earlier version"),
         BotCommand("help", "Show available commands"),
-    ]
+    ] if TELEGRAM_AVAILABLE else []
 
     # Regex for slash commands routed to AgentRuntime via ``_forward_command``.
     # Hyphenated ``dream-*`` commands stay on a separate handler (below).
@@ -526,11 +534,11 @@ class TelegramChannel(BaseChannel):
 
     async def start(self) -> None:
         """Start the Telegram bot."""
+        if not TELEGRAM_AVAILABLE:
+            raise RuntimeError("Telegram dependencies not installed. Run: pip install 'vibe-trading-ai[telegram]'")
         if not self.config.token:
             self.logger.error("bot token not configured")
             return
-
-        self._running = True
 
         proxy = self.config.proxy or None
 
@@ -635,7 +643,9 @@ class TelegramChannel(BaseChannel):
                 error_callback=self._on_polling_error,
             )
 
-        # Keep running until stopped
+        # The manager cancels connecting adapters before tearing them down.
+        # Advertise readiness only once the actual listener is up.
+        self._running = True
         while self._running:
             await asyncio.sleep(1)
 
@@ -659,9 +669,14 @@ class TelegramChannel(BaseChannel):
 
         if self._app:
             self.logger.info("Stopping bot...")
-            await self._app.updater.stop()
-            await self._app.stop()
+            if self._app.updater.running:
+                await self._app.updater.stop()
+            if self._app.running:
+                await self._app.stop()
             await self._app.shutdown()
+            # Application.shutdown() is a no-op if initialize() was cancelled
+            # during getMe, after the bot had already opened its HTTP clients.
+            await self._app.bot.shutdown()
             self._app = None
 
     @staticmethod
@@ -746,6 +761,24 @@ class TelegramChannel(BaseChannel):
                 return False
             self.logger.debug("sendRichMessage failed: %s", exc)
             return False
+
+    async def send_with_receipt(self, msg: OutboundMessage) -> DeliveryReceipt:
+        """Send a proactive text message with explicit provider acknowledgement.
+
+        Args:
+            msg: Destination and final text, independent of chat streaming.
+
+        Returns:
+            Receipt after every part was acknowledged.
+
+        Raises:
+            DeliveryFailure: The client is unavailable or the send is unconfirmed.
+        """
+        from src.channels.delivery import DeliveryFailure, send_text
+
+        if self._app is None:
+            raise DeliveryFailure("not_ready")
+        return await send_text(msg, self.config, bot=self._app.bot)
 
     async def send(self, msg: OutboundMessage) -> None:
         """Send a message through Telegram."""

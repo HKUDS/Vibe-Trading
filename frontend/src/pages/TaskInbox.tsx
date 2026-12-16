@@ -1,9 +1,10 @@
 import type { ParseKeys } from "i18next";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { Inbox, RefreshCw } from "lucide-react";
 import { DeskMarkdown } from "@/components/desk/DeskMarkdown";
+import { NotificationHistory } from "@/components/settings/NotificationPanel";
 import { request } from "@/lib/api";
 
 type Rule = {
@@ -199,9 +200,26 @@ function Result({ item }: { item: Item }) {
 
 export function TaskInbox() {
   const { t } = useTranslation();
+  const [params, setParams] = useSearchParams();
+  const ticket = params.get("task") ?? "";
+  const focused = useRef<HTMLElement>(null);
+  function leaveTicket() {
+    if (!ticket) return;
+    const next = new URLSearchParams(params);
+    next.delete("task");
+    setParams(next, { replace: true });
+  }
   const [view, filter] = useState("all");
   const [offset, page] = useState(0);
-  const [feed, setFeed] = useState<Feed>();
+  const [loaded, setLoaded] = useState<{ ticket: string; data: Feed }>();
+  const feed = loaded?.ticket === ticket ? loaded.data : undefined;
+  const hasTicket = !!ticket && feed?.items[0]?.id === ticket;
+  useLayoutEffect(() => {
+    if (hasTicket) {
+      focused.current?.focus({ preventScroll: true });
+      focused.current?.scrollIntoView?.({ block: "center" });
+    }
+  }, [ticket, hasTicket]);
   const [rev, refresh] = useState(0);
   const [form, show] = useState("");
   const [busy, setBusy] = useState(false);
@@ -220,14 +238,21 @@ export function TaskInbox() {
       let wait = 20000;
       try {
         const data = await request<Feed>(
-          `/api/inbox?view=${view}&offset=${offset}&limit=${pageSize}`,
+          ticket ? `/api/inbox?ticket=${encodeURIComponent(ticket)}&limit=1`
+            : `/api/inbox?view=${view}&offset=${offset}&limit=${pageSize}`,
         );
         if (!live) return;
-        if (offset && offset >= data.total) {
+        if (!ticket && offset && offset >= data.total) {
           page(0);
           return;
         }
-        setFeed(data);
+        // An older server may ignore the filter. Never present a different task.
+        if (ticket && data.items.some(item => item.id !== ticket)) {
+          setLoaded(undefined);
+          fail(true);
+          return;
+        }
+        setLoaded({ ticket, data });
         fail(false);
         if (workerChange && data.worker === (workerChange === "start"))
           changing("");
@@ -239,7 +264,10 @@ export function TaskInbox() {
         )
           wait = 1800;
       } catch {
-        if (live) fail(true);
+        if (live) {
+          if (ticket) setLoaded(undefined);
+          fail(true);
+        }
       } finally {
         if (live && !document.hidden) timer = window.setTimeout(load, wait);
       }
@@ -255,7 +283,7 @@ export function TaskInbox() {
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", focus);
     };
-  }, [view, offset, rev, workerChange]);
+  }, [view, offset, rev, workerChange, ticket]);
   useEffect(() => {
     if (!workerChange || (workerChange === "stop" && feed?.stopping)) return;
     const id = window.setTimeout(() => {
@@ -275,6 +303,7 @@ export function TaskInbox() {
       );
       if (res.requested) changing(res.requested);
       if (res.id) {
+        leaveTicket();
         mark(res.id);
         filter("all");
         page(0);
@@ -404,6 +433,7 @@ export function TaskInbox() {
           )}
         </div>
       )}
+      <NotificationHistory />
       {(error || actionError) && (
         <p
           role={actionError ? "alert" : "status"}
@@ -642,14 +672,15 @@ export function TaskInbox() {
         {(["all", "attention", "active", "history"] as const).map((k) => (
           <button
             key={k}
-            aria-pressed={view === k}
+            aria-pressed={!ticket && view === k}
             className={
               "rounded-md px-2 py-1 text-xs " +
-              (view === k
+              (!ticket && view === k
                 ? "bg-muted font-semibold"
                 : "text-muted-foreground hover:bg-muted")
             }
             onClick={() => {
+              leaveTicket();
               filter(k);
               page(0);
             }}
@@ -662,7 +693,7 @@ export function TaskInbox() {
       {!feed && !error && <p>{t("desk.loading")}</p>}
       {feed?.total === 0 && (
         <p className="py-3 text-center text-sm text-muted-foreground">
-          {t("inbox.empty")}
+          {t(ticket ? "notices.resultUnavailable" : "inbox.empty")}
         </p>
       )}
       <div className="divide-y">
@@ -675,7 +706,9 @@ export function TaskInbox() {
           return (
             <article
               key={item.kind + item.id}
-              className={"py-3 " + (item.id === highlight ? "bg-muted/40" : "")}
+              ref={hasTicket ? focused : undefined}
+              tabIndex={hasTicket ? -1 : undefined}
+              className={"py-3 " + (hasTicket ? "border-s-2 border-primary bg-primary/5 px-3" : item.id === highlight ? "bg-muted/40" : "")}
             >
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <span
@@ -811,7 +844,7 @@ export function TaskInbox() {
           );
         })}
       </div>
-      {feed && feed.total > pageSize && (
+      {!ticket && feed && feed.total > pageSize && (
         <div className="flex items-center justify-end gap-2 text-xs">
           <button
             className={btn}

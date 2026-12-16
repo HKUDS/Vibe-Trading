@@ -2,58 +2,12 @@
 
 from __future__ import annotations
 
-import sys
-import types
+
+pytest_plugins = ["tests.telegram_support"]
 
 
-def _stub_telegram_deps() -> None:
-    """Install minimal stubs so telegram.py imports without python-telegram-bot."""
-
-    def _mod(name: str) -> types.ModuleType:
-        mod = types.ModuleType(name)
-        sys.modules[name] = mod
-        return mod
-
-    tg = _mod("telegram")
-
-    class _Accepting:
-        def __init__(self, *args, **kwargs) -> None:
-            pass
-
-    for name in (
-        "BotCommand",
-        "InlineKeyboardButton",
-        "InlineKeyboardMarkup",
-        "ReactionTypeEmoji",
-        "ReplyParameters",
-        "Update",
-    ):
-        setattr(tg, name, _Accepting)
-
-    err = _mod("telegram.error")
-    for name in ("BadRequest", "NetworkError", "TimedOut"):
-        setattr(err, name, type(name, (Exception,), {}))
-
-    ext = _mod("telegram.ext")
-    for name in (
-        "Application",
-        "CallbackQueryHandler",
-        "ContextTypes",
-        "MessageHandler",
-        "filters",
-    ):
-        setattr(ext, name, _Accepting)
-
-    _mod("telegram.request").HTTPXRequest = _Accepting
-
-
-_stub_telegram_deps()
-
-from src.channels.telegram import _render_table_box  # noqa: E402
-
-
-def test_render_table_box_keeps_trailing_empty_column() -> None:
-    box = _render_table_box(
+def test_render_table_box_keeps_trailing_empty_column(telegram_adapter) -> None:
+    box = telegram_adapter._render_table_box(
         [
             "|Name|Qty||",
             "|---|---|---|",
@@ -65,8 +19,8 @@ def test_render_table_box_keeps_trailing_empty_column() -> None:
     assert rule.count("  ") == 2
 
 
-def test_render_table_box_keeps_leading_empty_header_with_row_labels() -> None:
-    box = _render_table_box(
+def test_render_table_box_keeps_leading_empty_header_with_row_labels(telegram_adapter) -> None:
+    box = telegram_adapter._render_table_box(
         [
             "||Name|Qty|",
             "|---|---|---|",

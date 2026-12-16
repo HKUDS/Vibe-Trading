@@ -17,7 +17,7 @@ class ScheduledResearchTool(BaseTool):
 
     name = "scheduled_research"
     description = (
-        "Use inbox for cross-session task decisions, worker state and research results. Use status for Paper, Shadow and thesis automation state, optionally by job_id. Inspect scheduled research and prepare create/cancel proposals. This is "
+        "Use reports for published result references and setup for redacted configuration checks. Use notifications for recent delivery status without addresses. Use inbox for cross-session task decisions, worker state and research results. Use status for Paper, Shadow and thesis automation state, optionally by job_id. Inspect scheduled research and prepare create/cancel proposals. This is "
         "the only scheduled-research tool and is READ-ONLY: propose_create and "
         "propose_cancel never change jobs. A human must confirm the proposal in "
         "the current surface before it is committed."
@@ -31,7 +31,7 @@ class ScheduledResearchTool(BaseTool):
             "action": {
                 "type": "string",
                 "enum": [
-                    "status", "inbox",
+                    "status", "inbox", "notifications", "reports", "setup",
                     "list_jobs",
                     "get_job",
                     "list_playbooks",
@@ -40,12 +40,16 @@ class ScheduledResearchTool(BaseTool):
                     "propose_pause", "propose_resume", "propose_check",
                 ],
             },
+            "report_offset": {"type": "integer", "minimum": 0, "description": "Use next_offset to list earlier reports with the same report_source."},
+            "report_source": {"type": "string", "enum": ["backtest", "portfolio", "desk", "agent"],
+                              "description": "Filter reports by source."},
             "job_id": {"type": "string", "description": "Exact task ID for controls. Use paper:<id> or thesis:<symbol> for tracking. Check is tracking only."},
             "draft": {
                 "type": "object",
                 "description": "Create draft; required for propose_create.",
                 "additionalProperties": False,
                 "properties": {
+                    "project_id": {"type": "string", "description": "Optional explicit prj_ ID. Each confirmed run attaches here and saves its briefing as a note."},
                     "title": {"type": "string", "description": "Short job name shown in the job list."},
                     "source": {
                         "type": "object",
@@ -110,7 +114,33 @@ class ScheduledResearchTool(BaseTool):
             str(kwargs.get("session_id") or self._default_session_id or "").strip()
             or None
         )
-        if action == "inbox":
+        if action == "setup":
+            from src.setup_status import inspect_setup
+
+            payload = inspect_setup()
+        elif action == "reports":
+            from src.reports.catalog import catalog
+
+            offset = kwargs.get("report_offset", 0)
+            if type(offset) is not int or offset < 0:
+                raise ValueError("Use a nonnegative integer report_offset.")
+            page = catalog(source=kwargs.get("report_source", ""), limit=10, offset=offset)
+            # No prompts, account labels, provider addresses, or generated document names.
+            fields = ("source", "run_id", "variant", "version", "status", "created_at", "parts")
+            payload = {"total": page["total"], "errors": page["errors"], "url": "/reports",
+                       "next_offset": offset + 10 if offset + 10 < page["total"] else None,
+                       "items": [{k: row[k] for k in fields if k in row} for row in page["items"]]}
+        elif action == "notifications":
+            from src.notifications.store import snapshot as receipts
+
+            history = receipts(limit=10)
+            payload = {"pending": history["pending"], "items": [
+                {"code": item["id"][:8], "source": item["source"], "kind": item["kind"],
+                 "processed": item["processed"],
+                 "deliveries": [{k: d[k] for k in ("channel", "state", "error", "confirmed")} for d in item["deliveries"]]}
+                for item in history["items"]
+            ]}
+        elif action == "inbox":
             from src.scheduling.inbox import snapshot
 
             payload = snapshot(limit=10)

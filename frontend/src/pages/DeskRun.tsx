@@ -30,7 +30,7 @@ const stepKindLabels = {
   report: "desk.report",
 } as const satisfies Record<DeskKind, string>;
 
-function Run({ id }: { id: string }) {
+function Run({ id, version }: { id: string; version?: string }) {
   const { t, i18n } = useTranslation();
   const { key: locationKey } = useLocation();
   const startOperation = useDeskOperation(id);
@@ -41,7 +41,7 @@ function Run({ id }: { id: string }) {
   const displayName = lead?.title ?? (status && deskDisplayName(status)) ?? currentName;
   const [steps, setSteps] = useState<Record<string, DeskStepLabel>>();
   const [debates, setDebates] = useState<DeskDebate[]>([]);
-  const [error, setError] = useState<DeskErrorKey | "desk.notDesk" | "desk.awaitingTerminal">();
+  const [error, setError] = useState<DeskErrorKey | "desk.notDesk" | "desk.awaitingTerminal" | "reports.loadError">();
   const [debateError, setDebateError] = useState<DeskErrorKey>();
   const [cancelError, setCancelError] = useState<DeskErrorKey>();
   const [cancelling, setCancelling] = useState(false);
@@ -89,6 +89,9 @@ function Run({ id }: { id: string }) {
     async function loadDetails() {
       reading = true;
       try {
+        // A catalog link may only show the Markdown that the user selected.
+        const published = version === undefined ? undefined : await api.desk.published(id, version);
+        if (!active) return;
         const run = await api.getSwarmRun(encodedId);
         if (!active) return;
         if (run.kind !== "desk") {
@@ -98,8 +101,13 @@ function Run({ id }: { id: string }) {
           return;
         }
         const leadRun = run.lead as DeskLeadRun | undefined;
-        setLead(leadRun);
         const next = buildSwarmStatusFromRunDetail(run, id);
+        if (version !== undefined && (!next || isActive(next) ||
+            !published || published !== (leadRun ? leadRun.report_markdown : next.finalReport))) {
+          setError("reports.loadError");
+          return;
+        }
+        setLead(leadRun);
         if (!next) return;
         terminal = next.status === "completed" || next.status === "failed" || next.status === "cancelled";
         setStatus(mergeSwarmRunRoster(next, run));
@@ -112,7 +120,7 @@ function Run({ id }: { id: string }) {
           void connect();
         }
       } catch (error) {
-        if (active) setError(deskErrorKey(error));
+        if (active) setError(version === undefined ? deskErrorKey(error) : "reports.loadError");
       } finally {
         reading = false;
         if (active && !terminal && queued) {
@@ -177,7 +185,7 @@ function Run({ id }: { id: string }) {
       clearTimeout(detailTimer);
       reload.current = null;
     };
-  }, [encodedId, id]);
+  }, [encodedId, id, version]);
 
   async function cancel() {
     const isCurrent = startOperation();
@@ -208,7 +216,9 @@ function Run({ id }: { id: string }) {
 
   return <div className={deskPage}>
     <header className="space-y-2 border-b pb-4">
-      <Link to="/desk" className="text-sm text-primary underline underline-offset-4">{t("desk.back")}</Link>
+      <Link to={version === undefined ? "/desk" : "/reports"} className="text-sm text-primary underline underline-offset-4">
+        {t(version === undefined ? "desk.back" : "reports.title")}
+      </Link>
       <h1 className="break-words text-2xl font-semibold tracking-tight">
         {displayName ? <bdi>{displayName}</bdi> : t("desk.runTitle")}
       </h1>
@@ -271,12 +281,14 @@ function Run({ id }: { id: string }) {
         identityColumn={t("desk.step")} stepLabels={stepLabels} />}
       {!isActive(status) && !report && <p className="text-sm text-muted-foreground">{t("desk.noReport")}</p>}
     </section>}
-    {debateError && <p className="text-sm text-destructive" role="alert">{t(debateError)}</p>}
-    {report && <DeskReport runId={id} markdown={report} debates={debates} leadEvidence={lead?.evidence_ids} />}
+    {report && <DeskReport runId={id} version={version} markdown={report}
+      partial={status?.reportIsPartial || lead?.status === "partial"}
+      debates={debates} debateError={debateError} leadEvidence={lead?.evidence_ids} />}
   </div>;
 }
 
 export function DeskRun() {
   const { runId = "" } = useParams();
-  return <Run key={runId} id={runId} />;
+  const version = new URLSearchParams(useLocation().search).get("version") ?? undefined;
+  return <Run key={JSON.stringify([runId, version])} id={runId} version={version} />;
 }

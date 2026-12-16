@@ -152,6 +152,11 @@ async def _run_startup_preflight() -> None:
 
     if get_env_config().agent_tuning.vibe_trading_channels_auto_start:
         await _start_channel_runtime()
+    from src.api.scheduled_routes import _read_scheduled_briefing
+    from src.notifications import service as notifications
+
+    notifications.start(lambda name: _channel_manager.get_channel(name) if _channel_manager else None,
+                        _read_scheduled_briefing)
 
 
 @asynccontextmanager
@@ -163,10 +168,15 @@ async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
     finally:
         from src.scheduling import automation
 
+        from src.notifications import service as notifications
+
         try:
-            await _stop_scheduled_research_on_shutdown()
+            await notifications.stop()
         finally:
-            await automation.stop()
+            try:
+                await _stop_scheduled_research_on_shutdown()
+            finally:
+                await automation.stop()
         # Reap background work this host owns before its runtime disappears.
         # Read the existing service rather than _get_session_service(): a
         # shutdown must not create the very object it is trying to release.

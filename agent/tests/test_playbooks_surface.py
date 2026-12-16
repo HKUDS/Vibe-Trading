@@ -755,11 +755,13 @@ def test_catalogue_size_matches_the_loader(client: TestClient) -> None:
 def configured_destinations(monkeypatch):
     from types import SimpleNamespace
     from src.channels import targets
+    from src.config.schema import ChannelsConfig
 
-    monkeypatch.setattr(targets, "load_agent_config", lambda: SimpleNamespace(channels=SimpleNamespace(delivery_targets={
-        "research": SimpleNamespace(enabled=True, label="Research", channel="email", target="report@example.com"),
-        "team": SimpleNamespace(enabled=True, label="Team", channel="slack", target="channel-id"),
-    })))
+    channels = ChannelsConfig(delivery_targets={
+        "research": dict(label="Research", channel="email", target="report@example.com"),
+        "team": dict(label="Team", channel="slack", target="channel-id"),
+    })
+    monkeypatch.setattr(targets, "load_agent_config", lambda: SimpleNamespace(channels=channels))
 
 
 @pytest.mark.parametrize("fmt", ["html", "pdf"])

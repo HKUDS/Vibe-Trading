@@ -113,9 +113,17 @@ function DeskVerificationStatus({ children }: { children: React.ReactNode }) {
 }
 
 interface EvidenceSelection { id: string; nodeId?: string; snapshotId?: string }
-interface Props { runId: string; markdown: string; debates: DeskDebate[]; leadEvidence?: string[] }
+interface Props {
+  runId: string;
+  version?: string;
+  markdown: string;
+  partial?: boolean;
+  debates: DeskDebate[];
+  debateError?: DeskErrorKey;
+  leadEvidence?: string[];
+}
 
-export function DeskReport({ runId, markdown, debates, leadEvidence }: Props) {
+export function DeskReport({ runId, version, markdown, partial, debates, debateError, leadEvidence }: Props) {
   const { t, i18n } = useTranslation();
   const startOperation = useDeskOperation(runId);
   const [selection, setSelection] = useState<EvidenceSelection>();
@@ -154,7 +162,8 @@ export function DeskReport({ runId, markdown, debates, leadEvidence }: Props) {
     const isCurrent = startOperation();
     setDownloadError(undefined);
     try {
-      await api.desk.download(runId);
+      if (version === undefined) await api.desk.download(runId);
+      else await api.desk.download(runId, version);
     } catch (error) {
       if (isCurrent()) setDownloadError(deskErrorKey(error));
     }
@@ -164,6 +173,7 @@ export function DeskReport({ runId, markdown, debates, leadEvidence }: Props) {
     <section className="min-w-0 space-y-4 rounded-xl border bg-card p-3 sm:p-5" aria-labelledby="desk-report">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
         <h2 id="desk-report" className="text-lg font-semibold">{t("desk.report")}</h2>
+        {partial && <span className="text-sm font-medium text-warning">{t("notices.partial")}</span>}
         <button type="button" className={deskButton} onClick={download}>{t("desk.download")}</button>
       </div>
       {downloadError && <p role="alert" className="text-sm text-destructive">{t(downloadError)}</p>}
@@ -220,7 +230,8 @@ export function DeskReport({ runId, markdown, debates, leadEvidence }: Props) {
       </section>
       {!leadEvidence && <section aria-labelledby="desk-debates" className="space-y-3 rounded-lg border bg-card p-3 sm:p-4">
         <h2 id="desk-debates" className="font-semibold" ref={debateHeading} tabIndex={-1}>{t("desk.debates")}</h2>
-        {debates.length === 0 && <p className="text-sm text-muted-foreground">{t("desk.empty")}</p>}
+        {debateError && <p role="alert" className="text-sm text-destructive">{t(debateError)}</p>}
+        {!debateError && debates.length === 0 && <p className="text-sm text-muted-foreground">{t("desk.empty")}</p>}
         {debates.map((debate) => <div key={debate.node_id} className="space-y-2">
           <h3 className="break-all text-sm font-medium"><bdi>{debate.node_id}</bdi></h3>
           {debate.rounds.map((round) => <details key={round.number} className="border-t py-2"

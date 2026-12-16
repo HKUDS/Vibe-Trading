@@ -24,8 +24,9 @@ def register(app, require_auth):
         view: Literal["all", "attention", "active", "history"] = "all",
         offset: int = Query(0, ge=0),
         limit: int = Query(30, ge=1, le=100),
+        ticket: str | None = Query(None, min_length=1, max_length=160),
     ):
-        return inbox.snapshot(view, offset, limit)
+        return inbox.snapshot(view, offset, limit, ticket_id=ticket)
 
     @app.post("/api/inbox/tasks", dependencies=write, status_code=202)
     def submit(request: inbox.Request):

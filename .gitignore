@@ -82,6 +82,7 @@ agent/uploads/
 /history/
 /pairing/
 /connections.json
+/connections.json.lock
 /trading-connections.json
 /portfolio.json
 /config.yaml

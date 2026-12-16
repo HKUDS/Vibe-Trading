@@ -87,26 +87,27 @@ _SESSION_STORE_CACHE: Any = None
 # Stat probes (best-effort, never blocking)
 
 
+def _configured_chat_model() -> str:
+    """Read the same model setting as the runtime, including active custom profiles."""
+    from os import environ
+    from src.config.dotenv import _read_env_values
+
+    path = _first_existing_env_path()
+    saved = _read_env_values(path) if path else {}
+    if environ.get("LANGCHAIN_PROVIDER", saved.get("LANGCHAIN_PROVIDER", "")).strip().lower() == "custom":
+        from src.providers.settings import resolve_config
+
+        try:
+            return resolve_config().model
+        except (RuntimeError, ValueError):
+            return ""
+    return (environ.get("LANGCHAIN_MODEL_NAME", saved.get("LANGCHAIN_MODEL_NAME", "")).strip()
+            or environ.get("OPENAI_MODEL", saved.get("OPENAI_MODEL", "")).strip())
+
+
 def _probe_model_name() -> str:
     """Return the configured LLM model id, or a placeholder."""
-    from src.config.accessor import get_env_config
-
-    name = get_env_config().llm.langchain_model_name or get_env_config().llm.openai_model
-    if name:
-        return name
-    env_path = _first_existing_env_path()
-    if env_path is None:
-        return "unset (use /model to pick one)"
-    try:
-        text = env_path.read_text(encoding="utf-8")
-        for line in text.splitlines():
-            if line.startswith("LANGCHAIN_MODEL_NAME="):
-                return line.split("=", 1)[1].strip()
-            if line.startswith("OPENAI_MODEL="):
-                return line.split("=", 1)[1].strip()
-    except OSError:
-        pass
-    return "unset (use /model to pick one)"
+    return _configured_chat_model() or "unset (use /model to pick one)"
 
 
 def _probe_tool_count() -> int:
@@ -190,18 +191,27 @@ def _is_supported_chat_invocation(argv: Sequence[str]) -> bool:
 
 
 def _maybe_run_onboarding() -> bool:
-    """Run the first-launch wizard when every provider ``.env`` candidate is missing."""
-    if _first_existing_env_path() is not None:
+    """Allow the first model setup after saving data-source credentials alone."""
+    if _configured_chat_model():
+        return True
+    # Preserve an explicit provider choice, including SDK-managed sign-in.
+    from src.config.dotenv import _read_env_values
+
+    path = _first_existing_env_path()
+    if path and _read_env_values(path).get("LANGCHAIN_PROVIDER", "").strip():
         return True
     console = get_console()
     written = run_onboarding(console=console)
     if written is None:
         return False
-    # Reload env so downstream code picks up the fresh credentials.
+    # The wizard already applied its own changes. Only fill in missing settings.
     try:
         from dotenv import load_dotenv
 
-        load_dotenv(written, override=True)
+        from src.config.accessor import reset_env_config
+
+        load_dotenv(written, override=False)
+        reset_env_config()
     except Exception:  # noqa: BLE001 — legacy will load again later
         pass
     return True

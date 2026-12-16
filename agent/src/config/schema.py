@@ -484,6 +484,7 @@ class DeliveryTargetConfig(ConfigBase):
     channel: str = Field(min_length=1, max_length=64)
     target: str = Field(min_length=1, max_length=512)
     enabled: bool = True
+    send_only: bool = False
 
 
 class ChannelsConfig(ConfigBase):

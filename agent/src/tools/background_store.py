@@ -25,12 +25,18 @@ import math
 import os
 import re
 import tempfile
+import threading
 import time
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
 from src.tools.redaction import redact_text
+
+# A failed write cannot itself be recorded on an unavailable disk. Surface
+# degraded durability to the host until that task is persisted successfully.
+_failed_writes: set[Path] = set()
+_write_lock = threading.Lock()
 
 SCHEMA_VERSION = 2
 _READABLE_SCHEMA_VERSIONS = frozenset({1, SCHEMA_VERSION})
@@ -69,6 +75,7 @@ class TaskRecord:
     pid: Optional[int] = None
     #: None means a version-1 record whose delivery state is unknowable.
     notification_pending: Optional[bool] = None
+    detached: bool = False
     updated_at: float = field(default_factory=time.time)
 
     @property
@@ -110,8 +117,21 @@ class BackgroundTaskStore:
     def save(self, record: TaskRecord) -> Path:
         """Persist one record, replacing any previous copy of it."""
         path = self._path_for(record)
-        self._write_json_atomically(path, asdict(record))
+        try:
+            self._write_json_atomically(path, asdict(record))
+        except Exception:
+            with _write_lock:
+                _failed_writes.add(path)
+            raise
+        with _write_lock:
+            _failed_writes.discard(path)
         return path
+
+    @property
+    def degraded(self) -> bool:
+        """Whether any task write in this host is still uncommitted."""
+        with _write_lock:
+            return any(path.parent == self._directory for path in _failed_writes)
 
     def load_all(self) -> tuple[list[TaskRecord], list[str]]:
         """Return readable records and the paths that could not be read.
@@ -202,6 +222,7 @@ def record_from_task(task_id: str, task: dict, *, started_at: Optional[float] = 
         attempt_id=task.get("attempt_id"),
         status=str(task.get("status") or "error"),
         command_preview=_preview(task.get("command")),
+        detached=task.get("detached") is True,
         result_preview=_preview(task.get("result")),
         exit_code=task.get("exit_code") if isinstance(task.get("exit_code"), int) else None,
         started_at=float(started) if isinstance(started, (int, float)) else started_at,

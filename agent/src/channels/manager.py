@@ -15,6 +15,7 @@ from src.channels.base import BaseChannel
 from src.channels.bus.events import OutboundMessage
 from src.channels.bus.queue import MessageBus
 from src.channels.registry import (
+    _section_enabled,
     discover_channel_names,
     discover_plugins,
     inspect_channels,
@@ -81,7 +82,7 @@ class ChannelManager:
         self._session_service = session_service
         self.channels: dict[str, BaseChannel] = {}
         self._dispatch_task: asyncio.Task | None = None
-        self._start_tasks: set[asyncio.Task] = set()
+        self._start_tasks: dict[asyncio.Task, BaseChannel] = {}
         # One reload at a time per channel, whoever calls it: the settings route
         # locks its own file write, but two reloads of one channel racing here
         # would each stop the adapter they saw and start their own.
@@ -251,11 +252,23 @@ class ChannelManager:
             logger.exception("Failed to start channel %s", name)
             self._record_error(name, "start", exc)
 
-    def _spawn_channel_start(self, name: str, channel: BaseChannel) -> None:
-        """Start a channel in the background, keeping a strong task reference."""
+    def _spawn_channel_start(self, name: str, channel: BaseChannel) -> asyncio.Task:
+        """Track the exact adapter, including starts from the initial configuration."""
         task = asyncio.create_task(self._start_channel(name, channel))
-        self._start_tasks.add(task)
-        task.add_done_callback(self._start_tasks.discard)
+        self._start_tasks[task] = channel
+        task.add_done_callback(self._start_tasks.pop)
+        return task
+
+    async def _stop_channel(self, channel: BaseChannel) -> None:
+        # A connecting adapter can otherwise start listening after stop() returns.
+        # Running adapters own graceful shutdown (e.g. an in-flight IMAP fetch).
+        if not channel.is_running:
+            pending = [task for task, owner in self._start_tasks.items() if owner is channel]
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+        await channel.stop()
 
     async def start_all(self) -> None:
         """Start all channels and the outbound dispatcher."""
@@ -267,7 +280,7 @@ class ChannelManager:
         tasks = []
         for name, channel in list(self.channels.items()):
             logger.info("Starting %s channel...", name)
-            tasks.append(asyncio.create_task(self._start_channel(name, channel)))
+            tasks.append(self._spawn_channel_start(name, channel))
 
         await asyncio.gather(*tasks, return_exceptions=True)
         for name, channel in list(self.channels.items()):
@@ -284,18 +297,12 @@ class ChannelManager:
                 await self._dispatch_task
             self._dispatch_task = None
 
-        # A reload's background start() can still be connecting; left running it
-        # would bring an adapter up after the manager stopped (from #1521).
-        for task in list(self._start_tasks):
-            task.cancel()
-            with suppress(asyncio.CancelledError):
-                await task
-        self._start_tasks.clear()
-
         # Iterate a snapshot: a concurrent reload_channel may pop/insert entries.
         for name, channel in list(self.channels.items()):
             try:
-                await channel.stop()
+                async with self._reload_locks[name]:
+                    if self.channels.get(name) is channel:
+                        await self._stop_channel(channel)
                 logger.info("Stopped %s channel", name)
             except asyncio.CancelledError:
                 if asyncio.current_task() and asyncio.current_task().cancelling():
@@ -348,7 +355,7 @@ class ChannelManager:
         stop_error: BaseException | None = None
         if old is not None:
             try:
-                await asyncio.wait_for(old.stop(), timeout=_RELOAD_STOP_TIMEOUT_S)
+                await asyncio.wait_for(self._stop_channel(old), timeout=_RELOAD_STOP_TIMEOUT_S)
             except asyncio.TimeoutError as exc:
                 logger.warning("Stopping %s timed out; replacing", name)
                 stop_error = exc
@@ -358,7 +365,7 @@ class ChannelManager:
         self.channels.pop(name, None)
         self._store_channel_section(name, section)
 
-        if section is None or not self._section_enabled(section):
+        if not _section_enabled(section):
             if stop_error is not None:
                 self._record_error(name, "reload_stop", stop_error)
             return self._record_status(
@@ -404,13 +411,6 @@ class ChannelManager:
             error_context=context,
             error_at=datetime.now(timezone.utc).isoformat(),
         )
-
-    @staticmethod
-    def _section_enabled(section: Any) -> bool:
-        """Return whether a channel section enables the adapter."""
-        if isinstance(section, dict):
-            return bool(section.get("enabled", False))
-        return bool(getattr(section, "enabled", False))
 
     def _store_channel_section(self, name: str, section: dict | None) -> None:
         """Keep the manager's config snapshot in step with the reloaded section."""

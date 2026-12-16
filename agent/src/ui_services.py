@@ -88,7 +88,7 @@ def load_json_file(path: Path) -> Optional[Dict[str, Any]]:
     """
     try:
         if path.exists():
-            return json.loads(path.read_text(encoding="utf-8"))
+            return json.loads(path.read_bytes())
     except Exception:
         return None
     return None
@@ -130,28 +130,36 @@ def normalize_codes(raw_codes: Any) -> List[str]:
     return []
 
 
-def load_run_context(run_dir: Path) -> Dict[str, Any]:
+def load_run_context(run_dir: Path, *, card: Optional[Dict[str, Any]] = None, read_json=None) -> Dict[str, Any]:
     """Load normalized request context for a run detail page.
 
-    Falls back to planner_output.json when req.json context is empty
-    (common in session mode where the LLM extracts codes/dates).
+    Executed scope takes precedence over the original request and plan.
+    The original context remains available separately for comparison.
 
     Args:
         run_dir: The run directory under ``runs/``.
+        card: Previously read run card, if available.
+        read_json: Optional metadata reader; defaults to the compatibility loader.
 
     Returns:
         A dictionary containing prompt, codes, dates, and the raw context.
     """
-    request_data = load_json_file(run_dir / "req.json") or {}
+    read_json = read_json or load_json_file
+    request_data = read_json(run_dir / "req.json") or {}
     context = dict(request_data.get("context") or {})
     prompt = str(request_data.get("prompt") or "").strip()
-    codes = normalize_codes(context.get("codes"))
-    start_date = format_run_date(context.get("start_date"))
-    end_date = format_run_date(context.get("end_date"))
+    if card is None:
+        card = read_json(run_dir / "run_card.json")
+    executed = card.get("backtest") if isinstance(card, dict) else None
+    if not isinstance(executed, dict):
+        executed = {}
+    codes = normalize_codes(executed.get("codes")) or normalize_codes(context.get("codes"))
+    start_date = format_run_date(executed.get("start_date")) or format_run_date(context.get("start_date"))
+    end_date = format_run_date(executed.get("end_date")) or format_run_date(context.get("end_date"))
 
     # Fallback: extract from planner_output.json (session mode stores codes there)
     if not codes or not start_date or not end_date:
-        planner = load_json_file(run_dir / "planner_output.json") or {}
+        planner = read_json(run_dir / "planner_output.json") or {}
         contract = planner.get("coding_contract") or {}
         req_ctx = (planner.get("requirements") or {}).get("context") or {}
 
@@ -222,11 +230,12 @@ def infer_indicator_periods(run_dir: Path) -> List[int]:
     return sorted(periods)
 
 
-def infer_run_stage(run_dir: Path) -> str:
+def infer_run_stage(run_dir: Path, *, published: set[str] | None = None) -> str:
     """Infer a human-friendly run stage from persisted artifacts.
 
     Args:
         run_dir: The run directory under ``runs/``.
+        published: Names admitted by the manifest, or None for legacy runs.
 
     Returns:
         A stage token suitable for UI badges.
@@ -237,7 +246,7 @@ def infer_run_stage(run_dir: Path) -> str:
         return "done"
     if state_status == "failed":
         return "failed"
-    if (run_dir / "artifacts" / "metrics.csv").exists():
+    if (published is None or "metrics.csv" in published) and (run_dir / "artifacts" / "metrics.csv").is_file():
         return "backtest"
     if (run_dir / "review_report.json").exists():
         return "review"
@@ -270,7 +279,7 @@ def collect_run_logs(run_dir: Path, line_limit: int = 200) -> List[Dict[str, Any
     ]
 
     for source, path in log_files:
-        if not path.exists():
+        if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
             continue
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
         if line_limit > 0:
@@ -402,7 +411,7 @@ def build_indicator_series(
     return output
 
 
-def _load_ohlcv_artifacts(run_dir: Path) -> List[Dict[str, Any]]:
+def _load_ohlcv_artifacts(run_dir: Path, published: set[str] | None = None) -> List[Dict[str, Any]]:
     """Read individual ohlcv_*.csv files saved by the backtest engine.
 
     The engine writes ``ohlcv_{code}.csv`` per symbol with columns
@@ -423,6 +432,8 @@ def _load_ohlcv_artifacts(run_dir: Path) -> List[Dict[str, Any]]:
         return []
     rows: List[Dict[str, Any]] = []
     for f in ohlcv_files:
+        if published is not None and f.name not in published:
+            continue
         code = f.stem.removeprefix("ohlcv_")
         for r in load_csv_records(f):
             ts = r.get("trade_date") or r.get("timestamp") or r.get("time") or r.get("")
@@ -437,31 +448,33 @@ def _load_ohlcv_artifacts(run_dir: Path) -> List[Dict[str, Any]]:
     return _normalize_price_rows(rows)
 
 
-def load_price_series(run_dir: Path) -> List[Dict[str, Any]]:
+def load_price_series(run_dir: Path, *, stored_only: bool = False, published: set[str] | None = None) -> List[Dict[str, Any]]:
     """Load chart-ready price rows: price_series.csv > ohlcv_*.csv > API reconstruct.
 
     Args:
         run_dir: The run directory under ``runs/``.
+        stored_only: Do not fetch new data for an immutable report.
+        published: File names covered by the run card, when present.
 
     Returns:
         Normalized OHLC rows sorted by (code, date).
     """
     artifact_path = run_dir / "artifacts" / "price_series.csv"
-    if artifact_path.exists():
+    if artifact_path.exists() and (published is None or artifact_path.name in published):
         return _normalize_price_rows(load_csv_records(artifact_path))
-    rows = _load_ohlcv_artifacts(run_dir)
-    if rows:
+    rows = _load_ohlcv_artifacts(run_dir, published)
+    if rows or stored_only:
         return rows
     return reconstruct_price_series(run_dir)
 
 
-def load_chart_symbols(run_dir: Path, context: Optional[Dict[str, Any]] = None) -> List[str]:
+def load_chart_symbols(run_dir: Path, context: Optional[Dict[str, Any]] = None, *, published: set[str] | None = None) -> List[str]:
     """Load chart symbol names without materializing all chart rows."""
     artifacts = run_dir / "artifacts"
     symbols: set[str] = set()
 
     price_path = artifacts / "price_series.csv"
-    if price_path.exists():
+    if price_path.exists() and (published is None or price_path.name in published):
         try:
             with price_path.open("r", encoding="utf-8", newline="") as handle:
                 reader = csv.DictReader(handle)
@@ -476,7 +489,7 @@ def load_chart_symbols(run_dir: Path, context: Optional[Dict[str, Any]] = None) 
         symbols.update(
             file_path.stem.removeprefix("ohlcv_")
             for file_path in artifacts.glob("ohlcv_*.csv")
-            if file_path.stem.removeprefix("ohlcv_")
+            if (published is None or file_path.name in published) and file_path.stem.removeprefix("ohlcv_")
         )
 
     if not symbols:
@@ -542,46 +555,54 @@ def build_run_analysis(
     *,
     include_payload: bool = True,
     include_symbol_list: bool = False,
+    stored_only: bool = False,
+    published: set[str] | None = None,
 ) -> Dict[str, Any]:
     """Build the analysis payload consumed by the run detail page.
 
     Args:
         run_dir: The run directory under ``runs/``.
+        symbols: Optional chart selection.
+        include_payload: Whether to load chart rows.
+        include_symbol_list: Whether to include available symbols.
+        stored_only: Do not reconstruct pinned results from external data.
+        published: Names of the artifacts admitted by the run manifest.
 
     Returns:
         A serializable dictionary of chart, trade, and log data.
     """
     context = load_run_context(run_dir)
-    chart_symbols = load_chart_symbols(run_dir, context) if include_symbol_list or not include_payload else []
+    chart_symbols = load_chart_symbols(run_dir, context, published=published) if include_symbol_list or not include_payload else []
 
     if not include_payload:
         return {
-            "run_stage": infer_run_stage(run_dir),
+            "run_stage": infer_run_stage(run_dir, published=published),
             "run_context": context,
             "chart_symbols": chart_symbols,
             "price_series": {},
             "indicator_series": {},
             "trade_markers": [],
-            "run_logs": collect_run_logs(run_dir),
+            "run_logs": [] if stored_only else collect_run_logs(run_dir),
         }
 
-    price_rows = load_price_series(run_dir)
+    price_rows = load_price_series(run_dir, stored_only=stored_only, published=published)
     if include_symbol_list and not chart_symbols:
         chart_symbols = sorted({str(row.get("code") or "") for row in price_rows if row.get("code")})
     selected_symbols = {symbol for symbol in (symbols or []) if symbol}
     if selected_symbols:
         price_rows = [row for row in price_rows if str(row.get("code") or "") in selected_symbols]
     periods = infer_indicator_periods(run_dir)
-    trades = load_csv_records(run_dir / "artifacts" / "trades.csv")
+    trades = (load_csv_records(run_dir / "artifacts" / "trades.csv")
+              if published is None or "trades.csv" in published else [])
 
     return {
-        "run_stage": infer_run_stage(run_dir),
+        "run_stage": infer_run_stage(run_dir, published=published),
         "run_context": context,
         "chart_symbols": chart_symbols,
         "price_series": group_price_rows(price_rows),
         "indicator_series": build_indicator_series(price_rows, periods) if price_rows else {},
         "trade_markers": build_trade_markers(trades, selected_symbols or None, price_rows),
-        "run_logs": collect_run_logs(run_dir),
+        "run_logs": [] if stored_only else collect_run_logs(run_dir),
     }
 
 

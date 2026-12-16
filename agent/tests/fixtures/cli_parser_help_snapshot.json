@@ -435,6 +435,8 @@
      "dev",
      "memory",
      "portfolio",
+     "setup-status",
+     "reports",
      "connector",
      "alpha",
      "research-lab",
@@ -1363,7 +1365,8 @@
      "start",
      "stop",
      "login",
-     "pairing"
+     "pairing",
+     "notifications"
     ],
     "const": "None",
     "default": "None",
@@ -1466,6 +1469,147 @@
    }
   ],
   "help": "Run a channel adapter login hook"
+ },
+ "/channels/notifications": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "True",
+    "default": "False",
+    "dest": "local",
+    "help": "Read local receipts without an API host",
+    "kind": "_StoreTrueAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "--local"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "test",
+    "help": "Send one test to a configured destination",
+    "kind": "_StoreAction",
+    "metavar": "REF",
+    "nargs": null,
+    "option_strings": [
+     "--test"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "retry",
+    "help": "Retry a failed delivery without repeating work",
+    "kind": "_StoreAction",
+    "metavar": "DELIVERY",
+    "nargs": null,
+    "option_strings": [
+     "--retry"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "rule",
+    "help": "Save a notification preference",
+    "kind": "_StoreAction",
+    "metavar": "JSON",
+    "nargs": null,
+    "option_strings": [
+     "--rule"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "True",
+    "default": "False",
+    "dest": "confirm_duplicate",
+    "help": "Allow a possibly duplicate retry",
+    "kind": "_StoreTrueAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "--confirm-duplicate"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "0",
+    "dest": "offset",
+    "help": "Skip this many notifications when reading history (30 per page)",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--offset"
+    ],
+    "required": false,
+    "type": "int"
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [
+   [
+    "local",
+    "test",
+    "retry",
+    "rule"
+   ]
+  ],
+  "groups": [
+   {
+    "description": null,
+    "dests": [],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help",
+     "local",
+     "test",
+     "retry",
+     "rule",
+     "confirm_duplicate",
+     "offset"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Inspect task notifications or change their delivery"
  },
  "/channels/pairing": {
   "arguments": [
@@ -7636,6 +7780,7 @@
    {
     "choices": [
      "show",
+     "recover",
      "refresh",
      "import-extraetf",
      "rebalance",
@@ -7860,6 +8005,44 @@
    }
   ],
   "help": "Value-only proposal for a pinned snapshot"
+ },
+ "/portfolio/recover": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Confirm sources for one legacy snapshot in a local terminal"
  },
  "/portfolio/refresh": {
   "arguments": [
@@ -9696,6 +9879,193 @@
   ],
   "help": "Authenticate with an OAuth provider"
  },
+ "/reports": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": [
+     "agent",
+     "desk",
+     "backtest",
+     "portfolio"
+    ],
+    "const": "None",
+    "default": "None",
+    "dest": "source",
+    "help": "Limit results to a source",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--source"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "30",
+    "dest": "limit",
+    "help": "Results per page (1 to 100)",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--limit"
+    ],
+    "required": false,
+    "type": "int"
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "0",
+    "dest": "offset",
+    "help": "Matching results to skip",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--offset"
+    ],
+    "required": false,
+    "type": "int"
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "''",
+    "dest": "search",
+    "help": "Find by ID, symbol or title",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--search"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "id",
+    "help": "Resource ID from the catalog",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--id"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "''",
+    "dest": "variant",
+    "help": "Child backtest identifier",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--variant"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "version",
+    "help": "Version from the same row",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--version"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "part",
+    "help": "One of the row's parts",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--part"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "output",
+    "help": "New file to create, never overwritten",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--output"
+    ],
+    "required": false,
+    "type": "Path"
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help",
+     "source",
+     "limit",
+     "offset",
+     "search",
+     "id",
+     "variant",
+     "version",
+     "part",
+     "output"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "List published reports or export one pinned result"
+ },
  "/research-lab": {
   "arguments": [
    {
@@ -10722,6 +11092,44 @@
    }
   ],
   "help": "Install frontend dependencies and build the production bundle"
+ },
+ "/setup-status": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Check local configuration without contacting external services"
  },
  "/show": {
   "arguments": [

@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { SetupGuide } from "@/components/settings/SetupGuide";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Database, KeyRound, Loader2, RefreshCw, RotateCcw, Save, Server, SlidersHorizontal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { SoftwareUpdateSettings } from "@/components/settings/SoftwareUpdateSettings";
+import { NotificationSettings } from "@/components/settings/NotificationPanel";
 import { ChannelSettings } from "@/components/settings/ChannelSettings";
 import { CustomProviderManager } from "@/components/settings/CustomProviderManager";
 import { ModelPicker } from "@/components/settings/ModelPicker";
@@ -11,7 +13,7 @@ import { TimeDisplaySettings } from "@/components/settings/TimeDisplaySettings";
 import { SourcePrioritySettings } from "@/components/settings/SourcePrioritySettings";
 import { api, gildataFeatures, type GildataFeature, isAuthRequiredError, type DataSourceSettings, type LLMProviderOption, type LLMSettings } from "@/lib/api";
 import { getApiAuthKey, setApiAuthKey } from "@/lib/apiAuth";
-import { effortLabelKey } from "@/lib/reasoningEffort";
+import { allowedEfforts, effortLabelKey } from "@/lib/reasoningEffort";
 
 interface LLMFormState {
   provider: string;
@@ -49,6 +51,7 @@ export function Settings() {
   const [apiKey, setApiKey] = useState("");
   const [modelOptions, setModelOptions] = useState<string[]>([]);
   const [modelsLoading, setModelsLoading] = useState(false);
+  const modelRequest = useRef(0);
   const [modelListHint, setModelListHint] = useState<string | null>(null);
   const [effortLevelsByModel, setEffortLevelsByModel] = useState<Record<string, string[]> | null>(null);
   const [modelLabels, setModelLabels] = useState<Record<string, string>>({});
@@ -60,64 +63,40 @@ export function Settings() {
   const [features, setFeatures] = useState<GildataFeature[]>([]);
   const [gildataToken, setGildataToken] = useState("");
   const [clearGildataToken, setClearGildataToken] = useState(false);
-  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [dataSaving, setDataSaving] = useState(false);
-  const [settingsLoadError, setSettingsLoadError] = useState<string | null>(null);
+  const [revision, setRevision] = useState(0);
+  const refreshSetup = useCallback(() => setRevision(n => n + 1), []);
+  const [modelRetry, retryModel] = useState(0);
+  const [dataRetry, retryData] = useState(0);
+  const [modelError, setModelError] = useState<unknown>(null);
+  const [dataError, setDataError] = useState<unknown>(null);
 
   useEffect(() => {
     let alive = true;
+    setModelError(null);
+    api.getLLMSettings().then(value => {
+      if (!alive) return;
+      const provider = value.providers.find(p => p.name === value.provider);
+      setSettings(value);
+      setForm(toForm(value));
+      setModelOptions(Array.from(new Set([
+        value.model_name, provider?.default_model ?? "", ...(provider?.model_options ?? []),
+      ].filter(Boolean))));
+    }).catch(error => { if (alive) setModelError(error ?? true); });
+    return () => { alive = false; };
+  }, [modelRetry]);
 
-    Promise.allSettled([
-      api.getLLMSettings(),
-      api.getDataSourceSettings(),
-    ])
-      .then(([llmResult, dataSourceResult]) => {
-        if (!alive) return;
-
-        if (llmResult.status === "fulfilled") {
-          setSettings(llmResult.value);
-          setForm(toForm(llmResult.value));
-          setModelOptions(Array.from(new Set([
-            llmResult.value.model_name,
-            llmResult.value.providers.find((provider) => provider.name === llmResult.value.provider)?.default_model ?? "",
-            ...(llmResult.value.providers.find((provider) => provider.name === llmResult.value.provider)?.model_options ?? []),
-          ].filter(Boolean))));
-        } else {
-          const message = llmResult.reason instanceof Error
-            ? llmResult.reason.message
-            : t("settings.unknownError", { defaultValue: "Unknown error" });
-          setSettingsLoadError(message);
-          if (isAuthRequiredError(llmResult.reason)) {
-            toast.error(message);
-          } else {
-            toast.error(t("settings.loadLlmSettingsFailed", { message }));
-          }
-        }
-
-        if (dataSourceResult.status === "fulfilled") {
-          setDataSettings(dataSourceResult.value);
-          setFeatures(dataSourceResult.value.gildata_features ?? []);
-        } else {
-          const message = dataSourceResult.reason instanceof Error
-            ? dataSourceResult.reason.message
-            : t("settings.unknownError", { defaultValue: "Unknown error" });
-          setSettingsLoadError(message);
-          if (isAuthRequiredError(dataSourceResult.reason)) {
-            toast.error(message);
-          } else {
-            toast.error(t("settings.loadDataSourceSettingsFailed", { message }));
-          }
-        }
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
-
-    return () => {
-      alive = false;
-    };
-  }, [t]);
+  useEffect(() => {
+    let alive = true;
+    setDataError(null);
+    api.getDataSourceSettings().then(value => {
+      if (!alive) return;
+      setDataSettings(value);
+      setFeatures(value.gildata_features ?? []);
+    }).catch(error => { if (alive) setDataError(error ?? true); });
+    return () => { alive = false; };
+  }, [dataRetry]);
 
   const providers = settings?.providers ?? [];
   const selectedProvider = useMemo<LLMProviderOption | undefined>(
@@ -125,18 +104,25 @@ export function Settings() {
     [form?.provider, providers],
   );
 
+  const resetDiscovery = () => {
+    modelRequest.current++;
+    setModelsLoading(false);
+    setModelListHint(null);
+    setEffortLevelsByModel(null);
+    setModelLabels({});
+    setDefaultEffortsByModel({});
+  };
+
   const applyProviderDefaults = (provider = selectedProvider) => {
     if (!provider || !form) return;
+    if (form.base_url !== provider.default_base_url) setApiKey("");
     setForm({
       ...form,
       model_name: provider.default_model,
       base_url: provider.default_base_url,
     });
     setModelOptions(Array.from(new Set([provider.default_model, ...(provider.model_options ?? [])])));
-    setModelListHint(null);
-    setEffortLevelsByModel(null);
-    setModelLabels({});
-    setDefaultEffortsByModel({});
+    resetDiscovery();
   };
 
   const onProviderChange = (name: string) => {
@@ -146,25 +132,20 @@ export function Settings() {
       ...form,
       provider: provider.name,
       model_name: provider.default_model,
-      base_url: provider.default_base_url,
+      base_url: settings?.provider === provider.name
+        ? settings.base_url
+        : settings?.saved_base_urls?.[provider.name] ?? provider.default_base_url,
     });
     setApiKey("");
     setClearApiKey(false);
     setModelOptions(Array.from(new Set([provider.default_model, ...(provider.model_options ?? [])])));
-    setModelListHint(null);
-    setEffortLevelsByModel(null);
-    setModelLabels({});
-    setDefaultEffortsByModel({});
+    resetDiscovery();
   };
-
-  // The provider the form shows now; a model list answering for an earlier one
-  // (the CLI can take seconds) must not overwrite the current options.
-  const currentProviderRef = useRef(form?.provider);
-  currentProviderRef.current = form?.provider;
 
   const refreshModels = async ({ refresh }: { refresh: boolean }) => {
     if (!form || !selectedProvider) return;
-    const requestedProvider = form.provider;
+    // Returning to the same provider must not revive an older discovery.
+    const requestId = ++modelRequest.current;
     setModelsLoading(true);
     setModelListHint(null);
     try {
@@ -174,7 +155,7 @@ export function Settings() {
         api_key: apiKey.trim() || undefined,
         refresh,
       });
-      if (currentProviderRef.current !== requestedProvider) return;
+      if (modelRequest.current !== requestId) return;
       setModelOptions(Array.from(new Set([
         form.model_name,
         selectedProvider.default_model,
@@ -195,10 +176,10 @@ export function Settings() {
           : t("settings.modelsLoaded", { count: result.models.length }),
       );
     } catch (error) {
-      if (currentProviderRef.current !== requestedProvider) return;
+      if (modelRequest.current !== requestId) return;
       setModelListHint(error instanceof Error ? error.message : t("settings.modelsLoadFailed"));
     } finally {
-      setModelsLoading(false);
+      if (modelRequest.current === requestId) setModelsLoading(false);
     }
   };
 
@@ -206,15 +187,21 @@ export function Settings() {
   // so fetch that as soon as the provider is shown rather than on a button press.
   const hasAutomaticModelList = selectedProvider?.automatic_model_list
     ?? (selectedProvider?.auth_type === "claude_cli" || selectedProvider?.name === "openai-codex");
+  // A catalog request can rotate OAuth tokens after a 401, even when
+  // local expiry is in the future. Defer it until the user opens the picker.
+  const oauthPicker = selectedProvider?.auth_type === "oauth";
+  const discoverOnOpen = oauthPicker && hasAutomaticModelList && !modelsLoading && !modelListHint
+    && settings?.provider === selectedProvider.name && settings.api_key_configured;
   useEffect(() => {
-    if (hasAutomaticModelList) void refreshModels({ refresh: false });
+    if (hasAutomaticModelList && !oauthPicker) void refreshModels({ refresh: false });
     // refreshModels reads the form at call time; re-run only when the provider changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasAutomaticModelList, selectedProvider?.name]);
+  }, [hasAutomaticModelList, selectedProvider?.name, oauthPicker]);
 
   // A model's own levels when the provider reports them, else the provider's.
   const visibleEffortLevels =
-    (form && effortLevelsByModel?.[form.model_name]) ?? selectedProvider?.reasoning_efforts ?? [];
+    (form && effortLevelsByModel?.[form.model_name])
+    ?? allowedEfforts(settings, selectedProvider, form?.model_name ?? "", form?.base_url);
   // A level the selected model does not accept would be saved but never take
   // effect, so it is shown and saved as the provider default, with the reason.
   const unsupportedEffort =
@@ -236,19 +223,29 @@ export function Settings() {
     setSaving(true);
     try {
       const desktop = window.vibeDesktop;
+      const savedBase = settings?.provider === form.provider
+        ? settings.base_url : settings?.saved_base_urls?.[form.provider] ?? selectedProvider?.default_base_url;
+      const endpoint = (url?: string) => (url?.trim() || selectedProvider?.default_base_url || "").replace(/\/+$/, "");
+      // Desktop sends secrets over IPC only. Drop the old in-process key
+      // before applying a new URL, then restart with its encrypted replacement.
+      const replaceEndpoint = isDesktop && !!apiKey.trim() && endpoint(form.base_url) !== endpoint(savedBase);
       const updated = await api.updateLLMSettings({
         ...form,
         reasoning_effort: unsupportedEffort ? "" : form.reasoning_effort,
         api_key: isDesktop ? undefined : apiKey.trim() || undefined,
-        clear_api_key: isDesktop ? false : clearApiKey,
+        clear_api_key: clearApiKey || replaceEndpoint,
       });
       if (desktop && selectedProvider?.api_key_env && (apiKey.trim() || clearApiKey)) {
+        if (selectedProvider.backend === "anthropic" && (clearApiKey || replaceEndpoint)) {
+          await desktop.setCredential("ANTHROPIC_AUTH_TOKEN", null);
+        }
         await desktop.setCredential(
           selectedProvider.api_key_env,
           clearApiKey ? null : apiKey.trim(),
         );
       }
       setSettings(updated);
+      setRevision(n => n + 1);
       setForm(toForm(updated));
       setApiKey("");
       setClearApiKey(false);
@@ -293,6 +290,7 @@ export function Settings() {
         );
       }
       setDataSettings(updated);
+      setRevision(n => n + 1);
       setTushareToken("");
       setClearTushareToken(false);
       setGildataToken("");
@@ -356,48 +354,33 @@ export function Settings() {
     </section>
   );
 
-  if (loading || !form || !settings || !dataSettings) {
-    return (
-      <div className="mx-auto max-w-5xl space-y-6 p-6">
-        <div className="space-y-2">
-          <h1 className="text-2xl font-semibold tracking-tight">{t("settings.title")}</h1>
-          <p className="max-w-3xl text-sm text-muted-foreground">{t("settings.subtitle")}</p>
-        </div>
-        <SoftwareUpdateSettings />
-        {!isDesktop && localApiAccessSection}
-        {partnerSection}
-        <div className="flex min-h-32 items-center justify-center rounded-lg border bg-card p-5 text-sm text-muted-foreground">
-          {settingsLoadError ? (
-            <div className="text-center">
-              <div className="font-medium text-foreground">{t("settings.unavailable")}</div>
-              <div className="mt-1">{settingsLoadError}</div>
-            </div>
-          ) : (
-            <>
-              <Loader2 className="me-2 h-4 w-4 animate-spin" />
-              {t("settings.loading")}
-            </>
-          )}
-        </div>
-      </div>
-    );
-  }
+  const placeholder = (section: "model" | "data", error: unknown, retry: () => void) => {
+    const message = error instanceof Error ? error.message : t("settings.unknownError");
+    return <div className="space-y-2 border-b py-4 text-sm">
+      <h2 className="font-semibold">{t(section === "model" ? "settings.llmSettings" : "settings.dataSourceSettings")}</h2>
+      {error == null ? <p role="status">{t("settings.loading")}</p> : <>
+        <p role="alert" className="text-destructive">{isAuthRequiredError(error) ? message :
+          t(section === "model" ? "settings.loadLlmSettingsFailed" : "settings.loadDataSourceSettingsFailed", { message })}</p>
+        <button type="button" className="text-primary" onClick={retry}>{t("reports.refresh")}</button>
+      </>}
+    </div>;
+  };
 
   const usesManagedAuth = Boolean(
     selectedProvider?.auth_type && selectedProvider.auth_type !== "api_key",
   );
-  const keyStatus = settings.api_key_configured
+  const keyStatus = settings?.provider === selectedProvider?.name && settings?.api_key_configured
     ? t("settings.configured")
-    : settings.api_key_required
+    : selectedProvider?.api_key_required
       ? t("settings.keepCurrentKey")
       : usesManagedAuth && selectedProvider?.login_command
         ? t("settings.providerUsesManagedAuth", { command: selectedProvider.login_command })
         : t("settings.noApiKeyRequired");
   const apiKeyDisabled = !selectedProvider?.api_key_required || clearApiKey;
-  const tushareStatus = dataSettings.tushare_token_configured
+  const tushareStatus = dataSettings?.tushare_token_configured
     ? t("settings.configured")
     : t("settings.keepCurrentToken");
-  const gildataStatus = dataSettings.gildata_token_configured
+  const gildataStatus = dataSettings?.gildata_token_configured
     ? t("settings.configured")
     : t("settings.keepCurrentToken");
 
@@ -408,13 +391,10 @@ export function Settings() {
         <p className="max-w-3xl text-sm text-muted-foreground">{t("settings.subtitle")}</p>
       </div>
 
-      <SoftwareUpdateSettings />
+      <SetupGuide revision={revision} />
       {!isDesktop && localApiAccessSection}
-
-      {partnerSection}
-
-      <ChannelSettings />
-
+      <section id="model" className="scroll-mt-6 space-y-6">
+      {form && settings ? <>
       <div className="space-y-2">
         <h2 className="text-lg font-semibold tracking-tight">{t("settings.llmSettings")}</h2>
         <p className="max-w-3xl text-sm text-muted-foreground">{t("settings.llmSettingsDesc")}</p>
@@ -455,6 +435,7 @@ export function Settings() {
                   value={form.model_name}
                   options={modelOptions}
                   labels={modelLabels}
+                  onOpen={discoverOnOpen ? () => void refreshModels({ refresh: false }) : undefined}
                   onChange={(modelName) => setForm({ ...form, model_name: modelName })}
                   ariaLabel={t("settings.model")}
                   optionsAriaLabel={t("settings.modelOptions")}
@@ -488,7 +469,12 @@ export function Settings() {
               <span className={labelClass}>{t("settings.baseUrl")}</span>
               <input
                 value={form.base_url}
-                onChange={(event) => setForm({ ...form, base_url: event.target.value })}
+                onChange={(event) => {
+                  resetDiscovery();
+                  setApiKey("");
+                  setModelOptions(selectedProvider?.model_options ?? []);
+                  setForm({ ...form, base_url: event.target.value });
+                }}
                 className={fieldClass}
                 placeholder={selectedProvider?.default_base_url}
                 list={selectedProvider?.base_url_options?.length ? "llm-base-url-options" : undefined}
@@ -514,7 +500,10 @@ export function Settings() {
                 <input
                   type="password"
                   value={apiKey}
-                  onChange={(event) => setApiKey(event.target.value)}
+                  onChange={(event) => {
+                    resetDiscovery();
+                    setApiKey(event.target.value);
+                  }}
                   className={`${fieldClass} ps-9`}
                   placeholder={keyStatus}
                   autoComplete="current-password"
@@ -641,10 +630,21 @@ export function Settings() {
         </section>
       </form>
 
-      <CustomProviderManager onActivated={() => {
-        void api.getLLMSettings().then((value) => { setSettings(value); setForm(toForm(value)); });
+      <CustomProviderManager activeProvider={settings.provider} onActivated={() => {
+        resetDiscovery();
+        setApiKey("");
+        setClearApiKey(false);
+        setSettings(null);
+        setForm(null);
+        retryModel(n => n + 1);
+        setRevision(n => n + 1);
       }} />
+      </> : placeholder("model", modelError, () => retryModel(n => n + 1))}
+      </section>
 
+      <section id="data" className="scroll-mt-6 space-y-6">
+      {partnerSection}
+      {dataSettings ? (
       <form onSubmit={submitDataSources} className="rounded-lg border bg-card p-5 shadow-sm">
         <div className="mb-5 space-y-1">
           <div className="flex items-center gap-2">
@@ -770,8 +770,19 @@ export function Settings() {
         </div>
       </form>
 
+      ) : placeholder("data", dataError, () => retryData(n => n + 1))}
+      {dataSettings && <SourcePrioritySettings settings={dataSettings} onChanged={saved => {
+        setDataSettings(saved);
+        refreshSetup();
+      }} />}
+      </section>
+
+      <section id="channels" className="scroll-mt-6 space-y-6">
+        <ChannelSettings onChanged={refreshSetup} />
+        <NotificationSettings onChanged={refreshSetup} />
+      </section>
       <TimeDisplaySettings />
-      <SourcePrioritySettings />
+      <SoftwareUpdateSettings />
       <HistoryStorageSettings />
     </div>
   );

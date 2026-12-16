@@ -12,6 +12,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     portfolio_subparsers = portfolio_parser.add_subparsers(dest="portfolio_command")
     portfolio_show_parser = portfolio_subparsers.add_parser("show", help="Print a stored snapshot")
     portfolio_show_parser.add_argument("--snapshot-id", help="Read this exact immutable snapshot")
+    portfolio_subparsers.add_parser("recover", help="Confirm sources for one legacy snapshot in a local terminal")
     portfolio_subparsers.add_parser("refresh", help="Read every enabled source now, store a new snapshot, and print it")
     import_parser = portfolio_subparsers.add_parser("import-extraetf", help="Import a local Investments CSV; never executes trades")
     import_parser.add_argument("file")

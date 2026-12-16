@@ -145,6 +145,11 @@ def _attribution_read_csv(path: Path) -> Tuple[Optional[List[str]], List[Dict[st
     try:
         if path.is_symlink() or not path.is_file():
             return None, []
+        from src.reports.backtest import published_files
+
+        published = published_files(_attribution_load_json(path.parent.parent / "run_card.json"))
+        if published is not None and path.name not in published:
+            return None, []
         with path.open("r", encoding="utf-8", newline="") as handle:
             reader = csv.DictReader(handle)
             fieldnames = list(reader.fieldnames or [])
@@ -159,7 +164,7 @@ def _attribution_load_json(path: Path) -> Optional[Dict[str, Any]]:
     try:
         if path.is_symlink() or not path.is_file():
             return None
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = json.loads(path.read_bytes())
         return payload if isinstance(payload, dict) else None
     except (OSError, UnicodeError, ValueError):
         return None
@@ -181,7 +186,7 @@ def _attribution_load_equity(
         run_dir: Root directory of the run.
 
     Returns:
-        Dates, portfolio returns, benchmark equity, benchmark state, and the
+        Original timestamps, portfolio returns, benchmark equity, benchmark state, and the
         opening benchmark return (zero when not recorded).
         The state is ``"ok"``, ``"missing"``, or ``"non_finite"``. Dates and
         portfolio returns are ``None`` when the file itself is unreadable.
@@ -214,11 +219,10 @@ def _attribution_load_equity(
     if not any(math.isfinite(value) for value in portfolio_returns):
         return None, None, None, "missing", 0.0
 
-    days = _attribution_iso_dates(dates)
     if not has_benchmark_column or benchmark_all_blank:
-        return days, portfolio_returns, None, "missing", 0.0
+        return dates, portfolio_returns, None, "missing", 0.0
     if any(math.isnan(value) for value in benchmark_equity):
-        return days, portfolio_returns, None, "non_finite", 0.0
+        return dates, portfolio_returns, None, "non_finite", 0.0
 
     # The first equity mark is already after the opening bar. The engine
     # records active_ret = ret - benchmark return on that same bar.
@@ -226,7 +230,7 @@ def _attribution_load_equity(
     opening_return = portfolio_returns[0] - active if active is not None else 0.0
     if not math.isfinite(opening_return):
         opening_return = 0.0
-    return days, portfolio_returns, benchmark_equity, "ok", opening_return
+    return dates, portfolio_returns, benchmark_equity, "ok", opening_return
 
 
 def _attribution_benchmark_returns_from_equity(
@@ -853,18 +857,6 @@ def _build_attribution_payload(run_dir: Path) -> Dict[str, Any]:
     codes: List[str] = []
     if isinstance(raw_codes, list):
         codes = [str(code) for code in raw_codes if str(code).strip()]
-    bars_per_year = _attribution_bars_per_year(config.get("interval"))
-    # The run card records the actual source/served-spacing convention, which
-    # can differ from the requested interval (e.g. crypto trades 365 days/year).
-    card = _attribution_load_json(run_dir / "run_card.json") or {}
-    annualisation = card.get("annualisation")
-    if isinstance(annualisation, dict):
-        raw_rate = annualisation.get("bars_per_year")
-        recorded_rate = (
-            None if isinstance(raw_rate, bool) else _attribution_finite_float(raw_rate)
-        )
-        if recorded_rate is not None and recorded_rate > 0:
-            bars_per_year = recorded_rate
 
     # Mirror the factor scan's symlink rejection: a symlinked artifacts dir is
     # treated as having no readable artifacts rather than followed.
@@ -891,6 +883,26 @@ def _build_attribution_payload(run_dir: Path) -> Dict[str, Any]:
         notes.append("attribution skipped: equity.csv is missing or unreadable")
         return payload
     payload["exists"] = True
+
+    bars_per_year = _attribution_bars_per_year(config.get("interval"))
+    card = _attribution_load_json(run_dir / "run_card.json") or {}
+    annualisation = card.get("annualisation")
+    if isinstance(annualisation, dict) and "bars_per_year" in annualisation:
+        raw_rate = annualisation["bars_per_year"]
+        if raw_rate is None:
+            # Explicit null selects the runner's cross-market convention. Measure
+            # the complete curve before discarding intraday times and UTC offsets.
+            import pandas as pd
+            from backtest.metrics import effective_bars_per_year
+
+            clock = pd.to_datetime(dates, format="ISO8601", utc=True, errors="coerce")
+            if clock[0] <= clock[-1]:
+                bars_per_year = effective_bars_per_year(clock)
+        elif not isinstance(raw_rate, bool):
+            recorded_rate = _attribution_finite_float(raw_rate)
+            if recorded_rate is not None and recorded_rate > 0:
+                bars_per_year = recorded_rate
+    dates = _attribution_iso_dates(dates)
 
     benchmark_ticker: Optional[str] = None
     config_benchmark = config.get("benchmark")

@@ -132,12 +132,13 @@ class ScheduledResearchJobStore:
         job._stored_row = raw
         return job
 
-    def update_current(self, job: ScheduledResearchJob, *, validate: bool = True) -> bool:
+    def update_current(self, job: ScheduledResearchJob, *, validate: bool = True, notification=None) -> bool:
         """Update a loaded job only if another writer has not changed it.
 
         Args:
             job: Mutable snapshot returned by get or load.
             validate: Validate authored schedules. Lifecycle writes skip this.
+            notification: Optional event committed with the winning row.
 
         Returns:
             False if the SQLite row was edited, replaced or deleted since the read.
@@ -155,6 +156,15 @@ class ScheduledResearchJobStore:
                 "UPDATE jobs SET row=? WHERE id=? AND row=?",
                 (raw, job.id, getattr(job, "_stored_row", None)),
             ).rowcount
+            if changed and notification:
+                from src.notifications.briefings import append
+                from src.notifications.contracts import JOURNAL
+
+                # executescript would implicitly commit the successful CAS.
+                for statement in JOURNAL.split(";"):
+                    if statement.strip():
+                        db.execute(statement)
+                append(db, job, notification)
         if changed:
             job._stored_row = raw
         return bool(changed)

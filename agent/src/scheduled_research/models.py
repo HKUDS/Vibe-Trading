@@ -77,6 +77,7 @@ class DeliveryRecord:
     Attributes:
         status: Outbox state for this firing.
         session_id: The session whose terminal result is to be delivered.
+        briefing_sha256: Digest of the first completed reply, for local replay checks.
         key: Idempotency key. A send is refused when a record with the same
             key is already ``SENT``, so a restarted poller, a retried sweep and
             an event arriving twice cannot produce a second message.
@@ -95,6 +96,7 @@ class DeliveryRecord:
     attempts: int = 0
     updated_at: Optional[int] = None
     provider_message_id: Optional[str] = None
+    briefing_sha256: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialize to a plain JSON-serializable dict."""
@@ -106,6 +108,7 @@ class DeliveryRecord:
             "attempts": self.attempts,
             "updated_at": self.updated_at,
             "provider_message_id": self.provider_message_id,
+            **({"briefing_sha256": self.briefing_sha256} if self.briefing_sha256 else {}),
         }
 
     @classmethod
@@ -132,7 +135,7 @@ class DeliveryRecord:
             status = DeliveryStatus(raw_status)
         except ValueError as exc:
             raise ValueError(f"unknown delivery status {raw_status!r}") from exc
-        for name in ("session_id", "key", "error", "provider_message_id"):
+        for name in ("session_id", "key", "error", "provider_message_id", "briefing_sha256"):
             value = data.get(name)
             if value is not None and not isinstance(value, str):
                 raise TypeError(f"'delivery.{name}' must be a string or null")
@@ -150,6 +153,7 @@ class DeliveryRecord:
             attempts=attempts,
             updated_at=updated_at,
             provider_message_id=data.get("provider_message_id"),
+            briefing_sha256=data.get("briefing_sha256"),
         )
 
 
@@ -293,6 +297,7 @@ class ScheduledResearchJob:
     paused: bool = False
     execution_result: Optional[str] = None
     run_history: list[dict[str, Any]] = field(default_factory=list)
+    delivery_revision: int = 0
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialize to a plain JSON-serializable dict.
@@ -333,6 +338,7 @@ class ScheduledResearchJob:
             "delivery_target": self.delivery_target,
             "delivery_target_ref": self.delivery_target_ref,
             "delivery_target_label": self.delivery_target_label,
+            "delivery_revision": self.delivery_revision,
             "delivery_format": self.delivery_format,
             "protect_pdf": self.protect_pdf,
             "delivery": self.delivery.to_dict(),
@@ -437,6 +443,9 @@ class ScheduledResearchJob:
         delivery_target = data.get("delivery_target")
         delivery_target_ref = data.get("delivery_target_ref")
         delivery_target_label = data.get("delivery_target_label")
+        delivery_revision = data.get("delivery_revision", 0)
+        if type(delivery_revision) is not int or delivery_revision < 0:
+            raise ValueError("'delivery_revision' must be a non-negative integer")
         delivery_format = data.get("delivery_format")
         if delivery_format not in {None, "html", "pdf"}:
             raise ValueError("'delivery_format' must be 'html', 'pdf', or null")
@@ -485,6 +494,7 @@ class ScheduledResearchJob:
             delivery_target=delivery_target,
             delivery_target_ref=delivery_target_ref,
             delivery_target_label=delivery_target_label,
+            delivery_revision=delivery_revision,
             delivery_format=delivery_format,
             protect_pdf=protect_pdf,
             delivery=DeliveryRecord.from_dict(data.get("delivery")),

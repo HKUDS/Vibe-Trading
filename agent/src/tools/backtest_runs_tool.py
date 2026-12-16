@@ -45,11 +45,11 @@ def _as_dict(value: Any) -> dict[str, Any]:
 def _read_json(path: Path, run_root: Path) -> dict[str, Any]:
     """A JSON object from a regular file inside ``run_root``, else ``{}``."""
     try:
-        if path.is_symlink() or not path.resolve().is_relative_to(run_root):
+        if path.is_symlink() or not path.resolve().is_relative_to(run_root.resolve()):
             return {}
         if path.stat().st_size > _MAX_JSON_BYTES:
             return {}
-        return _as_dict(json.loads(path.read_text(encoding="utf-8")))
+        return _as_dict(json.loads(path.read_bytes()))
     except (OSError, ValueError):
         return {}
 
@@ -61,7 +61,7 @@ def _session_of(run_root: Path) -> str | None:
     )
 
 
-def _archive_is_a_listed_child(run_root: Path, children: list[Path]) -> bool:
+def _archive_is_a_listed_child(run_root: Path, children: list[Path], *, count_index: int | None = None) -> bool:
     """Whether the turn root's archived backtest is already listed as a child.
 
     The archive copies a backtest that may sit deeper than one level, may have
@@ -72,6 +72,7 @@ def _archive_is_a_listed_child(run_root: Path, children: list[Path]) -> bool:
     Args:
         run_root: Turn directory holding ``.archived_backtest.json``.
         children: Direct sub-directories that discovery lists.
+        count_index: Optional position for the report catalog verification cache.
 
     Returns:
         True when one of ``children`` is the archived backtest itself.
@@ -81,8 +82,23 @@ def _archive_is_a_listed_child(run_root: Path, children: list[Path]) -> bool:
     for child in children:
         if not card or _read_json(child / "run_card.json", run_root) != card:
             continue
-        if not isinstance(source, str) or child.resolve() == Path(source).resolve():
+        if isinstance(source, str) and child.resolve() != Path(source).resolve():
+            continue
+        from src.reports import backtest
+
+        try:
+            # Legacy cards do not identify files. Compare every detail input
+            # (including prices and prompts), using the pinned view's rules.
+            if not card.get("artifacts"):
+                parent = backtest.directory(run_root.parent, run_root.name)
+                variant = backtest.directory(run_root.parent, run_root.name, child.name)
+                if backtest.version(parent)[0] != backtest.version(variant)[0]:
+                    continue
+            else:
+                backtest.verify_manifest(child, count_index=count_index)
             return True
+        except (ValueError, OSError):
+            continue
     return False
 
 

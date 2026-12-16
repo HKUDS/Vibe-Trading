@@ -407,6 +407,20 @@ def _is_scalar(value: Any) -> bool:
     return value is None or isinstance(value, (str, int, float, bool))
 
 
+def is_sector_cache(relative: str) -> bool:
+    """Recognize mutable sector caches and their atomic write files.
+
+    Args:
+        relative: POSIX path relative to the run directory.
+
+    Returns:
+        Whether the file belongs to the UI rather than the engine.
+    """
+    return relative == "artifacts/sector_map.json" or bool(
+        re.fullmatch(r"artifacts/\.sector_map\.[^/]*\.tmp", relative)
+    )
+
+
 def _list_artifacts(run_dir: Path) -> list[dict[str, Any]]:
     candidates: list[Path] = []
     for relative in (Path("config.json"), Path("code/signal_engine.py")):
@@ -416,7 +430,10 @@ def _list_artifacts(run_dir: Path) -> list[dict[str, Any]]:
 
     artifacts_dir = run_dir / "artifacts"
     if artifacts_dir.exists() and artifacts_dir.is_dir():
-        candidates.extend(path for path in artifacts_dir.rglob("*") if path.is_file())
+        candidates.extend(
+            path for path in artifacts_dir.rglob("*")
+            if path.is_file() and not is_sector_cache(path.relative_to(run_dir).as_posix())
+        )
 
     artifacts = []
     for path in sorted(candidates, key=lambda item: item.relative_to(run_dir).as_posix()):

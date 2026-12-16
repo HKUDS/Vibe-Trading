@@ -103,3 +103,122 @@ def test_channels_pairing_command_uses_shared_store(tmp_path: Path, monkeypatch)
     assert response.status_code == 200
     assert response.json()["channel"] == "telegram"
     assert "No pending pairing requests" in response.json()["reply"]
+
+
+def test_cold_channel_reads_keep_health_responsive_and_share_runtime(tmp_path, monkeypatch):
+    """Hold real discovery at its config read while other HTTP requests run."""
+    import asyncio
+    import threading
+
+    import httpx
+
+    from src.api import channels_config_routes, state
+    from src.channels import config
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    monkeypatch.setattr(api_server, "_API_KEY", "")
+    monkeypatch.delenv("API_AUTH_KEY", raising=False)
+    for module in (state, api_server):
+        for name in ("_channel_runtime", "_channel_manager", "_channel_bus"):
+            monkeypatch.setattr(module, name, None)
+    monkeypatch.setattr(state, "_get_session_service", FakeSessionService)
+    lock = asyncio.Lock()
+    monkeypatch.setattr(state, "_channel_runtime_lock", lock)
+    monkeypatch.setattr(channels_config_routes, "_runtime_lock", lock)
+    original = config.load_channels_config
+    transport = httpx.ASGITransport(app=api_server.app, client=("127.0.0.1", 50000))
+
+    async def probe():
+        loop = asyncio.get_running_loop()
+        loop_thread = threading.get_ident()
+        async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as client:
+            for path in ("/channels/status", "/channels/config"):
+                started = asyncio.Event()
+                release = threading.Event()
+                calls = []
+
+                def read():
+                    calls.append(threading.get_ident())
+                    loop.call_soon_threadsafe(started.set)
+                    assert calls[-1] != loop_thread
+                    assert release.wait(30)
+                    return original()
+
+                monkeypatch.setattr(config, "load_channels_config", read)
+                first = asyncio.create_task(client.get(path))
+                first.add_done_callback(lambda _: started.set())
+                try:
+                    await asyncio.wait_for(started.wait(), timeout=30)
+                    other = asyncio.create_task(client.get("/channels/status"))
+                    assert (await client.get("/live")).status_code == 200
+                    assert not first.done()
+                    if path == "/channels/status":
+                        # A save that finished writing during the cold read
+                        # must invalidate the pre-write instance, not defer it.
+                        save = asyncio.create_task(channels_config_routes._hot_apply("email", {}))
+                        await asyncio.sleep(0)
+                        assert not save.done()
+                finally:
+                    release.set()
+                    result = await first
+                assert result.status_code == (await other).status_code == 200
+                assert len(calls) == 1
+                if path == "/channels/status":
+                    assert await save == ("reset", None)
+                    assert api_server._channel_runtime is None
+                    monkeypatch.setattr(config, "load_channels_config", original)
+                    assert (await client.get("/channels/status")).status_code == 200
+
+    asyncio.run(probe())
+
+
+def test_channel_discovery_does_not_import_chat_clients(tmp_path, monkeypatch):
+    """Check a fresh interpreter even when the suite already imported both SDKs."""
+    import os
+    import subprocess
+    import sys
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    subprocess.run(
+        [
+            sys.executable, "-c",
+            """
+import sys
+from src.channels.registry import inspect_channel
+
+for name, sdk in (("discord", "discord"), ("matrix", "nio")):
+    status = inspect_channel(name)
+    assert status.name == name
+    assert sdk not in sys.modules, sdk
+""",
+        ],
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
+        cwd=tmp_path,
+        check=True,
+    )
+
+
+def test_missing_telegram_sdk_keeps_metadata_without_enabling_delivery(monkeypatch):
+    import asyncio
+    import importlib.util
+    import sys
+
+    import pytest
+
+    from src.channels.registry import inspect_channel
+
+    monkeypatch.setitem(sys.modules, "telegram", None)
+    spec = importlib.util.find_spec("src.channels.telegram")
+    adapter = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, adapter)
+    spec.loader.exec_module(adapter)
+
+    status = inspect_channel("telegram")
+    assert not status.available
+    assert status.delivery_target_label == "Telegram chat"
+    assert status.delivery_target_kind == "chat"
+    assert "vibe-trading-ai[telegram]" in status.install_hint
+    channel = adapter.TelegramChannel({"enabled": True}, bus=None)
+    with pytest.raises(RuntimeError, match="dependencies not installed"):
+        asyncio.run(channel.start())

@@ -6,7 +6,7 @@ import json
 import sqlite3
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from src.config.paths import get_runtime_root
 
@@ -62,6 +62,9 @@ class PortfolioStore:
                     total_cny TEXT NOT NULL,
                     payload TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS portfolio_report_scopes (
+                    snapshot_id TEXT PRIMARY KEY, bindings TEXT NOT NULL
+                );
                 CREATE INDEX IF NOT EXISTS idx_portfolio_snapshots_created
                     ON portfolio_snapshots(created_at DESC);
                 CREATE TABLE IF NOT EXISTS portfolio_fx_quotes (
@@ -76,12 +79,13 @@ class PortfolioStore:
                 );
                 """)
 
-    def save_snapshot(self, payload: dict[str, Any]) -> None:
+    def save_snapshot(self, payload: dict[str, Any], *, bindings: dict[str, str] | None = None) -> None:
         """Append one immutable snapshot.
 
         Args:
             payload: The full snapshot envelope produced by
                 :meth:`src.portfolio.service.PortfolioService.refresh`.
+            bindings: Private digests of the source identities at refresh time.
         """
         totals = payload["totals"]
         with self._connect() as db:
@@ -101,6 +105,50 @@ class PortfolioStore:
                 ),
             )
 
+            if bindings is not None:
+                db.execute("INSERT INTO portfolio_report_scopes VALUES (?, ?)",
+                           (payload["snapshot_id"], json.dumps(bindings)))
+
+    def report_scope(self, snapshot_id: str):
+        """Look up the private binding record without adding it to the payload.
+
+        Args:
+            snapshot_id: Persisted snapshot identifier.
+
+        Returns:
+            Source digests or None for legacy snapshots.
+        """
+        with self._connect() as db:
+            row = db.execute("SELECT bindings FROM portfolio_report_scopes WHERE snapshot_id=?",
+                             (snapshot_id,)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def bind_legacy(self, snapshot: dict, bindings: dict[str, str], *, previous: dict | None = None) -> None:
+        """Attach owner-confirmed bindings once, without rewriting a snapshot.
+
+        Args:
+            snapshot: Immutable snapshot confirmed by the owner.
+            bindings: Confirmed source identities.
+            previous: Exact verified pre-upgrade scope, if one was stored.
+
+        Raises:
+            ValueError: The snapshot changed or already has a binding.
+        """
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            key = snapshot["snapshot_id"]
+            row = db.execute("SELECT payload FROM portfolio_snapshots WHERE id=?", (key,)).fetchone()
+            if row is None or json.loads(row["payload"]) != snapshot:
+                raise ValueError("Snapshot changed during confirmation.")
+            stored = db.execute("SELECT bindings FROM portfolio_report_scopes WHERE snapshot_id=?", (key,)).fetchone()
+            if stored is None and previous is None:
+                db.execute("INSERT INTO portfolio_report_scopes VALUES (?, ?)", (key, json.dumps(bindings)))
+            elif stored and previous and json.loads(stored[0]) == previous and previous != bindings:
+                db.execute("UPDATE portfolio_report_scopes SET bindings=? WHERE snapshot_id=?",
+                           (json.dumps(bindings), key))
+            else:
+                raise ValueError("This snapshot's binding changed during confirmation.")
+
     def latest(self, *, complete_only: bool = False) -> dict[str, Any] | None:
         """Return the most recent stored snapshot.
 
@@ -115,11 +163,13 @@ class PortfolioStore:
         limit = 2000 if complete_only else 1
         with self._connect() as db:
             rows = db.execute(
-                f"SELECT payload FROM portfolio_snapshots {where} ORDER BY created_at DESC LIMIT ?",
+                f"SELECT id, payload FROM portfolio_snapshots {where} ORDER BY created_at DESC LIMIT ?",
                 (limit,),
             ).fetchall()
         for row in rows:
             payload = json.loads(row["payload"])
+            if payload.get("snapshot_id") != row["id"]:
+                return None
             if not complete_only or _derived_totals_are_complete(payload):
                 return payload
         return None
@@ -140,12 +190,34 @@ class PortfolioStore:
             ).fetchone()
         return json.loads(row["payload"]) if row else None
 
+    def report_candidates(self, *, include_unbound: bool = False):
+        """Read the original snapshots, including partial valuations.
+
+        Args:
+            include_unbound: Include unverified observations for local recovery only.
+
+        Yields:
+            Immutable snapshots paired with their private binding digests.
+
+        Raises:
+            ValueError: The stored identity is inconsistent.
+        """
+        with self._connect() as db:
+            join = "LEFT JOIN" if include_unbound else "JOIN"
+            for row in db.execute(f"""SELECT id,payload,bindings FROM portfolio_snapshots
+                                    {join} portfolio_report_scopes ON snapshot_id=id ORDER BY created_at DESC"""):
+                payload = json.loads(row["payload"])
+                if payload.get("snapshot_id") != row["id"]:
+                    raise ValueError("Inconsistent portfolio history")
+                yield payload, json.loads(row["bindings"]) if row["bindings"] is not None else None
+
     def history(
         self,
         limit: int = 180,
         *,
         complete_only: bool = True,
         valuation_version: int | None = None,
+        authorize: Callable[[dict, dict], bool] | None = None,
     ) -> list[dict[str, Any]]:
         """Return snapshot totals over time, oldest first.
 
@@ -158,98 +230,88 @@ class PortfolioStore:
             valuation_version: Restrict the series to snapshots produced by
                 one valuation methodology. Legacy rows are retained but cannot
                 create false changes beside a newer methodology.
+            authorize: Service check for the active sources. Raw storage reads may omit it.
 
         Returns:
             One row per snapshot with id, timestamp, completeness and totals.
         """
         row_limit = max(1, min(int(limit), 2000))
         where = "WHERE complete = 1" if complete_only else ""
-        with self._connect() as db:
-            rows = db.execute(
-                f"""
-                SELECT id, created_at, complete, total_usd, total_cny, payload
-                FROM portfolio_snapshots
-                {where}
-                ORDER BY created_at DESC LIMIT ?
-                """,
-                (2000 if valuation_version is not None or complete_only else row_limit,),
-            ).fetchall()
+        # Filter before applying the requested limit. Stream rows so many
+        # retired snapshots cannot hide an older authorized observation.
         history = []
-        for row in rows:
-            payload = json.loads(row["payload"])
-            if valuation_version is not None or complete_only:
-                if valuation_version is not None and payload.get("valuation_version") != valuation_version:
+        with self._connect() as db:
+            rows = db.execute(f"""
+                SELECT id, created_at, complete, total_usd, total_cny, payload, bindings
+                FROM portfolio_snapshots LEFT JOIN portfolio_report_scopes ON snapshot_id=id
+                {where} ORDER BY created_at DESC
+            """)
+            for row in rows:
+                payload = json.loads(row["payload"])
+                if payload.get("snapshot_id") != row["id"]:
                     continue
-                if complete_only and not _derived_totals_are_complete(payload):
+                if authorize is not None and (
+                    not row["bindings"] or not authorize(payload, json.loads(row["bindings"]))
+                ):
                     continue
-            total_hkd = None
-            try:
-                usd_hkd = Decimal(str((payload.get("fx") or {}).get("usd_hkd")))
-                usd = Decimal(row["total_usd"])
-                if usd_hkd.is_finite() and usd_hkd > 0 and usd.is_finite():
-                    total_hkd = str(usd * usd_hkd)
-            except (InvalidOperation, ValueError, TypeError):
-                pass  # Historical snapshots without FX stay explicitly unpriced.
-            history.append(
-                {
-                    "id": row["id"],
-                    "created_at": row["created_at"],
-                    "complete": row["complete"],
-                    "total_usd": row["total_usd"],
-                    "total_cny": row["total_cny"],
-                    "total_hkd": total_hkd,
-                    "total_eur": (str(Decimal(row["total_usd"]) * Decimal(str(payload["fx"]["rates"]["EUR"])))
-                                  if payload.get("fx", {}).get("rates", {}).get("EUR") else None),
-                }
-            )
-            if len(history) >= row_limit:
-                break
+                if valuation_version is not None or complete_only:
+                    if valuation_version is not None and payload.get("valuation_version") != valuation_version:
+                        continue
+                    if complete_only and not _derived_totals_are_complete(payload):
+                        continue
+                total_hkd = None
+                try:
+                    usd_hkd = Decimal(str((payload.get("fx") or {}).get("usd_hkd")))
+                    usd = Decimal(row["total_usd"])
+                    if usd_hkd.is_finite() and usd_hkd > 0 and usd.is_finite():
+                        total_hkd = str(usd * usd_hkd)
+                except (InvalidOperation, ValueError, TypeError):
+                    pass  # Historical snapshots without FX stay explicitly unpriced.
+                history.append(
+                    {
+                        "id": row["id"],
+                        "created_at": row["created_at"],
+                        "complete": row["complete"],
+                        "total_usd": row["total_usd"],
+                        "total_cny": row["total_cny"],
+                        "total_hkd": total_hkd,
+                        "total_eur": (str(Decimal(row["total_usd"]) * Decimal(str(payload["fx"]["rates"]["EUR"])))
+                                      if payload.get("fx", {}).get("rates", {}).get("EUR") else None),
+                    }
+                )
+                if len(history) >= row_limit:
+                    break
         return list(reversed(history))
 
-    def latest_successful_source(self, source_id: str) -> dict[str, Any] | None:
-        """Return the newest successfully read payload for one configured source.
-
-        Only accounts with status ``ok`` qualify, so a run of failed refreshes
-        keeps pointing back at the original successful observation and its real
-        ``last_success_at`` timestamp. The payload is used to report *when* a
-        failed source was last healthy; it is never added back into a snapshot's
-        totals.
+    def last_success_at(self, source_id: str, binding: str | None) -> str | None:
+        """Return the last healthy read for this account, even across failed refreshes.
 
         Args:
-            source_id: The configured source id (the local connection id).
+            source_id: Local source identifier, which can be reused.
+            binding: Source identity captured at the start of the refresh.
 
         Returns:
-            A dict with ``created_at``, ``account`` and ``positions`` for the
-            newest successful observation, or ``None`` if there is none.
+            The latest matching success time, or None without a verified observation.
         """
+        if not binding:
+            return None
         with self._connect() as db:
             rows = db.execute("""
-                SELECT created_at, payload
-                FROM portfolio_snapshots
+                SELECT id, created_at, payload, bindings FROM portfolio_snapshots
+                JOIN portfolio_report_scopes ON snapshot_id=id
                 ORDER BY created_at DESC LIMIT 2000
-                """).fetchall()
-        for row in rows:
-            payload = json.loads(row["payload"])
-            account = next(
-                (
-                    item
-                    for item in payload.get("accounts", [])
-                    if (item.get("source_id") or item.get("broker")) == source_id
-                    and item.get("status") == "ok"
-                ),
-                None,
-            )
-            if account is None:
-                continue
-            return {
-                "created_at": str(account.get("last_success_at") or row["created_at"]),
-                "account": account,
-                "positions": [
-                    item
-                    for item in payload.get("positions", [])
-                    if (item.get("source_id") or item.get("broker")) == source_id
-                ],
-            }
+            """)
+            for row in rows:
+                scope = json.loads(row["bindings"])
+                if not isinstance(scope, dict) or scope.get(source_id) != binding:
+                    continue
+                payload = json.loads(row["payload"])
+                if payload.get("snapshot_id") != row["id"]:
+                    continue
+                for account in payload.get("accounts", []):
+                    if ((account.get("source_id") or account.get("broker")) == source_id
+                            and account.get("status") == "ok"):
+                        return str(account.get("last_success_at") or row["created_at"])
         return None
 
     def save_fx(self, base: str, quote: str, rate: str, fetched_at: str) -> None:

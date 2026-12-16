@@ -10,11 +10,13 @@ import sqlite3
 from time import monotonic, sleep
 from uuid import uuid4
 
+from src.notifications.contracts import JOURNAL
+
 from .calendar import utc
 from .fees import decimal, money, snapshot
 
 _SCHEMA_VERSION = "1"
-_SCHEMA = """
+_SCHEMA = JOURNAL + """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS accounts (
     id TEXT PRIMARY KEY, label TEXT NOT NULL, base_currency TEXT NOT NULL,

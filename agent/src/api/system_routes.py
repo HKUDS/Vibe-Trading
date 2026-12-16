@@ -136,59 +136,31 @@ def _client_key(request: Request) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Readiness check (network-free)
+# Readiness check (OAuth may refresh, no model inference)
 # ---------------------------------------------------------------------------
 
 
 def _provider_readiness() -> Tuple[bool, str]:
-    """Report whether the configured LLM provider looks usable, cheaply.
-
-    Mirrors the config-validation portion of
-    ``src.preflight._check_llm_provider`` (provider + model present, a
-    credential derivable) but deliberately omits the outbound base-URL ping:
-    a readiness probe is hit frequently and must never block on the network or
-    incur LLM cost.
+    """Check the same effective model and credentials as the setup checklist.
 
     Returns:
-        ``(ready, reason)`` where ``reason`` is a non-sensitive explanation
-        suitable for returning to a probe when not ready.
+        A readiness flag and a non-sensitive explanation. No model request is sent.
     """
     try:
-        from src.config.accessor import get_env_config
-        from src.providers.registry import provider_env_names
-        from src.providers.settings import _sync_provider_env
-    except Exception as exc:  # noqa: BLE001 — degrade to not-ready, never crash the probe
-        logger.warning("readiness: provider config import failed: %r", exc)
+        from src.providers.openai_codex import get_openai_codex_login_status
+        from src.setup_status import _model
+
+        state, reason = _model(oauth_check=get_openai_codex_login_status)
+    except Exception:
         return False, "provider configuration unavailable"
-
-    cfg = get_env_config()
-    provider = cfg.llm.langchain_provider.strip()
-    model = cfg.llm.langchain_model_name.strip()
-    if not provider:
-        return False, "LLM provider not configured"
-    if not model:
-        return False, "LLM model not configured"
-
-    # OAuth-based providers carry no API key; a local login token stands in.
-    if provider.lower() in {"openai-codex", "openai_codex"}:
-        try:
-            from src.providers.openai_codex import get_openai_codex_login_status
-
-            if not get_openai_codex_login_status():
-                return False, "provider OAuth login not found"
-        except Exception as exc:  # noqa: BLE001 — treat unknown OAuth state as not-ready
-            logger.warning("readiness: OAuth status check failed: %r", exc)
-            return False, "provider OAuth status unavailable"
+    if state == "configured":
         return True, "ready"
+    return False, {
+        "credentials_required": "LLM provider credential not configured",
+        "model_required": "LLM provider or model not configured",
+        "login_not_checked": "provider login not available",
+    }.get(reason, "provider configuration unavailable")
 
-    _sync_provider_env()
-    key_env, _base_env = provider_env_names(provider, model)
-    # key_env is None for keyless local providers (e.g. Ollama).
-    if key_env is not None:
-        has_key = bool(os.getenv(key_env, "") or os.getenv("OPENAI_API_KEY", ""))  # noqa: env-gate — readiness credential probe
-        if not has_key:
-            return False, "LLM provider credential not configured"
-    return True, "ready"
 
 
 # ---------------------------------------------------------------------------
@@ -272,7 +244,8 @@ def register_system_routes(
         provider/model/credential is not configured, so orchestrators can hold
         traffic until the agent can actually serve requests.
         """
-        ready, reason = _provider_readiness()
+        # Token renewal and its cross-process lock must not block /live.
+        ready, reason = await asyncio.to_thread(_provider_readiness)
         if not ready:
             raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=reason)
         return {

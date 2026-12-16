@@ -358,7 +358,7 @@ def cmd_connector_setup(
             name = str(field["name"])
             required = bool(field.get("required", True))
             while True:
-                saved = bool(status.get(name))
+                saved = bool(status.get(name)) and not (connection.credentials_pending and required)
                 suffix = " [already saved; Enter keeps it]" if saved else ""
                 value = common.Prompt.ask(
                     f"{field.get('label') or name}{suffix}",
@@ -373,7 +373,7 @@ def cmd_connector_setup(
                     break
                 common.console.print(f"[yellow]{field.get('label') or name} is required.[/yellow]")
         if values:
-            store.credentials.save(connection.id, values)
+            store.save_credentials(connection, values)
     except (RuntimeError, ValueError) as exc:
         common.console.print(f"[red]Connector setup failed:[/red] {common.rich_escape(str(exc))}")
         return common.EXIT_USAGE_ERROR

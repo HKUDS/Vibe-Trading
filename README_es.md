@@ -65,6 +65,11 @@
 </p>
 
 ## 📰 Noticias
+- **2026-12-16** 🔔 **Avisos de tareas en segundo plano, exportación de informes y configuración inicial**
+  - **[Notificaciones](guides/cli-and-api.md#task-notifications)** — Recibe resultados de investigación y avisos de fallos por Telegram, Discord o correo. Mantén el servidor activo al cerrar el navegador. Desde el historial puedes volver a la tarea original.
+  - **[Informes](guides/cli-and-api.md#reports-and-exports)** — Filtra los informes de Agent, Desk, backtests y cartera y exporta la versión elegida. Si cambia el original, actualiza la lista antes de descargar.
+  - **[Ajustes](guides/cli-and-api.md#web-ui-settings)** — Configura primero el modelo y después revisa las fuentes de datos, las conexiones con brókeres y las notificaciones opcionales.
+
 - **2026-12-15** 🔄 **Arquitectura dúplex del agente e investigación por eventos** — [El chat web y `vibe-trading duplex`](guides/cli-and-api.md#keep-chatting-during-a-task) separan la conversación de la ejecución de herramientas. Una cola persistente por sesión guarda las instrucciones adicionales. El agente las consulta antes de la siguiente petición al modelo y antes de ejecutar herramientas.
   - **Ejecución en segundo plano y reactivación** — Las consultas de cotizaciones y estados financieros y los backtests compatibles pasan a segundo plano tras cinco segundos por defecto, o antes si llegan instrucciones. Los resultados vuelven a la sesión original. Si está inactiva, agrupa los resultados cercanos en un resumen para reducir las llamadas al modelo.
   - **Ejecución entre procesos y [bandeja de tareas](guides/cli-and-api.md#research-task-inbox)** — Un proceso independiente toma tareas de una cola persistente en SQLite. La bandeja reúne decisiones pendientes, estados de ejecución e informes. [En un servidor propio siempre activo](guides/cli-and-api.md#run-on-a-server-while-the-client-is-offline), las tareas enviadas continúan tras desconectar el cliente.

@@ -10,6 +10,8 @@ from typing import Any, Awaitable, Callable
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel
 
+from src.api import state
+
 
 # ---------------------------------------------------------------------------
 # Pydantic models (defined locally -- NO shared modules, per maintainer rule)
@@ -29,12 +31,10 @@ class ChannelPairingCommandRequest(BaseModel):
 
 async def _start_channel_runtime():
     """Start the IM channel runtime."""
-    import sys as _sys
-
-    host = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
-    runtime = host._get_channel_runtime()
-    await runtime.start(start_manager=True)
-    return runtime
+    async with state._channel_runtime_lock:
+        runtime = await state._load_channel_runtime()
+        await runtime.start(start_manager=True)
+        return runtime
 
 
 async def _stop_channel_runtime() -> None:
@@ -77,19 +77,14 @@ def register_channels_routes(
     if require_auth is None:
         require_auth = host.require_auth
 
-    # Late-access closure for monkeypatch compatibility
-    def _get_channel_runtime():
-        """Late-access _get_channel_runtime for test monkeypatch compat."""
-        h = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
-        return h._get_channel_runtime()
-
     # --- Routes ---
 
     @app.get("/channels/status", dependencies=[Depends(require_auth)])
     async def channels_status():
         """Return IM channel runtime and adapter status."""
-        runtime = _get_channel_runtime()
-        return runtime.status()
+        async with state._channel_runtime_lock:
+            runtime = await state._load_channel_runtime()
+            return runtime.status()
 
     @app.post("/channels/start", dependencies=[Depends(require_auth)])
     async def channels_start():
@@ -100,9 +95,10 @@ def register_channels_routes(
     @app.post("/channels/stop", dependencies=[Depends(require_auth)])
     async def channels_stop():
         """Stop configured IM channel adapters."""
-        runtime = _get_channel_runtime()
-        await runtime.stop()
-        return {"status": "stopped", **runtime.status()}
+        async with state._channel_runtime_lock:
+            runtime = await state._load_channel_runtime()
+            await runtime.stop()
+            return {"status": "stopped", **runtime.status()}
 
     @app.post("/channels/pairing/command", dependencies=[Depends(require_auth)])
     async def channels_pairing_command(payload: ChannelPairingCommandRequest):

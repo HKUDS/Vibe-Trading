@@ -1,7 +1,9 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
+import i18n from "@/i18n";
 import { RunDetail } from "../RunDetail";
 import type { RunData } from "@/lib/api";
+import { getBarTimeMode, setBarTimeMode } from "@/lib/barTime";
 
 const apiMock = vi.hoisted(() => ({
   getRun: vi.fn(),
@@ -18,6 +20,12 @@ vi.mock("@/components/charts/CandlestickChart", () => ({
 }));
 vi.mock("@/components/charts/EquityChart", () => ({
   EquityChart: () => <div data-testid="equity-chart" />,
+}));
+vi.mock("@/components/charts/MonthlyReturnsHeatmap", () => ({
+  MonthlyReturnsHeatmap: ({ data }: {data: {ret: number}[]}) => <div data-testid="first-month">{data[0].ret}</div>,
+}));
+vi.mock("@/components/charts/AnnualReturnsChart", () => ({
+  AnnualReturnsChart: ({ data }: {data: {ret: number}[]}) => <div data-testid="first-year">{data[0].ret}</div>,
 }));
 vi.mock("@/components/charts/StrategyResearchDashboard", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/components/charts/StrategyResearchDashboard")>();
@@ -49,6 +57,95 @@ describe("RunDetail page", () => {
     apiMock.getRun.mockReset();
     apiMock.getRunCode.mockReset();
     apiMock.getRunFactor.mockReset();
+  });
+
+  it("passes the project pin to the report and source requests and shows stale evidence", async () => {
+    apiMock.getRun.mockRejectedValue(new Error("409"));
+    apiMock.getRunCode.mockResolvedValue({});
+    renderRunDetail("/runs/old?report_sha256=original");
+    expect(await screen.findByText(i18n.t("projects.changedEvidence"))).toBeInTheDocument();
+    expect(apiMock.getRun).toHaveBeenCalledWith("old", { chart_payload: "summary", report_sha256: "original" });
+    expect(apiMock.getRunCode).toHaveBeenCalledWith("old", "original");
+  });
+
+  it("pins child reads and gives short samples no verdict", async () => {
+    apiMock.getRun.mockResolvedValue({
+      status: "unknown", run_id: "old", chart_symbols: [],
+      metrics: {sharpe: 3.61}, artifacts_equity_csv: [{equity: "100"}, {equity: "101"}],
+      run_card: {annualisation: {bars_per_year: 252}},
+    });
+    apiMock.getRunCode.mockResolvedValue({});
+    renderRunDetail("/runs/old?variant=alt&version=selected");
+    expect(await screen.findByText(/2 observations.*252 periods per year.*short samples/)).toBeVisible();
+    expect(screen.queryByText("▲")).toBeNull();
+    const scope = {version: "selected", variant: "alt"};
+    expect(apiMock.getRun).toHaveBeenCalledWith("old", expect.objectContaining(scope));
+    expect(apiMock.getRunCode).toHaveBeenCalledWith("old", undefined, scope);
+  });
+
+  it("gives no verdict without equity observations even with complete metrics", async () => {
+    apiMock.getRun.mockResolvedValue({
+      status: "success", run_id: "old", chart_symbols: [],
+      metrics: {
+        final_value: 112.5, total_return: 0.125, annual_return: 0.125,
+        max_drawdown: -0.1, sharpe: 1.25, win_rate: 0.2, trade_count: 5,
+      },
+      run_card: { annualisation: { bars_per_year: 252 } },
+    });
+    apiMock.getRunCode.mockResolvedValue({});
+    renderRunDetail();
+    expect(await screen.findByText("+1.25")).toBeVisible();
+    expect(screen.queryByText("▲")).toBeNull();
+    expect(screen.queryByText("▼")).toBeNull();
+  });
+
+  it("keeps a report with missing lifecycle state distinct from an engine failure", async () => {
+    apiMock.getRun.mockResolvedValue({ status: "unknown", run_id: "old", chart_symbols: [] });
+    apiMock.getRunCode.mockResolvedValue({});
+    renderRunDetail();
+    expect(await screen.findByText(i18n.t("reports.unknown"))).toBeInTheDocument();
+    expect(screen.queryByText(i18n.t("notices.failed"))).not.toBeInTheDocument();
+  });
+
+  it("shows first-bar losses in both return charts and the drawdown table", async () => {
+    apiMock.getRun.mockResolvedValue({
+      status: "success", run_id: "old", run_card: {backtest: {initial_cash: 100}},
+      artifacts_equity_csv: [{timestamp: "2026-01-02", equity: "90"}, {timestamp: "2026-01-05", equity: "90"}],
+    });
+    apiMock.getRunCode.mockResolvedValue({});
+    renderRunDetail("/runs/old?version=selected");
+    fireEvent.click(await screen.findByRole("tab", {name: "Tearsheet"}));
+    expect(Number(screen.getByTestId("first-month").textContent)).toBeCloseTo(-0.1);
+    expect(Number(screen.getByTestId("first-year").textContent)).toBeCloseTo(-0.1);
+    expect(screen.getByText("-10.00%")).toBeVisible();
+  });
+
+  it("updates both return charts when switching from viewer to exchange time", async () => {
+    const previous = getBarTimeMode();
+    vi.stubEnv("TZ", "Asia/Singapore");
+    try {
+      setBarTimeMode("local");
+      apiMock.getRun.mockResolvedValue({
+        status: "success", run_id: "old", run_card: {backtest: {initial_cash: 100}},
+        artifacts_equity_csv: [
+          {timestamp: "2025-12-31T15:30:00-05:00", equity: "90"},
+          {timestamp: "2026-01-02T09:30:00-05:00", equity: "108"},
+        ],
+      });
+      apiMock.getRunCode.mockResolvedValue({});
+      renderRunDetail("/runs/old?version=selected");
+      fireEvent.click(await screen.findByRole("tab", {name: "Tearsheet"}));
+      for (const id of ["first-month", "first-year"]) {
+        expect(Number(screen.getByTestId(id).textContent)).toBeCloseTo(0.08);
+      }
+      act(() => setBarTimeMode("exchange"));
+      for (const id of ["first-month", "first-year"]) {
+        expect(Number(screen.getByTestId(id).textContent)).toBeCloseTo(-0.1);
+      }
+    } finally {
+      vi.unstubAllEnvs();
+      act(() => setBarTimeMode(previous));
+    }
   });
 
   it("presents a readable strategy title instead of promoting the run id", async () => {
@@ -284,6 +381,53 @@ describe("RunDetail page", () => {
     expect(firstRowTime()).toBe(allTrades[0].timestamp);
   });
 
+  it("exports all matching fills beyond both preview limits", async () => {
+    const trades = Array.from({ length: 603 }, (_, i) => ({
+      timestamp: new Date(Date.UTC(2024, 0, 1 + i)).toISOString().slice(0, 10),
+      code: i % 3 ? "00005.HK" : "00700.HK",
+      side: i % 2 ? "SELL" : "BUY",
+      price: "25.50",
+      qty: String(i + 1),
+      fee: i % 2 ? "0.10" : "0.20",
+    }));
+    apiMock.getRun.mockResolvedValue({
+      status: "success", run_id: "fills-demo", prompt: "Backtest trades",
+      trade_log: trades.slice(0, 500), artifacts_trades_csv: trades,
+    });
+    apiMock.getRunCode.mockResolvedValue({});
+    renderRunDetail("/runs/fills-demo");
+    await screen.findByText("Backtest trades");
+    fireEvent.click(screen.getByRole("tab", { name: "Trades" }));
+    expect(screen.getByRole("columnheader", { name: "Fee" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: i18n.t("runDetail.sideSell") }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Symbol" }), { target: { value: "00005.HK" } });
+    const matching = trades.filter(row => row.side === "SELL" && row.code === "00005.HK").reverse();
+    expect(matching.length).toBeGreaterThan(100);
+    const blobs: Blob[] = [];
+    vi.stubGlobal("URL", class extends URL {
+      static createObjectURL(blob: Blob) { blobs.push(blob); return "blob:trades"; }
+      static revokeObjectURL = vi.fn();
+    });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Download filtered CSV" }));
+      fireEvent.click(screen.getByRole("button", { name: "Download Trades CSV" }));
+      expect(click).toHaveBeenCalledTimes(2);
+      for (const [index, rows] of [matching, trades].entries()) {
+        const csv = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = () => reject(reader.error);
+          reader.readAsText(blobs[index]);
+        });
+        expect(csv.split("\n")).toEqual(["timestamp,code,side,price,qty,fee", ...rows.map(r => Object.values(r).join(","))]);
+      }
+    } finally {
+      click.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("lists trade symbols in code order whichever way the trades are sorted", async () => {
     apiMock.getRun.mockResolvedValue({
       status: "success",
@@ -456,7 +600,8 @@ describe("RunDetail page", () => {
     expect(evidence.querySelector("a, img")).toBeNull();
   });
 
-  it("renders the Factor Research tab from has_factor_artifacts and lazy-loads the report", async () => {
+  it.each(["", "?report_sha256=original", "?version=v1&report_sha256=original"])(
+    "lazy-loads Factor Research under the selected report scope %s", async (query) => {
     apiMock.getRun.mockResolvedValue({
       status: "success",
       run_id: "factor-run",
@@ -479,7 +624,7 @@ describe("RunDetail page", () => {
       ic_correlation: null,
     });
 
-    renderRunDetail("/runs/factor-run");
+    renderRunDetail("/runs/factor-run" + query);
 
     await screen.findByText("Factor run");
     // The factor report is fetched lazily on tab open, never with the main run payload.
@@ -488,7 +633,11 @@ describe("RunDetail page", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Factor Research" }));
 
     expect(await screen.findByTestId("factor-panel")).toBeInTheDocument();
-    expect(apiMock.getRunFactor).toHaveBeenCalledWith("factor-run");
+    if (query) {
+      expect(apiMock.getRunFactor).toHaveBeenCalledWith("factor-run", Object.fromEntries(new URLSearchParams(query)));
+    } else {
+      expect(apiMock.getRunFactor).toHaveBeenCalledWith("factor-run");
+    }
   });
 
   it("hides the Factor Research tab when the run has no factor artifacts", async () => {

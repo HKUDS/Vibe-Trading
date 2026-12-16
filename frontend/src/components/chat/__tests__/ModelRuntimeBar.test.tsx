@@ -76,3 +76,16 @@ describe("ModelRuntimeBar", () => {
     expect(screen.queryByText(/Reasoning Effort: Low/)).not.toBeInTheDocument();
   });
 });
+
+it("keeps a typed model selectable and offers the same effort levels as Settings", () => {
+  const current = {
+    ...settings, provider: "moonshot", model_name: "kimi-k3.1-pro", base_url: "https://api.moonshot.ai/v1",
+    providers: [{ ...settings.providers[0], name: "moonshot", label: "Moonshot", default_model: "kimi-k2.6",
+      reasoning_efforts: ["none", "low", "medium", "high", "max"] }],
+    effort_rules: { moonshot: { prefixes: ["kimi-k3.1-pro"], hosts: ["api.moonshot.ai"], levels: ["low", "high", "max"] } },
+  };
+  const { container } = render(<ModelRuntimeBar settings={current} onSelectionChange={vi.fn()} />);
+  const [, model, effort] = container.querySelectorAll("select");
+  expect(model.value).toBe(current.model_name);
+  expect(Array.from(effort.options, option => option.value)).toEqual(["", "low", "high", "max"]);
+});

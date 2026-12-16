@@ -1,4 +1,6 @@
 import {
+  annualisationBasis,
+  initialCapital,
   normalizeEquitySeries,
   computeMonthlyReturns,
   computeAnnualReturns,
@@ -10,6 +12,53 @@ import {
 function pt(time: string, equity: number, drawdown = 0): NormalizedEquityPoint {
   return { time, equity, drawdown };
 }
+
+describe("report evidence", () => {
+  const run = {status: "success", run_id: "example"};
+  const rows = [
+    {timestamp: "2025-12-30", equity: "90", ret: "-0.1"},
+    {timestamp: "2025-12-31", equity: "90", ret: "0"},
+    {timestamp: "2026-01-02", equity: "108", ret: "0.2"},
+  ];
+
+  it("includes the opening loss in the first month, year and drawdown without adding a fake observation", () => {
+    const cash = initialCapital({...run, artifacts_equity_csv: rows});
+    expect(cash).toBe(100);
+    const points = normalizeEquitySeries(rows, cash);
+    expect(points).toHaveLength(3);
+    expect(points[0].drawdown).toBeCloseTo(-0.1);
+    for (const periods of [computeAnnualReturns(points, cash), computeMonthlyReturns(points, cash)]) {
+      expect(periods[0].ret).toBeCloseTo(-0.1);
+      expect(periods[1].ret).toBeCloseTo(0.2);
+    }
+    const [episode] = computeTopDrawdowns(points, 5, cash);
+    expect(episode.depth).toBeCloseTo(-0.1);
+    expect(episode.troughTime).toBe("2025-12-30");
+    expect(episode.recoveryTime).toBe("2026-01-02");
+  });
+
+  it("prefers recorded funding, keeps zero balances and never treats blank balances or returns as zero", () => {
+    const cash = initialCapital({...run, run_card: {backtest: {initial_cash: 200}}, artifacts_equity_csv: rows});
+    expect(cash).toBe(200);
+    const points = normalizeEquitySeries([
+      {timestamp: "2025-12-30", equity: "  "},
+      {timestamp: "2025-12-31", equity: "0"},
+    ], cash);
+    expect(points).toEqual([pt("2025-12-31", 0, -1)]);
+    expect(computeAnnualReturns(points, cash)[0].ret).toBe(-1);
+    expect(computeTopDrawdowns(points, 5, cash)[0].depth).toBe(-1);
+    expect(initialCapital({...run, artifacts_equity_csv: [{ret: "", equity: "90"}]})).toBeUndefined();
+  });
+
+  it("only derives a mixed-market basis when explicitly selected, using fractional elapsed days", () => {
+    const data = {...run, artifacts_equity_csv: [
+      {timestamp: "2026-01-01T09:00:00+08:00"}, {timestamp: "2026-01-02T21:00:00+08:00"},
+    ]};
+    expect(annualisationBasis(data)).toBeUndefined();
+    expect(annualisationBasis({...data, run_card: {annualisation: {bars_per_year: null}}})).toBe(487);
+    expect(annualisationBasis({...data, run_card: {annualisation: {bars_per_year: 0}}})).toBeUndefined();
+  });
+});
 
 describe("normalizeEquitySeries", () => {
   it("parses artifacts_equity_csv string rows into numbers", () => {
@@ -271,6 +320,21 @@ describe("calendar attribution west of UTC", () => {
     expect(new Date(2024, 1, 1).getTimezoneOffset()).toBe(300);
   });
 
+  it("groups intraday closes by the selected calendar across New Year", () => {
+    const points = [pt("2025-12-31T15:00:00+08:00", 90), pt("2026-01-01 09:30:00+08:00", 108)];
+    const monthly = computeMonthlyReturns(points, 100, "exchange");
+    const annual = computeAnnualReturns(points, 100, "exchange");
+    expect(monthly.map(({ year, month }) => [year, month])).toEqual([[2025, 12], [2026, 1]]);
+    expect(annual.map(({ year }) => year)).toEqual([2025, 2026]);
+    for (const periods of [monthly, annual]) {
+      expect(periods[0].ret).toBeCloseTo(-0.1);
+      expect(periods[1].ret).toBeCloseTo(0.2);
+    }
+    const local = computeMonthlyReturns(points, 100, "local");
+    expect(local).toEqual([{ year: 2025, month: 12, ret: expect.closeTo(0.08) }]);
+    expect(computeAnnualReturns(points, 100, "local")).toEqual([{ year: 2025, ret: expect.closeTo(0.08) }]);
+  });
+
   const daily = [
     pt("2024-01-30", 100),
     pt("2024-01-31", 110), // true January close
@@ -282,6 +346,7 @@ describe("calendar attribution west of UTC", () => {
 
   it("keeps a month-boundary bar in its own month", () => {
     const monthly = computeMonthlyReturns(daily);
+    expect(computeMonthlyReturns(daily, undefined, "exchange")).toEqual(monthly);
     expect(monthly.map((m) => `${m.year}-${m.month}`)).toEqual(["2024-1", "2024-2", "2024-3"]);
     // January: 110/100 - 1, from the January close — not February 1st's 111.
     expect(monthly[0].ret).toBeCloseTo(110 / 100 - 1, 12);
@@ -293,6 +358,7 @@ describe("calendar attribution west of UTC", () => {
   it("keeps a year-boundary bar in its own year", () => {
     const across = [pt("2023-12-29", 100), pt("2023-12-31", 120), pt("2024-01-01", 121), pt("2024-12-31", 150)];
     const annual = computeAnnualReturns(across);
+    expect(computeAnnualReturns(across, undefined, "exchange")).toEqual(annual);
     expect(annual.map((a) => a.year)).toEqual([2023, 2024]);
     expect(annual[0].ret).toBeCloseTo(120 / 100 - 1, 12);
     expect(annual[1].ret).toBeCloseTo(150 / 120 - 1, 12);

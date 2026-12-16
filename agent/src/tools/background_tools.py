@@ -288,7 +288,7 @@ class BackgroundManager:
                     "started_wall_time": record.started_at, "ended_at": record.ended_at,
                     "duration_seconds": record.duration_seconds,
                     "recovery_reason": record.recovery_reason,
-                    "notification_pending": record.notification_pending,
+                    "notification_pending": record.notification_pending, "detached": record.detached,
                 }
                 if record.notification_pending is True:
                     restored.append(record)
@@ -369,7 +369,7 @@ class BackgroundManager:
                     return self._receipt(tid, task["tool"])
         return None
 
-    def adopt(self, name, results, deadline, elapsed, post_result, limit, cancel_signal, fingerprint=None, deliver=None):
+    def adopt(self, name, results, deadline, elapsed, post_result, limit, cancel_signal, fingerprint=None, deliver=None, *, work_id=None):
         """Take ownership of an already running invocation without resubmitting it.
 
         Args:
@@ -382,11 +382,12 @@ class BackgroundManager:
             cancel_signal: Per-invocation cooperative stop event.
             fingerprint: Optional digest for coalescing repeat calls.
             deliver: Bound result persistence and presentation function.
+            work_id: Identity shared with the durable worker before handoff.
 
         Returns:
             A receipt or None when the foreground must keep waiting.
         """
-        tid = uuid.uuid4().hex[:12]
+        tid = work_id or uuid.uuid4().hex[:12]
         with self._lock:
             if not self._accepting[0] or sum(
                 self._owns(t) and t["status"] in {"running", "cancelling"} for t in self.tasks.values()
@@ -394,7 +395,7 @@ class BackgroundManager:
                 return None
             start = time.monotonic() - elapsed / 1000
             self.tasks[tid] = dict(
-                owner_id=self.scope.owner_id, attempt_id=self.scope.attempt_id, tool=name,
+                owner_id=self.scope.owner_id, attempt_id=self.scope.attempt_id, tool=name, detached=True,
                 command=name, status="running", started_at=start, started_wall_time=time.time()-elapsed/1000,
                 exit_code=None, process=None, result=None, notification_pending=True, cancel_requested=False,
                 cancel_signal=cancel_signal, results=results, fingerprint=fingerprint,

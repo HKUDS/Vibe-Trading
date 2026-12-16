@@ -24,3 +24,12 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     channels_pairing.add_argument("--channel", default="telegram", help="Channel context for list/revoke commands")
     channels_pairing.add_argument("pairing_command", nargs="?", default="list", choices=["list", "approve", "deny", "revoke"], help="Pairing command")
     channels_pairing.add_argument("pairing_args", nargs="*", help="Pairing command arguments")
+
+    notices = channels_subparsers.add_parser("notifications", help="Inspect task notifications or change their delivery")
+    actions = notices.add_mutually_exclusive_group()
+    actions.add_argument("--local", action="store_true", help="Read local receipts without an API host")
+    actions.add_argument("--test", metavar="REF", help="Send one test to a configured destination")
+    actions.add_argument("--retry", metavar="DELIVERY", help="Retry a failed delivery without repeating work")
+    actions.add_argument("--rule", metavar="JSON", help="Save a notification preference")
+    notices.add_argument("--confirm-duplicate", action="store_true", help="Allow a possibly duplicate retry")
+    notices.add_argument("--offset", type=int, default=0, help="Skip this many notifications when reading history (30 per page)")

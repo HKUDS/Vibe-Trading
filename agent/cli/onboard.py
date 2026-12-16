@@ -10,6 +10,9 @@ from rich.console import Console
 from rich.text import Text
 
 from cli.theme import Theme, get_console
+from src.config.dotenv import _atomic_write_secret, render_env as _render_env
+from src.providers.registry import onboarding_choices
+from src.providers.settings import SettingsStore
 
 # Sentinels for back-navigation / cancel returned by selectors.
 BACK = object()
@@ -34,12 +37,10 @@ class Provider:
     suggested_models: tuple[str, ...]
 
 
-from src.providers.registry import onboarding_choices
-
 PROVIDERS: Final[tuple[Provider, ...]] = tuple(Provider(**item) for item in onboarding_choices())
 
 TIMEOUT_CHOICES: Final[tuple[tuple[str, str], ...]] = (
-    ("2400", "2400s (4 minutes — research mode, recommended)"),
+    ("2400", "2400s (40 minutes — research mode, recommended)"),
     ("600", "600s (10 minutes — large backtests / swarm runs)"),
     ("120", "120s (2 minutes — quick lookup mode)"),
 )
@@ -53,10 +54,6 @@ def _env_path() -> Path: return _env_dir() / ".env"
 def _partial_path() -> Path: return _env_dir() / ".env.partial"
 
 
-from src.config.dotenv import _atomic_write_secret, render_env as _render_env
-from src.providers.settings import SettingsStore
-
-
 def _save_partial(values: dict[str, str]) -> None:
     """Save recovery state atomically; a failed save leaves the prior file intact."""
     try:
@@ -66,9 +63,32 @@ def _save_partial(values: dict[str, str]) -> None:
         pass
 
 
-def _finalize(values: dict[str, str]) -> Path:
+def _finalize(values: dict[str, str], *, merge: bool = False) -> Path:
     """Persist through the same private settings store used by API and setup."""
-    SettingsStore(path=_env_path()).persist(values, replace=True)
+    store = SettingsStore(path=_env_path())
+    if merge and values.get("LANGCHAIN_MODEL_NAME"):
+        from src.config.accessor import get_env_value
+        from src.providers.adapters.reasoning import _validate_moonshot_reasoning_effort
+        from src.providers.registry import get_provider_capabilities
+        from src.providers.selection import check_provider_choice
+
+        # A previous provider's effort may be invalid for the new model. Do
+        # not copy a process-only preference into the file on a valid switch.
+        field = "LANGCHAIN_REASONING_EFFORT"
+        saved = store.read().get(field, "")
+        provider, model = values["LANGCHAIN_PROVIDER"], values["LANGCHAIN_MODEL_NAME"]
+        for effort in (saved, get_env_value(field)):
+            if not effort:
+                continue
+            try:
+                option, _, level = check_provider_choice(provider, model, effort, settings=values)
+                _validate_moonshot_reasoning_effort(
+                    get_provider_capabilities(provider, model), model, level, values.get(option.base_url_env, "")
+                )
+            except ValueError:
+                values = {**values, field: ""}
+                break
+    store.persist(values, apply=merge, replace=not merge)
     try:
         _partial_path().unlink()
     except OSError:
@@ -268,8 +288,10 @@ def _prompt_text(prompt: str, *, default: str = "",
 
 def _validate_key(provider: Provider, key: str) -> str | None:
     """Return error message or None if key looks plausible."""
-    if not key:
-        return "API key cannot be empty."
+    from cli.commands.setup_memory import _validate_api_key
+
+    if not _validate_api_key(key, None):
+        return "Enter the raw API key without spaces or example text."
     if provider.key_prefix and not key.startswith(provider.key_prefix):
         return f"Expected key to start with '{provider.key_prefix}'."
     if len(key) < 12:
@@ -281,7 +303,7 @@ def _intro_header(console: Console) -> None:
     console.print()
     console.print(Text("  Vibe-Trading setup", style=Theme.primary))
     console.print(Text(
-        "  We didn't find a config at ~/.vibe-trading/.env.\n"
+        "  Choose the model for your first chat.\n"
         "  Let's set up in under a minute.",
         style=Theme.muted,
     ))
@@ -301,7 +323,7 @@ def run_onboarding(*, console: Console | None = None) -> Path | None:
     _intro_header(cons)
 
     values: dict[str, str] = {"LANGCHAIN_TEMPERATURE": "0.0", "MAX_RETRIES": "2"}
-    state: dict[str, object] = {"provider": None, "model": None, "key": None}
+    providers = {p.key: p for p in PROVIDERS}
 
     def step_provider() -> object:
         choices = [(p.key, f"{p.label:<14}  {p.description}") for p in PROVIDERS]
@@ -309,15 +331,13 @@ def run_onboarding(*, console: Console | None = None) -> Path | None:
                                     default_index=0, console=cons)
         if result is BACK or result is CANCEL:
             return result
-        provider = next(p for p in PROVIDERS if p.key == result)
-        state["provider"] = provider
+        provider = providers[str(result)]
         values["LANGCHAIN_PROVIDER"] = provider.key
         values[provider.base_env] = provider.base_url
-        _save_partial(values)
         return "ok"
 
     def step_model() -> object:
-        provider: Provider = state["provider"]  # type: ignore[assignment]
+        provider = providers[values["LANGCHAIN_PROVIDER"]]
         choices: list[tuple[str, str]] = [
             (m, f"{m}{' (default)' if m == provider.default_model else ''}")
             for m in provider.suggested_models
@@ -339,13 +359,11 @@ def run_onboarding(*, console: Console | None = None) -> Path | None:
             model = str(custom) or provider.default_model
         else:
             model = str(choice)
-        state["model"] = model
         values["LANGCHAIN_MODEL_NAME"] = model
-        _save_partial(values)
         return "ok"
 
     def step_key() -> object:
-        provider: Provider = state["provider"]  # type: ignore[assignment]
+        provider = providers[values["LANGCHAIN_PROVIDER"]]
         if provider.key_env is None:
             cons.print()
             if provider.key == "openai-codex":
@@ -371,9 +389,7 @@ def run_onboarding(*, console: Console | None = None) -> Path | None:
                 return key
             err = _validate_key(provider, str(key))
             if err is None:
-                state["key"] = key
                 values[provider.key_env] = str(key)
-                _save_partial(values)
                 return "ok"
             cons.print(Text(f"  {err}  Try again, or press Esc to go back.",
                              style=Theme.danger))
@@ -385,7 +401,6 @@ def run_onboarding(*, console: Console | None = None) -> Path | None:
         if choice is BACK or choice is CANCEL:
             return choice
         values["TIMEOUT_SECONDS"] = str(choice)
-        _save_partial(values)
         return "ok"
 
     def step_tushare() -> object:
@@ -405,32 +420,35 @@ def run_onboarding(*, console: Console | None = None) -> Path | None:
                 return token
             if str(token).strip():
                 values["TUSHARE_TOKEN"] = str(token).strip()
-                _save_partial(values)
         return "ok"
 
     steps: list[Callable[[], object]] = [
         step_provider, step_model, step_key, step_timeout, step_tushare,
     ]
 
-    i = 0
-    while i < len(steps):
-        result = steps[i]()
-        if result is CANCEL:
+    # Each completed step owns its answers. Going back discards that step
+    # (including any credentials) before the next prompt is shown.
+    history: list[dict[str, str]] = []
+    started = False
+    while len(history) < len(steps):
+        before = values.copy()
+        result = steps[len(history)]()
+        if result is CANCEL or (result is BACK and not history):
+            if started:
+                _partial_path().unlink(missing_ok=True)
             cons.print()
-            cons.print(Text("  Setup cancelled. No config written.",
-                             style=Theme.warning))
+            cons.print(Text("  Setup cancelled. No config written.", style=Theme.warning))
             return None
         if result is BACK:
-            if i == 0:
-                cons.print()
-                cons.print(Text("  Setup cancelled. No config written.",
-                                 style=Theme.warning))
-                return None
-            i -= 1
-            continue
-        i += 1
+            values = history.pop()
+            if steps[len(history)] is step_key and providers[values["LANGCHAIN_PROVIDER"]].key_env is None:
+                values = history.pop()
+        else:
+            history.append(before)
+        started = True
+        _save_partial(values)
 
-    final_path = _finalize(values)
+    final_path = _finalize(values, merge=True)
 
     cons.print()
     cons.print(Text(f"  ✓ Wrote {final_path}", style=Theme.success))

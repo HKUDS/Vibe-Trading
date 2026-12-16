@@ -232,6 +232,153 @@ keep their synchronous behavior.
   to disable automatic handoff. `VIBE_TRADING_BACKGROUND_LIMIT` defaults to four
   simultaneous background tasks per session (1–32). Overflow waits in the foreground.
 
+## Reports and exports
+
+Use **Clear filters** to clear the search, dates and status while keeping
+the selected source and sort order. After opening a report, use Back to
+return to that page of results. The list reloads from current records.
+Backtest summaries can be reused in memory while the service runs.
+Restarting the service rebuilds them on demand. Downloads still check the
+selected version and access to the source.
+
+Open **Reports** at `/reports`. Filter by source, status, date, symbol or text before paging. The **Completed** filter groups successful runs with finished reports. Each result retains its original execution status. A run can have readable artifacts even if its execution status is unknown. A dash means the metric was unavailable. Legacy runs without an artifact manifest are marked unverified. The detail view shows the number of equity observations and the annualization basis when recorded. Short samples do not earn a performance verdict.
+
+Choose a file in the report row to get the original backtest CSV, a staged Agent PDF, committed Desk Markdown or a portfolio snapshot in CSV or analysis JSON. The detail page's metrics summary and filtered trade table are separate exports. Portfolio history can include partial reports. The value chart still excludes incomplete valuations.
+
+A portfolio report is available only while the original sources are enabled and their connections still match the snapshot. Changing the selected account, endpoint, broker configuration file or stored vault credentials retires the old report. The same checks apply to the dashboard, value history, CSV and analysis JSON. A refresh creates a new snapshot and leaves older observations intact.
+
+Snapshots without sufficient source information stay on disk. This includes earlier bindings that lacked the broker configuration used at the time. In a local terminal, run `vibe-trading portfolio recover`, select a snapshot ID and check every listed source against your account records. Confirm only if you know the original accounts match. This makes that one snapshot available to authorized portfolio readers. Recovery only adds missing verification to the separate binding record. It preserves the observation and requires any existing binding to match every field it recorded. If the source changed or you are unsure, leave the snapshot archived.
+
+```bash
+vibe-trading reports --source backtest --limit 30 --offset 0
+vibe-trading reports --source backtest --id "$RUN_ID" --version "$VERSION" --part metrics --output metrics.csv
+vibe-trading setup-status
+```
+
+Take the ID, version and part from the same listing. For a child run include `--variant "$VARIANT"`. Output files must be new. If an export fails, refresh the list and check the source and its permissions. Removed sources and changed versions never redirect to the latest report. The Agent's `scheduled_research` actions `reports` and `setup` return references and redacted diagnostics. Neither action sends messages.
+
+Desk links opened from the catalog check the selected Markdown version before displaying a report and again on download. Reopen the catalog if that version changes. Executed symbols and dates in a backtest card take precedence over requested values.
+
+Rolling Sharpe and attribution use the run card's annualisation basis. For mixed markets with an explicit null basis, they use the observed bar count and elapsed time. A missing basis or an incomplete window leaves a gap in rolling Sharpe. The performance tables include the first bar when starting capital can be established. For older reports without that information, the first available close is the baseline. Monthly and yearly returns use the selected time display for intraday bars.
+
+The catalog excludes backtests with broken manifests before counting and paging. For a run with a manifest, metrics, charts and downloads use declared files only. Pinned views omit live runner logs and never reconstruct missing prices or look up current industries. A changed review file invalidates the selected version. Refreshing industry labels does not change that version. For an older manifest that includes the industry cache, a refresh leaves the archived file intact. The catalog uses the generation time in the run card when available, preserving offsets and fractional seconds. An archive with a different parent task status retains the original child result. Child reports can use names such as `AAPL.US`, `均线` and `buy and hold`. Quote names with spaces in the CLI. Search by the variant name or session question to find the verified archive even after the child is moved or damaged. Personal backtests use the symbols in their verified configuration. A pinned review still opens when another revision is unreadable. The project view reports the incomplete history and editing still requires a valid history. Older runs without manifests have a content fingerprint that detects subsequent changes but cannot verify their original provenance.
+
+## Task notifications
+
+Under **Settings → Task notifications**, add a named destination and choose
+**Send test**. This sends a fixed message to that destination. Wait for its
+receipt before enabling a category. A channel connection check alone cannot
+confirm that a particular chat or mailbox accepts messages. Verification requires
+a saved receipt for the current destination and channel settings. If credentials
+change, reload the running adapter and send a new test. A result waiting for
+routing shows as pending until the sender evaluates its notification rules.
+The first existing file in the order `agent.json`, `agent.yaml`, `agent.yml`
+is active. If no file exists or the active one is unreadable, pending deliveries
+wait. Removing a destination from the active configuration revokes its pending
+deliveries. Keep a single configuration file to avoid switching to an older
+file during a manual replacement. For a partial send, check the confirmed part
+count before retrying. A late receipt after the sender lease expires cannot
+verify the destination.
+
+- For Telegram, use the numeric chat ID and a bot token. For Discord, use the
+  numeric channel ID and a bot that can post there. For Email, configure SMTP,
+  grant consent and use one mailbox per destination. When you select multiple
+  destinations for a rule, email domains are compared without regard to case.
+  Save channel credentials separately in IM Channels. The Telegram sender needs the `telegram` extra.
+- To send to a saved destination with inbound chat disabled, explicitly allow
+  **Send only** on that destination. This starts no Telegram polling, Discord
+  gateway or IMAP listener. Otherwise keep the corresponding chat adapter
+  running. Feishu uses its running adapter.
+- New category subscriptions start off. Choose immediate delivery or a daily
+  digest for research results, items needing attention, or account settlements.
+  A digest groups results by destination and rule at the selected local hour.
+  New rules use the browser timezone and interface language. Editing recipients
+  keeps the existing delivery language. A new rule applies to future results. When you only change the recipient list, existing recipients keep
+  pending messages and new recipients get future events only. Removing a
+  destination cancels unsent messages for it and removes it from saved rules.
+  An empty task override stays off until you choose to inherit the category.
+  Removing a destination also revokes pending briefings while the task is
+  paused. Restoring the same recipient or reusing a deleted task's ID does
+  not restore earlier deliveries. A send already in progress cannot be recalled.
+  A paused task keeps pending briefings until it resumes or expires. If the
+  address behind a saved destination changes, pick another destination or
+  save with delivery off before selecting that destination again.
+  In **Settings → Task notifications**, use **Browse earlier tasks** to
+  find an older task and set its rule. Destinations with the same name
+  show a short public reference so you can tell them apart without
+  displaying their addresses.
+- Open **Automations → Task inbox → Notification history** for results and
+  receipts. Match the short code in a message to the event in the list.
+  Research includes queued work, detached chat tasks and final Desk results.
+  Paper and Shadow report settlements by business day and notify once when a
+  settlement problem begins and again when it clears. A partial Desk result
+  stays marked partial. If the sender cannot read a task result, check the
+  original task and its storage before retrying. No delivery was attempted
+  for that read failure.
+- Open a result from notification history to return to its inbox task,
+  research session or Desk run. For a scheduled failure before a session
+  started, the link selects the original job. Paper and Shadow open the
+  account's current view. The business day on the notification identifies
+  the settlement. A missing or revoked result cannot open a replacement.
+
+Authenticated clients can request `GET /api/notifications/events/{event}/result`
+to recheck a link when the user opens it. The response contains a local
+`href` or returns 404. `GET /api/inbox?ticket={id}` selects one inbox ticket
+regardless of its position in the list. A missing ticket returns no items.
+
+Leave the API running on the machine that owns the runtime directory. Closing
+the browser is fine. An independent worker records results but cannot send
+them by itself. While the host is offline, committed results wait for the
+API to return. A source warning means the server cannot currently verify
+all results. An unsaved chat task may be lost on restart.
+
+The CLI uses the same API. Replace `team` with a saved destination reference
+from the first command. Use `--local` for a read-only snapshot without an API.
+Each history page contains up to 30 events. When `has_more` is true, use
+`--offset 30`, then `--offset 60` to reach older receipts. The same pages
+are available under **Automations → Task inbox → Notification history**.
+
+```bash
+export VIBE_TRADING_API_URL=http://127.0.0.1:8899
+vibe-trading channels notifications
+vibe-trading channels notifications --test team
+vibe-trading channels notifications --rule '{"scope":"attention","mode":"instant","targets":["team"]}'
+vibe-trading channels notifications --rule '{"scope":"settlement","mode":"daily","timezone":"Asia/Singapore","hour":18,"targets":["team"]}'
+vibe-trading channels notifications --rule '{"scope":"research","mode":"off"}'
+vibe-trading channels notifications --retry DELIVERY_ID
+```
+
+A resource rule such as `paper:ACCOUNT_ID` overrides its category. Use
+`mode: "inherit"` without targets to resume the category preference. The
+Agent can read a limited summary with `scheduled_research(action="notifications")`.
+Ordinary notifications use fixed templates and omit prompts, holdings, balances,
+raw errors and report content. A scheduled briefing with its own authorized
+destination keeps its original content and format.
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| GET | `/api/notifications?limit=30&offset=0` | Read events, receipts, sender health, preferences and public destination labels |
+| POST | `/api/notifications/targets` | Save a label, channel, target and optional `send_only` flag |
+| DELETE | `/api/notifications/targets/{ref}` | Withdraw a saved destination |
+| POST | `/api/notifications/rules` | Save a rule using the same JSON as the CLI |
+| POST | `/api/notifications/test/{ref}` | Queue a fixed test message |
+| POST | `/api/notifications/retry/{delivery_id}` | Retry an unsuccessful delivery or its digest without rerunning the task |
+
+Use authenticated requests. Changes require settings write access. Delivery
+times in this API are epoch seconds. A queued response means the server
+recorded the request. `sent` requires a channel message ID. For SMTP,
+`accepted` means the mail server accepted the message. Neither proves the
+recipient read it. Check the destination before retrying an `unknown` or
+`partial` send. Retrying can duplicate the whole message and requires
+`--confirm-duplicate` or `{"confirm_duplicate":true}`. A revoked delivery
+cannot be redirected by rebinding the target.
+
+For email, a connection failure before submission or an explicit temporary
+SMTP refusal (4xx) triggers a limited number of retries with increasing delays.
+A permanent refusal (5xx) stops automatic retries. If the connection drops
+during submission before the server confirms acceptance, the receipt stays
+`unknown`. A failed sign-off after acceptance leaves the receipt `accepted`.
+
 ## Research task inbox
 
 Open **Automations → Task inbox** to review outstanding decisions first, check the worker, and follow a task back to its conversation or backtest report. Scheduled research, tracking receipts and chat background activity keep their original owners. The Agent can inspect the feed with `scheduled_research(action="inbox")`. Use the UI, CLI or settings-authorized HTTP client to make changes.
@@ -300,7 +447,11 @@ vibe-trading serve --port 8899
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/runs` | List runs |
-| `GET` | `/runs/{run_id}` | Run details |
+| `GET` | `/runs/{run_id}` | Run details. Pass the report’s `report_sha256` on this and subsequent tab requests to reject a changed report with HTTP 409 |
+| `GET` | `/runs/{run_id}/code` | Strategy source. When a manifest exists, only listed source files are returned |
+| `GET` | `/runs/{run_id}/factor` | Factor analysis for the selected report |
+| `GET` | `/runs/{run_id}/attribution` | Return attribution for the selected report |
+| `GET` | `/runs/{run_id}/positions/sectors` | Sector classification for the selected holdings |
 | `GET` | `/runs/{run_id}/pine` | Multi-platform indicator export |
 | `POST` | `/sessions` | Create session |
 | `POST` | `/sessions/{id}/messages` | Send message |
@@ -317,6 +468,11 @@ vibe-trading serve --port 8899
 | `GET` | `/alpha/{alpha_id}` | Alpha metadata + source code |
 | `POST` | `/alpha/bench` | Start a bench job (returns `job_id`) |
 | `GET` | `/alpha/bench/{job_id}/stream` | SSE progress stream |
+| `GET` | `/api/reports` | Filter by source, search, status, since or until (epoch seconds), order, limit and offset |
+| `GET` | `/api/reports/{source}/{id}/export` | Download a named `part` at its exact `version`, with `variant` for a backtest child |
+| `GET` | `/api/reports/{report_id}` | Existing generated PDF download |
+| `GET` | `/api/portfolio/export.csv?snapshot_id={id}` | Export this authorized valuation. Omitting the ID requests the latest snapshot |
+| `GET` | `/api/setup/status` | Local configuration checks with reason codes, timestamps and next actions |
 | `GET` | `/settings/llm` | Read Web UI LLM settings |
 | `PUT` | `/settings/llm` | Update local LLM settings |
 | `GET` | `/settings/data-sources` | Read local data source settings |
@@ -357,11 +513,27 @@ Generated backtest code runs as a local Python subprocess and can make network r
 
 ### Web UI Settings
 
+The interactive CLI offers model setup if you have saved only data credentials or a provider name. It keeps existing data settings. A legacy `OPENAI_MODEL` alone cannot start a chat. Going back drops answers from the steps you revisit. Cancelling clears the wizard draft. The wizard clears a previous reasoning level if the new provider or model does not accept it. In `vibe-trading init`, a blank API key cancels the setup. Use a base URL without embedded credentials, query parameters or fragments and enter the key separately.
+
+Desktop associates encrypted model keys with their saved endpoints. Enter a replacement key or explicitly clear the old key when you change endpoints. If a restart interrupts the update, re-enter the key for the new address. Clearing Anthropic credentials also clears the fallback authentication token from the managed settings. Remove any separately exported values from your shell before restarting.
+
+Start with **Settings → Setup checklist** or `vibe-trading setup-status`. The checklist highlights the next action, starting with the model. Optional services can be set up later. If a refresh fails, the page labels any previous results and clears them if access is denied.
+
+Each check is independent. A broker is optional. The broker check reads local profile capabilities and account-selection requirements without opening a broker session. Model configuration and available data-source credentials do not prove remote availability. Inspect the market's fallback order under data sources.
+
+For outbound email use **Test sending only (SMTP)** or POST `{"smtp_only": true}` to `/channels/email/test`. The ordinary connection check still requires IMAP and SMTP. Neither check sends mail or enables a channel. An explicit test from Notifications records provider acceptance for that target and configuration in the current sender process. The receipt does not prove delivery to a device. Check the sender heartbeat, queue and receipt history on the host running the API. A stopped listener makes its dependent targets unavailable. Direct send-only targets work independently of the listener. A separate CLI process cannot see that host's in-memory confirmation.
+
 The Web UI Settings page lets local users update the LLM provider/model, base URL, generation parameters, reasoning effort, and optional market data credentials such as the Tushare token. Settings are persisted to `~/.vibe-trading/.env` (with migration from the legacy `agent/.env`); provider defaults are loaded from `agent/src/providers/llm_providers.json`. The same registry supplies CLI setup, first-launch onboarding, runtime capabilities, adapter selection and public Desk provider names. Electron derives its credential allowlist from the same catalog. Web Settings offers the registry's model candidates before online discovery. Existing environment variables, custom-provider vault storage and provider-specific compatibility behavior remain supported.
 
 The LLM gateway runs inside the application process: `ChatLLM` → `llm.build_llm` → LangChain/provider adapter. `settings.py` supplies an immutable connection snapshot; `registry.py` reads connection defaults and protocol capabilities directly from the catalog, without loading credentials or SDKs. There is no separate gateway factory or HTTP service, and no automatic cross-provider fallback. `vibe-trading provider list` exposes the shared catalog; `provider doctor` includes the selected backend. Settings writes from CLI and Web share `SettingsStore`: confirmed CLI initialization replaces the file, while Web edits preserve unrelated settings; custom connection validation, testing and activation live in `providers/custom_profiles.py`; online model discovery lives in `providers/discovery.py`. Neither imports FastAPI. Each client keeps its resolved model, endpoint, credentials and generation options across later settings changes. `llm.py` owns construction, protocol compatibility and diagnostics directly; initialization never copies a provider key into `OPENAI_*`. Explicit legacy `OPENAI_*` fallbacks remain supported. OAuth/CLI stored credentials still refresh through their owning adapter. Learned request fallbacks are scoped to protocol, endpoint and model, and never replay an already-started stream. An ordinary OpenAI-compatible provider is declared in the catalog with its connection fields, optional capability flags, and setup/onboarding presentation metadata; a new protocol still needs an adapter and compatibility tests. Include `setup` and `onboarding` metadata to offer the provider in both CLI setup menus. Catalog edits take effect after restarting the backend/CLI; rebuild the Electron bundle so its credential allowlist includes the same catalog.
 
-Settings reads are side-effect free: `GET /settings/llm` and `GET /settings/data-sources` never create `agent/.env`, and they only return project-relative paths. Settings reads and writes can expose credential state or update credentials/runtime environment, so they require `API_AUTH_KEY` when configured. If `API_AUTH_KEY` is unset for dev mode, settings access is accepted only from loopback clients.
+The `/ready` probe uses the runtime Codex login check and can renew an expiring token. Settings reads remain passive. `GET /settings/llm` and `GET /settings/data-sources` never create `agent/.env`, and they only return project-relative paths. Settings reads and writes can expose credential state or update credentials/runtime environment, so they require `API_AUTH_KEY` when configured. If `API_AUTH_KEY` is unset for dev mode, settings access is accepted only from loopback clients.
+
+A provider's key and service URL stay together. Switching back restores its saved address. A provider without credentials needs its own key. The model picker and setup check recognize catalog aliases and use model inference when the provider is omitted. An explicit OpenAI gateway can serve a model named after another provider. Changing an endpoint with a saved key requires a key for the new endpoint or clearing the old one first. Desktop users should clear the old key and restart before changing the address. The settings and session pickers use the model and endpoint when offering reasoning levels.
+
+If a named provider uses only legacy `OPENAI_*` settings, switching away moves its saved connection to that provider's own fields. Process-only keys stay in memory. Desktop migrates the encrypted key at startup. Restart Desktop if a legacy key still blocks a switch. Saving a custom provider leaves a separate OpenAI connection intact. When the working directory supplies the active `.env`, the first settings save preserves the selected model connection and recognized data settings. Other project credentials stay in that directory. Broker setup checks local SDK configuration and saved credential status without contacting the broker or unlocking the vault. If a vault update is interrupted, enter all required fields together and save again. A connection saved with vault credentials will ask you to unlock the vault or re-enter the credentials if they become unavailable. Connections that use only local configuration can continue to do so.
+
+Setup checks the local Codex login without refreshing or clearing tokens. Opening the model picker requests account models for a current login. When the token needs a refresh, use the model list refresh button to request discovery. Saving data source priorities leaves unrelated credentials intact. Resetting a priority also removes a process-only override until the next restart. Stored priorities from older versions use the loader's migration rules. New orders must include each current source exactly once.
 
 The same Settings page includes an **IM Channels** panel for local operators. It polls `/channels/status`, shows configured/enabled/available/loaded/running states, surfaces adapter recovery hints, and can start or stop the configured channel runtime without going back to the terminal.
 
@@ -453,10 +625,19 @@ compatibility:
 }
 ```
 
-Any configured channel adapter can be selected. Delivery status is `accepted`
-when an adapter succeeded without a provider receipt, and `sent` only when the
-adapter returned a provider message id (currently implemented end to end for
-Feishu). Failures remain retryable in the persisted outbox.
+Use a saved destination in Automations or supply a legacy admin target.
+The SQLite scheduler records each completed briefing before releasing that
+delivery to the [notification sender](#task-notifications). A channel outage
+does not hold up later research once the handoff is durable. The sender verifies the
+original reply against its fingerprint and rechecks the destination and PDF
+settings before sending. If the content changed, delivery stops. A protected
+report cannot fall back to plaintext.
+
+Existing adapters remain available for scheduled briefings. An adapter that
+returns without positive evidence can leave a send unconfirmed. Old SQLite
+deliveries already in progress or with an uncertain previous attempt require
+review. Previously successful deliveries are left alone. See the separate
+JSON import instructions above when upgrading from the original file store.
 
 On the Web UI, scheduled jobs can be edited in place: prompt, cadence/timezone, and delivery settings are updated with `PATCH /scheduled-runs/{job_id}` without deleting the job, so its id and run history stay intact. A job that is currently running refuses edits until that dispatch finishes. Delivery remains operator-controlled: each channel adapter describes the destination label, placeholder, and input type, while the manual target field remains available. Adapters may also expose optional known-destination suggestions; selecting one only fills that same manual field. Telegram, for example, can suggest numeric private-chat ids already present in its local `allow_from` list, while usernames and wildcards are ignored.
 

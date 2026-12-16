@@ -7,13 +7,14 @@ import importlib.util
 import time
 from contextlib import suppress
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import Field
 
 from src.channels import discord_probe
-from src.channels.bus.events import OutboundMessage
+from src.channels.bus.events import DeliveryReceipt, OutboundMessage
 from src.channels.bus.queue import MessageBus
 from src.channels.base import BaseChannel
 
@@ -24,11 +25,6 @@ from src.channels.utils import safe_filename, split_message
 DISCORD_AVAILABLE = importlib.util.find_spec("discord") is not None
 if TYPE_CHECKING:
     import aiohttp
-    import discord
-    from discord import app_commands
-    from discord.abc import Messageable
-
-if DISCORD_AVAILABLE:
     import discord
     from discord import app_commands
     from discord.abc import Messageable
@@ -66,7 +62,11 @@ class DiscordConfig(BaseModel):
     proxy_password: str | None = None
 
 
-if DISCORD_AVAILABLE:
+@cache
+def _client_class():
+    """Load the gateway SDK only for a chat client, never for channel discovery."""
+    import discord
+    from discord import app_commands
 
     class DiscordBotClient(discord.Client):
         """discord.py client that forwards events to the channel."""
@@ -350,6 +350,15 @@ if DISCORD_AVAILABLE:
 
             return channel.get_partial_message(message_id), mention_settings
 
+    return DiscordBotClient
+
+
+def __getattr__(name: str):
+    # Keep direct imports of the existing client class working.
+    if name == "DiscordBotClient" and DISCORD_AVAILABLE:
+        return _client_class()
+    raise AttributeError(name)
+
 
 class DiscordChannel(BaseChannel):
     """Discord channel using discord.py."""
@@ -404,7 +413,7 @@ class DiscordChannel(BaseChannel):
             config = DiscordConfig.model_validate(config)
         super().__init__(config, bus)
         self.config: DiscordConfig = config
-        self._client: DiscordBotClient | None = None
+        self._client: Any | None = None
         self._typing_tasks: dict[str, asyncio.Task[None]] = {}
         self._bot_user_id: str | None = None
         self._pending_reactions: dict[str, Any] = {}  # chat_id -> message object
@@ -429,6 +438,9 @@ class DiscordChannel(BaseChannel):
             return
 
         try:
+            client_class = await asyncio.to_thread(_client_class)
+            import discord
+
             intents = discord.Intents.none()
             intents.value = self.config.intents
 
@@ -448,7 +460,7 @@ class DiscordChannel(BaseChannel):
                     "proxy_password must be set; ignoring partial credentials",
                 )
 
-            self._client = DiscordBotClient(
+            self._client = client_class(
                 self,
                 intents=intents,
                 proxy=self.config.proxy,
@@ -490,6 +502,33 @@ class DiscordChannel(BaseChannel):
         return await discord_probe.test_connection(
             self.config, sdk_available=DISCORD_AVAILABLE
         )
+
+    @property
+    def delivery_ready(self) -> bool:
+        """Whether the gateway has completed login and can accept a delivery.
+
+        Returns:
+            False during startup and reconnects.
+        """
+        return self._client is not None and self._client.is_ready()
+
+    async def send_with_receipt(self, msg: OutboundMessage) -> DeliveryReceipt:
+        """Send a proactive text message with explicit provider acknowledgement.
+
+        Args:
+            msg: Destination and final text, independent of chat streaming.
+
+        Returns:
+            Receipt after every part was acknowledged.
+
+        Raises:
+            DeliveryFailure: The client is unavailable or the send is unconfirmed.
+        """
+        from src.channels.delivery import DeliveryFailure, send_text
+
+        if not self.delivery_ready:
+            raise DeliveryFailure("not_ready")
+        return await send_text(msg, self.config)
 
     async def send(self, msg: OutboundMessage) -> None:
         """Send a message through Discord using discord.py."""
@@ -551,7 +590,7 @@ class DiscordChannel(BaseChannel):
 
         now = time.monotonic()
         if buf.message is None:
-            chunks = DiscordBotClient._build_chunks(buf.text, [], False)
+            chunks = _client_class()._build_chunks(buf.text, [], False)
             if not chunks:
                 return
             try:
@@ -568,7 +607,7 @@ class DiscordChannel(BaseChannel):
             return
 
         try:
-            await buf.message.edit(content=DiscordBotClient._build_chunks(buf.text, [], False)[0])
+            await buf.message.edit(content=_client_class()._build_chunks(buf.text, [], False)[0])
             buf.last_edit = now
         except Exception as e:
             self.logger.warning("stream edit failed: %s", e)
@@ -663,7 +702,7 @@ class DiscordChannel(BaseChannel):
 
     async def _finalize_stream(self, chat_id: str, buf: _StreamBuf) -> None:
         """Commit the final streamed content and flush overflow chunks."""
-        chunks = DiscordBotClient._build_chunks(buf.text, [], False)
+        chunks = _client_class()._build_chunks(buf.text, [], False)
         if not chunks:
             self._stream_bufs.pop(chat_id, None)
             return
@@ -743,6 +782,8 @@ class DiscordChannel(BaseChannel):
     @staticmethod
     def _is_system_message(message: discord.Message) -> bool:
         """Return True for Discord system messages that carry no user prompt."""
+        import discord
+
         message_type = getattr(message, "type", discord.MessageType.default)
         return message_type not in {discord.MessageType.default, discord.MessageType.reply}
 

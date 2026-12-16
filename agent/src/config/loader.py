@@ -25,26 +25,34 @@ except ImportError:
     yaml = None  # type: ignore
 
 
-def load_agent_config(config_path: Path | None = None) -> AgentConfig:
+def load_agent_config(config_path: Path | None = None, *, strict: bool = False, required: bool = False) -> AgentConfig:
     """Load structured agent config from disk with safe fallback.
 
     Args:
         config_path: Optional explicit config path. When omitted, the default
             config discovery path is used.
+        strict: Raise on unreadable or malformed configuration instead of using defaults.
+        required: Raise if the file is missing, for deliveries with prior saved configuration.
 
     Returns:
         The validated agent config. Invalid or unreadable config files fall
-        back to ``AgentConfig()``.
+        back to ``AgentConfig()`` unless strict mode was requested.
+
+    Raises:
+        ValueError: A required file is missing or strict mode could not validate it.
     """
     path = get_config_path(config_path)
-
-    if not path.exists():
-        return AgentConfig()
 
     try:
         raw = _read_config_file(path)
         return AgentConfig.model_validate(raw)
+    except FileNotFoundError:
+        if required:
+            raise ValueError("Agent configuration unavailable") from None
+        return AgentConfig()
     except (OSError, ValueError, ValidationError) as exc:
+        if strict:
+            raise ValueError("Unable to load agent configuration") from None
         logger.warning(
             "Failed to load agent config from %s: %s",
             path,
@@ -250,7 +258,10 @@ def _read_config_file(path: Path) -> dict[str, Any]:
     elif suffix in {".yaml", ".yml"}:
         if yaml is None:
             raise ValueError("YAML config is not available because PyYAML is missing")
-        data = yaml.safe_load(text) or {}
+        try:
+            data = yaml.safe_load(text)
+        except yaml.YAMLError as exc:
+            raise ValueError("Invalid YAML configuration") from exc
     else:
         raise ValueError(f"Unsupported config file format: {suffix or '<none>'}")
 
