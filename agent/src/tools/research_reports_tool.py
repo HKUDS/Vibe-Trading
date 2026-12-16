@@ -21,8 +21,6 @@ re-implements provider plumbing.
 
 from __future__ import annotations
 
-
-import json
 import logging
 from datetime import datetime, timedelta
 from functools import partial
@@ -39,7 +37,8 @@ from src.tools.report_cells import clean_date
 from src.tools.tool_errors import tool_error as _error
 from src.agent.tools import BaseTool
 from src.data_gateway.reads import public_data_read
-from src.tools.report_cells import optional_float as _to_number
+from src.utils.json_values import dump_market_result
+from src.utils.numeric import optional_float as _to_number
 
 logger = logging.getLogger(__name__)
 
@@ -195,7 +194,7 @@ class ResearchReportsTool(BaseTool):
         if not reports and not consensus_eps:
             return _error(f"no research coverage found for '{code}'")
 
-        return json.dumps(
+        return dump_market_result(
             {
                 "ok": True,
                 "market": "CN",
@@ -206,7 +205,6 @@ class ResearchReportsTool(BaseTool):
                     "consensus_eps": consensus_eps,
                 },
             },
-            ensure_ascii=False,
         )
 
 

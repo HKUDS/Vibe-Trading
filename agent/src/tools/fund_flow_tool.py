@@ -20,7 +20,6 @@ Markets: A-share (``.SH`` / ``.SZ`` / ``.BJ``), Hong Kong (``.HK``) and US
 from __future__ import annotations
 
 
-import json
 import logging
 import math
 from typing import Any
@@ -30,6 +29,7 @@ from src.tools.tool_errors import tool_error as _error
 from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
 from src.tools import tushare_fallbacks
+from src.utils.json_values import dump_market_result
 
 logger = logging.getLogger(__name__)
 
@@ -257,4 +257,4 @@ class FundFlowTool(BaseTool):
             "buckets": list(_BUCKETS),
             "data": results,
         }
-        return json.dumps(envelope, ensure_ascii=False)
+        return dump_market_result(envelope)

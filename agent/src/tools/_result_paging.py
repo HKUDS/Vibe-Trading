@@ -18,6 +18,7 @@ import json
 from typing import Any, Callable
 
 from src.config.limits import TOOL_RESULT_LIMIT
+from src.utils.json_values import dump_market_result
 
 
 _PAGE_TOO_LARGE = json.dumps({
@@ -87,7 +88,7 @@ def fit_records(
     while True:
         page = remaining[:count]
         meta = page_metadata(len(records), offset, len(page))
-        payload = json.dumps(build(page, meta), ensure_ascii=False)
+        payload = dump_market_result(build(page, meta))
         if len(payload) <= limit:
             return payload
         if count <= 1:

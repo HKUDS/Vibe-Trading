@@ -15,7 +15,6 @@ top buy/sell brokerage seats.
 from __future__ import annotations
 
 
-import json
 import logging
 from typing import Any
 
@@ -24,6 +23,7 @@ from src.tools.tool_errors import tool_error
 from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
 from src.tools import tushare_fallbacks
+from src.utils.json_values import dump_market_result
 
 logger = logging.getLogger(__name__)
 
@@ -268,7 +268,7 @@ class DragonTigerTool(BaseTool):
                     "eastmoney dragon-tiger fetch failed: "
                     f"{exc}; tushare fallback failed: {fallback_exc}"
                 )
-            return json.dumps(
+            return dump_market_result(
                 {
                     "ok": True,
                     "market": "a_share",
@@ -276,12 +276,10 @@ class DragonTigerTool(BaseTool):
                     "warnings": [f"eastmoney failed ({exc}); used tushare fallback"],
                     "data": data,
                 },
-                ensure_ascii=False,
             )
 
-        return json.dumps(
+        return dump_market_result(
             {"ok": True, "market": "a_share", "source": "eastmoney", "data": data},
-            ensure_ascii=False,
         )
 
     def _collect(self, trade_date: str, code: str | None) -> dict[str, Any]:

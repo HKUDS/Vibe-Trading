@@ -14,7 +14,6 @@ no order placement and reaches no live trading endpoint.
 
 from __future__ import annotations
 
-import json
 import logging
 from functools import partial
 from typing import Any
@@ -25,7 +24,8 @@ from src.tools.tool_errors import tool_error
 from src.agent.tools import BaseTool
 from src.data_gateway.reads import public_data_read
 from src.tools import tushare_fallbacks
-from src.tools.report_cells import optional_float as _coerce_float
+from src.utils.numeric import optional_float as _coerce_float
+from src.utils.json_values import dump_market_result
 
 logger = logging.getLogger(__name__)
 
@@ -258,7 +258,7 @@ class NorthboundFlowTool(BaseTool):
                 "history": history,
             },
         }
-        return json.dumps(envelope, ensure_ascii=False)
+        return dump_market_result(envelope)
 
     def _tushare_fallback_envelope(self, lookback_days: int, reason: str) -> str:
         """Build the tushare-fallback envelope, or an honest error without it.
@@ -279,7 +279,7 @@ class NorthboundFlowTool(BaseTool):
             )
         except Exception as fallback_exc:  # noqa: BLE001 - both failures surface
             return tool_error(f"{reason}; tushare fallback failed: {fallback_exc}")
-        return json.dumps(
+        return dump_market_result(
             {
                 "ok": True,
                 "market": "China A",
@@ -287,5 +287,4 @@ class NorthboundFlowTool(BaseTool):
                 "warnings": [f"{reason}; used tushare fallback with latest daily data"],
                 "data": fallback_data,
             },
-            ensure_ascii=False,
         )

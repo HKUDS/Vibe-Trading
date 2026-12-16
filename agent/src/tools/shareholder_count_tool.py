@@ -14,8 +14,6 @@ other markets return an error envelope.
 
 from __future__ import annotations
 
-
-import json
 from functools import partial
 from typing import Any
 
@@ -25,7 +23,8 @@ from src.tools.report_cells import clean_date
 from src.tools.tool_errors import tool_error as _error
 from src.agent.tools import BaseTool
 from src.data_gateway.reads import public_data_read
-from src.tools.report_cells import optional_float as _to_number
+from src.utils.json_values import dump_market_result
+from src.utils.numeric import optional_float as _to_number
 
 # Eastmoney datacenter report endpoint + the two shareholder-number reports:
 # the per-period detail report (one row per disclosure, what max_periods pages
@@ -170,9 +169,8 @@ class ShareholderCountTool(BaseTool):
         data: dict[str, Any] = {"code": code, "periods": periods[:limit]}
         if warnings:
             data["warnings"] = warnings
-        return json.dumps(
+        return dump_market_result(
             {"ok": True, "market": "CN", "source": "eastmoney", "data": data},
-            ensure_ascii=False,
         )
 
 

@@ -25,7 +25,6 @@ or a transient HTTP error is reported inside the envelope.
 from __future__ import annotations
 
 
-import json
 import logging
 from datetime import date, timedelta
 from typing import Any
@@ -37,7 +36,8 @@ from src.tools.tool_errors import tool_error as _error
 from src.agent.tools import BaseTool
 from src.data_gateway.reads import public_data_read
 from src.tools._result_paging import fit_records
-from src.tools.report_cells import optional_float as _to_number
+from src.utils.numeric import optional_float as _to_number
+from src.utils.json_values import dump_market_result
 
 logger = logging.getLogger(__name__)
 
@@ -893,7 +893,7 @@ class FinancialStatementsTool(BaseTool):
         # iff its result carries an ``error``. Surface that as a top-level
         # ``ok: false`` so a nested failure is never masked by ``ok: true``.
         if "error" in result:
-            return json.dumps(
+            return dump_market_result(
                 {
                     "ok": False,
                     "market": market,
@@ -903,7 +903,6 @@ class FinancialStatementsTool(BaseTool):
                     "data": {code: result},
                     "error": result["error"],
                 },
-                ensure_ascii=False,
             )
 
         try:

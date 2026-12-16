@@ -15,7 +15,6 @@ rate-limits by source IP; this tool never opens its own HTTP session.
 
 from __future__ import annotations
 
-import json
 import logging
 from datetime import date, datetime, timedelta
 from functools import partial
@@ -26,7 +25,8 @@ from src.tools._result_paging import clamp_limit
 from src.tools.tool_errors import tool_error
 from src.agent.tools import BaseTool
 from src.data_gateway.reads import public_data_read
-from src.tools.report_cells import optional_float as _to_float
+from src.utils.json_values import dump_market_result
+from src.utils.numeric import optional_float as _to_float
 from src.tools.trade_journal_parsers import _qualify_a_share
 
 logger = logging.getLogger(__name__)
@@ -226,7 +226,7 @@ class BlockTradesTool(BaseTool):
         rows = _extract_rows(payload)
         records = [_normalize_record(row) for row in rows[:_MAX_RECORDS]]
 
-        return json.dumps(
+        return dump_market_result(
             {
                 "ok": True,
                 "market": "china_a",
@@ -238,5 +238,4 @@ class BlockTradesTool(BaseTool):
                     "records": records,
                 },
             },
-            ensure_ascii=False,
         )

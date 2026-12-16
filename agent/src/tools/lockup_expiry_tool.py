@@ -15,7 +15,6 @@ not any loader's DataFrame conventions.
 
 from __future__ import annotations
 
-import json
 import logging
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
@@ -23,6 +22,7 @@ from typing import Any
 from backtest.loaders import eastmoney_client
 from src.tools.tool_errors import tool_error
 from src.data_gateway.reads import public_data_read
+from src.utils.json_values import dump_market_result
 from src.agent.tools import BaseTool
 from src.utils.numeric import optional_float
 
@@ -274,9 +274,8 @@ def get_lockup_expiry(code: str | None, horizon_days: int) -> str:
     if len(records) >= _MAX_RECORDS:
         data["truncated"] = True
 
-    return json.dumps(
+    return dump_market_result(
         {"ok": True, "market": "a_share", "source": "eastmoney", "data": data},
-        ensure_ascii=False,
     )
 
 

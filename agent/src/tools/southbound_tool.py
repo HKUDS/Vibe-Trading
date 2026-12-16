@@ -46,6 +46,8 @@ from src.tools._result_paging import clamp_limit
 from src.tools.tool_errors import tool_error
 from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
+from src.utils.json_values import dump_market_result
+from src.utils.numeric import optional_float
 
 logger = logging.getLogger(__name__)
 
@@ -73,16 +75,6 @@ _NOTE = (
     "Turnover); tushare moneyflow_hsgt southbound fields are NOT used here: "
     "they drifted to cumulative net-bought stock, not daily flow (#1483)."
 )
-
-
-def _coerce_float(value: Any) -> float | None:
-    """Coerce a raw provider cell to ``float``, ``None`` on missing/garbage."""
-    if value in (None, "", "-", "null"):
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
 
 
 def _trade_date(raw: Any) -> str | None:
@@ -146,7 +138,7 @@ def _merge_eastmoney(days: int) -> list[dict[str, Any]]:
             date = _trade_date(row.get("TRADE_DATE"))
             if date is None:
                 continue
-            net = _coerce_float(row.get("NET_DEAL_AMT"))
+            net = optional_float(row.get("NET_DEAL_AMT"))
             per_channel.setdefault(date, {})[key] = (
                 round(net / 100.0, 4) if net is not None else None
             )
@@ -204,8 +196,8 @@ def _parse_hkex_report(text: str) -> dict[str, Any] | None:
                 for cell in row.get("td", []):
                     cells.append(cell[0] if isinstance(cell, list) else cell)
             values = dict(zip(schema, cells))
-            buy = _coerce_float(str(values.get("Buy Turnover", "")).replace(",", ""))
-            sell = _coerce_float(str(values.get("Sell Turnover", "")).replace(",", ""))
+            buy = optional_float(str(values.get("Buy Turnover", "")).replace(",", ""))
+            sell = optional_float(str(values.get("Sell Turnover", "")).replace(",", ""))
             if buy is not None and sell is not None:
                 # million HKD → 100M HKD to match the Eastmoney caliber.
                 nets[market] = round((buy - sell) / 100.0, 4)
@@ -312,7 +304,7 @@ class SouthboundFlowTool(BaseTool):
 
         if history:
             latest = history[-1]
-            return json.dumps(
+            return dump_market_result(
                 {
                     "ok": True,
                     "market": "HK",
@@ -325,7 +317,6 @@ class SouthboundFlowTool(BaseTool):
                         "history": history,
                     },
                 },
-                ensure_ascii=False,
             )
 
         snapshot = _fetch_hkex_latest()
@@ -335,7 +326,7 @@ class SouthboundFlowTool(BaseTool):
                 if eastmoney_error
                 else "eastmoney datacenter returned no rows"
             )
-            return json.dumps(
+            return dump_market_result(
                 {
                     "ok": True,
                     "market": "HK",
@@ -352,7 +343,6 @@ class SouthboundFlowTool(BaseTool):
                         "history": [snapshot],
                     },
                 },
-                ensure_ascii=False,
             )
 
         return tool_error("southbound flow unavailable: eastmoney datacenter "

@@ -41,7 +41,7 @@ from src.agent.tools import BaseTool
 from src.data_gateway.reads import public_data_read
 from src.tools._result_paging import fit_records
 from src.tools._sec_filing_text import extract_excerpts, item_number
-from src.tools.report_cells import optional_float as _to_number
+from src.utils.numeric import optional_float as _to_number
 
 # Hard caps so a long filing history or metric series cannot bloat the payload.
 _MAX_LIMIT = 40
