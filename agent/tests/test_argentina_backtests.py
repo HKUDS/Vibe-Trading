@@ -54,8 +54,8 @@ ROTATE = textwrap.dedent('''
         def generate(self, data_map):
             out = {}
             for code, df in data_map.items():
-                nxt = pd.Series(df.index, index=df.index).shift(-1).fillna(df.index[-1])
-                on_ggal = nxt >= pd.Timestamp("2024-08-01")
+                # Decide at the July 31 close for the next session's opening.
+                on_ggal = pd.Series(df.index >= pd.Timestamp("2024-07-31"), index=df.index)
                 weight = on_ggal if code == "GGAL.BA" else ~on_ggal
                 out[code] = weight.astype(float) * 0.95
             return out

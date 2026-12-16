@@ -102,6 +102,7 @@ def _mandate(**caps_overrides: Any) -> Mandate:
             asset_classes=(AssetClass.US_EQUITY, AssetClass.US_ETF),
             min_market_cap_usd=None,
             min_avg_daily_volume_usd=None,
+            allowed_symbols=("AAPL", "MSFT"),
             exclude_symbols=("GME",),
         ),
         consent=ConsentMeta(
@@ -131,6 +132,7 @@ def _write_mandate(live_runtime: Path, mandate: Mandate) -> None:
             "asset_classes": [a.value for a in mandate.universe.asset_classes],
             "min_market_cap_usd": mandate.universe.min_market_cap_usd,
             "min_avg_daily_volume_usd": mandate.universe.min_avg_daily_volume_usd,
+            "allowed_symbols": list(mandate.universe.allowed_symbols),
             "exclude_symbols": list(mandate.universe.exclude_symbols),
         },
         "consent": {

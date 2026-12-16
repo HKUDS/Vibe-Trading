@@ -25,7 +25,9 @@ from tests import robinhood_mcp_helpers as rh
 
 
 def _connector(last: float):
-    return SimpleNamespace(get_quote=lambda symbol, config=None: {"quote": {"last": last}})
+    return SimpleNamespace(get_quote=lambda symbol, config=None: {
+        "status": "ok", "symbol": symbol, "quote": {"last": last},
+    })
 
 
 def _intent(limit_price: float | None, side: str = "buy") -> OrderIntent:
@@ -131,6 +133,7 @@ def _write_mandate(live_runtime: Path, *, max_order_notional_usd: float) -> None
             "asset_classes": ["us_equity", "us_etf"],
             "min_market_cap_usd": None,
             "min_avg_daily_volume_usd": None,
+            "allowed_symbols": ["AAPL"],
             "exclude_symbols": [],
         },
         "consent": {
@@ -230,3 +233,11 @@ def test_mcp_garbage_limit_price_denies_fail_closed(live_runtime: Path) -> None:
     )
     assert out["status"] == "blocked"
     assert adapter.order_calls == []
+
+
+@pytest.mark.parametrize("missing", ["status", "symbol"])
+def test_limit_price_cannot_replace_an_unverified_quote(missing):
+    response = _connector(100).get_quote("AAPL")
+    del response[missing]
+    connector = SimpleNamespace(get_quote=lambda symbol, config=None: response)
+    assert sdk_order_gate._normalize_notional(_intent(200), connector, config=None) is None

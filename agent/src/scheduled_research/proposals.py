@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from hashlib import sha256
 import json
 import os
 import re
@@ -14,7 +13,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from src.config.paths import get_runtime_root
-from src.scheduled_research.store import DuplicateJobError, _job_revision
+from src.scheduled_research.store import DuplicateJobError, _job_revision, _authored_revision, _target_digest
 from src.scheduled_research.service import (
     build_job_from_draft,
     check_review_project,
@@ -103,15 +102,6 @@ def _ensure_not_system_job(job_id: object, source_type: object, operation: str) 
         )
 
 
-def _target_digest(job):
-    """Pin authored settings, including private routing, independently of run progress."""
-    state = job.to_dict()
-    for key in ("next_run_at", "last_run_at", "last_error", "failure_kind", "consecutive_failures",
-                "execution_result", "run_history", "delivery", "last_verdict", "project_note_id", "status"):
-        state.pop(key, None)
-    return sha256(json.dumps(state, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
-
-
 def _check_target(payload, job):
     if not job or payload.get("target_digest") != _target_digest(job):
         raise ProposalError("Scheduled task changed. Review the current task and request a new proposal.")
@@ -190,7 +180,7 @@ def propose_control(job_id: str, operation: str, *, session_id: str | None = Non
         if not target or operation == "check":
             raise ProposalError("unknown or unsupported research operation")
         _ensure_not_system_job(job_id, target.source_type, operation)
-        revision = _job_revision(target)
+        revision = _authored_revision(target)
         job = public_job(target)
     now = int(time.time() * 1000)
     payload = dict(proposal_id=f"srp_{uuid.uuid4().hex}", operation=operation, status="pending",
@@ -288,8 +278,11 @@ def commit_proposal(proposal_id: str) -> dict[str, Any]:
                 if key.startswith(("paper:", "thesis:")):
                     control(key, payload["operation"], expected_revision=revision)
                 else:
-                    _check_target(payload, store.get(key))
-                    change_research(store, key, payload["operation"], expected_revision=revision)
+                    target = store.get(key)
+                    _check_target(payload, target)
+                    if revision != _authored_revision(target):
+                        raise ProposalError("Task changed. Request a new proposal.")
+                    change_research(store, key, payload["operation"], expected_revision=_job_revision(target))
             except ValueError as exc:
                 raise ProposalError(str(exc)) from exc
             payload["committed_job_id"] = key

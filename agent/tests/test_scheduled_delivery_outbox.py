@@ -12,12 +12,10 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-import pytest
 
 from src.scheduled_research.executor import ScheduledResearchExecutor
 from src.scheduled_research.models import (
     DeliveryStatus,
-    JobStatus,
     ScheduledResearchJob,
 )
 from src.scheduled_research.store import ScheduledResearchJobStore
@@ -230,8 +228,6 @@ def test_a_sweep_running_inside_another_sweep_cannot_double_send(tmp_path: Path)
     """
     store = _store(tmp_path)
     store.upsert(_job(delivery_channel="telegram"))
-    executor = _executor(store, reader=lambda _s: ("completed", "once"))
-
     reentered: list[int] = []
 
     async def _sender(channel: str, target: str | None, text: str) -> None:
@@ -240,7 +236,7 @@ def test_a_sweep_running_inside_another_sweep_cannot_double_send(tmp_path: Path)
         sender.sent.append((channel, target, text))
 
     sender = _Sender()
-    executor._channel_sender = _sender
+    executor = _executor(store, reader=lambda _s: ("completed", "once"), sender=_sender)
 
     asyncio.run(executor.tick(now_ms=1_000))
 

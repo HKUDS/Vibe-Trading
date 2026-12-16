@@ -54,6 +54,11 @@ def test_import_refresh_context_and_proposal_share_real_store(tmp_path):
     assert {row["portfolio_id"] for row in snapshot["positions"]} == {"one", "two"}
     assert all(row["updated_at"] is None for row in snapshot["positions"])
     assert snapshot["accounts"][0]["auth"] is None
+    row = instance.accounts(anonymize=True)["accounts"][0]
+    assert row["nav"] is row["cash"] is row["risk"] is row["exposure"] is None
+    assert row["valuation_basis"] == "holdings_only"
+    assert row["invested"] == row["history"][-1]["invested"] == snapshot["totals"]["usd"]
+    assert row["history"][-1]["nav"] is None
     assert instance.latest()["snapshot_id"] == snapshot["snapshot_id"]
     assert float(instance.history()[0]["total_eur"]) == pytest.approx(300)
     context = instance.analysis_context(snapshot["snapshot_id"])
@@ -138,7 +143,8 @@ def test_rebalance_requires_complete_unexpired_evidence(tmp_path):
 def test_fx_http_shape_date_and_eur_then_coherent_cache(tmp_path, monkeypatch):
     import io
     import src.portfolio.service as module
-    payload = {"amount": 1, "base": "USD", "date": NOW.date().isoformat(), "rates": {"CNY": 7, "HKD": 8, "EUR": 0.9}}
+    monkeypatch.setattr(module, "_now", lambda: "2026-01-06T17:00:00Z")
+    payload = {"amount": 1, "base": "USD", "date": "2026-01-06", "rates": {"CNY": 7, "HKD": 8, "EUR": 0.9}}
     seen = []
     def fetch(request, **kwargs):
         seen.append(request.full_url)
@@ -147,8 +153,8 @@ def test_fx_http_shape_date_and_eur_then_coherent_cache(tmp_path, monkeypatch):
     instance, _ = service(tmp_path)
     instance._fx_fetcher = instance._fetch_fx
     snapshot = instance.refresh()
-    assert seen == ["https://api.frankfurter.app/latest?from=USD&to=CNY,HKD,EUR"]
-    assert snapshot["fx"]["as_of"] == NOW.date().isoformat()
+    assert seen == ["https://api.frankfurter.dev/v1/latest?base=USD"]
+    assert snapshot["fx"]["as_of"] == "2026-01-06"
     payload["rates"]["EUR"] = -1
     cached = instance.refresh()
     assert cached["fx"]["stale"]
@@ -189,3 +195,208 @@ def test_two_imports_cannot_double_count_the_same_underlying_portfolios(tmp_path
         settings.save({"sources": sources})
     sources[0]["enabled"] = False
     assert len(settings.save({"sources": sources}).sources) == 2
+
+
+def test_dated_fx_converts_each_point_independently(tmp_path, monkeypatch):
+    import io
+    import src.portfolio.service as module
+
+    rates = {"CNY": 7, "HKD": 8, "EUR": 1, "SGD": 1.3, "JPY": 150, "GBP": 0.8}
+    monkeypatch.setattr(module, "_now", lambda: "2026-01-06T17:00:00Z")
+    payload = {"amount": 1, "base": "USD", "date": "2026-01-06", "rates": rates}
+    monkeypatch.setattr(module.urllib.request, "urlopen", lambda *a, **kw: io.BytesIO(json.dumps(payload).encode()))
+    instance, _ = service(tmp_path)
+    instance._fx_fetcher = instance._fetch_fx
+    instance.save_settings({**instance.settings(), "display_currency": "SGD"})
+    first = instance.refresh()
+    assert first["totals"]["display"] == 390
+    rates["SGD"] = 1.4
+    del rates["JPY"]
+    second = instance.refresh()
+    assert second["totals"]["display"] == 420
+    history = instance.history()
+    assert [Decimal(p["converted_totals"]["SGD"]) for p in history] == [390, 420]
+    assert Decimal(history[0]["converted_totals"]["JPY"]) == 45000
+    assert "JPY" not in history[1]["converted_totals"]
+    assert instance.analysis_context(snapshot_id=first["snapshot_id"])["fx"]["rates"]["SGD"] == 1.3
+    instance.save_settings({**instance.settings(), "display_currency": "JPY"})
+    with pytest.raises(RuntimeError, match="JPY"):
+        instance.refresh()
+
+
+def test_import_pence_never_becomes_whole_pounds(tmp_path):
+    settings = PortfolioSettingsStore(tmp_path / "portfolio.json")
+    store = settings.import_store
+    with pytest.raises(ValueError, match="pence"):
+        create(store, csv_text=CSV.replace(";EUR;", ";GBp;"))
+    imported = create(store, csv_text=CSV.replace(";EUR;", ";GBP;"))
+    payload = store.get(imported["id"])
+    assert payload.pop("currency_units_checked")
+    with store._connect() as db:
+        db.execute("UPDATE imports SET payload=? WHERE id=?", (json.dumps(payload), imported["id"]))
+    settings.save({"sources": [{"connection_id": imported["id"], "source_kind": "extraetf", "label": "GBP"}]})
+    with pytest.raises(ValueError, match="Reimport"):
+        store.collect(settings.load().sources[0])
+
+
+def test_currency_change_reuses_frozen_observation_and_preserves_original(tmp_path, monkeypatch):
+    from src.tools import portfolio_tool
+    instance, _ = service(tmp_path)
+    original = instance.refresh()
+    sid = original["snapshot_id"]
+    instance._fx_fetcher = lambda: pytest.fail("must reuse saved rates")
+    instance.save_settings({**instance.settings(), "display_currency": "HKD"})
+    shown = instance.latest()
+    assert shown["snapshot_id"] == sid
+    assert shown["display_currency"] == "HKD"
+    assert shown["totals"]["display"] == shown["accounts"][0]["total_display"] == pytest.approx(300 * 8 / .9)
+    assert instance.analysis_context()["display_currency"] == "HKD"
+    assert instance.snapshot_by_id(sid)["display_currency"] == "EUR"
+    proposal = instance.rebalance(sid, {"CASH": 1})
+    assert proposal["currency"] == "HKD" and proposal["rows"][0]["change_value"] == pytest.approx(300 * 8 / .9)
+    monkeypatch.setattr(portfolio_tool, "PortfolioService", lambda: instance)
+    tool = portfolio_tool.PortfolioSummaryTool()
+    assert json.loads(tool.execute(snapshot_id=sid))["context"]["display_currency"] == "EUR"
+    result = json.loads(tool.execute(snapshot_id=sid, target_weights={"CASH": 1}))
+    assert result["proposal"] == proposal
+    assert result["context"]["display_currency"] == proposal["currency"] == "HKD"
+    assert result["context"]["captured_currency"] == "EUR"
+    assert result["context"]["totals"]["display"] == proposal["display_total"]
+    assert len(instance.history()) == 1
+    instance.save_settings({**instance.settings(), "display_currency": "JPY"})
+    with pytest.raises(ValueError, match="JPY"):
+        instance.rebalance(sid, {"CASH": 1})
+
+
+def test_allocation_rejects_offsetting_shorts_and_unreconciled_assets(tmp_path):
+    instance, _ = service(tmp_path)
+    snapshot = instance.refresh()
+    # Keep the combined value identical, but include one negative lot.
+    first, second = snapshot["positions"]
+    first["quantity"] = -1
+    first["market_value_usd"] = -10
+    second["market_value_usd"] = snapshot["totals"]["usd"] + 10
+    with pytest.raises(ValueError, match="long-only"):
+        propose_rebalance(snapshot, {"CASH": 1})
+    snapshot = instance.refresh()
+    snapshot["accounts"][0]["total_usd"] = snapshot["totals"]["usd"] = 1
+    with pytest.raises(ValueError, match="net assets"):
+        propose_rebalance(snapshot, {"CASH": 1})
+
+
+@pytest.mark.parametrize("change", ["expired", "different_file", "during_research"])
+def test_weight_research_rechecks_import_used_in_denominator(tmp_path, monkeypatch, change):
+    from src.scheduling import inbox, inbox_worker, inquiry
+    from src.trading import service as trading
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    settings = PortfolioSettingsStore()
+    imported = create(settings.import_store)
+    settings.connection_store.ensure("broker", "ibkr-live-local-readonly", "Private")
+    settings.save({"sources": [
+        {"connection_id": "broker", "label": "Private"},
+        {"connection_id": imported["id"], "source_kind": "extraetf", "label": "Private import"},
+    ]})
+    quantities = iter([1, 2])
+    monkeypatch.setattr(trading, "get_account", lambda *a, **kw: {
+        "account": "U123", "summary": [{"tag": "NetLiquidation", "value": "1000", "currency": "USD"}],
+    })
+    monkeypatch.setattr(trading, "get_positions", lambda *a, **kw: {
+        "account": "U123", "positions": [
+            {"symbol": "AAPL", "sec_type": "STK", "exchange": "SMART", "currency": "USD", "position": next(quantities)}
+        ],
+    })
+    monkeypatch.setattr(trading, "get_quote", lambda *a, **kw: {"quote": {"last": 100}})
+    monkeypatch.setattr(PortfolioService, "_fetch_fx", staticmethod(lambda: FxQuote(
+        {"USD": Decimal(1), "CNY": Decimal(7), "HKD": Decimal(8), "EUR": Decimal(1)},
+        NOW.isoformat(), NOW.date().isoformat(),
+    )))
+    instance = PortfolioService(settings_store=settings)
+    inbox.subscribe(inbox.Rule(source="local", topic="portfolio_weight_pp", symbol="AAPL.US",
+                               kind="agent", objective="Review filings", threshold=5))
+    assert instance.refresh()["complete"]
+    end = instance.refresh()
+    with inbox._db() as db:
+        event = inbox.Event.model_validate_json(db.execute("SELECT body FROM signals").fetchone()[0])
+    assert event.value == pytest.approx(100 * 100 / 1300)
+    assert instance.weight_observation_matches(event, None)
+    with inbox._db() as db:
+        key = db.execute("SELECT id FROM tickets").fetchone()[0]
+    inbox.change(key, "approve")
+    with inbox._db() as db:
+        ticket = db.execute("SELECT * FROM tickets WHERE id=?", (key,)).fetchone()
+    inbox._check_weight_ticket(key, event.model_dump())
+    assert instance.latest()["snapshot_id"] == end["snapshot_id"]
+    # Advance only the freshness clock. Both files and snapshots stay byte-identical.
+    class AtExpiry(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.fromisoformat(imported["expires_at"]).astimezone(tz)
+
+    def finish_at_expiry(*args, **kwargs):
+        inbox.steer(key, inbox.Direction(message="Review the changed weights again"))
+        monkeypatch.setattr("src.portfolio.imports.datetime", AtExpiry)
+        return {"summary": "Unpublished findings"}
+
+    monkeypatch.setattr(inquiry, "investigate", lambda *a, **kw: pytest.fail("unexpected model call"))
+    if change == "during_research":
+        with inbox._db(True) as db:
+            db.execute("UPDATE tickets SET state='running' WHERE id=?", (key,))
+        monkeypatch.setattr(inquiry, "investigate", finish_at_expiry)
+    elif change == "expired":
+        monkeypatch.setattr("src.portfolio.imports.datetime", AtExpiry)
+    else:
+        with settings.import_store._connect() as db:
+            payload = settings.import_store.get(imported["id"])
+            payload["sha256"] = "0" * 64
+            db.execute("UPDATE imports SET payload=? WHERE id=?", (json.dumps(payload), imported["id"]))
+    inbox_worker._complete(ticket)
+    assert instance.latest() is None
+    assert instance.snapshot_by_id(end["snapshot_id"]) is not None
+    assert not instance.weight_observation_matches(event, None)
+    with inbox._db() as db:
+        item, = db.execute("SELECT * FROM tickets").fetchall()
+    assert (item["state"], item["reason"]) == ("cancelled", "weight_revoked")
+    assert json.loads(item["result"]) is None
+    assert (item["run_id"] is not None) == (change == "during_research")
+
+
+
+def test_import_cannot_join_paper_balance(tmp_path):
+    settings = PortfolioSettingsStore(tmp_path / "portfolio.json")
+    item = create(settings.import_store)
+    settings.connection_store.ensure("demo", "alpaca-paper-sdk", "Demo")
+    sources = [{"connection_id": item["id"], "source_kind": "extraetf"}, {"connection_id": "demo"}]
+    with pytest.raises(ValueError, match="separately"):
+        settings.save({"sources": sources})
+    sources[0]["enabled"] = False
+    assert len(settings.save({"sources": sources}).sources) == 2
+
+
+@pytest.mark.parametrize("fault", ["quantity", "rate", "count", "cash", "subtotal"])
+def test_import_history_recomputes_holdings(tmp_path, fault):
+    from copy import deepcopy
+
+    instance, imported = service(tmp_path)
+    original = instance.refresh()
+    bad = deepcopy(original)
+    bad["snapshot_id"] = "damaged"
+    account = bad["accounts"][0]
+    if fault == "quantity":
+        bad["positions"][0]["quantity"] += 1
+    elif fault == "rate":
+        bad["fx"]["rates"]["EUR"] = 1
+    elif fault == "count":
+        account["import_metadata"]["expected_positions"] += 1
+    elif fault == "cash":
+        account["cash_usd"] = 10
+    else:
+        account["priced_value_usd"] += 1
+    instance.store.save_snapshot(bad)
+    assert instance.latest() is None
+    restored = dict(original, snapshot_id="restored")
+    instance.store.save_snapshot(restored)
+    history = instance.store.account_history(restored, 3)[imported["id"]]
+    assert [p["invested"] for p in history] == [original["totals"]["usd"], None, original["totals"]["usd"]]
+    assert [p["id"] for p in instance.history()] == [original["snapshot_id"], "restored"]
+    assert instance.store.preceding(restored) is None

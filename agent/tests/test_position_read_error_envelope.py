@@ -76,6 +76,9 @@ def test_futu_snapshot_error_code_returns_error_envelope(monkeypatch) -> None:
 
 
 class _FakeOKXAccount:
+    def get_account_config(self):
+        return {"code": "0", "data": [{"uid": "123456", "acctLv": "1"}]}
+
     def __init__(self, resp):
         self._resp = resp
 
@@ -111,3 +114,14 @@ def test_okx_snapshot_business_error_returns_error_envelope(monkeypatch) -> None
     result = okx_sdk.get_account_snapshot(okx_sdk.OKXConfig())
     assert result["status"] == "error"
     assert "50113" in result["error"]
+
+
+def test_futu_private_query_failure_omits_raw_account_data(monkeypatch):
+    failure = (1003, "system busy for account 987654321")
+    ctx = _FakeTradeCtx(position_result=failure, accinfo_result=failure)
+    monkeypatch.setattr(futu_sdk, "_trade_ctx", lambda cfg: ctx)
+    monkeypatch.setattr(futu_sdk, "_require_futu", lambda: _FakeFutu)
+    for read in (futu_sdk.get_positions, futu_sdk.get_account_snapshot):
+        result = read(_futu_config())
+        assert result["status"] == "error"
+        assert "1003" in result["error"] and "987654321" not in str(result)

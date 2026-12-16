@@ -14,6 +14,7 @@ import pytest
 from src.portfolio.extraetf import (
     ExtraEtfFormatError,
     parse_export,
+    read_export,
 )
 
 HOLDINGS_COLUMNS = [
@@ -493,8 +494,7 @@ def test_source_mtime_comes_from_the_file_and_is_labelled(tmp_path):
     stamp = 1_760_000_000
     os.utime(path, (stamp, stamp))
 
-    export = parse_export(path.read_bytes(), source_path=path, as_of_source="file_mtime",
-                          source_mtime=datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc).isoformat())
+    export = read_export(path)
 
     expected = datetime.fromtimestamp(stamp, tz=timezone.utc).isoformat()
     assert export.as_of_source == "file_mtime"
@@ -527,11 +527,16 @@ def test_bom_and_umlauts_decode_from_utf8_and_cp1252(tmp_path):
 
     utf8_path = tmp_path / "utf8.csv"
     utf8_path.write_bytes(("\ufeff" + document).encode("utf-8"))
-    assert parse_export(utf8_path.read_bytes()).require_positions()[0]["currency"] == "EUR"
+    assert read_export(utf8_path).require_positions()[0]["currency"] == "EUR"
 
     cp1252_path = tmp_path / "cp1252.csv"
     cp1252_path.write_bytes(document.encode("cp1252"))
-    assert parse_export(cp1252_path.read_bytes()).require_positions()[0]["currency"] == "EUR"
+    assert read_export(cp1252_path).require_positions()[0]["currency"] == "EUR"
+
+
+def test_missing_file_is_refused(tmp_path):
+    with pytest.raises(ExtraEtfFormatError, match="cannot read export"):
+        read_export(tmp_path / "absent.csv")
 
 
 def test_a_record_folded_across_lines_is_refused_rather_than_aligned():
@@ -793,6 +798,7 @@ def test_reader_imports_only_the_standard_library():
         "datetime",
         "decimal",
         "io",
+        "os",
         "pathlib",
         "re",
         "typing",

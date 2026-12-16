@@ -5,7 +5,7 @@ wholesale, so this file exercises the module itself with ``urllib`` mocked:
 the fail-closed error paths, the 202 → poll → decision loop, and the
 poll-URL exfiltration guard (the agent key must never be sent to a URL taken
 from a response body unless it is a relative path re-rooted on the configured
-base). No network, no TAP instance needed.
+base). Only the HTTP transport test uses a loopback server.
 """
 
 from __future__ import annotations
@@ -48,7 +48,7 @@ def tap_env(monkeypatch):
 
 
 def _install_urlopen(monkeypatch, handler):
-    """Route ``urllib.request.urlopen`` to ``handler(req)`` and record calls.
+    """Route ``OpenerDirector.open`` to ``handler(req)`` and record calls.
 
     Returns the call log: a list of ``(method, url, header_names)`` tuples.
     ``header_names`` uses the original casing so the exfil tests can assert on
@@ -56,12 +56,12 @@ def _install_urlopen(monkeypatch, handler):
     """
     calls: list[tuple[str, str, list[str]]] = []
 
-    def fake_urlopen(req, timeout=None):
+    def fake_urlopen(self, req, timeout=None):
         assert isinstance(req, urllib.request.Request)
         calls.append((req.get_method(), req.full_url, list(req.headers)))
         return handler(req)
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", fake_urlopen)
     return calls
 
 
@@ -132,7 +132,7 @@ def test_approved_write_polls_until_forwarded(tap_env, monkeypatch) -> None:
         json.dumps({"status": "forwarded",
                     "response": {"status": 200, "body": '{"id": "ord-1"}'}}),
     ])
-    result = tf.forward(f"https://api.example/v2/orders", "POST", "{}", _CRED, timeout=30)
+    result = tf.forward("https://api.example/v2/orders", "POST", "{}", _CRED, timeout=30)
 
     assert result["ok"] is True
     assert result["decision"] == "forwarded"
@@ -244,3 +244,74 @@ def test_non_utf8_env_file_is_skipped(tmp_path, monkeypatch) -> None:
     tf._load_env_into_environ()  # must not raise UnicodeDecodeError
 
     assert tf.tap_enabled() is False  # unreadable file ≡ missing file
+
+
+@pytest.mark.parametrize("code,payload", [
+    (503, {"status": "denied"}),
+    (403, {"status": "forwarded", "response": {"status": 200}}),
+    (200, {"status": "denied", "txn_id": "different"}),
+    (200, {"status": "denied", "response": {"status": 200}}),
+    (200, {"status": "forwarded", "response": "invalid"}),
+])
+def test_invalid_poll_cannot_certify_a_decision(tap_env, monkeypatch, code, payload):
+    def handler(req):
+        if req.get_method() == "POST":
+            return _FakeResponse(202, json.dumps({"txn_id": "txn-1"}))
+        return _FakeResponse(code, json.dumps(payload))
+
+    calls = _install_urlopen(monkeypatch, handler)
+    result = tf.forward("https://api.example/v2/orders", "POST", "{}", _CRED)
+    assert result["ok"] is False and result["decision"] not in ("denied", "forwarded")
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("stage", ["forward", "poll", "approved"])
+def test_tap_http_stays_on_configured_endpoints(monkeypatch, stage):
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from threading import Thread
+
+    paths = []
+
+    class Proxy(BaseHTTPRequestHandler):
+        def respond(self, status, payload):
+            self.send_response(status)
+            if status == 302:
+                self.send_header("Location", "/other")
+            self.end_headers()
+            self.wfile.write(json.dumps(payload).encode())
+
+        def do_POST(self):
+            paths.append(self.path)
+            self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            if stage == "forward":
+                self.respond(302, {"error": "private redirect detail"})
+            else:
+                self.respond(202, {"txn_id": "test-1"})
+
+        def do_GET(self):
+            paths.append(self.path)
+            if stage == "poll" and self.path != "/other":
+                self.respond(302, {})
+            else:
+                self.respond(200, {"status": "forwarded", "response": {"status": 201, "body": {"id": "ok"}}})
+
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    monkeypatch.setenv("TAP_AGENT_KEY", "fixture")
+    monkeypatch.setattr(tf, "_POLL_INTERVAL", 0)
+    with HTTPServer(("127.0.0.1", 0), Proxy) as server:
+        monkeypatch.setenv("TAP_PROXY_URL", f"http://127.0.0.1:{server.server_port}")
+        worker = Thread(target=server.serve_forever, args=(0.01,))
+        worker.start()
+        try:
+            result = tf.forward("https://fixture.invalid/orders", "POST", "{}", _CRED, timeout=2)
+        finally:
+            server.shutdown()
+            worker.join()
+
+    assert paths == (["/forward"] if stage == "forward" else ["/forward", "/agent/approvals/test-1"])
+    assert result["ok"] is (stage == "approved")
+    assert "private redirect detail" not in str(result)
+    if stage == "poll":
+        assert result["decision"] == "pending"
+    elif stage == "approved":
+        assert result["body"] == {"id": "ok"}

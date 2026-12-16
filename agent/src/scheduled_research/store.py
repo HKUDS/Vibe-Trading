@@ -39,8 +39,30 @@ def _job_revision(job: ScheduledResearchJob) -> str:
     return hashlib.sha256(job._stored_row.encode()).hexdigest()
 
 
-def _encode(job: ScheduledResearchJob) -> str:
+def _target_digest(job):
+    """Pin authored settings, including private routing, independently of run progress."""
+    return _settings_digest(job.to_dict())
+
+
+def _settings_digest(state):
+    state = dict(state)
+    for key in ("_revision", "_authored", "_review_snapshot", "_last_project_revision", "next_run_at", "last_run_at", "last_error", "failure_kind", "consecutive_failures",
+                "execution_result", "run_history", "delivery", "last_verdict", "project_note_id", "status"):
+        state.pop(key, None)
+    return hashlib.sha256(json.dumps(state, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+
+def _authored_revision(job):
+    """Preserve pending controls across run progress, never across an edit or recreation."""
+    return json.loads(job._stored_row).get("_authored") or _job_revision(job)
+
+
+def _encode(job: ScheduledResearchJob, *, updating=False) -> str:
     data = {**job.to_dict(), "_revision": uuid.uuid4().hex}
+    if updating and getattr(job, "_stored_row", None):
+        old = json.loads(job._stored_row)
+        if _settings_digest(old) == _settings_digest(data):
+            data["_authored"] = _authored_revision(job)
     if job.project_id and job.project_note_id and job._last_project_revision is not None:
         data["_last_project_revision"] = job._last_project_revision
     if (job._review_snapshot is not None and job.project_id and job.project_id == job.delivery.project_id
@@ -157,7 +179,7 @@ class ScheduledResearchJobStore:
         if validate:
             validate_schedule(job.schedule)
             validate_timezone_shape(job.timezone)
-        raw = _encode(job)
+        raw = _encode(job, updating=True)
         with self._connection() as db:
             changed = db.execute(
                 "UPDATE jobs SET row=? WHERE id=? AND row=?",

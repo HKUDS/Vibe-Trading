@@ -192,6 +192,7 @@ def _write_mandate(live_runtime: Path, *, max_order_notional_usd: float = 750.0)
             "asset_classes": ["us_equity", "us_etf"],
             "min_market_cap_usd": None,
             "min_avg_daily_volume_usd": None,
+            "allowed_symbols": ["AAPL"],
             "exclude_symbols": [],
         },
         "consent": {

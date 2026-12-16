@@ -961,6 +961,7 @@ def test_saved_recipient_not_exposed_by_scheduled_http_response():
         delivery_target_ref="primary",
         delivery_target_label="Personal",
     )
+    ScheduledResearchJobStore().create(job)
     response = _job_to_response(job)
     assert response.delivery_target_ref == "primary"
     assert "test@example.invalid" not in response.model_dump_json()
@@ -1438,10 +1439,9 @@ def test_feishu_retains_first_card_acknowledgement(monkeypatch, failure):
 
 def _scheduled_mail(monkeypatch):
     import api_server
-    from src.api import scheduled_routes
+    from src.scheduled_research.store import default_store
 
-    jobs = ScheduledResearchJobStore()
-    monkeypatch.setattr(scheduled_routes, "_scheduled_research_store", jobs)
+    jobs = default_store()
     monkeypatch.setattr(api_server, "_API_KEY", "")
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
     jobs.upsert(ScheduledResearchJob(

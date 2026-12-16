@@ -956,6 +956,11 @@ def _check_replay_input(call, imports, texts, clock_names, nulls):
         *call.args[:2], *(kw.value for kw in call.keywords if kw.arg in {None, "arg", "data", "start", "end", "ts_input", "object", "a"}),
     ])):
         raise ValueError("Strategy reads the wall clock. Use the last completed bar timestamp.")
+    if path in {
+        "numpy.seterr", "numpy.seterrcall", "numpy.set_printoptions",
+        "pandas.set_option", "pandas.reset_option",
+    }:
+        raise ValueError("Strategy changes global settings. Use a scoped context manager inside the decision.")
     if path.startswith(("random.", "numpy.random.")):
         if path in {"random.Random", "numpy.random.default_rng", "numpy.random.RandomState"}:
             seed = call.args[0] if call.args else next(

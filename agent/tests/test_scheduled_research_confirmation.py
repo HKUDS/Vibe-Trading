@@ -457,3 +457,25 @@ def test_old_or_recreated_job_requires_new_confirmation(tmp_path, monkeypatch):
     with pytest.raises(proposals.ProposalError, match="new proposal"):
         proposals.commit_proposal(legacy)
     assert store.get(job.id).to_dict() == job.to_dict()
+
+
+def test_pending_control_rejects_recreated_or_reverted_job(tmp_path, monkeypatch):
+    import pytest
+    from src.scheduled_research import proposals
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    store = proposals.default_store()
+    for action in ("recreate", "revert"):
+        job = ScheduledResearchJob(id=action, prompt="original", schedule="60000")
+        store.create(job)
+        pending = proposals.propose_control(job.id, "pause")
+        if action == "recreate":
+            assert store.delete(job.id)
+            store.create(job)
+        else:
+            for prompt in ("edited", "original"):
+                job.prompt = prompt
+                assert store.update_current(job)
+        with pytest.raises(proposals.ProposalError, match="new proposal"):
+            proposals.commit_proposal(pending["proposal_id"])
+        assert not store.get(job.id).paused

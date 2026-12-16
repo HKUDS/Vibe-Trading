@@ -45,7 +45,7 @@ def test_daily_band_uses_the_actual_fill_price(tmp_path, monkeypatch, symbol, op
         "import pandas as pd\n"
         "class SignalEngine:\n"
         "    def generate(self, data_map):\n"
-        "        return {code: pd.Series([0.0, 0.5, 0.5, 0.5, 0.5], index=bars.index)\n"
+        "        return {code: pd.Series([0.0] + [0.5] * (len(bars) - 1), index=bars.index)\n"
         "                for code, bars in data_map.items()}\n"
     )
 

@@ -463,7 +463,8 @@ def test_rebound_host_cannot_start_live_runner(
     """DNS-rebound loopback JSON requests must not reach live-runner control."""
     monkeypatch.setenv("API_AUTH_KEY", "secret")
     monkeypatch.setattr(api_server, "_API_KEY", "secret")
-    monkeypatch.setattr(api_server, "_active_mandate_state", lambda broker: SimpleNamespace(expired=False))
+    mandate = SimpleNamespace(expired=False, limits=SimpleNamespace(allowed_symbols=["AAPL"]))
+    monkeypatch.setattr(api_server, "_active_mandate_state", lambda broker: mandate)
 
     reached = {"factory": False}
 
@@ -499,7 +500,8 @@ def test_allowed_loopback_host_can_start_live_runner_dev_mode(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Allowed local hosts preserve the loopback dev-mode runner control path."""
-    monkeypatch.setattr(api_server, "_active_mandate_state", lambda broker: SimpleNamespace(expired=False))
+    mandate = SimpleNamespace(expired=False, limits=SimpleNamespace(allowed_symbols=[]))
+    monkeypatch.setattr(api_server, "_active_mandate_state", lambda broker: mandate)
 
     reached = {"factory": False}
 
@@ -516,11 +518,17 @@ def test_allowed_loopback_host_can_start_live_runner_dev_mode(
     monkeypatch.setattr("src.live.halt.halt_flag_set", lambda broker=None: False)
     api_server._runner_tasks.clear()
 
-    response = _local_client().post(
-        "/live/runner/start",
-        headers={"Host": "127.0.0.1:8899", "Content-Type": "application/json"},
-        json={"broker": "robinhood", "session_id": "proof-session"},
-    )
+    def start():
+        return _local_client().post(
+            "/live/runner/start",
+            headers={"Host": "127.0.0.1:8899", "Content-Type": "application/json"},
+            json={"broker": "robinhood", "session_id": "proof-session"},
+        )
+
+    assert start().status_code == 409
+    assert reached["factory"] is False
+    mandate.limits.allowed_symbols.append("AAPL")
+    response = start()
 
     assert response.status_code == 200
     assert reached["factory"] is True

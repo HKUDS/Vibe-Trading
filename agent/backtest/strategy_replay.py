@@ -3,6 +3,8 @@
 import ast
 from hashlib import sha256
 import os
+import pickle
+import random
 import sys
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -145,8 +147,24 @@ def strategy_inputs():
             if not _installed:
                 sys.addaudithook(_audit)
                 _installed = True
+    import numpy as np
+
+    # The strategy runs alone in a worker. Library callbacks can consume the
+    # legacy singleton without a visible random call in the strategy AST.
+    python_state = random.getstate()
+    numpy_state = np.random.get_state(legacy=False)
     token = _active.set(True)
     try:
         yield
     finally:
         _active.reset(token)
+        changed = random.getstate() != python_state
+        if changed:
+            random.setstate(python_state)
+        # The state dict can contain nested arrays and cached Gaussian draws.
+        # Compare bytes only, never deserialize a strategy-supplied object.
+        if pickle.dumps(np.random.get_state(legacy=False)) != pickle.dumps(numpy_state):
+            np.random.set_state(numpy_state)
+            changed = True
+    if changed:
+        raise ValueError("Strategy uses ambient randomness. Use a local generator with an explicit seed.")
