@@ -21,6 +21,65 @@ function makeRun(overrides: Partial<RunData> = {}): RunData {
   };
 }
 
+function renderSeries(run: RunData) {
+  const setOption = vi.fn();
+  vi.mocked(echarts.init).mockImplementation((() => ({
+    setOption, resize: vi.fn(), dispose: vi.fn(),
+  })) as unknown as typeof echarts.init);
+  render(<StrategyResearchDashboard run={run} />);
+  return setOption.mock.calls.map(([config]) => config.series);
+}
+
+it("uses one cash baseline for both curves and preserves missing, zero and monthly observations", () => {
+  const rows = Array.from({length: 41}, (_, i) => ({
+    timestamp: new Date(Date.UTC(2021, i, 1)).toISOString(),
+    equity: i === 1 ? "" : "101",
+    benchmark_equity: i === 1 ? " " : "92",
+    drawdown: i === 1 ? "" : "0",
+    ret: i === 20 ? " " : i > 20 ? "0" : i % 2 ? "-0.005" : "0.01",
+  }));
+  const [nav, risk, pnl] = renderSeries(makeRun({
+    run_card: {annualisation: {bars_per_year: 12}, backtest: {initial_cash: 100}},
+    artifacts_equity_csv: rows,
+    artifacts_trades_csv: [{event: "entry", pnl: "0"}, {event: "exit", pnl: "0"}, {event: "exit", pnl: ""}],
+  }));
+  expect(nav[0].data.slice(0, 2)).toEqual([1.01, null]);
+  expect(nav[1].data.slice(0, 2)).toEqual([0.92, null]);
+  expect(risk[0].data.slice(0, 2)).toEqual([0, null]);
+  expect(risk[1].data[19]).toBeCloseTo(1.1254628677422553, 10);
+  expect(risk[1].data.slice(20, 40)).toEqual(Array(20).fill(null));
+  expect(risk[1].data[40]).toBe(0);
+  expect(pnl[0].data.map((item: {value: number}) => item.value)).toEqual([0]);
+});
+
+it("shows legacy CSV metrics in both the dashboard and the metric table", () => {
+  renderSeries(makeRun({
+    artifacts_metrics_csv: [{
+      total_return: "0.125", sharpe: "1.25", trade_count: "0",
+      win_rate: " ", max_drawdown: "NaN", annual_return: "Infinity",
+    }],
+  }));
+  expect(screen.getByText("12.5%")).toBeVisible();
+  expect(screen.getByText("Sharpe").nextElementSibling).toHaveTextContent("1.25");
+  expect(screen.getByText("total_return").nextElementSibling).toHaveTextContent("0.1250");
+  expect(screen.getByText("trade_count").nextElementSibling).toHaveTextContent("0.0000");
+  for (const key of ["win_rate", "max_drawdown", "annual_return"]) {
+    expect(screen.queryByText(key)).toBeNull();
+  }
+});
+
+it("does not invent an annualisation basis or substitute zero for missing metrics", () => {
+  const [nav, risk] = renderSeries(makeRun({
+    artifacts_equity_csv: Array.from({length: 20}, () => ({equity: "90", ret: "-0.1", benchmark_equity: ""})),
+    metrics: {sharpe: null, total_return: 0} as unknown as RunData["metrics"],
+  }));
+  expect(nav).toHaveLength(1);
+  expect(nav[0].data[0]).toBeCloseTo(0.9);
+  expect(risk).toHaveLength(1);
+  expect(screen.getByText("Sharpe").nextElementSibling).toHaveTextContent("—");
+  expect(screen.getByText("0.0%")).toBeInTheDocument();
+});
+
 describe("StrategyResearchDashboard empty state", () => {
   beforeEach(() => {
     vi.mocked(echarts.init).mockImplementation((() => ({
@@ -87,4 +146,18 @@ describe("StrategyResearchDashboard empty state", () => {
     expect(screen.queryByText("This run has no backtest data to chart")).not.toBeInTheDocument();
     expect(screen.getByText("exit signal")).toBeInTheDocument();
   });
+});
+
+it("plots drawdown for option reports with equity and no drawdown column", () => {
+  const [, risk] = renderSeries(makeRun({
+    run_card: { backtest: { initial_cash: 100 } },
+    artifacts_equity_csv: [
+      { timestamp: "2025-01-02", equity: "90" },
+      { timestamp: "2025-01-03", equity: "95" },
+      { timestamp: "2025-01-06", equity: "" },
+      { timestamp: "2025-01-07", equity: "110" },
+    ],
+  }));
+  expect(risk[0].data).toEqual([expect.closeTo(-0.1), expect.closeTo(-0.05), null, 0]);
+  expect(risk).toHaveLength(1);
 });

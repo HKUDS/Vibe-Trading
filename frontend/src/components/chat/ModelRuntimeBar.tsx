@@ -1,7 +1,7 @@
 import { Cpu, Settings2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { LLMSettings, SessionModelSelection } from "@/lib/api";
-import { effortLabelKey } from "@/lib/reasoningEffort";
+import { allowedEfforts, effortLabelKey } from "@/lib/reasoningEffort";
 
 interface Props {
   settings: LLMSettings | null;
@@ -32,12 +32,13 @@ export function ModelRuntimeBar({
   const reasoningEffort = runtimeReasoningEffort !== undefined
     ? (sessionModel?.reasoning_effort || runtimeReasoningEffort)
     : (sessionModel?.reasoning_effort || settings.reasoning_effort);
+  const efforts = allowedEfforts(settings, provider, model);
   const effortKey = effortLabelKey(reasoningEffort);
   const effortLabel = effortKey ? t(effortKey) : t("settings.providerDefault");
 
   return (
     <div className="shrink-0 border-b border-border/70 bg-background/95 px-6 py-2 backdrop-blur-sm">
-      <div className="mx-auto flex max-w-3xl items-center gap-2 overflow-hidden text-xs">
+      <div className="mx-auto flex max-w-3xl items-center gap-2 text-xs">
         <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
           <span className="absolute inline-flex h-full w-full rounded-full bg-success/30" />
           <span className="relative inline-flex h-2 w-2 rounded-full bg-success" />
@@ -78,9 +79,14 @@ export function ModelRuntimeBar({
                 <select
                   className="mt-1 w-full rounded border bg-background px-2 py-1 text-xs text-foreground"
                   value={model}
-                  onChange={(event) => onSelectionChange({ provider: providerId, model: event.target.value, reasoning_effort: reasoningEffort || "" })}
+                  onChange={(event) => {
+                    const next = event.target.value;
+                    const levels = allowedEfforts(settings, provider, next);
+                    onSelectionChange({ provider: providerId, model: next,
+                      reasoning_effort: reasoningEffort && levels.includes(reasoningEffort) ? reasoningEffort : "" });
+                  }}
                 >
-                  {Array.from(new Set([...(provider?.model_options || []), provider?.default_model || model])).filter(Boolean).map((item) => <option key={item} value={item}>{item}</option>)}
+                  {Array.from(new Set([...(provider?.model_options || []), provider?.default_model || model, model])).filter(Boolean).map((item) => <option key={item} value={item}>{item}</option>)}
                 </select>
               </label>
               <label className="block text-[10px] text-muted-foreground">
@@ -91,7 +97,7 @@ export function ModelRuntimeBar({
                   onChange={(event) => onSelectionChange({ provider: providerId, model, reasoning_effort: event.target.value })}
                 >
                   <option value="">{t("settings.providerDefault")}</option>
-                  {(provider?.reasoning_efforts || []).map((effort) => <option key={effort} value={effort}>{effort}</option>)}
+                  {efforts.map((effort) => <option key={effort} value={effort}>{effort}</option>)}
                 </select>
               </label>
               {sessionModel?.source === "session" && onClearSelection && (

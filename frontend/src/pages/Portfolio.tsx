@@ -256,8 +256,9 @@ export function Portfolio() {
   }
 
   async function download() {
+    if (!snapshot) return;
     try {
-      const blob = await api.downloadPortfolioCsv();
+      const blob = await api.downloadPortfolioCsv(snapshot.snapshot_id);
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;

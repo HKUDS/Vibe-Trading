@@ -76,6 +76,22 @@ def provider_catalog() -> list[dict[str, Any]]:
     ]
 
 
+def catalog_connection_name(provider: str) -> str:
+    """Return the settings entry that owns a runtime label.
+
+    Args:
+        provider: Configured provider, alias, or legacy runtime variant.
+
+    Returns:
+        Catalog name or the normalized unknown label.
+    """
+    name = provider.strip().lower().replace("_", "-")
+    for row in _catalog():
+        if name in row.get("aliases", ()) or name in row.get("runtime_variants", {}):
+            return row["name"]
+    return name
+
+
 def provider_names() -> frozenset[str]:
     """Public identifiers, including legacy aliases, safe for runtime metadata.
 

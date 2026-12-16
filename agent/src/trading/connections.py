@@ -11,6 +11,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from src.config.paths import get_runtime_root
 from src.trading.credentials import CredentialStore
@@ -139,6 +140,17 @@ class TradingConnection:
     created_at: str
     account_ref: str = ""
     endpoint: dict[str, Any] | None = None
+    binding_revision: str = ""
+
+    @property
+    def credentials_pending(self) -> bool:
+        """Return whether a credential change has yet to be committed."""
+        return self.binding_revision.startswith("pending-")
+
+    @property
+    def vault_bound(self) -> bool:
+        """Return whether the metadata records a committed vault binding."""
+        return self.binding_revision.startswith("vault-")
 
     def to_dict(self) -> dict[str, Any]:
         """Return the connection as a JSON-serializable mapping.
@@ -146,7 +158,9 @@ class TradingConnection:
         Returns:
             A mapping of the metadata fields; it carries no secret values.
         """
-        return asdict(self)
+        data = asdict(self)
+        data.pop("binding_revision")
+        return data
 
 
 class ConnectionStore:
@@ -222,7 +236,7 @@ class ConnectionStore:
             ValueError: If the connection fails validation, for example an
                 invalid id, an ineligible profile, or an unusable label.
         """
-        validated = self._parse(connection.to_dict())
+        validated = self._parse(asdict(connection))
         rows = [row for row in self.list() if row.id != validated.id]
         rows.append(validated)
         self._write(sorted(rows, key=lambda row: (row.created_at, row.id)))
@@ -298,6 +312,26 @@ class ConnectionStore:
         """
         connection = self.get(connection_id)
         return self.save(replace(connection, account_ref=validate_account_ref(account_ref)))
+
+    def save_credentials(self, connection_id: str, values: dict[str, str]) -> None:
+        """Retire the previous report scope before changing vault credentials.
+
+        Args:
+            connection_id: Connection whose credentials will change.
+            values: Connector fields supplied by its owner.
+
+        Raises:
+            RuntimeError: Vault unavailable or credentials could not be stored.
+            ValueError: Unknown connection or stale credential update.
+        """
+        if not any(value.strip() for value in values.values()):
+            return
+        pending = self.save(replace(self.get(connection_id), binding_revision="pending-" + uuid4().hex))
+        self.credentials.save(connection_id, values)
+        current = self.get(connection_id)
+        if current.binding_revision != pending.binding_revision:
+            raise ValueError("Connection changed while saving credentials. Check the connection and retry.")
+        self.save(replace(current, binding_revision=uuid4().hex))
 
     def delete(self, connection_id: str) -> None:
         """Delete a connection and any secrets stored for it.
@@ -386,6 +420,9 @@ class ConnectionStore:
             credential_ref = expected_ref
         if credential_ref != expected_ref:
             raise ValueError("connection credential_ref does not match its local transport")
+        revision = raw.get("binding_revision", "")
+        if not isinstance(revision, str) or (revision and not re.fullmatch(r"(pending-|vault-)?[0-9a-f]{32}", revision)):
+            raise ValueError("invalid connection binding revision")
         account_ref = validate_account_ref(raw.get("account_ref"))
         if account_ref and not requires_account_selection(profile):
             raise ValueError(f"connection profile does not take an account: {profile.id}")
@@ -421,6 +458,7 @@ class ConnectionStore:
             label=label,
             credential_ref=credential_ref,
             created_at=str(raw.get("created_at") or _now()),
+            binding_revision=revision,
             account_ref=account_ref,
             endpoint=endpoint,
         )
@@ -442,7 +480,7 @@ class ConnectionStore:
                 json.dump(
                     {
                         "schema_version": 1,
-                        "connections": [row.to_dict() for row in connections],
+                        "connections": [asdict(row) if row.binding_revision else row.to_dict() for row in connections],
                     },
                     handle,
                     ensure_ascii=False,

@@ -13,7 +13,7 @@ from src.providers.adapters.deepseek import _deepseek_adapter_mode
 from src.providers.adapters.reasoning import _sends_top_level_reasoning_effort
 from src.providers.registry import get_provider_capabilities
 from src.providers.request_guards import _AMBIENT_OPENAI_HEADER_ENV_VARS
-from src.providers.settings import resolve_config
+from src.providers.settings import _connection_fields, resolve_config
 
 
 def _redact_base_url_for_log(raw: str | None) -> str:
@@ -90,9 +90,13 @@ def provider_diagnostics(*, policy: ToolPolicy) -> dict[str, Any]:
     provider, model = snapshot.provider, snapshot.model
     options = snapshot.options
     caps = get_provider_capabilities(provider, model)
-    key_env = caps.api_key_env
+    _, key_env, _ = _connection_fields(provider, model, environment)
     base_url = snapshot.base_url
-    credential_source = key_env if key_env and snapshot.environment.get(key_env) else "OPENAI_API_KEY"
+    credential = snapshot.api_key
+    credential_source = key_env or snapshot.backend
+    if snapshot.backend == "anthropic" and not credential and snapshot.auth_token:
+        credential_source = "ANTHROPIC_AUTH_TOKEN"
+        credential = snapshot.auth_token
     proxy_names = [
         "HTTP_PROXY",
         "HTTPS_PROXY",
@@ -129,7 +133,7 @@ def provider_diagnostics(*, policy: ToolPolicy) -> dict[str, Any]:
         "http_header_env": {
             "authorization": {
                 "source": credential_source,
-                **_header_value_diagnostic(snapshot.api_key),
+                **_header_value_diagnostic(credential),
             },
             "ambient_openai": {
                 name: _header_value_diagnostic(environment.get(name, ""))

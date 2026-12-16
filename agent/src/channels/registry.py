@@ -27,6 +27,7 @@ _INTERNAL = frozenset(
         "config_meta",
         "dingtalk_media",
         "dingtalk_probe",
+        "delivery",
         "discord_probe",
         "email_probe",
         "feishu_probe",
@@ -85,6 +86,7 @@ _AVAILABILITY_FLAGS: dict[str, tuple[str, ...]] = {
 }
 
 _LAZY_IMPORT_PACKAGES: dict[str, tuple[str, ...]] = {
+    "matrix": ("nio",),
     "whatsapp": ("neonize",),
 }
 
@@ -228,12 +230,16 @@ def inspect_channel(name: str) -> ChannelAvailability:
         )
 
 
+def _enabled_flag(value: Any) -> bool:
+    """Match adapter boolean inputs and keep malformed flags disabled."""
+    if isinstance(value, str):
+        return value.lower() in {"1", "true", "t", "yes", "y", "on"}
+    return isinstance(value, (int, float)) and value == 1
+
+
 def _section_enabled(section: Any) -> bool:
-    if section is None:
-        return False
-    if isinstance(section, Mapping):
-        return bool(section.get("enabled", False))
-    return bool(getattr(section, "enabled", False))
+    value = section.get("enabled") if isinstance(section, Mapping) else getattr(section, "enabled", None)
+    return _enabled_flag(value)
 
 
 def _config_section(config: Any, name: str) -> Any:

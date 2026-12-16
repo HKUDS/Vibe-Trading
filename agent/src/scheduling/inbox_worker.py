@@ -292,6 +292,10 @@ def _complete(row, cancel=None):
             if str(exc) in {"missing_data", "policy", "workspace", "tool_failed", "expired"}
             else "execution_error"
         )
+    _save_receipt(row, state, reason, result)
+
+
+def _save_receipt(row, state, reason, result):
     with _db(True) as db:
         if row["kind"] == "agent":
             from src.scheduling.inbox import _continuation
@@ -313,6 +317,15 @@ def _complete(row, cancel=None):
             "UPDATE tickets SET updated=?,state=?,reason=?,result=? WHERE id=?",
             (time.time(), state, reason, json.dumps(result, allow_nan=False), row["id"]),
         )
+        _notice(db, row["id"])
+
+
+def _notice(db, key):
+    from src.notifications.contracts import record
+
+    row = db.execute("SELECT kind,tries,state,reason FROM tickets WHERE id=?", (key,)).fetchone()
+    if row["state"] != "cancelled" and not row["kind"].startswith("chat_"):
+        record(db, "inbox", key, row["tries"], row["state"], reason=row["reason"], attempt=row["tries"])
 
 
 def _emit():
@@ -382,10 +395,12 @@ def serve():
     ):
         with _db(True) as db:
             db.execute("INSERT OR REPLACE INTO control VALUES(1,0)")
-            db.execute(
-                "UPDATE tickets SET state='interrupted',reason='worker_lost',updated=? WHERE state='running'",
+            lost = db.execute(
+                "UPDATE tickets SET state='interrupted',reason='worker_lost',updated=? WHERE state='running' RETURNING id",
                 (time.time(),),
-            )
+            ).fetchall()
+            for item in lost:
+                _notice(db, item["id"])
             db.execute(
                 "UPDATE tickets SET state='cancelled',reason='cancel',updated=? WHERE state='cancelling'",
                 (time.time(),),

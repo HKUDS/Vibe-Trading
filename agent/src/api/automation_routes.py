@@ -19,7 +19,10 @@ def register_automation_routes(app, require_auth, get_store, response):
 
     from src.api.inbox_routes import register
 
+    from src.api import notification_routes
+
     register(app, require_auth)
+    notification_routes.register(app, require_auth)
 
     @app.post("/scheduled-runs/{job_id}/automation", dependencies=[Depends(require_auth), Depends(require_settings_write_auth)])
     async def change_research(job_id: str, action: Literal["pause", "resume", "retry"]):

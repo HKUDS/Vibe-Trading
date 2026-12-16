@@ -285,3 +285,23 @@ def test_preflight_reports_a_refused_provider_without_crashing_startup(monkeypat
 
     assert result.status == "error"
     assert result.critical is True
+
+
+@pytest.mark.parametrize(("environment", "source"), [
+    (dict(LANGCHAIN_PROVIDER="openai", LANGCHAIN_MODEL_NAME="deepseek-v4-pro",
+          OPENAI_API_KEY="test-gateway", OPENAI_BASE_URL="https://gateway.invalid/v1",
+          DEEPSEEK_API_KEY="test-other"), "OPENAI_API_KEY"),
+    (dict(LANGCHAIN_PROVIDER="anthropic", LANGCHAIN_MODEL_NAME="claude-x",
+          ANTHROPIC_AUTH_TOKEN="test-bearer"), "ANTHROPIC_AUTH_TOKEN"),
+    (dict(LANGCHAIN_PROVIDER="deepseek", LANGCHAIN_MODEL_NAME="deepseek-v4-pro",
+          OPENAI_API_KEY="test-legacy"), "OPENAI_API_KEY"),
+])
+def test_doctor_reports_actual_credential_source_without_exposing_value(monkeypatch, environment, source):
+    from src.providers import diagnostics
+
+    snapshot = resolve_config(environment=environment)
+    monkeypatch.setattr(diagnostics, "resolve_config", lambda: snapshot)
+    report = provider_diagnostics(policy=ToolPolicy.from_config(get_env_config()))
+    auth = report["http_header_env"]["authorization"]
+    assert auth["source"] == source and auth["set"] and auth["length"] == len(environment[source])
+    assert environment[source] not in json.dumps(report)

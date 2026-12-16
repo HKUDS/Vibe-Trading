@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections.abc import Iterator
 from typing import Any
@@ -433,5 +434,66 @@ def test_stop_all_cancels_a_start_still_in_flight(
 
         assert all(task.done() for task in pending)
         assert not manager._start_tasks
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("phase", ["initial", "reload", "running"])
+def test_telegram_stop_does_not_leave_a_polling_client(
+    monkeypatch: pytest.MonkeyPatch, phase: str,
+) -> None:
+    """Exercise the real SDK lifecycle, with only Telegram HTTP calls replaced."""
+    pytest.importorskip("telegram.ext")
+    from src.channels.telegram import HTTPXRequest, TelegramChannel
+
+    async def scenario() -> None:
+        connecting = asyncio.Event()
+        release = asyncio.Event()
+        polled = asyncio.Event()
+
+        async def request(self, url, *args, **kwargs):
+            method = url.rsplit("/", 1)[-1]
+            if method == "getMe":
+                connecting.set()
+                await release.wait()
+                result = {"id": 1, "is_bot": True, "first_name": "Local", "username": "local"}
+            elif method == "getUpdates":
+                polled.set()
+                await asyncio.sleep(0.01)
+                result = []
+            else:
+                result = True
+            return 200, json.dumps({"ok": True, "result": result}).encode()
+
+        monkeypatch.setattr(HTTPXRequest, "do_request", request)
+        manager = _build_manager(monkeypatch, {})
+        channel = TelegramChannel({"enabled": True, "token": "1234:local"}, manager.bus)
+        manager.channels["telegram"] = channel
+        if phase == "running":
+            release.set()
+        startup = asyncio.create_task(manager.start_all())
+        try:
+            await asyncio.wait_for(connecting.wait(), timeout=5)
+            app = channel._app
+            if phase == "running":
+                await asyncio.wait_for(polled.wait(), timeout=2)
+                assert channel.is_running and app.updater.running
+            if phase == "reload":
+                await manager.reload_channel("telegram", {"enabled": False})
+            else:
+                await manager.stop_all()
+            release.set()
+            await asyncio.wait_for(startup, timeout=2)
+            assert not channel.is_running
+            assert not app.running and not app.updater.running
+            assert channel._app is None
+            assert polled.is_set() == (phase == "running")
+            assert not manager._start_tasks
+        finally:
+            release.set()
+            if manager._dispatch_task:
+                await manager.stop_all()
+            if channel._app:
+                await channel.stop()
 
     asyncio.run(scenario())

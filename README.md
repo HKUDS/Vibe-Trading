@@ -76,6 +76,11 @@
 </p>
 
 ## 📰 News
+- **2026-12-16** 🔔 **Background task alerts, report exports and guided setup**
+  - **[Task notifications](guides/cli-and-api.md#task-notifications)** — Choose Telegram, Discord or email for research results and failures. Keep the server running after closing the browser. Open the original task from notification history.
+  - **[Reports](guides/cli-and-api.md#reports-and-exports)** — Filter Agent, Desk, backtest and portfolio reports and export the version you selected. If the source changes, refresh before downloading.
+  - **[Settings](guides/cli-and-api.md#web-ui-settings)** — Start with the model, then review optional data sources, broker connections and notifications.
+
 - **2026-12-15** 🔄 **Duplex agent architecture and event-driven research** — [Web chat and `vibe-trading duplex`](guides/cli-and-api.md#keep-chatting-during-a-task) decouple conversation from tool execution. A persistent session queue captures mid-run instructions. The agent checks for new input before the next model request and before dispatching tools.
   - **Background execution and wake-up** — Eligible market data queries, financial statement lookups and backtests move to the background after five seconds by default, or sooner on new input. Results return to the originating session. Idle sessions batch nearby completions into one summary to reduce model calls.
   - **Cross-process execution and a [unified task inbox](guides/cli-and-api.md#research-task-inbox)** — An independent worker claims jobs from a persistent SQLite queue. The inbox links pending decisions, execution status and backtest reports. [Self-hosting](guides/cli-and-api.md#run-on-a-server-while-the-client-is-offline) on an always-on server lets submitted jobs continue after the client disconnects.

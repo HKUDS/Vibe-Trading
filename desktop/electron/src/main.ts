@@ -224,7 +224,7 @@ async function bootInternal(): Promise<void> {
       logDirectory: app.getPath("logs"),
       apiAuthKey,
       messages: desktopMessages,
-      credentialEnvironment: requireCredentialStore().environment(),
+      credentialEnvironment: await requireCredentialStore().backendEnvironment(),
       onStatus: (message) => mainWindow?.webContents.send("desktop:status", message),
       onUnexpectedExit: (message) => {
         if (!quitting && !updateBusy) void reportBootError(message);

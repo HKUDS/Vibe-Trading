@@ -6,9 +6,17 @@ from src.providers.registry import get_provider_capabilities
 
 def _validate_api_key(api_key: str, expected_prefix: str | None) -> bool:
     """Basic API-key format validation used during interactive setup."""
-    if expected_prefix is None:
-        return True
-    return api_key.startswith(expected_prefix)
+    from src.providers.selection import LLM_API_KEY_PLACEHOLDERS, is_configured_secret
+
+    from src.providers.request_guards import _validate_authorization_credential
+
+    try:
+        _validate_authorization_credential(api_key, source="API key")
+    except RuntimeError:
+        return False
+    return is_configured_secret(api_key, LLM_API_KEY_PLACEHOLDERS) and (
+        not expected_prefix or api_key.startswith(expected_prefix)
+    )
 
 
 def utc_today():
@@ -295,7 +303,6 @@ def cmd_init() -> int:
     default_base_url = str(selected["base_url"])
     default_model = str(selected["model"])
     key_prefix = selected["key_prefix"]
-    key_placeholder = selected["key_placeholder"]
 
     env_values: dict[str, str] = {
         "LANGCHAIN_TEMPERATURE": "0.0",
@@ -308,16 +315,20 @@ def cmd_init() -> int:
     if key_env is not None:
         while True:
             api_key = common.Prompt.ask(
-                f"Enter your {provider.capitalize()} API key",
-                default=str(key_placeholder),
+                f"Enter your {provider.capitalize()} API key (blank to cancel)",
+                default="",
                 password=True,
                 show_default=False,
             ).strip()
+            if not api_key:
+                common.console.print("[dim]Setup cancelled. No config written.[/dim]")
+                return common.EXIT_SUCCESS
             if _validate_api_key(api_key, str(key_prefix) if key_prefix is not None else None):
                 env_values[str(key_env)] = api_key
                 break
             common.console.print(
-                f"[red]That key doesn't look right.[/red] Expected it to start with [bold]{key_prefix}[/bold]."
+                "[red]Enter a valid API key.[/red]"
+                + (f" Expected prefix [bold]{key_prefix}[/bold]." if key_prefix else "")
             )
     elif get_provider_capabilities(provider).backend == "openai_codex":
         common.console.print("[dim]OpenAI Codex uses ChatGPT OAuth, not an API key.[/dim]")
@@ -325,11 +336,23 @@ def cmd_init() -> int:
     else:
         common.console.print("[dim]Ollama does not require an API key.[/dim]")
 
+    from src.providers.discovery import _validate_model_base_url
+
     env_values[base_env] = common.Prompt.ask(
         "Base URL",
         default=default_base_url,
         show_default=True,
     ).strip()
+
+    try:
+        _validate_model_base_url(env_values[base_env])
+        if get_provider_capabilities(provider).backend == "openai_codex":
+            from src.providers.openai_codex import validate_codex_base_url
+
+            validate_codex_base_url(env_values[base_env])
+    except ValueError as exc:
+        common.console.print(f"[red]{exc}[/red] No config written.")
+        return common.EXIT_USAGE_ERROR
 
     env_values["LANGCHAIN_MODEL_NAME"] = common.Prompt.ask(
         "Select default model",

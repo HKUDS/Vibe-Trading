@@ -25,7 +25,7 @@ from telegram.error import BadRequest, NetworkError, TimedOut
 from telegram.ext import Application, CallbackQueryHandler, ContextTypes, MessageHandler, filters
 from telegram.request import HTTPXRequest
 
-from src.channels.bus.events import OutboundMessage
+from src.channels.bus.events import DeliveryReceipt, OutboundMessage
 from src.channels.bus.queue import MessageBus
 from src.channels.base import BaseChannel
 
@@ -530,8 +530,6 @@ class TelegramChannel(BaseChannel):
             self.logger.error("bot token not configured")
             return
 
-        self._running = True
-
         proxy = self.config.proxy or None
 
         # Separate pools so long-polling (getUpdates) never starves outbound sends.
@@ -635,7 +633,9 @@ class TelegramChannel(BaseChannel):
                 error_callback=self._on_polling_error,
             )
 
-        # Keep running until stopped
+        # The manager cancels connecting adapters before tearing them down.
+        # Advertise readiness only once the actual listener is up.
+        self._running = True
         while self._running:
             await asyncio.sleep(1)
 
@@ -659,9 +659,14 @@ class TelegramChannel(BaseChannel):
 
         if self._app:
             self.logger.info("Stopping bot...")
-            await self._app.updater.stop()
-            await self._app.stop()
+            if self._app.updater.running:
+                await self._app.updater.stop()
+            if self._app.running:
+                await self._app.stop()
             await self._app.shutdown()
+            # Application.shutdown() is a no-op if initialize() was cancelled
+            # during getMe, after the bot had already opened its HTTP clients.
+            await self._app.bot.shutdown()
             self._app = None
 
     @staticmethod
@@ -746,6 +751,24 @@ class TelegramChannel(BaseChannel):
                 return False
             self.logger.debug("sendRichMessage failed: %s", exc)
             return False
+
+    async def send_with_receipt(self, msg: OutboundMessage) -> DeliveryReceipt:
+        """Send a proactive text message with explicit provider acknowledgement.
+
+        Args:
+            msg: Destination and final text, independent of chat streaming.
+
+        Returns:
+            Receipt after every part was acknowledged.
+
+        Raises:
+            DeliveryFailure: The client is unavailable or the send is unconfirmed.
+        """
+        from src.channels.delivery import DeliveryFailure, send_text
+
+        if self._app is None:
+            raise DeliveryFailure("not_ready")
+        return await send_text(msg, self.config, bot=self._app.bot)
 
     async def send(self, msg: OutboundMessage) -> None:
         """Send a message through Telegram."""

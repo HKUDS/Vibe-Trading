@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+from uuid import uuid4
 from contextvars import ContextVar
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -221,6 +222,7 @@ class ToolInvocation:
 
         limit = _tool_timeout_seconds()
         handoff = None
+        work_id = uuid4().hex[:12]
         stop = threading.Event()
         bg = getattr(self.env.registry, "background", None)
         if not order_tool and getattr(bg, "duplex", None) is True and self.stop_on_unknown is None:
@@ -256,7 +258,7 @@ class ToolInvocation:
                         return deliver_tool_result(value, self.env.memory.run_dir, self.env.registry, tool_name=tool_name)
 
                     return bg.adopt(tool_name, results, deadline, elapsed, finish,
-                                    tuning.vibe_trading_background_limit, stop, fingerprint, deliver)
+                                    tuning.vibe_trading_background_limit, stop, fingerprint, deliver, work_id=work_id)
 
                 if delay > 0:
                     handoff = transfer
@@ -269,7 +271,7 @@ class ToolInvocation:
             parent = desk_parent.set(bg if tool_name == "run_desk" and
                                      getattr(bg, "duplex", None) is True else None)
             durable_token = durable_context.set(
-                (tool_name, bg.scope, stop, limit)
+                (tool_name, bg.scope, stop, limit, work_id)
                 if not order_tool and self.stop_on_unknown is None and getattr(bg, "duplex", None) is True
                 and (readonly or tool_name == "backtest" or tool_name.startswith("mcp_")) else None
             )

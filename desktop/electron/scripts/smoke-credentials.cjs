@@ -23,7 +23,7 @@ async function run() {
   try {
     assert.deepEqual(require("../dist/llm_providers.json"), providers);
     const names = [...new Set(providers.flatMap((p) => p.api_key_env ? [p.api_key_env] : [])),
-      "TUSHARE_TOKEN", "GILDATA_TOKEN"].filter((name) => name !== "ANTHROPIC_API_KEY");
+      "TUSHARE_TOKEN", "GILDATA_TOKEN", "ANTHROPIC_AUTH_TOKEN"].filter((name) => name !== "ANTHROPIC_API_KEY");
     const expected = Object.fromEntries(names.map((name) => [name, `desktop-smoke-${name}-secret`]));
     await fs.mkdir(configDirectory, { recursive: true });
     await fs.writeFile(
@@ -89,6 +89,77 @@ async function run() {
       store.set("UNSUPPORTED_SECRET", "not-allowed"),
       /This credential key is not supported\./u,
     );
+
+    // The legacy key may already be encrypted when upgrading Desktop.
+    await store.set("OPENAI_API_KEY", "desktop-legacy");
+    // An endpoint-bound OpenAI key must stay with its original provider.
+    await fs.writeFile(dotenvPath, "LANGCHAIN_PROVIDER=openrouter\n");
+    const switched = new SecureCredentialStore({ homeDirectory, userDataDirectory });
+    await switched.initialize();
+    assert.deepEqual(await switched.backendEnvironment({}), {});
+    assert.deepEqual(switched.environment(), { OPENAI_API_KEY: "desktop-legacy" });
+    // An older encrypted file has no endpoint bindings.
+    const older = JSON.parse(await fs.readFile(credentialPath, "utf8"));
+    delete older.endpoints;
+    await fs.writeFile(credentialPath, JSON.stringify(older));
+    await fs.writeFile(dotenvPath, "export LANGCHAIN_PROVIDER='kimi' # provider\nexport OPENAI_API_BASE=https://legacy.invalid/v1 # relay\n");
+    const legacy = new SecureCredentialStore({ homeDirectory, userDataDirectory });
+    await legacy.initialize();
+    assert.deepEqual(legacy.environment(), { MOONSHOT_API_KEY: "desktop-legacy" });
+    const rebound = await fs.readFile(dotenvPath, "utf8");
+    assert.match(rebound, /MOONSHOT_BASE_URL="https:\/\/legacy.invalid\/v1"/u);
+    assert.doesNotMatch(rebound, /OPENAI_API_BASE|desktop-legacy/u);
+    const reopened = new SecureCredentialStore({ homeDirectory, userDataDirectory });
+    await reopened.initialize();
+    assert.deepEqual(reopened.environment(), legacy.environment());
+
+    // Simulate shutdown after the URL write but before the final vault rename.
+    const staged = JSON.parse(await fs.readFile(credentialPath, "utf8"));
+    staged.pendingProvider = "moonshot";
+    staged.values = { OPENAI_API_KEY: staged.values.MOONSHOT_API_KEY };
+    await fs.writeFile(credentialPath, JSON.stringify(staged));
+    const recovered = new SecureCredentialStore({ homeDirectory, userDataDirectory });
+    await recovered.initialize();
+    assert.deepEqual(recovered.environment(), legacy.environment());
+    assert.equal(JSON.parse(await fs.readFile(credentialPath, "utf8")).pendingProvider, undefined);
+
+    await fs.writeFile(dotenvPath, "LANGCHAIN_PROVIDER=deepseek\nDEEPSEEK_BASE_URL=https://own.invalid/v1\n");
+    await recovered.set("OPENAI_API_KEY", "separate");
+    const separate = new SecureCredentialStore({ homeDirectory, userDataDirectory });
+    await separate.initialize();
+    assert.deepEqual(separate.environment(), { OPENAI_API_KEY: "separate", MOONSHOT_API_KEY: "desktop-legacy" });
+
+    // A crash after the settings write but before the IPC update must
+    // leave the new service without the key for the previous endpoint.
+    assert.deepEqual(await separate.backendEnvironment(), separate.environment());
+    await fs.appendFile(dotenvPath, "\nOPENAI_BASE_URL=https://changed.invalid/v1\n");
+    const interrupted = new SecureCredentialStore({ homeDirectory, userDataDirectory });
+    await interrupted.initialize();
+    assert.deepEqual(await interrupted.backendEnvironment(), { MOONSHOT_API_KEY: "desktop-legacy" });
+    await interrupted.set("OPENAI_API_KEY", "replacement");
+    await fs.appendFile(dotenvPath, "OPENAI_BASE_URL=https://changed.invalid/v1/\n");
+    const replaced = new SecureCredentialStore({ homeDirectory, userDataDirectory });
+    await replaced.initialize();
+    assert.equal((await replaced.backendEnvironment()).OPENAI_API_KEY, "replacement");
+    const redirected = await replaced.backendEnvironment({ OPENAI_BASE_URL: "https://other.invalid/v1" });
+    assert.equal(redirected.OPENAI_API_KEY, undefined);
+    assert.equal((await replaced.backendEnvironment({})).OPENAI_API_KEY, "replacement");
+    await replaced.set("OPENAI_API_KEY", "sk-...");
+    assert.equal((await replaced.backendEnvironment()).OPENAI_API_KEY, undefined);
+
+    for (const last of ["", "latest"]) {
+      const cleanDirectory = path.join(temporaryRoot, "dedicated-" + last);
+      await fs.writeFile(dotenvPath, [
+        "LANGCHAIN_PROVIDER=deepseek", "DEEPSEEK_API_KEY=",
+        "OPENAI_API_KEY=first", "export OPENAI_API_KEY=" + last,
+      ].join("\n"));
+      for (let reload = 0; reload < 2; reload++) {
+        const clean = new SecureCredentialStore({ homeDirectory, userDataDirectory: cleanDirectory });
+        await clean.initialize();
+        assert.deepEqual(clean.environment(), last ? { OPENAI_API_KEY: last } : {});
+        assert.doesNotMatch(await fs.readFile(dotenvPath, "utf8"), /first|latest/u);
+      }
+    }
 
     console.log(
       JSON.stringify({

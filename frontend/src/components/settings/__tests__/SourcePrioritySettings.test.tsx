@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import i18n from "@/i18n";
 import { SourcePrioritySettings } from "@/components/settings/SourcePrioritySettings";
 import { toast } from "sonner";
@@ -114,6 +114,26 @@ describe("SourcePrioritySettings", () => {
     expect(screen.getByText("Default")).toBeInTheDocument();
     // Adjustment-caliber caveat is surfaced next to the setting (see PR review).
     expect(screen.getByText(/returned adjustment\/provenance/)).toBeInTheDocument();
+  });
+
+  it("keeps unsaved ordering when another panel saves only its token", async () => {
+    const { rerender } = render(<SourcePrioritySettings settings={dataSourceSettings()} />);
+    fireEvent.click(await screen.findByRole("button", {name: "Move up: eastmoney"}));
+    rerender(<SourcePrioritySettings settings={{ ...dataSourceSettings(), tushare_token_configured: true }} />);
+    expect(await screen.findByRole("button", {name: "Move up: eastmoney"})).toBeDisabled();
+  });
+
+  it("preserves the saved order across language changes", async () => {
+    const order = ["eastmoney", "tencent", ...A_SHARE_DEFAULT.slice(2)];
+    apiMock.updateDataSourceSettings.mockResolvedValue(dataSourceSettings({ a_share: order }));
+    render(<SourcePrioritySettings />);
+    fireEvent.click(await screen.findByRole("button", {name: "Move up: eastmoney"}));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    await act(() => i18n.changeLanguage("zh-CN").then(() => undefined));
+    await act(() => i18n.changeLanguage("en").then(() => undefined));
+    expect(apiMock.getDataSourceSettings).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Move up: eastmoney" })).toBeDisabled();
   });
 
   it("sends all markets on save: reordered draft as order, default-equal as null", async () => {

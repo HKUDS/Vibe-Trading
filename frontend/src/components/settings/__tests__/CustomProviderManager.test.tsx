@@ -34,6 +34,16 @@ describe("CustomProviderManager", () => {
     });
   });
 
+  it("can reactivate a saved profile after switching to a built-in provider", async () => {
+    const profile = {id: "custom", label: "Demo", model: "sample", base_url: "https://example.invalid"};
+    apiMock.listCustomProviders.mockResolvedValueOnce({providers: [{...profile, active: true}]});
+    const view = render(<CustomProviderManager activeProvider="custom" />);
+    expect(await screen.findByRole("button", {name: "Active"})).toBeDisabled();
+    apiMock.listCustomProviders.mockResolvedValueOnce({providers: [{...profile, active: false}]});
+    view.rerender(<CustomProviderManager activeProvider="openai" />);
+    expect(await screen.findByRole("button", {name: "Activate"})).toBeEnabled();
+  });
+
   it("requires a successful test before saving", async () => {
     render(<CustomProviderManager />);
 

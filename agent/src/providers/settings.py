@@ -15,7 +15,9 @@ from pydantic import ConfigDict, Field, model_validator
 from src.config.accessor import get_env_value, reset_env_config
 from src.config.dotenv import _atomic_write_secret, _read_env_values, _write_env_values, render_env
 from src.config.env_schema import LLMConfig, _numeric_type
-from src.providers.registry import get_provider_capabilities, provider_catalog, removed_provider_error
+from src.providers.registry import (
+    ProviderCapabilities, get_provider_capabilities, provider_catalog, removed_provider_error,
+)
 
 try:
     from dotenv import load_dotenv
@@ -168,6 +170,48 @@ def _sync_provider_env() -> None:
         reset_env_config()
 
 
+_GENERIC_CONNECTION = ("OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_API_BASE")
+
+
+def legacy_connection_owner(values: Mapping[str, str]) -> ProviderCapabilities | None:
+    """Identify a named provider using only a legacy generic connection.
+
+    Args:
+        values: Effective provider settings.
+
+    Returns:
+        The current owner, or None for native OpenAI or a dedicated connection.
+    """
+    caps = get_provider_capabilities(values.get("LANGCHAIN_PROVIDER"))
+    if (
+        caps.backend not in {"deepseek", "openai_compatible"}
+        or caps.api_key_env in (None, "OPENAI_API_KEY")
+        or caps.api_key_env in values or caps.base_url_env in values
+        or not any(values.get(k) for k in _GENERIC_CONNECTION)
+    ):
+        return None
+    return caps
+
+
+def _connection_fields(provider, model, env):
+    """Select connection fields once for the runtime and redacted diagnostics."""
+    # A gateway may serve models named after another provider. An explicit
+    # OpenAI connection takes precedence over legacy model-name inference.
+    explicit = (provider or "").strip().lower() == "openai" and (
+        bool(env.get("LANGCHAIN_PROVIDER")) or any(env.get(key) for key in _GENERIC_CONNECTION)
+    )
+    caps = get_provider_capabilities(provider, None if explicit else model)
+    key_env, base_env = caps.api_key_env, caps.base_url_env
+
+    # Legacy installations can configure a connection solely via OPENAI_*.
+    # Once a named connection owns either setting, never splice in another
+    # connection's key or endpoint. Keyless local adapters must stay keyless.
+    generic = key_env == "OPENAI_API_KEY" or (key_env is not None and key_env not in env and base_env not in env)
+    if generic and caps.backend in {"openai_compatible", "deepseek"}:
+        key_env = "OPENAI_API_KEY"
+    return caps, key_env, generic
+
+
 def get_llm_credentials(
     provider: str | None,
     model: str | None,
@@ -198,12 +242,12 @@ def get_llm_credentials(
         active = active_provider_credentials()
         return {"provider": "custom", **active}
 
-    caps = get_provider_capabilities(provider, model)
-    key_env, base_env = caps.api_key_env, caps.base_url_env
-
-    api_key = (env.get(key_env, "") if key_env else "") or env.get("OPENAI_API_KEY", "")
+    caps, key_env, generic = _connection_fields(provider, model, env)
+    base_env = caps.base_url_env
     if key_env is None:
-        api_key = api_key or "ollama"
+        api_key = "ollama" if caps.name == "ollama" else ""
+    else:
+        api_key = env.get(key_env, "")
 
     if caps.name == "copilot":
         from src.providers.copilot_auth import TOKEN_ENV_NAMES, is_supported_token, _gh_cli_token
@@ -214,8 +258,7 @@ def get_llm_credentials(
 
     base_url = (
         env.get(base_env, "")
-        or env.get("OPENAI_BASE_URL", "")
-        or env.get("OPENAI_API_BASE", "")
+        or (generic and (env.get("OPENAI_BASE_URL", "") or env.get("OPENAI_API_BASE", "")))
         or caps.default_base_url
     )
     if caps.name == "ollama":
@@ -237,7 +280,7 @@ def secret_names() -> set[str]:
     Returns:
         The API key environment names from the provider catalog and the market data token names.
     """
-    return {"TUSHARE_TOKEN", "GILDATA_TOKEN"} | {p["api_key_env"] for p in provider_catalog() if p.get("api_key_env")}
+    return {"ANTHROPIC_AUTH_TOKEN", "TUSHARE_TOKEN", "GILDATA_TOKEN"} | {p["api_key_env"] for p in provider_catalog() if p.get("api_key_env")}
 
 
 @dataclass(frozen=True)
@@ -248,21 +291,86 @@ class SettingsStore:
     legacy: Path = AGENT_DIR / ".env"
     example: Path = AGENT_DIR / ".env.example"
 
+    def _source_path(self) -> Path | None:
+        """Follow runtime precedence without adding a CWD to an embedded store."""
+        candidates = (self.path, self.legacy)
+        if candidates == tuple(_ENV_CANDIDATES[:2]):
+            candidates = tuple(_ENV_CANDIDATES)
+        return next((path for path in candidates if path.exists()), None)
+
+    def _source_values(self, source: Path) -> dict[str, str]:
+        """Keep unrelated project secrets out of a first save from the CWD."""
+        values = _read_env_values(source)
+        if source in (self.path, self.legacy):
+            return values
+        from src.config.env_schema import DataConfig
+
+        names = {
+            "LANGCHAIN_PROVIDER", "LANGCHAIN_MODEL_NAME", "LANGCHAIN_TEMPERATURE",
+            "LANGCHAIN_REASONING_EFFORT", "TIMEOUT_SECONDS", "MAX_RETRIES",
+            "TUSHARE_TOKEN", "GILDATA_TOKEN", "VIBE_TRADING_GILDATA_FEATURES",
+        }
+        names.update(info.alias for name, info in DataConfig.model_fields.items() if name.startswith("market_data_order_"))
+        # A shared project may have keys for several unrelated services. Retain
+        # only the connection selected in this file, never a process override.
+        if values.get("LANGCHAIN_PROVIDER") or values.get("LANGCHAIN_MODEL_NAME"):
+            caps, key, generic = _connection_fields(
+                values.get("LANGCHAIN_PROVIDER") or "openai", values.get("LANGCHAIN_MODEL_NAME"), values
+            )
+            if caps.name != "custom":
+                names.add(caps.base_url_env)
+                if key:
+                    names.add(key)
+                if generic and key == "OPENAI_API_KEY":
+                    names.update(_GENERIC_CONNECTION)
+                if caps.backend == "anthropic":
+                    names.update(("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_URL"))
+        return {name: value for name, value in values.items() if name in names}
+
     def read(self) -> dict[str, str]:
         """Read settings from the first available configuration file.
 
         Returns:
-            A settings mapping from the canonical, legacy, or example file. In desktop secure mode,
+            A settings mapping from the canonical, legacy, CWD, or example file. In desktop secure mode,
             secret entries reflect the process environment.
         """
-        values = next((_read_env_values(p) for p in (self.path, self.legacy, self.example) if p.exists()), {})
+        source = self._source_path()
+        values = self._source_values(source) if source else _read_env_values(self.example)
         if get_env_value("VIBE_TRADING_DESKTOP_SECURE_CREDENTIALS") == "1":
             for key in secret_names():
                 if get_env_value(key):
                     values[key] = get_env_value(key)
-                else:
-                    values.pop(key, None)
+                elif key in values:
+                    # Empty assignments explicitly disable legacy fallback.
+                    values[key] = ""
         return values
+
+    def _separate_legacy(self, updates):
+        """Keep the old pair with its owner on a switch, without persisting process secrets."""
+        if "LANGCHAIN_PROVIDER" not in updates:
+            return {}
+        saved = self.read() if self._source_path() else {}
+        active = {**saved, **os.environ}
+        old = legacy_connection_owner(active)
+        if not old:
+            return {}
+        staying = get_provider_capabilities(updates["LANGCHAIN_PROVIDER"]).name == old.name
+        if staying and old.base_url_env not in updates and old.api_key_env not in updates:
+            return {}
+        runtime = {}
+        if active.get("OPENAI_API_KEY") and get_env_value("VIBE_TRADING_DESKTOP_SECURE_CREDENTIALS") == "1":
+            raise ValueError("Restart Desktop to migrate the current provider's legacy credential before switching")
+        if not staying:
+            if "OPENAI_API_KEY" in saved:
+                updates[old.api_key_env] = saved["OPENAI_API_KEY"]
+            if saved.get("OPENAI_BASE_URL") or saved.get("OPENAI_API_BASE"):
+                updates[old.base_url_env] = saved.get("OPENAI_BASE_URL") or saved["OPENAI_API_BASE"]
+            creds = get_llm_credentials(old.name, None, environment=active)
+            runtime = {old.base_url_env: creds["base_url"], old.api_key_env: creds["api_key"]}
+        for name in _GENERIC_CONNECTION:
+            if name in active:
+                updates.setdefault(name, "")
+        return runtime
 
     def persist(self, updates: Mapping[str, str], *, apply: bool = False, replace: bool = False) -> dict[str, str]:
         """Upsert settings, or replace them for an explicitly confirmed CLI reset.
@@ -276,9 +384,12 @@ class SettingsStore:
             The effective settings read back after persistence.
         """
         with CONFIG_LOCK:
+            updates = dict(updates)
+            runtime = self._separate_legacy(updates) if apply and not replace else {}
             merged = dict(updates)
-            if not replace and not self.path.exists() and self.legacy != self.path and self.legacy.exists():
-                merged = {**_read_env_values(self.legacy), **merged}
+            source = None if replace else self._source_path()
+            if source and source != self.path:
+                merged = {**self._source_values(source), **merged}
             if get_env_value("VIBE_TRADING_DESKTOP_SECURE_CREDENTIALS") == "1":
                 merged.update({key: "" for key in secret_names()})
             if replace:
@@ -287,7 +398,7 @@ class SettingsStore:
             else:
                 _write_env_values(self.path, merged)
             if apply:
-                self.apply(updates)
+                self.apply({**updates, **runtime})
             return self.read()
 
     def apply(self, updates: Mapping[str, str]) -> None:

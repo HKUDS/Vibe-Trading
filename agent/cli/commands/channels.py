@@ -193,6 +193,35 @@ def cmd_channels_login(channel_name: str, *, force: bool = False) -> int:
 def _dispatch_channels(args: common.argparse.Namespace) -> int:
     """Dispatch IM channel subcommands."""
     command = args.channels_command
+    if command == "notifications":
+        import re
+
+        path = "/api/notifications"
+        if args.offset < 0 or (args.offset and (args.rule or args.test or args.retry)):
+            return common.EXIT_USAGE_ERROR
+        if args.local:
+            from src.notifications.store import snapshot
+
+            payload = snapshot(offset=args.offset)
+        elif args.rule:
+            try:
+                rule = common.json.loads(args.rule)
+            except ValueError:
+                return common.EXIT_USAGE_ERROR
+            if not isinstance(rule, dict):
+                return common.EXIT_USAGE_ERROR
+            payload = _channels_api_call("POST", path + "/rules", body=rule)
+        elif args.test or args.retry:
+            key = args.test or args.retry
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", key):
+                return common.EXIT_USAGE_ERROR
+            action = "test" if args.test else "retry"
+            payload = _channels_api_call("POST", f"{path}/{action}/{key}",
+                                         body={} if args.test else {"confirm_duplicate": args.confirm_duplicate})
+        else:
+            payload = _channels_api_call("GET", f"{path}?offset={args.offset}" if args.offset else path)
+        print(common.json.dumps(payload, indent=2, ensure_ascii=False))
+        return 1 if payload.get("status") == "error" else common.EXIT_SUCCESS
     if command == "status":
         return cmd_channels_status(json_mode=args.channels_json, local=args.local)
     if command == "start":

@@ -13,9 +13,10 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.config.paths import get_runtime_root
+from src.notifications.contracts import SCHEMA as NOTICE_SCHEMA, record
 from src.scheduling._queue_db import open_queue
 
-_SCHEMA = """
+_SCHEMA = NOTICE_SCHEMA + """
 CREATE TABLE IF NOT EXISTS research_inputs(
  seq INTEGER PRIMARY KEY, ticket TEXT NOT NULL, message TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS pending_inputs ON research_inputs(ticket,delivered,seq);
@@ -105,7 +106,9 @@ def _folder():
 
 @contextmanager
 def _db(write=False):
-    with open_queue(_folder() / "inbox.db", _SCHEMA, 2) as db:
+    # Version 2 already exists on upgraded installations without the
+    # notification tables. Install them in the queue's atomic upgrade.
+    with open_queue(_folder() / "inbox.db", _SCHEMA, 3) as db:
         if write:
             db.execute("BEGIN IMMEDIATE")
         yield db
@@ -119,6 +122,8 @@ def _insert(db, spec, state="queued", reason="manual", *, event=None, rule=None,
                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
         (key, now, now, state, reason, spec["kind"], spec["symbol"], json.dumps(spec), event, rule, session, attempt),
     )
+    if state == "review":
+        record(db, "inbox", key, "review", state)
     return key
 
 
@@ -363,7 +368,7 @@ def delegate(tool, args, roots, context):
     name = tool.name
     if not args.get("run_dir") or not online() or not _portable(tool):
         return None
-    scope, stop, timeout = context
+    scope, stop, timeout, *work = context
     if not scope.owner_id.startswith("session:") or not scope.attempt_id:
         return None
     path = safe_run_dir(args["run_dir"], roots=roots).resolve()
@@ -411,6 +416,7 @@ def delegate(tool, args, roots, context):
             db,
             dict(
                 kind="chat_" + name,
+                work_id=work[0] if work else None,
                 symbol=", ".join(codes)[:100],
                 args=args,
                 binding=_remote_binding(tool) if type(tool).__module__ == "src.tools.mcp" else None,
@@ -469,6 +475,7 @@ def _existing():
             yield dict(
                 id=r.task_id,
                 kind="session",
+                detached=r.detached,
                 symbol=r.command_preview if r.command_preview in {"backtest", "get_market_data"} else r.task_id,
                 session=r.owner_id[8:],
                 attempt=r.attempt_id,
@@ -498,13 +505,14 @@ def _existing():
             yield dict(id=r["id"], kind=r["kind"], symbol=r["label"], state=state, updated=r["ended"] or 0)
 
 
-def snapshot(view="all", offset=0, limit=30):
+def snapshot(view="all", offset=0, limit=30, *, ticket_id=None):
     """Merge bounded financial receipts with the other task owners.
 
     Args:
         view: All, attention, active or history.
         offset: First matching row.
         limit: Page length.
+        ticket_id: Restrict the result to one ticket without changing the navigation counts.
 
     Returns:
         Worker, policy and cross-session activity state.
@@ -539,21 +547,27 @@ def snapshot(view="all", offset=0, limit=30):
             counts["attention" if not available and state == "running" else group(state)] += count
         rows = []
         for item in _existing():
+            detached = item.pop("detached", False)
             if (
                 item["kind"] == "session"
-                and item["symbol"] in ("backtest", "get_market_data")
                 and db.execute(
-                    "SELECT 1 FROM tickets WHERE session=? AND attempt=? AND kind=? LIMIT 1",
-                    (item["session"], item["attempt"], "chat_" + item["symbol"]),
+                    """SELECT 1 FROM tickets WHERE session=? AND attempt=? AND kind GLOB 'chat_*'
+                    AND (json_extract(payload,'$.work_id')=? OR
+                         (? AND kind=? AND json_extract(payload,'$.work_id') IS NULL)) LIMIT 1""",
+                    (item["session"], item["attempt"], item["id"],
+                     not detached and item["symbol"] in ("backtest", "get_market_data"),
+                     "chat_" + item["symbol"]),
                 ).fetchone()
             ):
                 continue
             bucket = group(item["state"])
             counts[bucket] += 1
-            if view in ("all", bucket):
+            if ticket_id is None and view in ("all", bucket):
                 rows.append(item)
         # The first N rows of each source suffice for a merged page of N.
-        remaining = offset + limit
+        remaining = 1 if ticket_id is not None else offset + limit
+        by_id = " AND id=?" if ticket_id is not None else ""
+        ids = (ticket_id,) if ticket_id is not None else ()
         for bucket in counts:
             if view not in ("all", bucket) or not remaining or not counts[bucket]:
                 continue
@@ -561,9 +575,9 @@ def snapshot(view="all", offset=0, limit=30):
             predicate = "NOT IN" if bucket == "history" else "IN"
             batch = db.execute(
                 f"""SELECT id,updated,created,state,reason,kind,symbol,session,attempt,rule,
-                run_id,started,tries FROM tickets WHERE state {predicate} ({",".join("?" for _ in states)})
+                run_id,started,tries FROM tickets WHERE state {predicate} ({",".join("?" for _ in states)}){by_id}
                 ORDER BY updated DESC,id LIMIT ?""",
-                (*states, remaining),
+                (*states, *ids, remaining),
             ).fetchall()
             remaining -= len(batch)
             for ticket in batch:
@@ -601,7 +615,7 @@ def snapshot(view="all", offset=0, limit=30):
             managed=get_env_config().agent_tuning.vibe_trading_managed_worker,
             stopping=bool(available and control and control[0]),
             counts=counts,
-            total=sum(counts.values()) if view == "all" else counts[view],
+            total=len(rows) if ticket_id is not None else (sum(counts.values()) if view == "all" else counts[view]),
             items=page,
             rules=rules,
         )

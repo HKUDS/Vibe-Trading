@@ -138,6 +138,29 @@ def _advance(ledger, account, cutoff, prices):
 
 def _save(db, aid, state):
     with db:
+        from src.notifications.contracts import record
+
+        previous = db.execute("SELECT report FROM daily_reports WHERE account_id=?", (aid,)).fetchone()
+        old = json.loads(previous[0]) if previous else {}
+        episode = old.get("incident_id")
+        status = state["status"]
+        shadow = db.execute("SELECT 1 FROM shadow_links WHERE account_id=?", (aid,)).fetchone()
+        source = "shadow" if shadow else "paper"
+        day = state.get("day")
+        if status == "incident" and (not episode or old.get("incident_reason") != state.get("reason")):
+            from uuid import uuid4
+
+            episode = uuid4().hex
+            state["incident_reason"] = state.get("reason")
+            record(db, source, aid, episode, "incident", day=day, reason=state.get("reason"))
+        if status == "settled":
+            if episode:
+                record(db, source, aid, episode, "recovered", day=day)
+            elif day and (old.get("status") != "settled" or old.get("day") != day):
+                record(db, source, aid, day, "settled", day=day)
+        elif episode:
+            state["incident_id"] = episode
+            state.setdefault("incident_reason", old.get("incident_reason"))
         db.execute("INSERT OR REPLACE INTO daily_reports VALUES(?,?)", (aid, json.dumps(state)))
 
 

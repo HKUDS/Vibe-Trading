@@ -199,13 +199,14 @@ def change_research(store, key, action):
     Raises:
         ValueError: Protected, missing or active task.
     """
-    from src.scheduled_research.models import JobStatus, DeliveryStatus
+    from src.notifications.briefings import active as active_briefing
+    from src.scheduled_research.models import JobStatus
     from src.scheduling.system_jobs import is_safe_job_id
     from src.scheduling.triggers import next_due
 
     job = store.get(key)
     if (
-        not job
+        not job or job.id != key
         or not is_safe_job_id(key)
         or job.source_type == "system"
         or job.executor_kind != "prompt"
@@ -214,7 +215,7 @@ def change_research(store, key, action):
         raise ValueError("invalid_action")
     if (
         job.status in (JobStatus.RUNNING, JobStatus.EXPIRED, JobStatus.CANCELLED)
-        or job.delivery.status == DeliveryStatus.SENDING
+        or active_briefing(job)
     ):
         raise ValueError("inactive_or_busy")
     now = int(_now() * 1000)

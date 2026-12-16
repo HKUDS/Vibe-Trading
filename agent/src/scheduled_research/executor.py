@@ -189,7 +189,8 @@ class ScheduledResearchExecutor:
                 a session, or ``None`` while its run is still in flight. Both
                 collaborators are injected rather than imported so the outbox
                 can be driven in a test without a session runtime or a network.
-            channel_sender: Async callable delivering one briefing.
+            channel_sender: Optional direct delivery adapter for embedding hosts.
+                Without one the notification worker owns delivery.
             delivery_lease_ms: How long a claimed row stays claimed before a
                 later sweep may take it over. Too short duplicates a slow
                 send; too long strands a briefing behind a dead process.
@@ -213,6 +214,8 @@ class ScheduledResearchExecutor:
         self._internal_dispatcher = internal_dispatcher
         self._usage_reader = usage_reader
         self._briefing_reader = briefing_reader
+        # A custom sender is the legacy embedding contract. Production hands
+        # every firing to the durable notification owner before releasing it.
         self._channel_sender = channel_sender
         self._delivery_lease_ms = delivery_lease_ms
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -364,8 +367,21 @@ class ScheduledResearchExecutor:
             }:
                 continue
             job.status = JobStatus.EXPIRED
-            changed += int(self._store.update_current(job, validate=False))
+            changed += int(self._commit_outcome(job))
         return changed
+
+    def _terminal(self, job, result):
+        if self._channel_sender is not None:
+            return self._store.update_current(job, validate=False)
+        from src.notifications.briefings import prepare
+
+        return self._store.update_current(job, validate=False, notification=prepare(job, result))
+
+    def _dispatch_failure(self, job, status):
+        if self._channel_sender is None and job.executor_kind == "prompt":
+            event = (f"dispatch:{job.created_at}:{job.last_run_at}:{job.next_run_at}", status, {"created": job.created_at})
+            return self._store.update_current(job, validate=False, notification=event)
+        return self._store.update_current(job, validate=False)
 
     def recover_stale_running(self) -> int:
         """Reset jobs left ``RUNNING`` by a previous executor process.
@@ -385,8 +401,10 @@ class ScheduledResearchExecutor:
             if job.executor_kind == "prompt":
                 job.paused = True
                 job.execution_result = "interrupted"
+                # Older executors persisted RUNNING with the prior firing's receipt.
+                job.delivery = DeliveryRecord()
             job.status = JobStatus.PENDING
-            if not self._store.update_current(job, validate=False):
+            if not self._dispatch_failure(job, "interrupted"):
                 continue
             recovered += 1
             logger.warning("recovering stale scheduled research job %s from running to pending", job.id)
@@ -459,6 +477,10 @@ class ScheduledResearchExecutor:
             return
 
         job.status = JobStatus.RUNNING
+        if job.executor_kind == "prompt":
+            # The previous receipt remains in the durable notification history.
+            job.delivery = DeliveryRecord()
+            job.execution_result = None
         # Lifecycle writes bypass validation: this record is already persisted,
         # and a write that cannot land would strand the job mid-flight.
         if not self._store.update_current(job, validate=False):
@@ -513,6 +535,7 @@ class ScheduledResearchExecutor:
         job.last_run_at = now_ms
         if dispatch_error:
             job.execution_result = "failed"
+            job.delivery = DeliveryRecord()
         elif job.executor_kind == "internal":
             job.execution_result = "completed"
         job.run_history = [dict(at=now_ms, result=job.execution_result,
@@ -658,7 +681,7 @@ class ScheduledResearchExecutor:
                                 job.run_history[0]["tokens"] = self._usage_reader(job.delivery.session_id)
                             except Exception:
                                 logger.debug("Scheduled research usage unavailable", exc_info=True)
-                    if not self._store.update_current(job, validate=False):
+                    if not self._terminal(job, result):
                         continue
                 elif job.last_run_at and now - job.last_run_at > get_env_config().agent_tuning.vibe_trading_research_timeout_ms:
                     # Unknown execution outcome must not trigger another paid run.
@@ -669,10 +692,20 @@ class ScheduledResearchExecutor:
                     if job.delivery.status == DeliveryStatus.PENDING:
                         job.delivery.status = DeliveryStatus.FAILED
                         job.delivery.error = "Scheduled run timed out without a confirmed briefing."
-                    if not self._store.update_current(job, validate=False):
+                    if not self._terminal(job, ("interrupted", "")):
                         continue
                 else:
                     continue  # Still running. Do not read the same thread twice in one sweep.
+            if self._channel_sender is None and job.delivery.status in (DeliveryStatus.PENDING, DeliveryStatus.SENDING):
+                # Pre-upgrade SQLite firing. A send already in progress must
+                # be reviewed, even after its old lease expires.
+                try:
+                    result = self._briefing_reader(job.delivery.session_id)
+                except Exception:
+                    continue
+                if not result or not self._terminal(job, result):
+                    continue
+                changed += 1
             if job.paused:
                 continue
             if job.delivery.status is DeliveryStatus.NONE:
@@ -900,4 +933,15 @@ class ScheduledResearchExecutor:
         if not self._same_record(current, job):
             logger.info("scheduled research job %s replaced during dispatch; skipping completion write", job.id)
             return
-        self._store.update_current(job, validate=False)
+        self._commit_outcome(job)
+
+    def _commit_outcome(self, job: ScheduledResearchJob) -> bool:
+        # Even below the retry threshold, expiry makes a failed dispatch
+        # terminal. This also covers downtime spanning the final retry slot.
+        if job.status == JobStatus.FAILED or (
+            job.status == JobStatus.EXPIRED
+            and job.failure_kind == "dispatch"
+            and job.execution_result == "failed"
+        ):
+            return self._dispatch_failure(job, "failed")
+        return self._store.update_current(job, validate=False)

@@ -58,6 +58,10 @@ def main(argv: list[str] | None = None) -> int:
         common.console.print("[red]--project is given twice with different projects[/red]")
         return common.EXIT_USAGE_ERROR
 
+    if args.command in ("reports", "setup-status"):
+        from cli.commands import reports
+
+        return reports.execute(args)
     if args.command == "init":
         return setup_memory.cmd_init()
     if args.command == "setup":

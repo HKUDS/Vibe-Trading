@@ -100,6 +100,10 @@ def update_channel_section(
         channels = payload.setdefault("channels", {})
         if not isinstance(channels, dict):
             raise ConfigNotWritableError("agent config 'channels' must be an object")
+        if channel == "delivery_targets" and "deliveryTargets" in channels:
+            if "delivery_targets" in channels:
+                raise ConfigNotWritableError("Conflicting delivery target sections")
+            channel = "deliveryTargets"
         section = channels.setdefault(channel, {})
         if not isinstance(section, dict):
             raise ConfigNotWritableError(

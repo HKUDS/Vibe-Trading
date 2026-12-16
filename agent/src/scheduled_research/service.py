@@ -25,6 +25,9 @@ from src.scheduling.system_jobs import JOB_ID_RULE_MESSAGE, is_safe_job_id, is_s
 
 def public_job(job: ScheduledResearchJob) -> dict[str, Any]:
     """Return the user-facing job shape without raw channel destination ids."""
+    from src.notifications.briefings import projection
+
+    receipt = projection(job)
     state = job.status.value
     if job.status in {JobStatus.PENDING, JobStatus.COMPLETED}:
         state = "active"
@@ -32,6 +35,8 @@ def public_job(job: ScheduledResearchJob) -> dict[str, Any]:
         "id": job.id,
         "title": job.title or job.id,
         "state": "paused" if job.paused else state,
+        "project_id": job.project_id,
+        "project_note_id": job.project_note_id,
         "execution_result": job.execution_result,
         "run_history": job.run_history[:5],
         "source": {
@@ -51,10 +56,10 @@ def public_job(job: ScheduledResearchJob) -> dict[str, Any]:
             "target_label": job.delivery_target_label,
             "format": job.delivery_format,
             "protect_pdf": job.protect_pdf,
-            "status": job.delivery.status.value,
-            "attempts": job.delivery.attempts,
-            "provider_message_id": job.delivery.provider_message_id,
-            "error": job.delivery.error,
+            "status": receipt["status"],
+            "attempts": receipt["attempts"],
+            "provider_message_id": receipt["provider_message_id"],
+            "error": receipt["error"],
         },
         "last_run_at": job.last_run_at,
         "last_error": job.last_error,
@@ -83,13 +88,8 @@ def email_pdf_password_configured() -> bool:
     """Return whether the active Email channel has a private PDF password.
 
     Returns:
-        Password presence only, preferring the running adapter configuration.
+        Password presence from the current SMTP settings used for delivery.
     """
-    host = sys.modules.get("api_server") or sys.modules.get("agent.api_server")
-    manager = getattr(host, "_channel_manager", None) if host else None
-    adapter = manager.get_channel("email") if manager is not None else None
-    if adapter is not None:
-        return bool(getattr(getattr(adapter, "config", None), "pdf_password", ""))
     try:
         from src.channels.config import load_channels_config
 

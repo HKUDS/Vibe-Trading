@@ -5,15 +5,67 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Mapping, Optional
 
-from src.providers.discovery import LLMProviderOption
-from src.providers.registry import get_provider_capabilities, provider_catalog
-from src.providers.settings import ModelOptions, ProviderConfig, current_settings, resolve_config
+from src.providers.adapters.reasoning import _validate_moonshot_reasoning_effort
+from src.providers.discovery import LLMProviderOption, _validate_model_base_url
+from src.providers.registry import catalog_connection_name, get_provider_capabilities, provider_catalog, setup_choices
+from src.providers.settings import (
+    ModelOptions, ProviderConfig, _connection_fields, current_settings, legacy_connection_owner, resolve_config,
+)
 
 SESSION_CONFIG_KEY = "model_selection"
 SELECTION_FIELDS = ("provider", "model", "reasoning_effort")
-LLM_API_KEY_PLACEHOLDERS = frozenset({"", "sk-or-v1-your-key-here", "sk-xxx", "xxx", "gsk_xxx"})
+LLM_API_KEY_PLACEHOLDERS = frozenset({
+    "", "sk-or-v1-your-key-here", "sk-or-...here", "sk-xxx", "xxx", "gsk_xxx",
+    "sk-ant-xxx", "nvapi-xxx", "sk-kimi-xxx",
+}) | frozenset(
+    option["key_placeholder"] for option in setup_choices() if option.get("key_placeholder")
+)
 LLM_PROVIDERS = [LLMProviderOption(**item) for item in provider_catalog()]
 LLM_PROVIDER_BY_NAME = {provider.name: provider for provider in LLM_PROVIDERS}
+
+
+def configured_provider_name(values: Mapping[str, str]) -> str:
+    """Resolve the catalog selection used for the current credentials.
+
+    Args:
+        values: Effective model settings, excluding template defaults when configured.
+
+    Returns:
+        The provider option name, preserving unrecognized labels for diagnostics.
+    """
+    if name := values.get("LANGCHAIN_PROVIDER", "").strip():
+        name = name.lower().replace("_", "-")
+        # A runtime variant can have different credential slots from its
+        # catalog parent. Preserve it on round-trip, unlike a spelling alias.
+        if get_provider_capabilities(name).name == name:
+            return name
+        return catalog_connection_name(name)
+    caps, _, _ = _connection_fields("openai", values.get("LANGCHAIN_MODEL_NAME"), values)
+    return caps.name
+
+
+def provider_option(name: str, values: Mapping[str, str]) -> LLMProviderOption | None:
+    """Expose a legacy runtime variant only when it is the active connection.
+
+    Args:
+        name: Requested provider identifier.
+        values: Effective server configuration.
+
+    Returns:
+        The provider metadata with its actual runtime credential slots, if available.
+    """
+    if option := LLM_PROVIDER_BY_NAME.get(name):
+        return option
+    parent = LLM_PROVIDER_BY_NAME.get(catalog_connection_name(name))
+    if not parent or configured_provider_name(values) != name:
+        return None
+    caps = get_provider_capabilities(name)
+    return parent.model_copy(update={
+        "name": name, "label": name, "base_url_env": caps.base_url_env,
+        "api_key_env": caps.api_key_env, "default_base_url": caps.default_base_url,
+    })
+
+
 # Keep a session’s selected provider credentials isolated from the server default.
 _GENERIC_SETTINGS = ("OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_API_BASE")
 
@@ -81,7 +133,7 @@ def custom_provider_option(active: Mapping[str, str]) -> LLMProviderOption:
 
 
 def check_provider_choice(
-    provider: str, model: str, reasoning_effort: str | None
+    provider: str, model: str, reasoning_effort: str | None, *, settings: Mapping[str, str] | None = None
 ) -> tuple[LLMProviderOption, str, str]:
     """Apply the catalog's rules to a provider, model and effort.
 
@@ -89,6 +141,7 @@ def check_provider_choice(
         provider: Provider name as written by the caller.
         model: Model ID as written by the caller.
         reasoning_effort: Effort level, or None or an empty string to leave it unset.
+        settings: Connection settings for an active legacy variant.
 
     Returns:
         The provider option, the stripped model ID, and the normalized effort.
@@ -113,7 +166,7 @@ def check_provider_choice(
             )
         option = custom_provider_option(active)
     else:
-        option = LLM_PROVIDER_BY_NAME.get(name)
+        option = provider_option(name, settings or {})
         if option is None:
             raise ModelSelectionError("Unsupported LLM provider")
     if not model_name:
@@ -156,6 +209,12 @@ def credential_status(option: LLMProviderOption, api_key: str) -> tuple[bool, Op
         except Exception:
             return False, None
         return authenticated, auth_status if authenticated else None
+    from src.providers.request_guards import _validate_authorization_credential
+
+    try:
+        _validate_authorization_credential(api_key, source="provider credential")
+    except RuntimeError:
+        return False, None
     return is_configured_secret(api_key, LLM_API_KEY_PLACEHOLDERS), None
 
 
@@ -203,13 +262,15 @@ def selection_settings(selection: ModelSelection, base: Mapping[str, str]) -> di
         inherits generic OpenAI settings only when it owns the corresponding fields.
     """
     values = dict(base)
-    configured = ModelOptions(**values).langchain_provider.strip().lower()
+    configured = configured_provider_name(base)
     values["LANGCHAIN_PROVIDER"] = selection.provider
     values["LANGCHAIN_MODEL_NAME"] = selection.model
     values["LANGCHAIN_REASONING_EFFORT"] = selection.reasoning_effort
     if selection.provider not in {configured, "custom"}:
-        caps = get_provider_capabilities(selection.provider, selection.model)
+        caps = get_provider_capabilities(selection.provider)
         own = {caps.api_key_env, caps.base_url_env}
+        if caps.api_key_env == "OPENAI_API_KEY" and legacy_connection_owner(base):
+            own.clear()
         if "OPENAI_BASE_URL" in own:
             own.add("OPENAI_API_BASE")
         for key in _GENERIC_SETTINGS:
@@ -235,13 +296,13 @@ def validate_model_selection(
             credential checks fail.
     """
     written = parse_model_selection(raw)
+    base = current_settings() if settings is None else settings
     option, model, effort = check_provider_choice(
-        written.provider, written.model, written.reasoning_effort
+        written.provider, written.model, written.reasoning_effort, settings=base
     )
     selection = ModelSelection(option.name, model, effort)
-    base = current_settings() if settings is None else settings
     keyless = option.auth_type == "api_key" and not option.api_key_required
-    configured_provider = ModelOptions(**base).langchain_provider.strip().lower()
+    configured_provider = configured_provider_name(base)
     if keyless and option.name != configured_provider and not str(
         base.get(option.base_url_env, "") or ""
     ).strip():
@@ -253,9 +314,15 @@ def validate_model_selection(
     values = selection_settings(selection, base)
     try:
         config = resolve_config(environment=values)
+        if option.auth_type == "api_key" and config.base_url:
+            _validate_model_base_url(config.base_url)
+            _validate_moonshot_reasoning_effort(
+                get_provider_capabilities(option.name, model), model, effort, config.base_url
+            )
     except (RuntimeError, KeyError, ValueError) as exc:
         raise ModelSelectionError(f"Provider {option.name} is not usable: {exc}") from exc
-    configured, _hint = credential_status(option, config.api_key)
+    key = config.api_key or (config.auth_token if config.backend == "anthropic" else "")
+    configured, _hint = credential_status(option, key)
     if not configured and (option.api_key_required or option.auth_type != "api_key"):
         raise ModelSelectionError(
             f"Provider {option.name} has no credentials configured on this server"
@@ -272,9 +339,10 @@ def configured_selection(settings: Mapping[str, str] | None = None) -> ModelSele
     Returns:
         The provider, model, and effort inherited by sessions without an override.
     """
-    options = ModelOptions(**(current_settings() if settings is None else settings))
+    values = current_settings() if settings is None else settings
+    options = ModelOptions(**values)
     return ModelSelection(
-        options.langchain_provider.strip().lower(),
+        configured_provider_name(values),
         options.langchain_model_name.strip(),
         options.langchain_reasoning_effort.strip().lower(),
     )

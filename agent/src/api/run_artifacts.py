@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
 from src.api.models import BacktestMetrics
+from src.reports.backtest import published_files
 from src.ui_services import load_csv_records, load_json_file
 
 EQUITY_CURVE_MAX_POINTS = 1000
@@ -44,7 +45,7 @@ def load_backtest_metrics(run_dir: Path) -> Optional[BacktestMetrics]:
                 if key in ("trade_count", "max_consecutive_loss")
                 else float(value)
             )
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, OverflowError):
             continue
     if "final_value" not in parsed:
         return None
@@ -81,7 +82,7 @@ def _artifact_names(run_dir: Path) -> Set[str]:
     """Return file names directly under ``artifacts/``; empty if unreadable."""
     try:
         with os.scandir(run_dir / "artifacts") as entries:
-            return {entry.name for entry in entries if entry.is_file()}
+            return {entry.name for entry in entries if entry.is_file(follow_symlinks=False)}
     except OSError:
         return set()
 
@@ -121,6 +122,9 @@ def build_run_preview(run_dir: Path) -> Dict[str, Any]:
         the same shape as the full run response, and ``report_worthy``.
     """
     names = _artifact_names(run_dir)
+    published = published_files(load_json_file(run_dir / "run_card.json"))
+    if published is not None:
+        names &= published
     metrics = load_backtest_metrics(run_dir) if "metrics.csv" in names else None
     equity_rows = (
         load_csv_records(

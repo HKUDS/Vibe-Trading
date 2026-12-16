@@ -69,6 +69,11 @@
 </p>
 
 ## 📰 新闻
+- **2026-12-16** 🔔 **后台任务通知、报告导出与首次配置**
+  - **[任务通知](guides/cli-and-api.md#task-notifications)** — 可用 Telegram、Discord 或邮件接收研究结果和失败提醒。关闭浏览器后需保持服务运行。点击通知记录可回到原任务。
+  - **[报告库](guides/cli-and-api.md#reports-and-exports)** — 统一筛选 Agent、Desk、回测和账户持仓报告，按选定版本导出。源数据有变化时，系统会提示刷新后再下载。
+  - **[设置](guides/cli-and-api.md#web-ui-settings)** — 首次使用先配置模型，再按需检查数据源、券商连接和通知。
+
 - **2026-12-15** 🔄 **双工 Agent 架构与事件驱动投研** — [Web 对话与 `vibe-trading duplex`](guides/cli-and-api.md#keep-chatting-during-a-task) 将前台对话与后台工具执行解耦。会话队列持久化中途指令，Agent 在下一次模型请求和工具调度前检查新增输入。
   - **后台执行与主动唤醒** — 支持异步执行的行情查询、财报检索和回测默认在 5 秒后转入后台。新指令可提前触发切换。任务完成后，系统将结果送回原会话。会话空闲时，多个相近的完成事件可合并为一次摘要，减少模型调用。
   - **跨进程执行与[统一任务收件箱](guides/cli-and-api.md#research-task-inbox)** — 独立 Worker 从 SQLite 持久化队列领取任务。收件箱集中展示待确认事项、执行状态和回测报告。[自托管部署](guides/cli-and-api.md#run-on-a-server-while-the-client-is-offline)支持客户端离线后继续执行已提交到常在线服务器的任务。

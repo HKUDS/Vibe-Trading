@@ -9,7 +9,7 @@ import type {
   AttributionBrinson,
   AttributionFactor,
   AttributionResponse,
-  RunData,
+  RunData, RunDetailParams,
 } from "@/lib/api";
 import { AttributionCumulativeChart } from "./AttributionCumulativeChart";
 import { AttributionWaterfallChart } from "./AttributionWaterfallChart";
@@ -179,13 +179,13 @@ function FactorStatCards({ factor, metrics }: { factor: AttributionFactor | null
   );
 }
 
-export function AttributionTab({ runId, run }: { runId: string; run: RunData }) {
+export function AttributionTab({ runId, run, scope }: { runId: string; run: RunData; scope?: RunDetailParams }) {
   const [state, setState] = useState<AttrState>({ status: "loading" });
 
   useEffect(() => {
     let cancelled = false;
     setState({ status: "loading" });
-    api.getRunAttribution(runId)
+    (scope ? api.getRunAttribution(runId, scope) : api.getRunAttribution(runId))
       .then((data) => {
         if (!cancelled) setState({ status: "ready", data });
       })
@@ -197,7 +197,7 @@ export function AttributionTab({ runId, run }: { runId: string; run: RunData }) 
     return () => {
       cancelled = true;
     };
-  }, [runId]);
+  }, [runId, scope]);
 
   if (state.status === "loading") {
     return (

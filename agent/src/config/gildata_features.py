@@ -27,4 +27,5 @@ def selected_features() -> list[GildataFeature]:
 def feature_available(feature: GildataFeature) -> bool:
     """Check the current credential and opt-in before using a vendor capability."""
     data = get_env_config().data
-    return data.gildata_token.strip() not in {"", "your-gildata-token"} and feature in selected_features()
+    token = data.gildata_token.strip().strip('"').strip("'").lower()
+    return token not in {"", "your-gildata-token"} and feature in selected_features()

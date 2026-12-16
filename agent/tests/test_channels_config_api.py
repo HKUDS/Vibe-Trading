@@ -1426,10 +1426,15 @@ def test_get_email_and_websocket_entries_have_help_keys_and_masked_secrets(
         assert secret not in response.text
 
 
+@pytest.mark.parametrize("disabled", [False, "false"])
 def test_put_email_enable_probe_failure_blocks_write(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, disabled
 ) -> None:
-    client, path = _client(tmp_path, monkeypatch, channels={"email": _email_section()})
+    client, path = _client(tmp_path, monkeypatch, channels={
+        "email": _email_section(enabled=disabled, consent_granted=disabled),
+    })
+    values = client.get("/channels/config").json()["channels"]["email"]["values"]
+    assert values["enabled"] is False and values["consent_granted"] is False
     before = path.read_bytes()
 
     async def failing_probe(config: Any) -> dict[str, Any]:

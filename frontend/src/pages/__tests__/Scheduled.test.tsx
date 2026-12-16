@@ -4,10 +4,18 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Scheduled } from "@/pages/Scheduled";
 import { ApiError, api, type ScheduledRun, type VerdictRecord } from "@/lib/api";
 
+const getTargets = vi.hoisted(() => vi.fn());
+
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
   return {
     ...actual,
+    request: async (path: string) => {
+      if (path.startsWith("/api/notifications?")) return getTargets();
+      if (path.startsWith("/api/inbox?")) return { total: 0, worker: false, items: [], rules: [], counts: {} };
+      if (path.startsWith("/api/automations")) return { total: 0, tasks: [], research: {} };
+      throw new Error("Unexpected endpoint " + path);
+    },
     api: {
       ...actual.api,
       listScheduledRuns: vi.fn(),
@@ -66,6 +74,7 @@ function run(overrides: Partial<ScheduledRun> = {}): ScheduledRun {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  getTargets.mockResolvedValue({ targets: [] });
   mocked.listScheduledRuns.mockResolvedValue([]);
   mocked.listProjects.mockResolvedValue({ projects: [] });
   mocked.getChannelsConfig.mockResolvedValue({
@@ -121,9 +130,24 @@ beforeEach(() => {
 });
 
 describe("Scheduled page", () => {
+  it("focuses the exact scheduled job linked from a notification", async () => {
+    mocked.listScheduledRuns.mockResolvedValue([run({ id: "another" }), run()]);
+    render(<MemoryRouter initialEntries={["/scheduled?job=auckland-scan&created=1780000000000"]}><Scheduled /></MemoryRouter>);
+    const rows = await screen.findAllByRole("listitem");
+    expect(rows[1]).toHaveFocus();
+    expect(rows[0]).not.toHaveAttribute("tabindex");
+  });
+
+  it("does not select a recreated job with the same id", async () => {
+    mocked.listScheduledRuns.mockResolvedValue([run()]);
+    render(<MemoryRouter initialEntries={["/scheduled?job=auckland-scan&created=123"]}><Scheduled /></MemoryRouter>);
+    expect(await screen.findByText("Result unavailable")).toBeVisible();
+    expect(screen.getByRole("listitem")).not.toHaveAttribute("tabindex");
+  });
+
   it("renders the stored local cadence and timezone without UTC conversion", async () => {
     mocked.listScheduledRuns.mockResolvedValue([run()]);
-    render(<Scheduled />);
+    render(<Scheduled />, { wrapper: MemoryRouter });
 
     expect(await screen.findByText("Mon–Fri at 23:30")).toBeInTheDocument();
     const row = screen.getByRole("listitem");
@@ -133,7 +157,7 @@ describe("Scheduled page", () => {
 
   it("shows legacy timezone-less jobs as UTC", async () => {
     mocked.listScheduledRuns.mockResolvedValue([run({ timezone: null, schedule: "0 9 * * *" })]);
-    render(<Scheduled />);
+    render(<Scheduled />, { wrapper: MemoryRouter });
 
     expect(await screen.findByText("Daily at 09:00")).toBeInTheDocument();
     expect(within(screen.getByRole("listitem")).getByText("UTC")).toBeInTheDocument();
@@ -141,7 +165,7 @@ describe("Scheduled page", () => {
 
   it("creates a job from the wall-clock composer", async () => {
     mocked.createScheduledRun.mockResolvedValue(run());
-    render(<Scheduled />);
+    render(<Scheduled />, { wrapper: MemoryRouter });
     await screen.findByText(/No scheduled runs yet/);
 
     fireEvent.change(screen.getByLabelText("Research prompt"), {
@@ -167,7 +191,7 @@ describe("Scheduled page", () => {
       delivery_format: "pdf",
       protect_pdf: true,
     }));
-    render(<Scheduled />);
+    render(<Scheduled />, { wrapper: MemoryRouter });
     await screen.findByText(/No scheduled runs yet/);
     fireEvent.change(screen.getByLabelText("Research prompt"), {
       target: { value: "send a protected report" },
@@ -191,7 +215,7 @@ describe("Scheduled page", () => {
     mocked.getChannelsConfig.mockResolvedValue({
       channels: { email: { pdf_password_configured: false } },
     });
-    render(<Scheduled />);
+    render(<Scheduled />, { wrapper: MemoryRouter });
     await screen.findByText(/No scheduled runs yet/);
     fireEvent.change(screen.getByLabelText("Research prompt"), {
       target: { value: "send a report" },
@@ -218,7 +242,7 @@ describe("Scheduled page", () => {
       }),
     ]);
     mocked.updateScheduledRun.mockResolvedValue(run());
-    render(<Scheduled />);
+    render(<Scheduled />, { wrapper: MemoryRouter });
 
     fireEvent.click(await screen.findByRole("button", { name: /Edit scheduled run/ }));
     expect(screen.getByLabelText("Research prompt")).toHaveValue("old briefing");
@@ -251,7 +275,7 @@ describe("Scheduled page", () => {
   });
 
   it("lists only enabled configured channels and adapts the destination field", async () => {
-    render(<Scheduled />);
+    render(<Scheduled />, { wrapper: MemoryRouter });
     await screen.findByText(/No scheduled runs yet/);
 
     const channel = screen.getByLabelText("Delivery channel");
@@ -266,8 +290,38 @@ describe("Scheduled page", () => {
     expect(target).toHaveAttribute("placeholder", "name@example.com");
   });
 
+  it("submits only the saved reference without offering raw chat suggestions", async () => {
+    getTargets.mockResolvedValue({
+      targets: [{ ref: "team", label: "Research team", channel: "telegram", send_only: true }],
+    });
+    mocked.createScheduledRun.mockResolvedValue(run());
+    render(<Scheduled />, { wrapper: MemoryRouter });
+    const channel = screen.getByLabelText("Delivery channel");
+    await within(channel).findByRole("option", { name: "Research team · telegram" });
+    fireEvent.change(channel, { target: { value: "ref:team" } });
+    expect(screen.getByLabelText("Chat")).toBeDisabled();
+    expect(screen.getByLabelText("Chat")).toHaveValue("Research team");
+    expect(screen.queryByLabelText("Known destination")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Research prompt"), { target: { value: "scan" } });
+    fireEvent.submit(screen.getByRole("button", { name: /Schedule run/ }));
+    await waitFor(() => expect(mocked.createScheduledRun).toHaveBeenCalledWith(expect.objectContaining({
+      delivery_channel: "telegram", delivery_target: null, delivery_target_ref: "team",
+    })));
+  });
+
+  it("keeps a saved-target error visible when the adapter list loads later", async () => {
+    getTargets.mockRejectedValueOnce(new Error("unavailable"));
+    let finish!: (status: unknown) => void;
+    mocked.getChannelStatus.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    render(<Scheduled />, { wrapper: MemoryRouter });
+    await screen.findByText("Could not load configured delivery channels.");
+    finish({ channels: { telegram: { name: "telegram", display_name: "Test adapter", configured: true, enabled: true, available: true } } });
+    await within(screen.getByLabelText("Delivery channel")).findByRole("option", { name: "Test adapter" });
+    expect(screen.getByText("Could not load configured delivery channels.")).toBeInTheDocument();
+  });
+
   it("keeps manual target entry and can fill it from a known Telegram destination", async () => {
-    render(<Scheduled />);
+    render(<Scheduled />, { wrapper: MemoryRouter });
     await screen.findByText(/No scheduled runs yet/);
 
     const channel = screen.getByLabelText("Delivery channel");
@@ -295,7 +349,7 @@ describe("Scheduled page", () => {
     mocked.createScheduledRun.mockRejectedValue(
       new ApiError("timezone 'Not/AZone' is not a recognized IANA timezone key", 422),
     );
-    render(<Scheduled />);
+    render(<Scheduled />, { wrapper: MemoryRouter });
     await screen.findByText(/No scheduled runs yet/);
 
     fireEvent.change(screen.getByLabelText("Research prompt"), {
@@ -311,7 +365,7 @@ describe("Scheduled page", () => {
   it("deletes only after an explicit confirm click, and cancel disarms", async () => {
     mocked.listScheduledRuns.mockResolvedValue([run()]);
     mocked.deleteScheduledRun.mockResolvedValue(undefined);
-    render(<Scheduled />);
+    render(<Scheduled />, { wrapper: MemoryRouter });
 
     fireEvent.click(await screen.findByRole("button", { name: /Delete scheduled run/ }));
     expect(mocked.deleteScheduledRun).not.toHaveBeenCalled();
@@ -328,7 +382,7 @@ describe("Scheduled page", () => {
   });
 
   it("blocks a whitespace-only prompt client-side", async () => {
-    render(<Scheduled />);
+    render(<Scheduled />, { wrapper: MemoryRouter });
     await screen.findByText(/No scheduled runs yet/);
 
     fireEvent.change(screen.getByLabelText("Research prompt"), {
@@ -346,7 +400,7 @@ describe("Scheduled page", () => {
 
 describe("briefing delivery", () => {
   it("keeps delivery off unless a channel is selected", async () => {
-    render(<Scheduled />);
+    render(<Scheduled />, { wrapper: MemoryRouter });
     fireEvent.change(screen.getByLabelText(/prompt/i), {
       target: { value: "pre-open scan" },
     });
@@ -359,7 +413,7 @@ describe("briefing delivery", () => {
   });
 
   it("refuses a channel with no target instead of sending nowhere", async () => {
-    render(<Scheduled />);
+    render(<Scheduled />, { wrapper: MemoryRouter });
     fireEvent.change(screen.getByLabelText(/prompt/i), {
       target: { value: "pre-open scan" },
     });
@@ -375,7 +429,7 @@ describe("briefing delivery", () => {
   });
 
   it("sends the channel and target it was given", async () => {
-    render(<Scheduled />);
+    render(<Scheduled />, { wrapper: MemoryRouter });
     fireEvent.change(screen.getByLabelText(/prompt/i), {
       target: { value: "pre-open scan" },
     });
@@ -396,7 +450,7 @@ describe("briefing delivery", () => {
   });
 
   it("offers HTML and PDF presentation only for email delivery", async () => {
-    render(<Scheduled />);
+    render(<Scheduled />, { wrapper: MemoryRouter });
     fireEvent.change(screen.getByLabelText(/prompt/i), {
       target: { value: "daily report" },
     });
@@ -425,7 +479,7 @@ describe("briefing delivery", () => {
       run({ id: "with", delivery_channel: "telegram", delivery_status: "sent" }),
       run({ id: "without" }),
     ]);
-    render(<Scheduled />);
+    render(<Scheduled />, { wrapper: MemoryRouter });
 
     expect(await screen.findByText(/delivered to telegram/i)).toBeInTheDocument();
     expect(screen.queryAllByText(/delivered to/i)).toHaveLength(1);
@@ -439,7 +493,7 @@ describe("briefing delivery", () => {
         delivery_error: "channel unreachable",
       }),
     ]);
-    render(<Scheduled />);
+    render(<Scheduled />, { wrapper: MemoryRouter });
 
     expect(await screen.findByText(/channel unreachable/i)).toBeInTheDocument();
   });
@@ -460,6 +514,7 @@ function verdict(overrides: Partial<VerdictRecord> = {}): VerdictRecord {
 describe("Scheduled page verdict cell", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  getTargets.mockResolvedValue({ targets: [] });
     mocked.listScheduledRuns.mockResolvedValue([]);
   });
 
@@ -473,7 +528,7 @@ describe("Scheduled page verdict cell", () => {
         }),
       }),
     ]);
-    render(<Scheduled />);
+    render(<Scheduled />, { wrapper: MemoryRouter });
 
     expect(await screen.findByText(/600519.SH DRIFT/)).toBeInTheDocument();
     expect(screen.getByText(/FLAT → DRIFT/)).toBeInTheDocument();
@@ -482,14 +537,14 @@ describe("Scheduled page verdict cell", () => {
 
   it("shows an explicit empty state when no run has recorded one", async () => {
     mocked.listScheduledRuns.mockResolvedValue([run({ last_verdict: null })]);
-    render(<Scheduled />);
+    render(<Scheduled />, { wrapper: MemoryRouter });
 
     expect(await screen.findByText("No verdict yet")).toBeInTheDocument();
   });
 
   it("renders nothing for ad-hoc monitors permanently at no_verdict_section", async () => {
     mocked.listScheduledRuns.mockResolvedValue([run({ last_verdict: verdict({ parse: "no_verdict_section", items: [] }) })]);
-    render(<Scheduled />);
+    render(<Scheduled />, { wrapper: MemoryRouter });
 
     await screen.findByRole("listitem");
     expect(screen.queryByText(/No verdict yet/)).not.toBeInTheDocument();
@@ -498,14 +553,14 @@ describe("Scheduled page verdict cell", () => {
 
   it("never shows a wrong verdict: a malformed section reads as unreadable", async () => {
     mocked.listScheduledRuns.mockResolvedValue([run({ last_verdict: verdict({ parse: "contract_violation", items: [] }) })]);
-    render(<Scheduled />);
+    render(<Scheduled />, { wrapper: MemoryRouter });
 
     expect(await screen.findByText("Latest verdict unreadable")).toBeInTheDocument();
   });
 
   it("reads an empty item list as a real 'no calls' answer", async () => {
     mocked.listScheduledRuns.mockResolvedValue([run({ last_verdict: verdict({ items: [] }) })]);
-    render(<Scheduled />);
+    render(<Scheduled />, { wrapper: MemoryRouter });
 
     expect(await screen.findByText(/No calls/)).toBeInTheDocument();
   });
@@ -516,7 +571,7 @@ describe("email format editing", () => {
   it("loads, changes and resets the stored format", async () => {
     mocked.listScheduledRuns.mockResolvedValue([run({ delivery_channel: "email", delivery_target: "reader@example.test", delivery_format: "pdf" })]);
     mocked.updateScheduledRun.mockResolvedValue(run());
-    render(<Scheduled />);
+    render(<Scheduled />, { wrapper: MemoryRouter });
     fireEvent.click(await screen.findByRole("button", { name: /Edit scheduled run/ }));
     expect(screen.getByLabelText("Email report format")).toHaveValue("pdf");
     fireEvent.change(screen.getByLabelText("Email report format"), { target: { value: "html" } });
@@ -530,7 +585,7 @@ describe("email format editing", () => {
 
   it("disables editing while a briefing is sending", async () => {
     mocked.listScheduledRuns.mockResolvedValue([run({ delivery_status: "sending" })]);
-    render(<Scheduled />);
+    render(<Scheduled />, { wrapper: MemoryRouter });
     expect(await screen.findByRole("button", { name: /Edit scheduled run/ })).toBeDisabled();
   });
 

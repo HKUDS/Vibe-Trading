@@ -392,6 +392,44 @@ def cancel_desk_run(run_id: str) -> bool:
     return store.request_cancel(run_id)
 
 
+def _report_text(directory, run, result):
+    if run.status is not RunStatus.completed:
+        return None
+    if "report_markdown" in result:
+        return result["report_markdown"]
+    return (directory / _REPORT).read_text(encoding="utf-8")
+
+
+def read_committed_report(store: SwarmStore, run: SwarmRun) -> tuple[str, str | None]:
+    """Read published Markdown without recovery, journal replay or ledger writes.
+
+    Args:
+        store: Local Desk store.
+        run: Persisted Desk state.
+
+    Returns:
+        Display title and the Markdown body, if committed.
+
+    Raises:
+        ValueError: A stored report file was redirected or malformed.
+        OSError: A committed report could not be read.
+    """
+    directory = store.run_dir(run.id)
+    if directory.is_symlink() or any((directory / name).is_symlink() for name in (
+        "run.json", _METADATA, _RESULT, _REPORT
+    )):
+        raise ValueError("Redirected Desk report")
+    meta = _load_object(directory / _METADATA)
+    if not meta:
+        return run.preset_name, store.committed_desk_report(run)
+    title = meta.get("title")
+    if not isinstance(title, str) or not title.strip():
+        title = run.preset_name
+    if run.status is not RunStatus.completed:
+        return title, None
+    return title, _report_text(directory, run, _load_object(directory / _RESULT))
+
+
 def read_desk_run(run_id: str) -> DeskRunView:
     """Read a lead run and its committed report, journal and evidence.
 
@@ -414,11 +452,7 @@ def read_desk_run(run_id: str) -> DeskRunView:
     run, recovery = store.project_run(run)
     terminal = run.status not in (RunStatus.pending, RunStatus.running)
     result = _load_object(directory / _RESULT) if terminal else {}
-    report = None
-    if run.status is RunStatus.completed:
-        report = result.get("report_markdown") if "report_markdown" in result else (
-            (directory / _REPORT).read_text(encoding="utf-8")
-        )
+    report = _report_text(directory, run, result)
     events = store.read_events(run_id)
     attempts = {}
     for event in events:

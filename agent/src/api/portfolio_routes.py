@@ -285,12 +285,12 @@ def register_portfolio_routes(app: FastAPI) -> None:
         return {"status": "ok", "context": context}
 
     @app.get("/api/portfolio/export.csv", dependencies=[Depends(require_auth)])
-    def export_portfolio_csv():
-        content = service().export_csv()
+    def export_portfolio_csv(snapshot_id: str | None = Query(None, min_length=1)):
+        content = service().export_csv(snapshot_id) if snapshot_id else service().export_csv()
         if not content:
             raise HTTPException(status_code=404, detail="no portfolio snapshot exists")
         return Response(
             content=content,
             media_type="text/csv; charset=utf-8",
-            headers={"Content-Disposition": "attachment; filename=portfolio.csv"},
+            headers={"Content-Disposition": "attachment; filename=portfolio.csv", "Cache-Control": "private, no-store"},
         )

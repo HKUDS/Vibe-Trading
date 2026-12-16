@@ -373,7 +373,7 @@ def cmd_connector_setup(
                     break
                 common.console.print(f"[yellow]{field.get('label') or name} is required.[/yellow]")
         if values:
-            store.credentials.save(connection.id, values)
+            store.save_credentials(connection.id, values)
     except (RuntimeError, ValueError) as exc:
         common.console.print(f"[red]Connector setup failed:[/red] {common.rich_escape(str(exc))}")
         return common.EXIT_USAGE_ERROR

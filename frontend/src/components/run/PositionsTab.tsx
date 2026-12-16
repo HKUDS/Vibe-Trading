@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2 } from "lucide-react";
-import { fetchRunSectorMap, type RunData, type SectorMapResponse } from "@/lib/api";
+import { fetchRunSectorMap, type RunDetailParams, type RunData, type SectorMapResponse } from "@/lib/api";
 import { getChartTheme } from "@/lib/chart-theme";
 import { escapeHtml } from "@/lib/escapeHtml";
 import { useChartLifecycle } from "@/hooks/useChartLifecycle";
@@ -97,7 +97,7 @@ interface EvolutionSeries {
   data: number[];
 }
 
-export function PositionsTab({ run }: { run: RunData }) {
+export function PositionsTab({ run, scope }: { run: RunData; scope?: RunDetailParams }) {
   const { t } = useTranslation();
 
   const panel = useMemo(
@@ -228,7 +228,7 @@ export function PositionsTab({ run }: { run: RunData }) {
     setResolving(true);
     setResolveError("");
     try {
-      const result = await fetchRunSectorMap(run.run_id, refresh);
+      const result = await fetchRunSectorMap(run.run_id, refresh, scope);
       setSectorMap(result);
     } catch (error) {
       setResolveError(error instanceof Error ? error.message : String(error));

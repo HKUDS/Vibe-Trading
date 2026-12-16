@@ -5,6 +5,7 @@ from __future__ import annotations
 from src.data_gateway.reads import managed_reader
 
 import csv
+import hashlib
 import io
 import json
 import re
@@ -300,6 +301,29 @@ class PortfolioService:
         connection = self.settings_store.connection_store.get(source.connection_id)
         return connection, profile_by_id(connection.profile_id)
 
+    def _report_bindings(self, sources):
+        bindings = {}
+        for source in sources:
+            if not source.enabled:
+                continue
+            if source.source_kind == "extraetf":
+                identity = ["extraetf", self.settings_store.import_store.get(source.id)["imported_at"]]
+            else:
+                connection, _ = self._connection_profile(source)
+                if connection.credentials_pending:
+                    continue
+                identity = [connection.profile_id, connection.created_at, connection.account_ref,
+                            connection.endpoint, connection.credential_ref, connection.binding_revision]
+            bindings[source.id] = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+        return bindings
+
+    @staticmethod
+    def _matches_scope(snapshot, stored, current):
+        observed = {a.get("source_id") or a.get("broker") for a in snapshot.get("accounts", [])}
+        return bool(observed and isinstance(stored, dict) and set(stored) == observed
+                    and all(current.get(key) == stored[key] and key in current for key in observed)
+                    and all(p.get("source_id") in observed for p in snapshot.get("positions", [])))
+
     def refresh(self) -> dict[str, Any]:
         """Read every enabled source once and persist an immutable snapshot.
 
@@ -326,6 +350,7 @@ class PortfolioService:
         display_currency = settings.display_currency
         if display_currency not in rates:
             raise RuntimeError(f"FX rate for {display_currency} is unavailable; refresh when the reference feed recovers")
+        bindings = self._report_bindings(sources)
         refreshed_at = _now()
         results: dict[str, dict[str, Any]] = {}
         # The Longbridge Python SDK wraps a native runtime whose contexts are
@@ -516,7 +541,9 @@ class PortfolioService:
             "combined_holdings": self._combine_holdings(positions),
             "warnings": self._warnings(accounts, positions, fx_stale),
         }
-        self.store.save_snapshot(payload)
+        if len(bindings) != len(sources) or bindings != self._report_bindings(self.settings_store.load().sources):
+            raise RuntimeError("Portfolio sources changed during refresh. Refresh the portfolio again.")
+        self.store.save_snapshot(payload, bindings=bindings)
         return payload
 
     def _failed_account(
@@ -582,6 +609,9 @@ class PortfolioService:
         if not enabled or observed != enabled:
             return None
 
+        scope = self.store.report_scope(snapshot["snapshot_id"])
+        if scope is not None and not self._matches_scope(snapshot, scope, self._report_bindings(enabled_sources)):
+            return None
         for source in enabled_sources:
             if source.source_kind == "extraetf" and any(row.get("source_id") == source.id and row.get("status") == "ok" for row in snapshot["accounts"]):
                 try:
@@ -619,9 +649,25 @@ class PortfolioService:
         snapshot = self.store.get(snapshot_id)
         if snapshot is None or snapshot.get("valuation_version") != PORTFOLIO_VALUATION_VERSION:
             return None
-        enabled = {source.id for source in self.settings_store.load().sources if source.enabled}
-        observed = {str(account.get("source_id") or account.get("broker")) for account in snapshot.get("accounts", [])}
-        return _sanitize_snapshot_errors(snapshot) if observed <= enabled else None
+        if snapshot.get("snapshot_id") != snapshot_id:
+            return None
+        current = self._report_bindings(self.settings_store.load().sources)
+        if not self._matches_scope(snapshot, self.store.report_scope(snapshot_id), current):
+            return None
+        return _sanitize_snapshot_errors(snapshot)
+
+    def report_history(self):
+        """List snapshot metadata for sources that are still enabled.
+
+        Yields:
+            Snapshot ID, creation timestamp, completeness and searchable symbols.
+        """
+        current = self._report_bindings(self.settings_store.load().sources)
+        for record, scope in self.store.report_candidates():
+            if (record.get("valuation_version") == PORTFOLIO_VALUATION_VERSION
+                    and self._matches_scope(record, scope, current)):
+                symbols = " ".join(str(p.get("symbol") or "") for p in record.get("positions", []))
+                yield record["snapshot_id"], record["created_at"], record.get("complete") is True, symbols
 
     def reconnect_source(self, source_id: str) -> dict[str, Any]:
         """Run a source's interactive OAuth flow on explicit user request.
@@ -712,13 +758,16 @@ class PortfolioService:
             valuation_version=PORTFOLIO_VALUATION_VERSION,
         )
 
-    def export_csv(self) -> str:
-        """Render the latest snapshot's positions as CSV.
+    def export_csv(self, snapshot_id: str | None = None) -> str:
+        """Render a single snapshot's positions as CSV.
+
+        Args:
+            snapshot_id: Exact snapshot identifier. Omit to use the latest snapshot.
 
         Returns:
             The CSV text, or an empty string when no usable snapshot exists.
         """
-        snapshot = self.latest()
+        snapshot = self.snapshot_by_id(snapshot_id) if snapshot_id is not None else self.latest()
         if snapshot is None:
             return ""
         fields = [

@@ -30,6 +30,20 @@ function mount() {
     </MemoryRouter>,
   );
 }
+it("opens a notification by ticket, focuses the receipt and can return to the normal list", async () => {
+  render(<MemoryRouter initialEntries={["/scheduled?task=one"]}><TaskInbox /></MemoryRouter>);
+  expect(await screen.findByRole("article")).toHaveFocus();
+  expect(api).toHaveBeenCalledWith("/api/inbox?ticket=one&limit=1");
+  fireEvent.click(screen.getByRole("button", {name: /^All\b/}));
+  await waitFor(() => expect(api).toHaveBeenCalledWith("/api/inbox?view=all&offset=0&limit=6"));
+});
+
+it("never displays the first task in place of an unavailable notification result", async () => {
+  render(<MemoryRouter initialEntries={["/scheduled?task=other"]}><TaskInbox /></MemoryRouter>);
+  expect(await screen.findByRole("status")).toHaveTextContent(/connection/);
+  expect(screen.queryByRole("article")).toBeNull();
+});
+
 it("approves a single receipt and reloads", async () => {
   mount();
   fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));

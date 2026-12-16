@@ -137,7 +137,7 @@ def _probe_smtp(config: EmailConfig) -> tuple[str, str] | None:
                     config.smtp_host,
                     config.smtp_port,
                     timeout=_CONNECT_TIMEOUT_S,
-                    ssl_context=email_tls_context(config.verify_tls),
+                    context=email_tls_context(config.verify_tls),
                 )
             else:
                 client = smtplib.SMTP(
@@ -163,7 +163,7 @@ def _probe_smtp(config: EmailConfig) -> tuple[str, str] | None:
     return None
 
 
-async def test_connection(config: EmailConfig) -> dict[str, Any]:
+async def test_connection(config: EmailConfig, *, smtp_only: bool = False) -> dict[str, Any]:
     """Validate the email credentials with standalone IMAP + SMTP probes.
 
     Uses fresh ``imaplib`` / ``smtplib`` connections rather than the channel's
@@ -174,6 +174,7 @@ async def test_connection(config: EmailConfig) -> dict[str, Any]:
 
     Args:
         config: The email credential set to validate.
+        smtp_only: Authenticate the outbound transport without opening IMAP.
 
     Returns:
         A JSON-serializable envelope with ``ok`` and a ``code`` of ``ok`` /
@@ -181,7 +182,8 @@ async def test_connection(config: EmailConfig) -> dict[str, Any]:
         True — the probe is stdlib-only). Any ``detail`` is bounded to 200
         characters and scrubbed of credential values.
     """
-    missing = [field for field in _CREDENTIAL_FIELDS if not getattr(config, field)]
+    fields = (field for field in _CREDENTIAL_FIELDS if not smtp_only or field.startswith("smtp_"))
+    missing = [field for field in fields if not getattr(config, field)]
     if missing:
         # Field NAMES are not secrets; naming them tells the operator exactly
         # which half (IMAP/SMTP) of the six-field credential set is incomplete.
@@ -192,7 +194,7 @@ async def test_connection(config: EmailConfig) -> dict[str, Any]:
             "sdk_available": True,
         }
 
-    failure = await asyncio.to_thread(_probe_imap, config)
+    failure = None if smtp_only else await asyncio.to_thread(_probe_imap, config)
     if failure is None:
         failure = await asyncio.to_thread(_probe_smtp, config)
     if failure is not None:

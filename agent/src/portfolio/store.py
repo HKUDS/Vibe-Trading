@@ -62,6 +62,9 @@ class PortfolioStore:
                     total_cny TEXT NOT NULL,
                     payload TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS portfolio_report_scopes (
+                    snapshot_id TEXT PRIMARY KEY, bindings TEXT NOT NULL
+                );
                 CREATE INDEX IF NOT EXISTS idx_portfolio_snapshots_created
                     ON portfolio_snapshots(created_at DESC);
                 CREATE TABLE IF NOT EXISTS portfolio_fx_quotes (
@@ -76,12 +79,13 @@ class PortfolioStore:
                 );
                 """)
 
-    def save_snapshot(self, payload: dict[str, Any]) -> None:
+    def save_snapshot(self, payload: dict[str, Any], *, bindings: dict[str, str] | None = None) -> None:
         """Append one immutable snapshot.
 
         Args:
             payload: The full snapshot envelope produced by
                 :meth:`src.portfolio.service.PortfolioService.refresh`.
+            bindings: Private digests of the source identities at refresh time.
         """
         totals = payload["totals"]
         with self._connect() as db:
@@ -100,6 +104,24 @@ class PortfolioStore:
                     json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
                 ),
             )
+
+            if bindings is not None:
+                db.execute("INSERT INTO portfolio_report_scopes VALUES (?, ?)",
+                           (payload["snapshot_id"], json.dumps(bindings)))
+
+    def report_scope(self, snapshot_id: str):
+        """Look up the private binding record without adding it to the payload.
+
+        Args:
+            snapshot_id: Persisted snapshot identifier.
+
+        Returns:
+            Source digests or None for legacy snapshots.
+        """
+        with self._connect() as db:
+            row = db.execute("SELECT bindings FROM portfolio_report_scopes WHERE snapshot_id=?",
+                             (snapshot_id,)).fetchone()
+        return json.loads(row[0]) if row else None
 
     def latest(self, *, complete_only: bool = False) -> dict[str, Any] | None:
         """Return the most recent stored snapshot.
@@ -139,6 +161,23 @@ class PortfolioStore:
                 (str(snapshot_id),),
             ).fetchone()
         return json.loads(row["payload"]) if row else None
+
+    def report_candidates(self):
+        """Read the original snapshots, including partial valuations.
+
+        Yields:
+            Immutable snapshots paired with their private binding digests.
+
+        Raises:
+            ValueError: The stored identity is inconsistent.
+        """
+        with self._connect() as db:
+            for row in db.execute("""SELECT id,payload,bindings FROM portfolio_snapshots
+                                   JOIN portfolio_report_scopes ON snapshot_id=id ORDER BY created_at DESC"""):
+                payload = json.loads(row["payload"])
+                if payload.get("snapshot_id") != row["id"]:
+                    raise ValueError("Inconsistent portfolio history")
+                yield payload, json.loads(row["bindings"])
 
     def history(
         self,

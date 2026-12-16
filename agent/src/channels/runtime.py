@@ -69,20 +69,30 @@ class ChannelRuntime:
         self._manager_task: asyncio.Task[Any] | None = None
         self._handler_tasks: set[asyncio.Task[None]] = set()
         self._running = False
+        self._lifecycle_lock = asyncio.Lock()
 
     async def start(self, *, start_manager: bool = True) -> None:
-        """Start channel processing and, optionally, platform adapters."""
-        if self._running:
-            return
-        self._session_map = self._load_session_map()
-        self._running = True
-        if start_manager and self.manager is not None:
-            self._manager_task = asyncio.create_task(self.manager.start_all())
-            await asyncio.sleep(0)
-        self._consumer_task = asyncio.create_task(self._consume_loop())
+        """Start processing once any previous shutdown has finished.
+
+        Args:
+            start_manager: Start configured platform adapters alongside the consumer.
+        """
+        async with self._lifecycle_lock:
+            if self._running:
+                return
+            self._session_map = self._load_session_map()
+            self._running = True
+            if start_manager and self.manager is not None:
+                self._manager_task = asyncio.create_task(self.manager.start_all())
+                await asyncio.sleep(0)
+            self._consumer_task = asyncio.create_task(self._consume_loop())
 
     async def stop(self) -> None:
         """Stop channel processing and platform adapters."""
+        async with self._lifecycle_lock:
+            await self._stop()
+
+    async def _stop(self) -> None:
         self._running = False
         if self._consumer_task is not None:
             self._consumer_task.cancel()
@@ -222,6 +232,7 @@ class ChannelRuntime:
                 schedule = job.get("schedule") or {}
                 delivery = job.get("delivery") or {}
                 action = proposal.get("operation")
+                project = f"Project · {job['project_id']}\n" if job.get("project_id") else ""
                 email_format = ""
                 if delivery.get("channel") == "email":
                     label = {"html": "HTML", "pdf": "PDF"}.get(delivery.get("format"), "plain text")
@@ -233,6 +244,7 @@ class ChannelRuntime:
                     f"{reply_content}\n\n"
                     f"[Scheduled research confirmation · {action}]\n"
                     f"Task: {job.get('title') or job.get('id') or '?'}\n"
+                    f"{project}"
                     f"Schedule: {schedule.get('expression') or '-'} · "
                     f"{schedule.get('timezone') or 'UTC'}\n"
                     f"Delivery: {delivery.get('target_label') or 'in-app only'}\n"

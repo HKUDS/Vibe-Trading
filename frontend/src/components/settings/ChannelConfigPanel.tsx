@@ -462,7 +462,9 @@ export function ChannelConfigPanel({
     }
   };
 
-  const runTest = async () => {
+  const [smtpTest, setSmtpTest] = useState(false);
+  const runTest = async (smtpOnly = false) => {
+    setSmtpTest(smtpOnly);
     if (!entry.supports_test) return;
     setTesting(true);
     setError(null);
@@ -475,7 +477,7 @@ export function ChannelConfigPanel({
       for (const field of entry.fields) {
         if (field.secret && clears[field.key]) body[`clear_${field.key}`] = true;
       }
-      const result = await api.testChannel(name, isDirty ? body : undefined);
+      const result = await api.testChannel(name, smtpOnly ? { ...(isDirty ? body : {}), smtp_only: true } : isDirty ? body : undefined);
       setTestResult(result);
       if (result.ok) toast.success(t("settings.channels.config.testOk"));
       else toast.error(testCodeText[result.code]);
@@ -767,7 +769,7 @@ export function ChannelConfigPanel({
         </div>
       ) : null}
 
-      <form onSubmit={submit} className="grid gap-4">
+      <form onChange={() => setTestResult(null)} onSubmit={submit} className="grid gap-4">
         {entry.fields.length ? (
           entry.fields.map(renderField)
         ) : (
@@ -777,6 +779,9 @@ export function ChannelConfigPanel({
         )}
 
         <div className="flex flex-wrap items-center gap-3">
+          {name === "email" && <button type="button" disabled={!entry.supports_test || busy}
+            className="rounded-md border px-4 py-2 text-sm hover:bg-muted disabled:opacity-60"
+            onClick={() => void runTest(true)}>{t("setup.smtp")}</button>}
           <button
             type="button"
             onClick={() => void runTest()}
@@ -784,7 +789,7 @@ export function ChannelConfigPanel({
             className="inline-flex items-center justify-center gap-2 rounded-md border px-4 py-2 text-sm text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
           >
             {testing ? <Loader2 className="h-4 w-4 animate-spin" /> : <PlugZap className="h-4 w-4" />}
-            {testing ? t("settings.channels.config.testing") : t("settings.channels.config.test")}
+            {testing ? t("settings.channels.config.testing") : t("settings.channels.config.test")}{name === "email" && " (IMAP + SMTP)"}
           </button>
           <button
             type="submit"
@@ -811,7 +816,7 @@ export function ChannelConfigPanel({
             {testResult.ok
               ? <CheckCircle2 className="h-4 w-4 shrink-0" />
               : <XCircle className="h-4 w-4 shrink-0" />}
-            <span className="font-medium">{testCodeText[testResult.code]}</span>
+            <span className="font-medium">{name === "email" && (smtpTest ? "SMTP · " : "IMAP + SMTP · ")}{testCodeText[testResult.code]}</span>
           </div>
           {testResult.detail ? (
             <div className="mt-1 text-xs">{testResult.detail}</div>

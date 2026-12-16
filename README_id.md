@@ -69,6 +69,11 @@
 </p>
 
 ## 📰 Berita
+- **2026-12-16** 🔔 **Notifikasi tugas latar belakang, ekspor laporan, dan pengaturan awal**
+  - **[Notifikasi tugas](guides/cli-and-api.md#task-notifications)** — Terima hasil riset dan pemberitahuan kegagalan melalui Telegram, Discord, atau email. Biarkan server tetap berjalan setelah menutup peramban. Buka kembali tugas asal dari riwayat notifikasi.
+  - **[Laporan](guides/cli-and-api.md#reports-and-exports)** — Saring laporan Agent, Desk, backtest, dan portofolio, lalu ekspor versi yang dipilih. Jika sumber berubah, muat ulang daftar sebelum mengunduh.
+  - **[Pengaturan](guides/cli-and-api.md#web-ui-settings)** — Atur model terlebih dahulu, lalu periksa sumber data, koneksi broker, dan notifikasi sesuai kebutuhan.
+
 - **2026-12-15** 🔄 **Arsitektur agen dupleks dan riset berbasis peristiwa** — [Obrolan web dan `vibe-trading duplex`](guides/cli-and-api.md#keep-chatting-during-a-task) memisahkan percakapan dari eksekusi alat. Antrean persisten per sesi menyimpan instruksi tambahan. Agen memeriksanya sebelum permintaan berikutnya ke model dan sebelum menjalankan alat.
   - **Eksekusi latar belakang dan aktivasi ulang** — Pengambilan data pasar, penelusuran laporan keuangan, dan backtest yang didukung beralih ke latar belakang setelah lima detik secara default, atau lebih awal jika ada masukan baru. Hasil kembali ke sesi asal. Sesi yang sedang tidak aktif menggabungkan hasil yang selesai berdekatan dalam satu ringkasan untuk mengurangi panggilan model.
   - **Eksekusi lintas proses dan [kotak tugas terpadu](guides/cli-and-api.md#research-task-inbox)** — Worker terpisah mengambil tugas dari antrean persisten SQLite. Kotak tugas menampilkan keputusan tertunda, status eksekusi, dan laporan backtest. [Penerapan di server pribadi yang selalu aktif](guides/cli-and-api.md#run-on-a-server-while-the-client-is-offline) memungkinkan tugas yang sudah dikirim terus berjalan setelah klien terputus.

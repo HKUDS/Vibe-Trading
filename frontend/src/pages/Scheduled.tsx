@@ -1,11 +1,12 @@
+import type { Target } from "@/components/settings/NotificationPanel";
 import { TaskInbox } from "./TaskInbox";
 import { AutomationPanel, ResearchControls } from "./AutomationPanel";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Link } from "react-router";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Link, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { CalendarClock, FolderKanban, Loader2, Pencil, Plus, Save, Trash2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { api, ApiError, type ChannelAdapterStatus, type ProjectSummary, type ScheduledRun } from "@/lib/api";
+import { api, request, ApiError, type ChannelAdapterStatus, type ProjectSummary, type ScheduledRun } from "@/lib/api";
 import {
   describeCadence,
   formatIntervalMs,
@@ -97,6 +98,18 @@ export function Scheduled() {
   const locale = i18n.language;
 
   const [runs, setRuns] = useState<ScheduledRun[]>([]);
+  const [params] = useSearchParams();
+  const job = params.has("task") ? null : params.get("job");
+  const created = params.get("created");
+  const target = job && runs.find(run => run.id === job && String(run.created_at) === created);
+  const linkedJob = useRef<HTMLLIElement>(null);
+  const found = !!target;
+  useLayoutEffect(() => {
+    if (found) {
+      linkedJob.current?.focus({ preventScroll: true });
+      linkedJob.current?.scrollIntoView?.({ block: "center" });
+    }
+  }, [job, created, found]);
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
@@ -114,6 +127,7 @@ export function Scheduled() {
   // it means the briefing stays in the app.
   const [deliveryChannel, setDeliveryChannel] = useState("");
   const [deliveryTarget, setDeliveryTarget] = useState("");
+  const [savedTargets, setSavedTargets] = useState<Target[]>([]);
   const [deliveryTargetRef, setDeliveryTargetRef] = useState<string | null>(null);
   const [deliveryFormat, setDeliveryFormat] = useState<EmailDeliveryFormat>("");
   const [protectPdf, setProtectPdf] = useState(false);
@@ -124,8 +138,10 @@ export function Scheduled() {
   const [saving, setSaving] = useState(false);
   const [composerError, setComposerError] = useState<string | null>(null);
 
-  const zonesRef = useRef<string[] | null>(null);
-  if (zonesRef.current === null) zonesRef.current = timezoneOptions();
+  // Keep the full IANA list stable across composer keystrokes and background polls.
+  const zones = useMemo(() => timezoneOptions().map(zone => (
+    <option key={zone} value={zone}>{zone}</option>
+  )), []);
 
   // Stale-response guard: each refresh aborts the previous request and only
   // the newest sequence number may write state, so a slow 15s poll can never
@@ -163,11 +179,13 @@ export function Scheduled() {
 
   useEffect(() => {
     let cancelled = false;
+    void request<{ targets: Target[] }>("/api/notifications?limit=1")
+      .then(response => { if (!cancelled) setSavedTargets(response.targets ?? []); })
+      .catch(() => { if (!cancelled) setChannelLoadError(true); });
     void api.getChannelStatus()
       .then((status) => {
         if (cancelled) return;
         setChannelStatus(status.channels ?? {});
-        setChannelLoadError(false);
       })
       .catch(() => {
         if (cancelled) return;
@@ -289,7 +307,7 @@ export function Scheduled() {
     try {
       const channel = deliveryChannel.trim();
       const target = deliveryTarget.trim();
-      if (channel && !target) {
+      if (channel && !target && !deliveryTargetRef) {
         setComposerError(t("scheduled.deliveryTargetRequired"));
         return;
       }
@@ -298,7 +316,7 @@ export function Scheduled() {
         schedule,
         timezone,
         delivery_channel: channel || null,
-        delivery_target: channel ? target : null,
+        delivery_target: channel && !deliveryTargetRef ? target : null,
         delivery_format: channel === "email" && deliveryFormat ? deliveryFormat : null,
         protect_pdf: channel === "email" && deliveryFormat === "pdf" && protectPdf,
         delivery_target_ref: channel ? deliveryTargetRef : null,
@@ -449,6 +467,8 @@ export function Scheduled() {
       </header>
 
       <TaskInbox />
+      {job && !loading && !found && !listError &&
+        <p role="alert" className="text-sm text-destructive">{t("notices.resultUnavailable")}</p>}
       <AutomationPanel />
       <form onSubmit={handleSubmit} className="space-y-4 rounded-lg border bg-card p-4">
         {editingId && (
@@ -471,7 +491,7 @@ export function Scheduled() {
           <textarea
             id="scheduled-prompt"
             required
-            rows={2}
+            rows={projectId ? 5 : 2}
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             placeholder={t("scheduled.promptPlaceholder")}
@@ -552,11 +572,7 @@ export function Scheduled() {
               onChange={(e) => setTimezone(e.target.value)}
               className={fieldClass}
             >
-              {zonesRef.current.map((zone) => (
-                <option key={zone} value={zone}>
-                  {zone}
-                </option>
-              ))}
+              {zones}
             </select>
           </div>
         </div>
@@ -595,10 +611,21 @@ export function Scheduled() {
             </label>
             <select
               id="scheduled-delivery-channel"
-              value={deliveryChannel}
+              value={deliveryTargetRef ? "ref:" + deliveryTargetRef : deliveryChannel}
               onChange={(e) => {
+                const selection = savedTargets.find(t => "ref:" + t.ref === e.target.value);
+                if (selection) {
+                  setDeliveryTargetRef(selection.ref);
+                  setDeliveryChannel(selection.channel);
+                  setDeliveryTarget("");
+                  if (selection.channel !== "email") {
+                    setDeliveryFormat("");
+                    setProtectPdf(false);
+                  }
+                  return;
+                }
                 const nextChannel = e.target.value;
-                if (nextChannel !== deliveryChannel) {
+                if (nextChannel !== deliveryChannel || deliveryTargetRef) {
                   setDeliveryTarget("");
                   setDeliveryTargetRef(null);
                 }
@@ -611,7 +638,13 @@ export function Scheduled() {
               className={fieldClass}
             >
               <option value="">{t("scheduled.deliveryInApp")}</option>
-              {deliveryChannel && !selectedChannelIsAvailable && (
+              {savedTargets.map(item => (
+                <option key={item.ref} value={"ref:" + item.ref}>{item.label} · {item.channel}</option>
+              ))}
+              {deliveryTargetRef && !savedTargets.some(item => item.ref === deliveryTargetRef) && (
+                <option value={"ref:" + deliveryTargetRef}>{t("scheduled.deliveryUnknownTarget")}</option>
+              )}
+              {deliveryChannel && !deliveryTargetRef && !selectedChannelIsAvailable && (
                 <option value={deliveryChannel}>
                   {t("scheduled.deliveryChannelUnavailable", {
                     channel: selectedChannel?.display_name || deliveryChannel,
@@ -626,7 +659,7 @@ export function Scheduled() {
             </select>
             {channelLoadError ? (
               <p className="text-xs text-danger">{t("scheduled.deliveryChannelsLoadFailed")}</p>
-            ) : configuredDeliveryChannels.length === 0 && !deliveryChannel ? (
+            ) : configuredDeliveryChannels.length === 0 && !savedTargets.length && !deliveryChannel ? (
               <p className={hintClass}>{t("scheduled.deliveryNoChannels")}</p>
             ) : (
               <p className={hintClass}>{t("scheduled.deliveryHint")}</p>
@@ -638,9 +671,9 @@ export function Scheduled() {
             </label>
             <input
               id="scheduled-delivery-target"
-              type={targetInputType}
-              disabled={!deliveryChannel}
-              value={deliveryTarget}
+              type={deliveryTargetRef ? "text" : targetInputType}
+              disabled={!deliveryChannel || !!deliveryTargetRef}
+              value={deliveryTargetRef ? (savedTargets.find(x => x.ref === deliveryTargetRef)?.label ?? t("scheduled.deliveryUnknownTarget")) : deliveryTarget}
               onChange={(e) => {
                 setDeliveryTarget(e.target.value);
                 setDeliveryTargetRef(null);
@@ -652,7 +685,7 @@ export function Scheduled() {
               }
               className={fieldClass}
             />
-            {deliveryChannel && targetSuggestions.length > 0 && (
+            {deliveryChannel && !deliveryTargetRef && targetSuggestions.length > 0 && (
               <select
                 aria-label={t("scheduled.deliveryKnownTargetLabel")}
                 value=""
@@ -792,7 +825,10 @@ export function Scheduled() {
               const status = statusLabel(run);
               const zone = displayZone(run);
               return (
-                <li key={run.id} className="flex flex-wrap items-start gap-3 p-4">
+                <li key={run.id} ref={run === target ? linkedJob : undefined}
+                  tabIndex={run === target ? -1 : undefined}
+                  className={cn("flex flex-wrap items-start gap-3 p-4",
+                    run === target && "border-s-2 border-primary bg-primary/5")}>
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       {run.title && <span className="font-semibold">{run.title}</span>}
@@ -853,7 +889,9 @@ export function Scheduled() {
                               : hintClass
                           }
                         >
-                          {t(`scheduled.delivery_${run.delivery_status}`, {
+                          {["unknown", "partial", "revoked"].includes(run.delivery_status)
+                            ? t(`notices.${run.delivery_status as "unknown" | "partial" | "revoked"}`)
+                            : t(`scheduled.delivery_${run.delivery_status}`, {
                             channel:
                               channelStatus[run.delivery_channel]?.display_name ||
                               run.delivery_channel,

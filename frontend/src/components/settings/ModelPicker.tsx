@@ -6,6 +6,7 @@ interface ModelPickerProps {
   options: string[];
   labels?: Record<string, string>;
   onChange: (value: string) => void;
+  onOpen?: () => void;
   ariaLabel: string;
   optionsAriaLabel: string;
 }
@@ -15,6 +16,7 @@ export function ModelPicker({
   options,
   labels = {},
   onChange,
+  onOpen,
   ariaLabel,
   optionsAriaLabel,
 }: ModelPickerProps) {
@@ -33,6 +35,7 @@ export function ModelPicker({
   }, []);
 
   const openList = () => {
+    if (!open) onOpen?.();
     setOpen(true);
     setActiveIndex(uniqueOptions.indexOf(value));
   };

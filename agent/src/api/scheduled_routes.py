@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from starlette.responses import Response
 
 from src.config.accessor import get_env_config
+from src.notifications.briefings import active as active_briefing
 from src.scheduled_research.models import contains_pdf_password
 
 if TYPE_CHECKING:
@@ -198,7 +199,6 @@ def _get_scheduled_research_executor():
             enabled=_scheduled_research_scheduler_enabled(),
             briefing_reader=_read_scheduled_briefing,
             usage_reader=_research_tokens,
-            channel_sender=_send_scheduled_briefing,
             internal_dispatcher=resolve_scheduled_internal_callable,
         )
     return _scheduled_research_executor
@@ -493,7 +493,14 @@ def _job_to_response(job: ScheduledResearchJob) -> "ScheduledRunResponse":
         The response model for that job.
     """
     payload = job.to_dict()
-    delivery = payload.pop("delivery", {}) or {}
+    from src.notifications.briefings import projection
+
+    payload.pop("delivery", None)
+    if job.delivery_target_ref:
+        # The editor submits the reference. Only legacy manual destinations
+        # need to round-trip their raw address.
+        payload["delivery_target"] = None
+    delivery = projection(job)
     last_verdict = payload.pop("last_verdict", None)
     return ScheduledRunResponse(
         **payload,
@@ -742,7 +749,6 @@ def register_scheduled_routes(
         from src.scheduled_research.executor import next_due
         from src.scheduled_research.models import (
             DeliveryRecord,
-            DeliveryStatus,
             JobStatus,
             is_interval_schedule,
             validate_schedule,
@@ -758,7 +764,7 @@ def register_scheduled_routes(
                 status_code=404, detail=f"scheduled run {job_id} not found"
             )
         guard_system_job_mutation(job.id, job.source_type)
-        if job.status == JobStatus.RUNNING or job.delivery.status == DeliveryStatus.SENDING:
+        if job.status == JobStatus.RUNNING or active_briefing(job):
             raise HTTPException(
                 status_code=409,
                 detail="a running scheduled run or active delivery cannot be edited; retry after it finishes",
@@ -823,13 +829,8 @@ def register_scheduled_routes(
                 status_code=422, detail="the next scheduled run occurs after end_at"
             )
 
-        delivery_fields = {
-            "delivery_channel",
-            "delivery_target",
-            "delivery_target_ref",
-            "protect_pdf",
-        }
-        delivery_requested = bool(delivery_fields & fields)
+        # Rendering options do not authorize changing a saved destination.
+        delivery_requested = bool({"delivery_channel", "delivery_target", "delivery_target_ref"} & fields)
         delivery_channel = job.delivery_channel
         delivery_target = job.delivery_target
         delivery_target_ref = job.delivery_target_ref
@@ -843,6 +844,18 @@ def register_scheduled_routes(
                     resolved = resolve_delivery_target(request.delivery_target_ref)
                 except ValueError as exc:
                     raise HTTPException(status_code=422, detail=str(exc)) from exc
+                # The editor echoes the saved ref even for a prompt-only edit.
+                # A changed address behind that ref needs a new selection.
+                if resolved.ref == job.delivery_target_ref and (
+                    resolved.channel != job.delivery_channel or resolved.target != job.delivery_target
+                ):
+                    raise HTTPException(
+                        status_code=409,
+                        detail=(
+                            "The saved destination has changed. Choose a different destination "
+                            "or save with delivery disabled before selecting this one again."
+                        ),
+                    )
                 delivery_channel = resolved.channel
                 delivery_target = resolved.target
                 delivery_target_ref = resolved.ref
@@ -859,9 +872,12 @@ def register_scheduled_routes(
                 if "delivery_target" in fields:
                     new_target = (request.delivery_target or "").strip()
                     delivery_target = new_target or None
-                # A raw channel/target edit supersedes any prior opaque ref.
-                delivery_target_ref = None
-                delivery_target_label = None
+                # Never convert a hidden address to a raw target by omission.
+                if delivery_channel is None or "delivery_target" in fields:
+                    delivery_target_ref = None
+                    delivery_target_label = None
+                elif "delivery_target_ref" in fields and job.delivery_target_ref:
+                    raise HTTPException(status_code=422, detail="Supply a replacement target or disable delivery")
                 if delivery_channel is None:
                     delivery_target = None
                 elif delivery_target is None:
@@ -912,6 +928,7 @@ def register_scheduled_routes(
             job.project_id = _checked_project_target(request.project_id)
             job.project_note_id = None
         if delivery_changed:
+            job.delivery_revision += 1
             job.delivery_format = delivery_format
             job.protect_pdf = protect_pdf
             job.delivery_channel = delivery_channel
@@ -921,7 +938,10 @@ def register_scheduled_routes(
             # The previous outbox receipt describes the old destination. Clear
             # it rather than presenting that receipt as if it belonged to the
             # newly-authored delivery configuration.
-            job.delivery = DeliveryRecord(session_id=job.delivery.session_id)
+            job.delivery = DeliveryRecord(
+                session_id=job.delivery.session_id,
+                briefing_sha256=job.delivery.briefing_sha256,
+            )
 
         if not store.update_current(job):
             raise HTTPException(status_code=409, detail="Scheduled run changed. Refresh and retry the edit.")

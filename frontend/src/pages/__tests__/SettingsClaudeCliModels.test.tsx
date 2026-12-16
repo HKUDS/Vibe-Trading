@@ -242,6 +242,7 @@ describe("Settings with the claude-cli provider", () => {
     fireEvent.change(screen.getByDisplayValue("Claude Code CLI (local login)"), {
       target: { value: "openrouter" },
     });
+    expect(screen.getByPlaceholderText("Leave blank to keep the current key")).toBeEnabled();
     answer(modelList);
     await new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -250,6 +251,41 @@ describe("Settings with the claude-cli provider", () => {
   });
 });
 
+
+it("restores a saved provider URL while keeping the catalog reset available", async () => {
+  apiMock.getLLMSettings.mockResolvedValue(llmSettings({
+    saved_base_urls: {openrouter: "https://saved.invalid/v1"},
+  }));
+  apiMock.getDataSourceSettings.mockResolvedValue({});
+  apiMock.listLLMModels.mockResolvedValue(modelList);
+  render(<Settings />);
+  fireEvent.change(await screen.findByDisplayValue("Claude Code CLI (local login)"), {
+    target: { value: "openrouter" },
+  });
+  expect(screen.getByDisplayValue("https://saved.invalid/v1")).toBeInTheDocument();
+  fireEvent.click(screen.getByTitle("Use provider defaults"));
+  expect(screen.getByDisplayValue("https://openrouter.ai/api/v1")).toBeInTheDocument();
+});
+
+it("rejects stale discovery even after switching back to the same provider", async () => {
+  vi.clearAllMocks();
+  apiMock.getDataSourceSettings.mockResolvedValue({});
+  apiMock.getLLMSettings.mockResolvedValue(llmSettings());
+  let answer!: (result: typeof modelList) => void;
+  apiMock.listLLMModels.mockImplementationOnce(() => new Promise(resolve => { answer = resolve; }))
+    .mockResolvedValueOnce({ ...modelList, models: ["current-model"] });
+  render(<Settings />);
+  const select = await screen.findByDisplayValue("Claude Code CLI (local login)");
+  await waitFor(() => expect(apiMock.listLLMModels).toHaveBeenCalledTimes(1));
+  fireEvent.change(select, { target: { value: "openrouter" } });
+  fireEvent.change(select, { target: { value: "claude-cli" } });
+  await waitFor(() => expect(apiMock.listLLMModels).toHaveBeenCalledTimes(2));
+  answer(modelList);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  fireEvent.click(screen.getByRole("combobox", { name: "Model" }));
+  expect(screen.getByText("current-model")).toBeInTheDocument();
+  expect(screen.queryByText("claude-sonnet-4-6")).not.toBeInTheDocument();
+});
 
 describe("Settings with Codex OAuth discovery", () => {
   beforeEach(() => {
@@ -260,7 +296,16 @@ describe("Settings with Codex OAuth discovery", () => {
     }));
   });
 
-  it("automatically discovers account models, labels and model-specific efforts", async () => {
+  it("keeps expired OAuth logins untouched until the user requests discovery", async () => {
+    apiMock.getLLMSettings.mockResolvedValue(llmSettings({
+      provider: "openai-codex", model_name: "openai-codex/saved-model", api_key_configured: false,
+    }));
+    render(<Settings />);
+    fireEvent.click(await screen.findByDisplayValue("openai-codex/saved-model"));
+    expect(apiMock.listLLMModels).not.toHaveBeenCalled();
+  });
+
+  it("automatically discovers account models, labels and efforts when the picker opens", async () => {
     apiMock.listLLMModels.mockResolvedValue({
       provider: "openai-codex", models: ["openai-codex/available"], source: "provider",
       model_labels: {"openai-codex/available": "Available model"},
@@ -268,13 +313,14 @@ describe("Settings with Codex OAuth discovery", () => {
       default_effort_levels: {"openai-codex/available": "medium"},
     });
     render(<Settings />);
+    const input = await screen.findByRole("combobox", {name: "Model"});
+    expect(apiMock.listLLMModels).not.toHaveBeenCalled();
+    fireEvent.click(input);
     await waitFor(() => expect(apiMock.listLLMModels).toHaveBeenCalledWith(
       expect.objectContaining({provider: "openai-codex", refresh: false}),
     ));
     expect(await screen.findByText("Loaded 1 available models.")).toBeInTheDocument();
-    const input = screen.getByRole("combobox", {name: "Model"});
     expect(input).toHaveValue("openai-codex/saved-model");
-    fireEvent.click(input);
     fireEvent.click(screen.getByRole("option", {name: /Available model/}));
     expect(input).toHaveValue("openai-codex/available");
     expect(effortOptions()).toEqual(["", "medium", "ultra"]);
@@ -287,8 +333,9 @@ describe("Settings with Codex OAuth discovery", () => {
       source: "default", warning_code: "model_list_unavailable",
     });
     render(<Settings />);
+    const input = await screen.findByRole("combobox", {name: "Model"});
+    fireEvent.click(input);
     await waitFor(() => expect(apiMock.listLLMModels).toHaveBeenCalled());
-    const input = screen.getByRole("combobox", {name: "Model"});
     expect(input).toHaveValue("openai-codex/saved-model");
     fireEvent.change(input, {target: {value: "openai-codex/manual-model"}});
     expect(input).toHaveValue("openai-codex/manual-model");
@@ -308,4 +355,52 @@ it("saves only the explicitly selected Gildata feature for an existing token", a
   await waitFor(() => expect(apiMock.updateDataSourceSettings).toHaveBeenCalledWith(
     expect.objectContaining({ gildata_features: ["fin_query"] }),
   ));
+});
+
+it("limits a model's effort choices only at its official service", async () => {
+  const provider = {
+    ...providers.find((entry) => entry.name === "openrouter")!,
+    ...providerCatalog.find((entry) => entry.name === "moonshot")!,
+  };
+  const settings = llmSettings({
+    provider: provider.name, model_name: "kimi-k3.1-pro", base_url: provider.default_base_url,
+    providers: [provider],
+    effort_rules: { moonshot: { prefixes: ["kimi-k3.1-pro"], hosts: ["api.moonshot.ai"], levels: ["low", "high", "max"] } },
+  });
+  apiMock.getLLMSettings.mockResolvedValue(settings);
+  render(<Settings />);
+  const url = await screen.findByDisplayValue(provider.default_base_url);
+  expect(effortOptions()).toEqual(["", "low", "high", "max"]);
+  fireEvent.change(url, { target: { value: "https://relay.invalid/v1" } });
+  expect(effortOptions()).toEqual(["", "none", "low", "medium", "high", "max"]);
+});
+
+it("drops the backend's old key before replacing an endpoint through Desktop", async () => {
+  vi.clearAllMocks();
+  const provider = providers.find(p => p.name === "openrouter")!;
+  const settings = llmSettings({
+    provider: provider.name, model_name: provider.default_model, api_key_env: provider.api_key_env,
+    api_key_required: true, base_url: provider.default_base_url, api_key_configured: true,
+  });
+  const desktop = { isDesktop: true, setCredential: vi.fn().mockResolvedValue({}), restartBackend: vi.fn() };
+  vi.stubGlobal("vibeDesktop", desktop);
+  try {
+    apiMock.getLLMSettings.mockResolvedValue(settings);
+    apiMock.getDataSourceSettings.mockResolvedValue({});
+    const base = "https://gateway.invalid/v1";
+    apiMock.updateLLMSettings.mockResolvedValue({ ...settings, base_url: base, api_key_configured: false });
+    render(<Settings />);
+    const address = await screen.findByDisplayValue(provider.default_base_url);
+    const form = address.closest("form")!;
+    fireEvent.change(address, { target: { value: base } });
+    fireEvent.change(form.querySelector('input[type="password"]')!, { target: { value: "synthetic-replacement" } });
+    fireEvent.click(form.querySelector('button[type="submit"]')!);
+    await waitFor(() => expect(desktop.restartBackend).toHaveBeenCalled());
+    expect(apiMock.updateLLMSettings).toHaveBeenCalledWith(expect.objectContaining({
+      base_url: base, api_key: undefined, clear_api_key: true,
+    }));
+    expect(desktop.setCredential).toHaveBeenCalledWith(provider.api_key_env, "synthetic-replacement");
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

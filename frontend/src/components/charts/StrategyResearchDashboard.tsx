@@ -8,17 +8,13 @@ import { getChartTheme } from "@/lib/chart-theme";
 import { useThemeDark } from "@/lib/theme-store";
 import type { RunData } from "@/lib/api";
 import { runTrades } from "@/lib/runReports";
+import { annualisationBasis, drawdownSeries, initialCapital, reportMetrics, reportNumber as num } from "@/lib/tearsheet";
 
 const BLUE = "#3676df";
 const DEEP_BLUE = "#2156ae";
 const ORANGE = "#ff8a3d";
 const GREEN = "#3b9b8f";
 const SLATE = "#8f98a6";
-
-function num(value: unknown): number | null {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
-}
 
 function fixed(value: unknown, digits = 2): string {
   const parsed = num(value);
@@ -94,7 +90,7 @@ export function getStrategyReportIdentity(run: RunData): ReportIdentity {
   };
 }
 
-function rollingSharpe(rows: Array<Record<string, string>>, window = 20): Array<number | null> {
+function rollingSharpe(rows: Array<Record<string, string>>, barsPerYear: number, window = 20): Array<number | null> {
   const returns = rows.map((row) => num(row.ret));
   return returns.map((_, index) => {
     if (index + 1 < window) return null;
@@ -106,7 +102,8 @@ function rollingSharpe(rows: Array<Record<string, string>>, window = 20): Array<
     const variance = sample.reduce((sum, value) => sum + (value - mean) ** 2, 0)
       / Math.max(1, sample.length - 1);
     const std = Math.sqrt(variance);
-    return std > 0 ? (mean / std) * Math.sqrt(252) : 0;
+    // Match the engine's zero-dispersion sentinel, including float noise.
+    return std > 1e-12 ? (mean / std) * Math.sqrt(barsPerYear) : 0;
   });
 }
 
@@ -115,7 +112,7 @@ function FigureTitle({ index, title, note }: { index: string; title: string; not
     <div className="border-l-4 border-[#3676df] pl-3">
       <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#3676df]">Figure {index}</p>
       <h3 className="mt-0.5 text-sm font-semibold text-foreground">{title}</h3>
-      <p className="mt-1 text-xs text-muted-foreground">{note}</p>
+      {note && <p className="mt-1 text-xs text-muted-foreground">{note}</p>}
     </div>
   );
 }
@@ -132,12 +129,14 @@ export function StrategyResearchDashboard({ run }: { run: RunData }) {
     if (run.artifacts_equity_csv?.length) return run.artifacts_equity_csv;
     return (run.equity_curve || []).map((row) => ({
       timestamp: row.time,
-      equity: String(row.equity),
+      equity: String(row.equity ?? ""),
       drawdown: String(row.drawdown ?? ""),
     }));
   }, [run.artifacts_equity_csv, run.equity_curve]);
   const trades = runTrades(run);
-  const identity = useMemo(() => getStrategyReportIdentity(run), [run]);
+  const identity = getStrategyReportIdentity(run);
+  const cash = initialCapital(run);
+  const basis = annualisationBasis(run);
 
   useEffect(() => {
     const nodes = [navRef.current, riskRef.current, tradesRef.current];
@@ -160,8 +159,12 @@ export function StrategyResearchDashboard({ run }: { run: RunData }) {
     const dates = equityRows.map(timestamp);
     const equities = equityRows.map((row) => num(row.equity));
     const benchmarks = equityRows.map((row) => num(row.benchmark_equity));
-    const firstEquity = equities.find((value): value is number => value != null && value !== 0) || 1;
-    const firstBenchmark = benchmarks.find((value): value is number => value != null && value !== 0) || 1;
+    // The engine funds both series from the same pre-trade capital. Legacy
+    // curves without that evidence can only show growth from the first close.
+    const equityBase = cash ?? equities[0];
+    const benchmarkBase = cash ?? benchmarks[0];
+    const relative = (value: number | null, base: number | null) =>
+      value != null && base != null && base > 0 ? value / base : null;
 
     navChart.setOption({
       backgroundColor: "transparent",
@@ -171,13 +174,15 @@ export function StrategyResearchDashboard({ run }: { run: RunData }) {
       xAxis: { ...timeAxis, data: dates, boundaryGap: false },
       yAxis: { ...axis, type: "value", axisLabel: { color: theme.textColor, fontSize: 10, formatter: (v: number) => `${v.toFixed(2)}x` } },
       series: [
-        { name: t("runDashboard.seriesStrategy"), type: "line", showSymbol: false, data: equities.map((v) => v == null ? null : v / firstEquity), lineStyle: { color: BLUE, width: 2.5 }, itemStyle: { color: BLUE } },
-        ...(benchmarks.some((value) => value != null) ? [{ name: t("runDashboard.seriesBenchmark"), type: "line", showSymbol: false, data: benchmarks.map((v) => v == null ? null : v / firstBenchmark), lineStyle: { color: SLATE, width: 1.5, type: "dashed" }, itemStyle: { color: SLATE } }] : []),
+        { name: t("runDashboard.seriesStrategy"), type: "line", showSymbol: false, data: equities.map((v) => relative(v, equityBase)), lineStyle: { color: BLUE, width: 2.5 }, itemStyle: { color: BLUE } },
+        ...(benchmarks.some((value) => value != null) ? [{ name: t("runDashboard.seriesBenchmark"), type: "line", showSymbol: false, data: benchmarks.map((v) => relative(v, benchmarkBase)), lineStyle: { color: SLATE, width: 1.5, type: "dashed" }, itemStyle: { color: SLATE } }] : []),
       ],
     });
 
-    const drawdown = equityRows.map((row) => num(row.drawdown));
-    const sharpe = rollingSharpe(equityRows);
+    const drawdown = equityRows.some(row => "drawdown" in row)
+      ? equityRows.map(row => num(row.drawdown))
+      : drawdownSeries(equities, cash);
+    const sharpe = basis ? rollingSharpe(equityRows, basis) : [];
     riskChart.setOption({
       backgroundColor: "transparent",
       tooltip: { trigger: "axis" },
@@ -190,18 +195,29 @@ export function StrategyResearchDashboard({ run }: { run: RunData }) {
       ],
       series: [
         { name: t("runDashboard.seriesDrawdown"), type: "line", showSymbol: false, data: drawdown, lineStyle: { color: ORANGE, width: 2 }, areaStyle: { color: "rgba(255,138,61,.10)" }, itemStyle: { color: ORANGE } },
-        { name: t("runDashboard.seriesRollingSharpe"), type: "line", yAxisIndex: 1, showSymbol: false, connectNulls: false, data: sharpe, lineStyle: { color: GREEN, width: 1.5 }, itemStyle: { color: GREEN } },
+        ...(sharpe.some(v => v != null) ? [{ name: t("runDashboard.seriesRollingSharpe"), type: "line", yAxisIndex: 1, showSymbol: false, connectNulls: false, data: sharpe, lineStyle: { color: GREEN, width: 1.5 }, itemStyle: { color: GREEN } }] : []),
       ],
     });
 
-    const exits = trades.filter((trade) => (num(trade.pnl) || 0) !== 0).slice(-60);
+    const latest = trades.filter(trade => {
+      const pnl = num(trade.pnl);
+      // Entry and rejected option rows carry a zero placeholder.
+      return pnl != null && (pnl !== 0 || trade.event === "exit");
+    }).slice(-60);
     tradeChart.setOption({
       backgroundColor: "transparent",
       tooltip: { trigger: "axis", axisPointer: { type: "shadow" } },
       grid: { left: 18, right: 18, top: 14, bottom: 18, containLabel: true },
-      xAxis: { ...timeAxis, data: exits.map((trade, index) => trade.timestamp || String(index + 1)), axisLabel: { color: theme.textColor, fontSize: 9, hideOverlap: true, formatter: barLabel } },
+      xAxis: { ...timeAxis, data: latest.map((trade, index) => trade.timestamp || String(index + 1)), axisLabel: { color: theme.textColor, fontSize: 9, hideOverlap: true, formatter: barLabel } },
       yAxis: { ...axis, type: "value" },
-      series: [{ type: "bar", barMaxWidth: 12, data: exits.map((trade) => { const value = num(trade.pnl) || 0; return { value, itemStyle: { color: value >= 0 ? GREEN : ORANGE } }; }) }],
+      series: [{
+        name: t("runDashboard.colPnl"),
+        type: "bar", barMaxWidth: 12,
+        data: latest.map(trade => {
+          const value = num(trade.pnl);
+          return { value, itemStyle: { color: (value ?? 0) >= 0 ? GREEN : ORANGE } };
+        }),
+      }],
     });
 
     let frame: number | null = null;
@@ -215,7 +231,7 @@ export function StrategyResearchDashboard({ run }: { run: RunData }) {
       if (frame != null) cancelAnimationFrame(frame);
       charts.forEach((chart) => chart.dispose());
     };
-  }, [dark, equityRows, trades, timeMode]);
+  }, [dark, equityRows, trades, timeMode, cash, basis, t]);
 
   // This dashboard is built around a classic equity-curve backtest. A
   // portfolio-construction / risk-snapshot run (risk_xray, rebalance_notes)
@@ -232,7 +248,7 @@ export function StrategyResearchDashboard({ run }: { run: RunData }) {
     );
   }
 
-  const metrics: Record<string, number> = run.metrics || {};
+  const metrics = reportMetrics(run) ?? {};
   const kpis = [
     [t("runDashboard.kpiTotalReturn"), pct(metrics.total_return), BLUE],
     [t("runDashboard.kpiAnnualReturn"), pct(metrics.annual_return), DEEP_BLUE],
@@ -264,7 +280,7 @@ export function StrategyResearchDashboard({ run }: { run: RunData }) {
           )}
           <div className="mt-5 flex flex-wrap gap-2 text-xs text-muted-foreground">
             {(identity.startDate || identity.endDate) && <span className="inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-background/65 px-2.5 py-1.5"><CalendarRange className="h-3.5 w-3.5 text-[#3676df]" />{identity.startDate || "—"} — {identity.endDate || "—"}</span>}
-            {identity.engine && <span className="inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-background/65 px-2.5 py-1.5"><FlaskConical className="h-3.5 w-3.5 text-[#3676df]" />{identity.engine.toUpperCase()} {t("runDashboard.engine")}</span>}
+            {identity.engine && <span className="inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-background/65 px-2.5 py-1.5"><FlaskConical className="h-3.5 w-3.5 text-[#3676df]" />{`${identity.engine.toUpperCase()} ${t("runDashboard.engine")}`}</span>}
             {identity.source && <span className="inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-background/65 px-2.5 py-1.5"><Database className="h-3.5 w-3.5 text-[#3676df]" />{identity.source}</span>}
           </div>
         </div>
@@ -288,7 +304,40 @@ export function StrategyResearchDashboard({ run }: { run: RunData }) {
 function TradeTable({ rows, timeMode }: { rows: Array<Record<string, string>>; timeMode: BarTimeMode }) {
   const { t } = useTranslation();
   if (!rows.length) return <EmptyData text={t("runDashboard.noTrades")} />;
-  return <div className="max-h-[440px] overflow-auto border border-[#dfe2e7]"><table className="w-full min-w-[760px] text-xs"><thead className="sticky top-0 bg-[#f5f7fa] text-muted-foreground dark:bg-slate-900"><tr><th className="px-3 py-2 text-left">{t("runDashboard.colTime")}</th><th className="px-3 py-2 text-left">{t("runDashboard.colSymbol")}</th><th className="px-3 py-2 text-left">{t("runDashboard.colSide")}</th><th className="px-3 py-2 text-right">{t("runDashboard.colPrice")}</th><th className="px-3 py-2 text-right">{t("runDashboard.colQty")}</th><th className="px-3 py-2 text-right">{t("runDashboard.colPnl")}</th><th className="px-3 py-2 text-left">{t("runDashboard.colReason")}</th></tr></thead><tbody>{rows.map((row, index) => { const pnl = num(row.pnl) || 0; return <tr key={`${row.timestamp}-${row.code}-${index}`} className="border-t border-[#dfe2e7]"><td className="px-3 py-2 font-mono">{row.timestamp ? formatBarTime(row.timestamp, timeMode) : "—"}</td><td className="px-3 py-2 font-mono">{row.code || "—"}</td><td className="px-3 py-2 uppercase">{row.side || "—"}</td><td className="px-3 py-2 text-right font-mono">{fixed(row.price, 4)}</td><td className="px-3 py-2 text-right font-mono">{fixed(row.qty, 4)}</td><td className="px-3 py-2 text-right font-mono font-semibold" style={{ color: pnl > 0 ? GREEN : pnl < 0 ? ORANGE : SLATE }}>{fixed(pnl)}</td><td className="px-3 py-2 text-muted-foreground">{row.reason || "—"}</td></tr>; })}</tbody></table></div>;
+  return (
+    <div className="max-h-[440px] overflow-auto border border-[#dfe2e7]">
+      <table className="w-full min-w-[760px] text-xs">
+        <thead className="sticky top-0 bg-[#f5f7fa] text-muted-foreground dark:bg-slate-900">
+          <tr>
+            <th className="px-3 py-2 text-left">{t("runDashboard.colTime")}</th>
+            <th className="px-3 py-2 text-left">{t("runDashboard.colSymbol")}</th>
+            <th className="px-3 py-2 text-left">{t("runDashboard.colSide")}</th>
+            <th className="px-3 py-2 text-right">{t("runDashboard.colPrice")}</th>
+            <th className="px-3 py-2 text-right">{t("runDashboard.colQty")}</th>
+            <th className="px-3 py-2 text-right">{t("runDashboard.colPnl")}</th>
+            <th className="px-3 py-2 text-left">{t("runDashboard.colReason")}</th>
+          </tr>
+        </thead>
+        <tbody>{rows.map((row, index) => {
+          const pnl = num(row.pnl);
+          const color = pnl == null || pnl === 0 ? SLATE : pnl > 0 ? GREEN : ORANGE;
+          return (
+            <tr key={`${row.timestamp}-${row.code}-${index}`} className="border-t border-[#dfe2e7]">
+              <td className="px-3 py-2 font-mono">{row.timestamp ? formatBarTime(row.timestamp, timeMode) : "—"}</td>
+              <td className="px-3 py-2 font-mono">{row.code || "—"}</td>
+              <td className="px-3 py-2 uppercase">{row.side || "—"}</td>
+              <td className="px-3 py-2 text-right font-mono">{fixed(row.price, 4)}</td>
+              <td className="px-3 py-2 text-right font-mono">{fixed(row.qty, 4)}</td>
+              <td className="px-3 py-2 text-right font-mono font-semibold" style={{ color }}>
+                {pnl == null ? "—" : fixed(pnl)}
+              </td>
+              <td className="px-3 py-2 text-muted-foreground">{row.reason || "—"}</td>
+            </tr>
+          );
+        })}</tbody>
+      </table>
+    </div>
+  );
 }
 
 function MetricTable({ metrics }: { metrics: Record<string, number> }) {

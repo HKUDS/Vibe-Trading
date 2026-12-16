@@ -1,9 +1,9 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
 import { Reports } from "../Reports";
 
 const apiMock = vi.hoisted(() => ({
-  listRuns: vi.fn(),
+  reports: vi.fn(), reportFile: vi.fn(),
 }));
 
 vi.mock("@/lib/api", () => ({
@@ -12,88 +12,130 @@ vi.mock("@/lib/api", () => ({
 
 describe("Reports page", () => {
   beforeEach(() => {
-    apiMock.listRuns.mockReset();
+    apiMock.reports.mockReset();
+    apiMock.reportFile.mockReset();
   });
 
   it("gives a first-time user an actionable path to create a backtest", async () => {
-    apiMock.listRuns.mockResolvedValue([]);
+    apiMock.reports.mockResolvedValue(page([]));
     render(<Reports />, { wrapper: MemoryRouter });
     expect(await screen.findByText("No reports yet")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Start with the research assistant" })).toHaveAttribute("href", "/");
   });
 
-  it("lists backtest reports newest first with Full Report links and skips non-report runs", async () => {
-    apiMock.listRuns.mockResolvedValue([
-      {
-        run_id: "old-report",
-        status: "success",
-        created_at: "2026-06-01T00:00:00Z",
-        prompt: "Old report",
-        codes: ["MSFT"],
-        total_return: 0.05,
-        sharpe: 1.1,
-      },
-      {
-        run_id: "chat-only",
-        status: "success",
-        created_at: "2026-06-03T00:00:00Z",
-        prompt: "No metrics",
-        codes: [],
-      },
-      {
-        run_id: "new-report",
-        status: "success",
-        created_at: "2026-06-04T00:00:00Z",
-        prompt: "New report",
-        codes: ["AAPL"],
-        total_return: 0.12,
-        sharpe: 1.8,
-      },
-    ]);
+  const row = {
+    source: "backtest", run_id: "old-report", variant: "child", version: "abc", report_sha256: "def",
+    status: "unknown", created_at: "2026-06-01T00:00:00Z", prompt: "Old report",
+    codes: ["MSFT"], total_return: 0, sharpe: null, parts: ["metrics", "equity"],
+  };
+  function page(items: unknown[]) {
+    return {items, total: items.length, statuses: ["unknown"], errors: []};
+  }
 
+  it("keeps zero distinct from missing metrics and opens the exact selected child", async () => {
+    apiMock.reports.mockResolvedValue(page([row]));
     render(<Reports />, { wrapper: MemoryRouter });
-
-    expect(await screen.findByText("Backtest Report Library")).toBeInTheDocument();
-    expect(apiMock.listRuns).toHaveBeenCalledWith(100);
-    expect(screen.queryByText("chat-only")).not.toBeInTheDocument();
-    const reportRunLinks = screen.getAllByRole("link", { name: /-report$/ });
-    expect(reportRunLinks[0]).toHaveAttribute("href", "/runs/new-report");
-    expect(reportRunLinks[1]).toHaveAttribute("href", "/runs/old-report");
-    const fullReportLinks = screen.getAllByRole("link", { name: "Full Report" });
-    expect(fullReportLinks[0]).toHaveAttribute("href", "/runs/new-report");
-    expect(fullReportLinks[1]).toHaveAttribute("href", "/runs/old-report");
-    expect(screen.getByRole("textbox", { name: "Search" })).toBeInTheDocument();
+    expect(await screen.findByText("Old report")).toBeVisible();
+    expect(screen.getByRole("link", {name: "Full Report"})).toHaveAttribute("href",
+      "/runs/old-report?version=abc&report_sha256=def&variant=child");
+    expect(screen.getByText(/0\.00%/)).toBeVisible();
+    expect(screen.getByText("-")).toBeVisible();
     expect(screen.getByRole("combobox", { name: "Status" })).toBeInTheDocument();
+    apiMock.reportFile.mockRejectedValue(new Error("409"));
+    fireEvent.change(screen.getByRole("combobox", {name: "Export"}), {target: {value: "equity"}});
+    fireEvent.click(screen.getByRole("button", {name: "Export"}));
+    expect(await screen.findByText(/Export failed/)).toBeVisible();
+    expect(apiMock.reportFile).toHaveBeenCalledWith(row, "equity");
   });
 
-  it("filters reports by search text", async () => {
-    apiMock.listRuns.mockResolvedValue([
-      {
-        run_id: "aapl-report",
-        status: "success",
-        created_at: "2026-06-04T00:00:00Z",
-        prompt: "Apple strategy",
-        codes: ["AAPL"],
-        total_return: 0.12,
-      },
-      {
-        run_id: "msft-report",
-        status: "success",
-        created_at: "2026-06-03T00:00:00Z",
-        prompt: "Microsoft strategy",
-        codes: ["MSFT"],
-        total_return: 0.08,
-      },
-    ]);
+  it("pins a Desk report when opening its detail view", async () => {
+    apiMock.reports.mockResolvedValue(page([{...row, source: "desk", variant: "", report_sha256: null, parts: ["markdown"]}]));
+    render(<Reports />, {wrapper: MemoryRouter});
+    expect(await screen.findByRole("link", {name: "Full Report"})).toHaveAttribute("href", "/desk/runs/old-report?version=abc");
+  });
 
+  it("returns to the last available page when evidence is withdrawn", async () => {
+    apiMock.reports.mockResolvedValueOnce({...page([row]), total: 31})
+      .mockResolvedValueOnce({...page([]), total: 1})
+      .mockResolvedValueOnce(page([{...row, prompt: "Still available"}]));
     render(<Reports />, { wrapper: MemoryRouter });
-    await screen.findByText("aapl-report");
+    fireEvent.click(await screen.findByRole("button", {name: "Next"}));
+    expect(await screen.findByText("Still available")).toBeVisible();
+    expect(apiMock.reports.mock.calls.map(([q]) => q.get("offset"))).toEqual(["0", "30", "0"]);
+  });
 
-    fireEvent.change(screen.getByRole("textbox", { name: "Search" }), {
-      target: { value: "MSFT" },
+  it("filters across pages and resets the offset before querying", async () => {
+    apiMock.reports.mockImplementation(async (q: URLSearchParams) => {
+      if (q.get("search") === "MSFT" && q.get("offset") === "0") return page([row]);
+      if (q.get("offset") === "30") return {...page([{...row, prompt: "Page two"}]), total: 31};
+      return {...page([{...row, prompt: "Page one"}]), total: 31};
     });
+    render(<Reports />, { wrapper: MemoryRouter });
+    await screen.findByText("Page one");
+    fireEvent.click(screen.getByRole("button", {name: "Next"}));
+    await screen.findByText("Page two");
+    fireEvent.change(screen.getByRole("textbox", {name: "Search"}), {target: {value: "MSFT"}});
+    await screen.findByText("Old report");
+    expect(screen.queryByText("Page two")).toBeNull();
+  });
 
-    expect(screen.queryByText("aapl-report")).not.toBeInTheDocument();
-    expect(screen.getByText("msft-report")).toBeInTheDocument();
+  it("restores filters and page on return, but reloads the current versions", async () => {
+    function Detail() {
+      const location = useLocation();
+      const navigate = useNavigate();
+      return <button onClick={() => navigate(-1)}>Back {location.search}</button>;
+    }
+    let revision = "first";
+    apiMock.reports.mockImplementation(async (q: URLSearchParams) => ({
+      ...page([{ ...row, prompt: `${q.get("search") || "all"} ${q.get("offset")} ${revision}` }]),
+      total: 31,
+    }));
+    render(<MemoryRouter initialEntries={["/reports"]}>
+      <Routes>
+        <Route path="/reports" element={<Reports />} />
+        <Route path="/runs/:id" element={<Detail />} />
+      </Routes>
+    </MemoryRouter>);
+    await screen.findByText("all 0 first");
+    fireEvent.change(screen.getByRole("textbox"), {target: {value: "MSFT"}});
+    await screen.findByText("MSFT 0 first");
+    fireEvent.click(screen.getByRole("button", {name: "Next"}));
+    await screen.findByText("MSFT 30 first");
+    fireEvent.click(screen.getByRole("link", {name: "Full Report"}));
+    const back = await screen.findByRole("button", {name: /Back/});
+    expect(back).not.toHaveTextContent("MSFT");
+    revision = "updated";
+    fireEvent.click(back);
+    expect(await screen.findByText("MSFT 30 updated")).toBeVisible();
+    expect(screen.getByRole("textbox")).toHaveValue("MSFT");
+  });
+
+  it("blocks reversed dates locally and clears the filters within the selected source", async () => {
+    apiMock.reports.mockResolvedValue(page([row]));
+    render(<Reports />, {wrapper: MemoryRouter});
+    await screen.findByText("Old report");
+    fireEvent.click(screen.getByRole("button", { name: "Backtest" }));
+    fireEvent.change(screen.getByLabelText("Start date"), {target: {value: "2026-05-30"}});
+    const count = apiMock.reports.mock.calls.length;
+    fireEvent.change(screen.getByLabelText("End date"), {target: {value: "2026-05-10"}});
+    expect(await screen.findByRole("alert")).toHaveTextContent("Choose an end date");
+    expect(apiMock.reports).toHaveBeenCalledTimes(count);
+    expect(screen.queryByText("Old report")).toBeNull();
+    fireEvent.click(screen.getByRole("button", {name: "Clear filters"}));
+    expect(await screen.findByText("Old report")).toBeVisible();
+    const [params] = apiMock.reports.mock.calls.at(-1)!;
+    expect(params.get("source")).toBe("backtest");
+    expect(params.has("since")).toBe(false);
+    expect(params.has("until")).toBe(false);
+  });
+
+  it("uses server-side source filtering for reports without metrics", async () => {
+    apiMock.reports.mockImplementation(async (q: URLSearchParams) => q.get("source") === "agent"
+      ? page([{...row, prompt: "Memo", source: "agent", parts: ["pdf"]}]) : page([]));
+    render(<Reports />, { wrapper: MemoryRouter });
+    await screen.findByText("No reports yet");
+    fireEvent.click(screen.getByRole("button", {name: "Agent"}));
+    expect(await screen.findByText("Memo")).toBeInTheDocument();
+    expect(screen.getByRole("option", {name: "PDF"})).toBeVisible();
   });
 });

@@ -2221,20 +2221,31 @@ class FeishuChannel(BaseChannel):
                 )
 
         message_ids: list[str] = []
-        for message_type, payload in payloads:
-            message_id = await loop.run_in_executor(
-                None,
-                self._send_message_sync,
-                receive_id_type,
-                msg.chat_id,
-                message_type,
-                payload,
-            )
-            if not message_id:
-                raise RuntimeError(
-                    f"Feishu did not acknowledge {message_type} message delivery"
+        try:
+            for message_type, payload in payloads:
+                message_id = await loop.run_in_executor(
+                    None,
+                    self._send_message_sync,
+                    receive_id_type,
+                    msg.chat_id,
+                    message_type,
+                    payload,
                 )
-            message_ids.append(message_id)
+                if not message_id:
+                    raise RuntimeError(
+                        f"Feishu did not acknowledge {message_type} message delivery"
+                    )
+                message_ids.append(message_id)
+        except asyncio.CancelledError:
+            if message_ids:
+                msg.metadata["_confirmed_parts"] = len(message_ids)
+            raise
+        except Exception:
+            if message_ids:
+                from src.channels.delivery import DeliveryFailure
+
+                raise DeliveryFailure("partial", confirmed=len(message_ids)) from None
+            raise
         return DeliveryReceipt(
             status="sent",
             provider_message_id=message_ids[-1],

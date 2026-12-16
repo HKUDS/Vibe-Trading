@@ -781,6 +781,16 @@ export interface SoftwareUpdate {
   recovery?: string;
 }
 
+async function reportFile(row: Pick<PublishedReport, "source" | "run_id" | "variant" | "version">, part: ReportPart) {
+  const params = new URLSearchParams({ version: row.version, part, variant: row.variant });
+  const path = `/api/reports/${row.source}/${encodeURIComponent(row.run_id)}/export?${params}`;
+  return performRequest(path, { headers: authHeaders() }, (response) => response.blob());
+}
+
+function publishedDeskReport(id: string, version: string) {
+  return reportFile({ source: "desk", run_id: id, variant: "", version }, "markdown");
+}
+
 export const api = {
   dataScans: () => request<ScanJob[]>("/data/scans"),
   createDataScan: (spec: HistorySpec) => request<ScanJob>("/data/scans", { method: "POST", body: JSON.stringify(spec) }),
@@ -896,21 +906,22 @@ export const api = {
     request<{ status: string; proposal: RebalanceProposal }>("/api/portfolio/rebalance", { method: "POST", body: JSON.stringify({ snapshot_id: snapshotId, target_weights: targetWeights }) }),
   getPortfolioHistory: (limit = 180) =>
     request<{ status: string; history: PortfolioHistoryPoint[] }>(`/api/portfolio/history?limit=${encodeURIComponent(String(limit))}`),
-  downloadPortfolioCsv: async () => {
-    return performRequest("/api/portfolio/export.csv", { headers: authHeaders() }, (response) => response.blob());
+  downloadPortfolioCsv: async (snapshotId: string) => {
+    return performRequest("/api/portfolio/export.csv?snapshot_id=" + encodeURIComponent(snapshotId), { headers: authHeaders() }, (response) => response.blob());
   },
+  reports: (query: URLSearchParams, signal?: AbortSignal) =>
+    request<ReportPage>(`/api/reports?${query}`, { signal }),
+  reportFile,
   listRuns: (limit?: number) => request<RunListItem[]>(`/runs${limit ? `?limit=${encodeURIComponent(String(limit))}` : ""}`),
-  getRun: (id: string, params: RunDetailParams = {}) => {
-    const q = new URLSearchParams();
-    if (params.chart_payload) q.set("chart_payload", params.chart_payload);
-    if (params.chart_symbol) q.set("chart_symbol", params.chart_symbol);
-    const qs = q.toString();
-    return request<RunData>(`/runs/${id}${qs ? `?${qs}` : ""}`);
-  },
+  getRun: (id: string, params: RunDetailParams = {}) =>
+    request<RunData>(`/runs/${encodeURIComponent(id)}${reportQuery(params)}`),
   getRunPreview: (id: string) => request<RunPreview>(`/runs/${id}/preview`),
-  getRunCode: (id: string) => request<Record<string, string>>(`/runs/${id}/code`),
-  getRunFactor: (id: string) => request<FactorReportPayload>(`/runs/${id}/factor`),
-  getRunAttribution: (id: string) => request<AttributionResponse>(`/runs/${encodeURIComponent(id)}/attribution`),
+  getRunCode: (id: string, pin?: string, result?: RunDetailParams) =>
+    request<Record<string, string>>(`/runs/${encodeURIComponent(id)}/code${reportQuery({...result, report_sha256: pin})}`),
+  getRunFactor: (id: string, scope?: RunDetailParams) =>
+    reportPart<FactorReportPayload>(id, "factor", scope),
+  getRunAttribution: (id: string, scope?: RunDetailParams) =>
+    reportPart<AttributionResponse>(id, "attribution", scope),
   getRunPine: (id: string) => request<PineScriptResult>(`/runs/${id}/pine`),
   listSessions: () => request<SessionItem[]>("/sessions", undefined, METADATA_TIMEOUT_MS),
   // Web chat attaches to a research project on the first research save (#2518).
@@ -1041,9 +1052,12 @@ export const api = {
       return request<DeskEvidence>(`/api/desk/runs/${encodeURIComponent(id)}/evidence?${params}`);
     },
     debates: (id: string) => request<DeskDebate[]>(`/api/desk/runs/${encodeURIComponent(id)}/debates`),
-    download: async (id: string) => {
-      const blob = await performRequest(`/api/desk/runs/${encodeURIComponent(id)}/report`, { headers: authHeaders() },
-        (response) => response.blob());
+    published: async (id: string, version: string) => (await publishedDeskReport(id, version)).text(),
+    download: async (id: string, version?: string) => {
+      const blob = version !== undefined
+        ? await publishedDeskReport(id, version)
+        : await performRequest(`/api/desk/runs/${encodeURIComponent(id)}/report`, { headers: authHeaders() },
+          (response) => response.blob());
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
@@ -1363,6 +1377,7 @@ export interface LLMProviderOption {
 }
 
 export interface LLMSettings {
+  effort_rules?: Record<string, { prefixes: string[]; hosts: string[]; levels: string[] }>;
   provider: string;
   model_name: string;
   base_url: string;
@@ -1377,6 +1392,7 @@ export interface LLMSettings {
   sse_timeout_seconds: number;
   env_path: string;
   providers: LLMProviderOption[];
+  saved_base_urls?: Record<string, string>;
 }
 
 export interface UpdateLLMSettingsRequest {
@@ -1578,6 +1594,7 @@ export interface ChannelPutResult {
 }
 
 export type ChannelTestBody = {
+  smtp_only?: boolean;
   config?: Record<string, unknown>;
 } & {
   [clearFlag: `clear_${string}`]: boolean | undefined;
@@ -1594,6 +1611,7 @@ export interface ChannelTestResult {
 // --- Types matching backend API contracts ---
 
 export interface RunListItem {
+  report_sha256?: string | null;
   run_id: string;
   status: string;
   created_at: string;
@@ -1605,7 +1623,45 @@ export interface RunListItem {
   end_date?: string;
 }
 
+export type ReportSource = "backtest" | "desk" | "portfolio" | "agent";
+export type ReportPart = "metrics" | "trades" | "equity" | "positions" | "targets" | "pdf" | "markdown" | "analysis";
+export interface PublishedReport extends RunListItem {
+  source: ReportSource;
+  variant: string;
+  version: string;
+  parts: ReportPart[];
+}
+export interface ReportPage {
+  items: PublishedReport[];
+  total: number;
+  errors: ReportSource[];
+  statuses: string[];
+}
+
+async function reportPart<T>(run: string, part: string, scope?: RunDetailParams, refresh = false) {
+  const query = new URLSearchParams(reportQuery(scope));
+  if (refresh) query.set("refresh", "1");
+  const qs = query.size ? "?" + query : "";
+  try {
+    return await request<T>(`/runs/${encodeURIComponent(run)}/${part}${qs}`);
+  } catch (error) {
+    if (scope && error instanceof ApiError && error.status === 409) {
+      throw new ApiError(i18n.t("projects.changedEvidence"), error.status, error.code);
+    }
+    throw error;
+  }
+}
+
+function reportQuery(params?: RunDetailParams) {
+  const q = new URLSearchParams();
+  for (const [key, value] of Object.entries(params ?? {})) if (value != null) q.set(key, value);
+  return q.size ? "?" + q : "";
+}
+
 export interface RunDetailParams {
+  version?: string;
+  variant?: string;
+  report_sha256?: string;
   chart_payload?: "summary";
   chart_symbol?: string;
 }
@@ -1982,9 +2038,8 @@ export interface SectorMapResponse {
  * Uses the same auth-header + error-envelope conventions as every other
  * fetcher in this module (via the shared `request` helper).
  */
-export function fetchRunSectorMap(runId: string, refresh?: boolean): Promise<SectorMapResponse> {
-  const qs = refresh ? "?refresh=1" : "";
-  return request<SectorMapResponse>(`/runs/${encodeURIComponent(runId)}/positions/sectors${qs}`);
+export function fetchRunSectorMap(runId: string, refresh?: boolean, scope?: RunDetailParams): Promise<SectorMapResponse> {
+  return reportPart<SectorMapResponse>(runId, "positions/sectors", scope, refresh);
 }
 
 export interface RunCardToolTrace {
@@ -2006,6 +2061,7 @@ export interface RunCardCitation {
 }
 
 export interface RunCard {
+  annualisation?: {bars_per_year: number | null};
   schema_version?: string;
   generated_at?: string;
   run_dir?: string;

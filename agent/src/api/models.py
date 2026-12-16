@@ -46,6 +46,7 @@ class RunInfo(BaseModel):
     status: str
     created_at: str
     prompt: Optional[str] = None
+    report_sha256: Optional[str] = None
     total_return: Optional[float] = None
     sharpe: Optional[float] = None
     codes: List[str] = Field(default_factory=list)

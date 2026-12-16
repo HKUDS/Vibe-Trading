@@ -213,6 +213,15 @@ def test_activate_constructs_a_model_with_one_vault_profile(
     assert settings["model_name"] == "alpha-model"
     assert settings["base_url"] == "https://alpha.example/v1"
     assert custom_store.list_public()[0]["active"] is True
+    updated = client.put("/settings/llm", json={
+        "provider": "custom", "model_name": settings["model_name"], "base_url": settings["base_url"],
+        "temperature": 0.1,
+    })
+    assert updated.status_code == 200
+    assert "OPENAI_BASE_URL=" not in (tmp_path / ".env").read_text()
+    restored = get_llm_credentials("openai", "other-model")
+    assert restored["base_url"] == "https://other.example/v1"
+    assert restored["api_key"] == "other-provider-secret"
     with pytest.raises(ValueError, match="new id"):
         custom_store.save(profile_id="alpha", label="Changed", base_url="https://changed.example/v1", model="changed-model", api_key="changed-key")
     assert get_llm_credentials("custom", None)["api_key"] == "alpha-secret"
