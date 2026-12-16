@@ -33,9 +33,6 @@ from src.trading.connectors.binance.shaping import (
     order_to_dict as _order_to_dict,
 )
 from src.trading.connectors.binance.shaping import (
-    to_float as _to_float,
-)
-from src.trading.connectors.binance.shaping import (
     trade_to_dict as _trade_to_dict,
 )
 from src.trading.connectors.binance.usdm import (
@@ -44,6 +41,7 @@ from src.trading.connectors.binance.usdm import (
     assert_exchange_endpoints,
     read_account_observation,
 )
+from src.utils.numeric import optional_float
 
 CONFIG_FILENAME = "binance.json"
 
@@ -310,7 +308,7 @@ def get_positions(config: BinanceConfig | None = None) -> dict[str, Any]:
             )
             for item in payload.get("rows", []) if isinstance(payload, Mapping) else []:
                 asset = str(_obj_get(item, "asset", "")).strip().upper()
-                quantity = _to_float(_obj_get(item, "totalAmount"))
+                quantity = optional_float(_obj_get(item, "totalAmount"))
                 if not asset or not quantity:
                     continue
                 earn_wrappers.add(f"LD{asset}")
@@ -580,8 +578,8 @@ def place_order(
     if qty_given == notional_given:
         return {"status": "error", "error": "provide exactly one of 'quantity' or 'notional'."}
 
-    qty_value = _to_float(quantity) if qty_given else None
-    notional_value = _to_float(notional) if notional_given else None
+    qty_value = optional_float(quantity) if qty_given else None
+    notional_value = optional_float(notional) if notional_given else None
     if qty_given and (qty_value is None or qty_value <= 0):
         return {"status": "error", "error": "quantity must be a positive number."}
     if notional_given and (notional_value is None or notional_value <= 0):
@@ -590,7 +588,7 @@ def place_order(
     if type_clean == "limit":
         if notional_given:
             return {"status": "error", "error": "limit orders require 'quantity', not 'notional'."}
-        price_value = _to_float(limit_price)
+        price_value = optional_float(limit_price)
         if price_value is None or price_value <= 0:
             return {"status": "error", "error": "limit orders require a positive 'limit_price'."}
     else:

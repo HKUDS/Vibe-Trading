@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 from src.trading.connectors._shared import _obj_get
+from src.utils.numeric import optional_float
 
 
 _QUOTE_ASSETS = ("USDT", "USDC", "BUSD", "TUSD", "FDUSD", "BTC", "ETH", "BNB")
@@ -21,13 +22,6 @@ def normalize_symbol(symbol: str) -> str:
     return clean
 
 
-def to_float(value: Any) -> float | None:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
-
-
 def nonzero_balances(balance: Any) -> list[dict[str, Any]]:
     """Extract non-zero per-asset balances from a ccxt balance response."""
     rows: list[dict[str, Any]] = []
@@ -37,14 +31,14 @@ def nonzero_balances(balance: Any) -> list[dict[str, Any]]:
     for asset, detail in balance.items():
         if asset in skip or not isinstance(detail, Mapping):
             continue
-        total = to_float(detail.get("total"))
+        total = optional_float(detail.get("total"))
         if not total:
             continue
         rows.append(
             {
                 "asset": asset,
-                "free": to_float(detail.get("free")),
-                "used": to_float(detail.get("used")),
+                "free": optional_float(detail.get("free")),
+                "used": optional_float(detail.get("used")),
                 "total": total,
             }
         )
