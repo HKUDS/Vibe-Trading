@@ -157,6 +157,25 @@ class _GoalToolBase(FileBoundTool, BaseTool):
         value = str(kwargs.get("session_id") or self._default_session_id or "").strip()
         return value or None
 
+    def _goal_context(
+        self, session_id: str, kwargs: dict[str, Any], *, normalize_ids: bool = True,
+    ) -> tuple[dict[str, Any] | None, str, str]:
+        """Resolve the current snapshot and the requested mutation's target IDs.
+
+        Evidence-tool goal IDs retain their literal spelling. Status/objective mutations
+        already normalize surrounding whitespace before the stale-write check.
+        """
+        snapshot = self._store.get_current_snapshot(session_id)
+        goal_id = str(kwargs.get("goal_id") or "")
+        if normalize_ids:
+            goal_id = goal_id.strip()
+        if not goal_id and snapshot is not None:
+            goal_id = str(snapshot["goal"]["goal_id"])
+        expected_goal_id = str(kwargs.get("expected_goal_id") or goal_id)
+        if normalize_ids:
+            expected_goal_id = expected_goal_id.strip()
+        return snapshot, goal_id, expected_goal_id
+
     def _emit(self, event_type: str, data: dict[str, Any]) -> None:
         """Best-effort host event emission for goal mutations."""
         if self._event_callback is None:
@@ -305,13 +324,9 @@ class UpdateResearchGoalStatusTool(_GoalToolBase):
         if not session_id:
             return _json_error("session_id is required")
         try:
-            snapshot = self._store.get_current_snapshot(session_id)
-            goal_id = str(kwargs.get("goal_id") or "").strip()
+            _, goal_id, expected_goal_id = self._goal_context(session_id, kwargs)
             if not goal_id:
-                if snapshot is None:
-                    return _json_error("no current goal for this session", error_type="not_found")
-                goal_id = str(snapshot["goal"]["goal_id"])
-            expected_goal_id = str(kwargs.get("expected_goal_id") or goal_id).strip()
+                return _json_error("no current goal for this session", error_type="not_found")
             status = GoalStatus(str(kwargs.get("status") or "").strip())
             self._store.update_status(
                 session_id=session_id,
@@ -369,13 +384,9 @@ class UpdateResearchGoalTool(_GoalToolBase):
         if objective is None and ui_summary is None:
             return _json_error("objective or ui_summary is required")
         try:
-            snapshot = self._store.get_current_snapshot(session_id)
-            goal_id = str(kwargs.get("goal_id") or "").strip()
+            _, goal_id, expected_goal_id = self._goal_context(session_id, kwargs)
             if not goal_id:
-                if snapshot is None:
-                    return _json_error("no current goal for this session", error_type="not_found")
-                goal_id = str(snapshot["goal"]["goal_id"])
-            expected_goal_id = str(kwargs.get("expected_goal_id") or goal_id).strip()
+                return _json_error("no current goal for this session", error_type="not_found")
             self._store.update_goal(
                 session_id=session_id,
                 goal_id=goal_id,
@@ -502,12 +513,11 @@ class AddGoalEvidenceTool(_GoalToolBase):
         if not session_id:
             return _json_error("session_id is required")
         try:
-            snapshot = self._store.get_current_snapshot(session_id)
+            snapshot, goal_id, expected_goal_id = self._goal_context(
+                session_id, kwargs, normalize_ids=False,
+            )
             if snapshot is None:
                 return _json_error("no current goal for this session", error_type="not_found")
-
-            goal_id = str(kwargs.get("goal_id") or snapshot["goal"]["goal_id"])
-            expected_goal_id = str(kwargs.get("expected_goal_id") or goal_id)
             criterion_id = str(kwargs.get("criterion_id") or "").strip() or None
             if criterion_id is None and kwargs.get("criterion_index") is not None:
                 index = int(kwargs["criterion_index"])

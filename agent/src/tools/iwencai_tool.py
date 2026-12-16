@@ -16,11 +16,13 @@ perform.
 
 from __future__ import annotations
 
+
 import json
 import logging
 from typing import Any
 
 from backtest.loaders._http import resolve_min_interval, throttled_get_json
+from src.tools.tool_errors import tool_error
 from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
 from src.config.accessor import get_env_config
@@ -243,14 +245,4 @@ class IWenCaiSearchTool(BaseTool):
             ensure_ascii=False,
         )
 
-    @staticmethod
-    def _error(message: str) -> str:
-        """Render a failure envelope as a JSON string.
-
-        Args:
-            message: Human-readable error text.
-
-        Returns:
-            ``{"ok": false, "error": message}`` as a JSON string.
-        """
-        return json.dumps({"ok": False, "error": message}, ensure_ascii=False)
+    _error = staticmethod(tool_error)

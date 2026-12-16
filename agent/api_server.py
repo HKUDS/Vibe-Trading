@@ -40,7 +40,6 @@ from src.api.security import (  # noqa: F401, E402
     _SAFE_BROWSER_METHODS,
     _apply_security_headers,
     _auth_credential_from_header_or_query,
-    _configured_api_key,
     _consume_sse_ticket,
     _default_gateway_ips,
     _host_without_port,
@@ -67,9 +66,6 @@ from src.api.security import (  # noqa: F401, E402
     require_local_or_auth,
     require_settings_write_auth,
 )
-
-_API_KEY = _configured_api_key()
-
 
 from src.api.models import (  # noqa: F401, E402
     Artifact,

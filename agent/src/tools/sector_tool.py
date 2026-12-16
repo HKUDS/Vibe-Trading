@@ -19,12 +19,14 @@ and bans bursting clients). Membership covers A-shares (``.SH`` / ``.SZ`` /
 
 from __future__ import annotations
 
+
 import json
 import logging
 from typing import Any
 
 from backtest.engines._market_hooks import _detect_market
 from backtest.loaders.eastmoney_client import get_json, resolve_secid
+from src.tools.tool_errors import tool_error as _error
 from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
 
@@ -52,18 +54,6 @@ _RANKING_FS = "m:90+t:2"
 _MAX_RANKING = 100
 _DEFAULT_RANKING = 30
 _VALID_MODES = ("membership", "ranking")
-
-
-def _error(message: str) -> str:
-    """Build the failure envelope as a JSON string.
-
-    Args:
-        message: Human-readable error description.
-
-    Returns:
-        A ``{"ok": false, "error": ...}`` JSON string.
-    """
-    return json.dumps({"ok": False, "error": message}, ensure_ascii=False)
 
 
 def _as_float(value: Any) -> float | None:

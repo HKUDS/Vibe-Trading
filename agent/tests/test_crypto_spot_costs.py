@@ -11,8 +11,8 @@ from backtest.runner import _create_market_engine
 
 @pytest.mark.parametrize("source", ["okx", "ccxt", "yfinance", "local"])
 def test_spot_runner_preserves_commission_without_default_funding(source):
-    config = {"initial_cash": 10000, "commission": 0.001, "slippage": 0.0}
-    engine = _create_market_engine(source, config, ["BTC-USDT"])
+    config = {"source": source, "initial_cash": 10000, "commission": 0.001, "slippage": 0.0}
+    engine = _create_market_engine(config, ["BTC-USDT"])
     dates = pd.date_range("2026-01-01", periods=4, freq="D")
     bars = pd.DataFrame({k: [100.0] * 4 for k in ("open", "high", "low", "close")}, index=dates)
     engine._execute_bars(dates, {"BTC-USDT": bars}, pd.DataFrame({"BTC-USDT": bars["close"]}),

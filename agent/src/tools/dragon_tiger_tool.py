@@ -14,11 +14,13 @@ top buy/sell brokerage seats.
 
 from __future__ import annotations
 
+
 import json
 import logging
 from typing import Any
 
 from backtest.loaders import eastmoney_client
+from src.tools.tool_errors import tool_error
 from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
 from src.tools import tushare_fallbacks
@@ -339,14 +341,4 @@ class DragonTigerTool(BaseTool):
                 data["seat_reasons_omitted"] = len(groups) - kept
         return data
 
-    @staticmethod
-    def _error(message: str) -> str:
-        """Render a failure envelope as a JSON string.
-
-        Args:
-            message: Human-readable error text.
-
-        Returns:
-            ``{"ok": false, "error": message}`` as a JSON string.
-        """
-        return json.dumps({"ok": False, "error": message}, ensure_ascii=False)
+    _error = staticmethod(tool_error)

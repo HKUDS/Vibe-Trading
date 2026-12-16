@@ -29,7 +29,7 @@ from backtest.runner import _create_market_engine
 @pytest.mark.parametrize("local", [False, True])
 def test_contract_reaches_runner_pricing(symbol, product, multiplier, commission, local):
     symbol = f"local:{symbol.lower()}" if local else symbol
-    engine = _create_market_engine("local", {"codes": [symbol]}, [symbol])
+    engine = _create_market_engine({"source": "local", "codes": [symbol]}, [symbol])
     assert isinstance(engine, GlobalFuturesEngine)
     assert _detect_market(symbol) == "futures"
     assert code_currency(symbol) == "USD"
@@ -51,7 +51,7 @@ def test_contract_reaches_runner_pricing(symbol, product, multiplier, commission
 
 @pytest.mark.parametrize("symbol", ["M6E=F", "M6EZ4", "M6EZ2026.CME"])
 def test_unlisted_digit_product_is_reported_without_invented_pricing(symbol):
-    engine = _create_market_engine("local", {}, [symbol])
+    engine = _create_market_engine({"source": "local"}, [symbol])
     assert isinstance(engine, GlobalFuturesEngine)
     assert _extract_product(symbol) == "M6E"
     engine.get_contract_multiplier(symbol)

@@ -41,6 +41,7 @@ from typing import Any
 import requests
 
 from backtest.loaders import eastmoney_client
+from src.tools.tool_errors import tool_error
 from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
 
@@ -360,14 +361,6 @@ class SouthboundFlowTool(BaseTool):
                 ensure_ascii=False,
             )
 
-        return json.dumps(
-            {
-                "ok": False,
-                "error": (
-                    "southbound flow unavailable: eastmoney datacenter "
+        return tool_error("southbound flow unavailable: eastmoney datacenter "
                     f"({'failed: ' + eastmoney_error if eastmoney_error else 'empty'})"
-                    "; HKEX official daily statistics unavailable"
-                ),
-            },
-            ensure_ascii=False,
-        )
+                    "; HKEX official daily statistics unavailable")

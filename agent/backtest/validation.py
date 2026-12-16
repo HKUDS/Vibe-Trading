@@ -593,10 +593,8 @@ def _saved_bars_per_year(config: Dict[str, Any], equity: pd.Series, run_dir: Pat
     codes = [code for code in config.get("codes") or [] if isinstance(code, str) and code]
     if not codes:
         return 252
-    from backtest.runner import _annualisation_bars, _detect_market
+    from backtest.runner import _annualisation_bars
 
-    if len({_detect_market(code) for code in codes}) > 1:
-        return None
     return _annualisation_bars(
         config.get("interval", "1D"), {codes[0]: equity.to_frame()}, codes
     )

@@ -34,6 +34,7 @@ import math
 from decimal import Context, Decimal, ROUND_HALF_EVEN
 from typing import Any
 
+from src.tools.tool_errors import status_error
 from src.agent.tools import BaseTool
 
 _CTX = Context(prec=28, rounding=ROUND_HALF_EVEN)
@@ -57,7 +58,7 @@ _AST_UNARYOPS = {
 
 def _err(msg: str) -> str:
     """Build the standard error JSON envelope."""
-    return json.dumps({"status": "error", "error": msg}, ensure_ascii=False)
+    return status_error(msg)
 
 
 def _exact(value: Any) -> Decimal:

@@ -31,6 +31,7 @@ from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
 
 from src.api._compat import _api_host
+from src.api.security import _configured_api_key
 
 logger = logging.getLogger(__name__)
 
@@ -218,7 +219,6 @@ def register_system_routes(
 
     _security = host._security
     _require_shutdown_authorization = host._require_shutdown_authorization
-    _configured_api_key = host._configured_api_key
     require_auth = host.require_auth
     _app_version = app_version if app_version is not None else host.APP_VERSION
 

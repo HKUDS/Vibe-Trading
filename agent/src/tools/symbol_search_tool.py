@@ -24,12 +24,14 @@ recorded under ``sources`` and the surviving candidates still return.
 
 from __future__ import annotations
 
+
 import json
 import logging
 import re
 from typing import Any, Dict, List, Optional
 
 from backtest.loaders import eastmoney_client, sec_edgar_client, yahoo_client
+from src.tools.tool_errors import tool_error as _error
 from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
 from src.market_data import FIAT_CODES, canonical_fx_pair
@@ -1039,8 +1041,3 @@ def _enrich_us_cik(
                 continue
         out.append(candidate)
     return out, status
-
-
-def _error(message: str) -> str:
-    """Render a failure envelope as a JSON string."""
-    return json.dumps({"ok": False, "error": message}, ensure_ascii=False)

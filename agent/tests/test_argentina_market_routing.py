@@ -35,9 +35,9 @@ def test_argentina_fallback_chain_is_yahoo_first() -> None:
 def test_argentina_backtest_routes_to_the_byma_engine() -> None:
     from backtest.engines.argentina_equity import ArgentinaEquityEngine
 
-    assert isinstance(_create_market_engine("yahoo", {}, ["GGAL.BA"]), ArgentinaEquityEngine)
+    assert isinstance(_create_market_engine({"source": "yahoo"}, ["GGAL.BA"]), ArgentinaEquityEngine)
 
 
 def test_ba_codes_cannot_share_a_composite_pool_with_other_markets() -> None:
     with pytest.raises(ValueError, match="cannot share a composite pool"):
-        _create_market_engine("yahoo", {}, ["GGAL.BA", "AAPL.US"])
+        _create_market_engine({"source": "yahoo"}, ["GGAL.BA", "AAPL.US"])

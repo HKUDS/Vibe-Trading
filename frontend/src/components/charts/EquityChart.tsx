@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import i18n from "@/i18n";
 import type { EquityPoint } from "@/lib/api";
-import { crosshairTooltip, getChartTheme } from "@/lib/chart-theme";
+import { chartLegendAndToolbox, crosshairTooltip, getChartTheme } from "@/lib/chart-theme";
 import { abbreviateNum } from "@/lib/formatters";
 import { escapeHtml } from "@/lib/escapeHtml";
 import { useChartLifecycle } from "@/hooks/useChartLifecycle";
@@ -45,15 +45,7 @@ export function EquityChart({ data, height = 300, drawdownZones }: Props) {
           return html;
         },
       },
-      toolbox: {
-        feature: {
-          saveAsImage: { title: "Save" },
-          restore: { title: "Reset" },
-        },
-        right: 8, top: 0,
-        iconStyle: { borderColor: t.textColor },
-      },
-      legend: { data: ["Equity", "Drawdown%"], textStyle: { color: t.textColor, fontSize: 11 }, right: 60, top: 4 },
+      ...chartLegendAndToolbox(t, ["Equity", "Drawdown%"]),
       grid: [
         { left: 8, right: 8, top: 36, height: "56%", containLabel: true },
         { left: 8, right: 8, top: "68%", height: "20%", containLabel: true },

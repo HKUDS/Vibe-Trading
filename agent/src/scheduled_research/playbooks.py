@@ -44,9 +44,9 @@ from src.scheduled_research.models import (
     JobStatus,
     ScheduledResearchJob,
     validate_schedule,
-    validate_timezone,
     validate_timezone_shape,
 )
+from src.scheduling.triggers import first_run_at
 
 _PLAYBOOK_DIR_ENV = "VIBE_TRADING_PLAYBOOK_DIR"
 _BUNDLED_DIR = Path(__file__).resolve().parent / "playbooks"
@@ -187,20 +187,9 @@ class ResearchPlaybook:
                 window.
         """
         resolved_schedule = (schedule if schedule is not None else self.suggested_schedule).strip()
-        validate_schedule(resolved_schedule)
         tz = self.suggested_timezone if timezone is _KEEP else timezone
-        validate_timezone(tz)
-
         now = int(time.time() * 1000) if now_ms is None else now_ms
-        if next_run_at is None:
-            next_run_at = now
-            if tz is not None and not resolved_schedule.isdigit():
-                # Imported here, not at module scope: the executor pulls in the
-                # env config and the tool-redaction module (~0.5s), which a CLI
-                # that only lists the catalogue should not pay for.
-                from src.scheduled_research.executor import next_due
-
-                next_run_at = next_due(resolved_schedule, now, tz)
+        next_run_at = first_run_at(resolved_schedule, now, tz, next_run_at=next_run_at)
 
         job_config: Dict[str, Any] = dict(config or {})
         job_config.setdefault("playbook", self.slug)
@@ -322,8 +311,8 @@ def load_playbook_file(path: Path) -> ResearchPlaybook:
     tz = meta.get("suggested_timezone")
     tz = str(tz).strip() or None if tz is not None else None
     # Shape only, not resolution: a bundled zone key that this host's tz
-    # database lacks must not make the whole catalogue unlistable. to_job()
-    # resolves it, the same place POST /scheduled-runs does.
+    # database lacks must not make the whole catalogue unlistable. Cron jobs
+    # resolve it when authored; intervals do not use the timezone.
     validate_timezone_shape(tz)
 
     raw_variables = meta.get("variables") or {}

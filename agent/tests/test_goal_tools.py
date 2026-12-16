@@ -11,6 +11,8 @@ from src.config.accessor import get_env_config
 
 import hashlib
 import json
+
+import pytest
 from pathlib import Path
 
 from src.product.resources.skills import SkillsLoader
@@ -396,3 +398,56 @@ def test_research_goal_skill_is_bundled() -> None:
     assert "add_goal_evidence" in content
     assert "exact `tool_call_id`" in content
     assert "`ev_...::field`" in content
+
+
+@pytest.mark.parametrize("tool_class,args", [
+    (UpdateResearchGoalTool, {"objective": "Review revenue growth."}),
+    (UpdateResearchGoalStatusTool, {"status": "paused"}),
+    (AddGoalEvidenceTool, {"text": "Revenue evidence."}),
+])
+def test_goal_writes_keep_the_original_stale_target(tmp_path, tool_class, args):
+    store = GoalStore(tmp_path / "goals.db")
+    first = store.replace_goal(session_id="s", objective="Review revenue growth.", criteria=["Revenue"])
+    current = store.replace_goal(session_id="s", objective="Review cash flows.", criteria=["Cash flows"])
+    tool = tool_class(roots=FileRoots.from_config(get_env_config().api), default_session_id="s", store=store)
+
+    result = json.loads(tool.execute(goal_id=first.goal_id, **args))
+
+    assert result["error_type"] == "stale_goal"
+    snapshot = store.get_current_snapshot("s")
+    assert snapshot["goal"]["goal_id"] == current.goal_id
+    assert snapshot["goal"]["objective"] == "Review cash flows."
+    assert snapshot["evidence_count"] == 0
+
+
+@pytest.mark.parametrize("tool_class,args,expected", [
+    (UpdateResearchGoalTool, {"objective": "Review revenue growth."}, "ok"),
+    (UpdateResearchGoalStatusTool, {"status": "paused"}, "ok"),
+    (AddGoalEvidenceTool, {"text": "Revenue evidence."}, "error"),
+])
+def test_goal_mutations_preserve_their_id_normalization(tmp_path, tool_class, args, expected):
+    store = GoalStore(tmp_path / "goals.db")
+    current = store.replace_goal(session_id="s", objective="Review revenue growth.", criteria=["Revenue"])
+    tool = tool_class(roots=FileRoots.from_config(get_env_config().api), default_session_id="s", store=store)
+
+    result = json.loads(tool.execute(
+        goal_id=f" {current.goal_id} ", expected_goal_id=current.goal_id, **args,
+    ))
+
+    assert result["status"] == expected
+    if expected == "error":
+        assert result["error_type"] == "stale_goal"
+
+
+@pytest.mark.parametrize("tool_class,args", [
+    (UpdateResearchGoalTool, {"objective": "Review revenue growth."}),
+    (UpdateResearchGoalStatusTool, {"status": "paused"}),
+    (AddGoalEvidenceTool, {"text": "Revenue evidence."}),
+])
+def test_goal_write_without_a_current_goal_stays_not_found(tmp_path, tool_class, args):
+    store = GoalStore(tmp_path / "goals.db")
+    tool = tool_class(roots=FileRoots.from_config(get_env_config().api), default_session_id="s", store=store)
+
+    result = json.loads(tool.execute(**args))
+
+    assert result["error_type"] == "not_found"

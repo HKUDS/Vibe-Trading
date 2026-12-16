@@ -87,11 +87,11 @@ class TestUKFallbackChain:
 
 class TestUKBacktestRouting:
     def test_lse_engine_is_global_equity(self) -> None:
-        engine = _create_market_engine("yahoo", {"initial_cash": 100_000}, ["VOD.L"])
+        engine = _create_market_engine({"source": "yahoo", "initial_cash": 100_000}, ["VOD.L"])
         assert isinstance(engine, GlobalEquityEngine)
 
     def test_lse_engine_gets_uk_submarket(self) -> None:
-        engine = _create_market_engine("yahoo", {"initial_cash": 100_000}, ["VOD.L"])
+        engine = _create_market_engine({"source": "yahoo", "initial_cash": 100_000}, ["VOD.L"])
         assert engine.market == "uk"
 
     def test_auto_source_lse_engine_is_global_equity(self) -> None:
@@ -99,12 +99,12 @@ class TestUKBacktestRouting:
         # must land on GlobalEquity, never CryptoEngine (the silent wrong
         # routing a uk_equity gap used to produce).
         assert _MARKET_TO_SOURCE["uk_equity"] == "yahoo"
-        engine = _create_market_engine("auto", {"initial_cash": 100_000}, ["SHEL.L"])
+        engine = _create_market_engine({"source": "auto", "initial_cash": 100_000}, ["SHEL.L"])
         assert isinstance(engine, GlobalEquityEngine)
         assert engine.market == "uk"
 
     def test_other_lse_name_engine_is_global_equity(self) -> None:
-        engine = _create_market_engine("auto", {"initial_cash": 100_000}, ["BARC.L"])
+        engine = _create_market_engine({"source": "auto", "initial_cash": 100_000}, ["BARC.L"])
         assert isinstance(engine, GlobalEquityEngine)
         assert engine.market == "uk"
 

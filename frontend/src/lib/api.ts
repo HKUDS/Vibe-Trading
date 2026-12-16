@@ -2465,10 +2465,6 @@ export interface HaltLiveResponse {
   sentinel: string;
 }
 
-export interface LiveAuthorizeRequest {
-  broker: string;
-}
-
 export interface LiveAuthorizeResponse {
   broker: string;
   connector_profile: string;

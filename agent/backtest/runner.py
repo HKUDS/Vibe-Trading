@@ -1620,24 +1620,14 @@ def _run_with_signal(
         data_map = _maybe_inject_fundamentals_for_factor_panel(data_map, config)
     signal_engine = make_signal()
 
-    # Annualization bars
-    # Cross-market: use calendar-day annualization (bars_per_year=None)
-    market_types = {_detect_market(c) for c in codes}
-    if len(market_types) > 1:
-        bars_per_year = None
-    else:
-        annualisation_warnings: list[str] = []
-        bars_per_year = _annualisation_bars(
-            interval, data_map, codes, warnings=annualisation_warnings
-        )
-        if annualisation_warnings:
-            config["_run_card_annualisation_warning"] = annualisation_warnings[0]
-    config["_run_card_bars_per_year"] = bars_per_year
-    from backtest.metrics import _market_bars_per_year
+    from backtest.metrics import _bars_for_instruments
 
-    config["_run_card_trading_days"] = (
-        _market_bars_per_year("1D", next(iter(market_types))) if len(market_types) == 1 else 365
-    )
+    annualisation_warnings: list[str] = []
+    bars_per_year = _annualisation_bars(interval, data_map, codes, warnings=annualisation_warnings)
+    if annualisation_warnings:
+        config["_run_card_annualisation_warning"] = annualisation_warnings[0]
+    config["_run_card_bars_per_year"] = bars_per_year
+    config["_run_card_trading_days"] = _bars_for_instruments("1D", codes) or 365
 
     # Every source has already been fetched, sanitized, and enriched above.
     # Reuse that exact snapshot so provider costs and run-card provenance stay
@@ -1657,7 +1647,7 @@ def _run_with_signal(
     if config.get("engine", "daily") == "options":
         from backtest.engines.options_portfolio import run_options_backtest
         return run_options_backtest(config, loader, signal_engine, run_dir, bars_per_year=bars_per_year)
-    market_engine = _create_market_engine(source, config, codes)
+    market_engine = _create_market_engine(config, codes)
     return market_engine.run_backtest(config, loader, signal_engine, run_dir, bars_per_year=bars_per_year)
 
 
@@ -1728,8 +1718,8 @@ def _annualisation_bars(
     data_map: dict,
     codes: List[str],
     warnings: list[str] | None = None,
-) -> int:
-    """Bars per year for a single-market run, checked against the served bars.
+) -> int | None:
+    """Check single-market bar spacing or use elapsed time for mixed markets.
 
     ``interval`` is what the caller asked for, not a fact about what arrived. A
     loader may legitimately serve coarser bars than requested -- the local
@@ -1765,18 +1755,19 @@ def _annualisation_bars(
     Returns:
         Bars per year for the declared interval; for the interval the served
         spacing matches when the two disagree; or the calendar count of a
-        spacing wider than every supported interval.
+        spacing wider than every supported interval. Mixed markets return None.
     """
-    from backtest.metrics import _normalize_interval, _market_bars_per_year
+    from backtest.metrics import _bars_for_instruments, _normalize_interval
 
-    market = _detect_market(codes[0])
+    declared = _bars_for_instruments(interval, codes)
+    if declared is None:
+        return None
 
     def _report(message: str) -> None:
         logger.warning("%s", message)
         if warnings is not None:
             warnings.append(message)
 
-    declared = _market_bars_per_year(interval, market)
     declared_spacing = _INTERVAL_SECONDS.get(_normalize_interval(interval))
     observed = _observed_spacing(data_map, codes)
     if declared_spacing is None or observed is None:
@@ -1811,7 +1802,7 @@ def _annualisation_bars(
         )
         return declared
 
-    resolved = _market_bars_per_year(matched, market)
+    resolved = _bars_for_instruments(matched, codes)
     _report(
         f"interval={interval} declares bars spaced {declared_spacing:.0f}s but the served "
         f"data is spaced {observed:.0f}s; annualising as {matched} ({resolved} bars/year) "
@@ -1821,9 +1812,9 @@ def _annualisation_bars(
     return resolved
 
 
-def _create_market_engine(source: str, config: dict, codes: List[str]):
+def _create_market_engine(config: dict, codes: List[str]):
     """Select real market rules and surface engine-specific unused settings."""
-    engine = _select_market_engine(source, config, codes)
+    engine = _select_market_engine(config, codes)
     warning = _unused_engine_config_warning(config, engine)
     if warning:
         previous = config.get("_run_card_unrecognized_config_warning")
@@ -1833,8 +1824,8 @@ def _create_market_engine(source: str, config: dict, codes: List[str]):
     return engine
 
 
-def _select_market_engine(source: str, config: dict, codes: List[str]):
-    """Select rules by instrument. The source argument is retained for callers."""
+def _select_market_engine(config: dict, codes: List[str]):
+    """Select execution rules by instrument."""
     from backtest.engines.composite import CompositeEngine, _build_rule_engines, _rule_key
 
     if not codes:

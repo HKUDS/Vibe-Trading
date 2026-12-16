@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+
 import json
 import re
 from datetime import date
 
 from typing import Any
 
+from src.tools.tool_errors import tool_error as _error
 from src.agent.tools import BaseTool, FileBoundTool
 from src.market_data import DEFAULT_MAX_ROWS, RAW_ADJUSTMENT, fetch_market_data_json
 from backtest.engines._market_hooks import _detect_market
@@ -54,10 +56,6 @@ def _canonicalize_interval(raw: str) -> str | None:
 _SOURCE_ENUM = sorted(VALID_SOURCES)
 
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-
-
-def _error(message: str) -> str:
-    return json.dumps({"ok": False, "error": message}, ensure_ascii=False)
 
 
 def _valid_iso_date(value: str) -> bool:

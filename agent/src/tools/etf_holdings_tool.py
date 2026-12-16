@@ -85,6 +85,7 @@ ones, not a second stack. No optional package is required.
 
 from __future__ import annotations
 
+
 import csv
 import io
 import json
@@ -99,6 +100,7 @@ from defusedxml import ElementTree as DefusedET
 from backtest.loaders import sec_edgar_client
 from backtest.loaders._http import resolve_min_interval, throttled_get
 from backtest.loaders.eastmoney_client import get_json, resolve_secid
+from src.tools.tool_errors import tool_error as _error
 from src.agent.tools import BaseTool
 from src.data_gateway.reads import public_data_read
 from src.tools._result_paging import fit_records
@@ -215,18 +217,6 @@ _NOTE_LAG = (
     "ETF holdings are disclosed with a lag. 'as_of' is the report period the "
     "holdings belong to, NOT today's portfolio."
 )
-
-
-def _error(message: str) -> str:
-    """Build the failure envelope as a JSON string.
-
-    Args:
-        message: Human-readable error description.
-
-    Returns:
-        A ``{"ok": false, "error": ...}`` JSON string.
-    """
-    return json.dumps({"ok": False, "error": message}, ensure_ascii=False)
 
 
 # ── Symbol / market classification ───────────────────────────────────────────

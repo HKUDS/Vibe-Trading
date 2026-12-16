@@ -6,7 +6,7 @@ from src.tools.path_utils import FileRoots
 
 
 from src.product.tool_policy import ToolPolicy
-from src.config.accessor import get_env_config
+from src.config.accessor import get_env_config, reset_env_config
 
 
 import cli.commands.common as _cmd_common
@@ -26,7 +26,6 @@ import pytest
 
 import src.providers.chat as chat_module
 import src.providers.settings as provider_settings
-from src.config.accessor import reset_env_config
 from src.kernel.contracts import LLMResponse
 from src.providers.chat import ChatLLM
 from src.providers.selection import (
@@ -492,7 +491,6 @@ def test_model_routes_require_auth_when_a_key_is_configured(client, monkeypatch)
 
     sid = _new_session(client)
     monkeypatch.setenv("API_AUTH_KEY", "secret")
-    monkeypatch.setattr(api_server, "_API_KEY", "secret")
     reset_env_config()
     remote = TestClient(api_server.app, client=("203.0.113.10", 50000))
     body = {"provider": "groq", "model": "llama-a"}

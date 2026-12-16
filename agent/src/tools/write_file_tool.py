@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from src.tools.tool_errors import status_error
 from src.agent.tools import BaseTool, FileBoundTool
 from src.tools.path_utils import FileRoots, _resolve_write_path
 from src.tools.redaction import redact_internal_paths
@@ -68,37 +69,19 @@ class WriteFileTool(FileBoundTool, BaseTool):
             or kwargs.get("file")
         )
         if not file_path:
-            return json.dumps(
-                {
-                    "status": "error",
-                    "error": "missing required argument 'path' (string): the file path relative to run_dir",
-                },
-                ensure_ascii=False,
-            )
+            return status_error("missing required argument 'path' (string): the file path relative to run_dir")
         content = next(
             (kwargs[key] for key in ("content", "text", "data") if kwargs.get(key) is not None),
             None,
         )
         if content is None:
-            return json.dumps(
-                {
-                    "status": "error",
-                    "error": "missing required argument 'content' (string): the file content to write",
-                },
-                ensure_ascii=False,
-            )
+            return status_error("missing required argument 'content' (string): the file content to write")
         run_dir = kwargs.get("run_dir")
 
         try:
             resolved = _resolve_write_path(file_path, run_dir, self.roots)
         except ValueError as exc:
-            return json.dumps(
-                {
-                    "status": "error",
-                    "error": str(exc),
-                },
-                ensure_ascii=False,
-            )
+            return status_error(str(exc))
 
         try:
             resolved.parent.mkdir(parents=True, exist_ok=True)
@@ -127,10 +110,4 @@ class WriteFileTool(FileBoundTool, BaseTool):
                 ensure_ascii=False,
             )
         except Exception as exc:
-            return json.dumps(
-                {
-                    "status": "error",
-                    "error": redact_internal_paths(str(exc)),
-                },
-                ensure_ascii=False,
-            )
+            return status_error(redact_internal_paths(str(exc)))

@@ -21,6 +21,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from backtest.loaders import eastmoney_client
+from src.tools.tool_errors import tool_error
 from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
 
@@ -258,25 +259,14 @@ def get_lockup_expiry(code: str | None, horizon_days: int) -> str:
     if code_str:
         bare_code = _normalize_code(code_str)
         if bare_code is None:
-            return json.dumps(
-                {
-                    "ok": False,
-                    "error": (
-                        f"unrecognized A-share code {code!r}; expected a 6-digit "
-                        "code such as '600519' or '600519.SH'"
-                    ),
-                },
-                ensure_ascii=False,
-            )
+            return tool_error(f"unrecognized A-share code {code!r}; expected a 6-digit "
+                        "code such as '600519' or '600519.SH'")
 
     try:
         records = _fetch_lockups(bare_code, horizon)
     except Exception as exc:  # noqa: BLE001 - surface any upstream failure cleanly
         logger.warning("get_lockup_expiry failed (code=%s): %s", bare_code, exc)
-        return json.dumps(
-            {"ok": False, "error": f"eastmoney lockup query failed: {exc}"},
-            ensure_ascii=False,
-        )
+        return tool_error(f"eastmoney lockup query failed: {exc}")
 
     scope = "single_code" if bare_code is not None else "market_calendar"
     data: dict[str, Any] = {

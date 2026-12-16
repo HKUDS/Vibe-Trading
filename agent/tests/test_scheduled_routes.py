@@ -28,6 +28,7 @@ from src.scheduled_research.models import (
     ScheduledResearchJob,
 )
 from src.scheduled_research.store import ScheduledResearchJobStore
+from src.config.accessor import reset_env_config
 
 
 @pytest.fixture
@@ -41,7 +42,8 @@ def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ScheduledResearchJ
 @pytest.fixture
 def client(store: ScheduledResearchJobStore, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
-    monkeypatch.setattr(api_server, "_API_KEY", "")
+    monkeypatch.delenv("VIBE_TRADING_API_KEY", raising=False)
+    reset_env_config()
     return TestClient(api_server.app, client=("127.0.0.1", 50000))
 
 

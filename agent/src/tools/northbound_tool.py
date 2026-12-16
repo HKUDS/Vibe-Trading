@@ -19,6 +19,7 @@ import logging
 from typing import Any
 
 from backtest.loaders.eastmoney_client import get_json
+from src.tools.tool_errors import tool_error
 from src.agent.tools import BaseTool
 from src.data_gateway.reads import public_data_read
 from src.tools import tushare_fallbacks
@@ -294,13 +295,7 @@ class NorthboundFlowTool(BaseTool):
                 lookback_days=lookback_days
             )
         except Exception as fallback_exc:  # noqa: BLE001 - both failures surface
-            return json.dumps(
-                {
-                    "ok": False,
-                    "error": f"{reason}; tushare fallback failed: {fallback_exc}",
-                },
-                ensure_ascii=False,
-            )
+            return tool_error(f"{reason}; tushare fallback failed: {fallback_exc}")
         return json.dumps(
             {
                 "ok": True,

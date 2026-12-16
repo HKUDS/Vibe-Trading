@@ -356,7 +356,7 @@ def _configured_api_key() -> str:
     :func:`get_env_config` so both ``API_AUTH_KEY`` and the legacy
     alias produce the same key.
     """
-    return get_env_config().api.api_auth_key or _host_attr("_API_KEY", "") or ""
+    return get_env_config().api.api_auth_key
 
 
 def _auth_credential_from_header_or_query(

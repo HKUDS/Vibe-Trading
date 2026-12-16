@@ -161,3 +161,18 @@ def test_nonmonthly_default_range_keeps_one_year(interval: str) -> None:
     assert PortfolioRiskXrayTool._parse_dates(None, "2026-01-01", interval) == (
         "2025-01-01", "2026-01-01"
     )
+
+
+@pytest.mark.parametrize("interval,frequency", [("1D", "B"), ("1W", "W-FRI"), ("1M", "MS")])
+def test_equal_bar_counts_do_not_make_markets_identical(interval, frequency):
+    from backtest.runner import _annualisation_bars
+
+    symbols = ["600519.SH", "AAPL.US"]
+    dates = pd.date_range("2020-01-01", periods=60, freq=frequency)
+    records = [{"date": d.isoformat(), "close": 100 + i % 7} for i, d in enumerate(dates)]
+    tool = PortfolioRiskXrayTool(data_fetcher=lambda **kw: {s: records for s in symbols})
+    result = json.loads(tool.execute(symbols=symbols, interval=interval,
+                                     start_date="2020-01-01", end_date="2025-01-01"))
+    assert result["status"] == "ok", result
+    assert _annualisation_bars(interval, {}, symbols) is None
+    assert result["meta"]["periods_per_year"] is None

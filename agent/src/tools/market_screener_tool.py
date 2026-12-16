@@ -17,11 +17,13 @@ market list can never blow up the LLM context.
 
 from __future__ import annotations
 
+
 import json
 import logging
 from typing import Any
 
 from backtest.loaders.eastmoney_client import get_json
+from src.tools.tool_errors import tool_error as _error
 from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
 
@@ -67,18 +69,6 @@ _FIELDS = "f2,f3,f4,f5,f6,f8,f12,f13,f14"
 # Defensive caps so a full-market response can never blow up the LLM context.
 _MAX_TOP_N = 100
 _DEFAULT_TOP_N = 30
-
-
-def _error(message: str) -> str:
-    """Build the failure envelope as a JSON string.
-
-    Args:
-        message: Human-readable error description.
-
-    Returns:
-        A ``{"ok": false, "error": ...}`` JSON string.
-    """
-    return json.dumps({"ok": False, "error": message}, ensure_ascii=False)
 
 
 def _num(value: Any) -> float | None:

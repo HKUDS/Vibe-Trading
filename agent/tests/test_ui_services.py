@@ -237,7 +237,7 @@ def test_main_reuses_explicit_source_snapshot(
     )
     monkeypatch.setattr(runner, "_validate_signal_engine_class", lambda cls: None)
     monkeypatch.setattr(
-        runner, "_create_market_engine", lambda source, config, codes: CapturingEngine()
+        runner, "_create_market_engine", lambda config, codes: CapturingEngine()
     )
 
     runner.main(run_dir)

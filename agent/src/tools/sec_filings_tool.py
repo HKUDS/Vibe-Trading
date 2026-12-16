@@ -21,6 +21,7 @@ an error envelope.
 
 from __future__ import annotations
 
+
 import json
 import re
 from datetime import datetime
@@ -33,6 +34,7 @@ from backtest.loaders.sec_edgar_client import (
     get_primary_document,
     get_submissions,
 )
+from src.tools.tool_errors import tool_error as _error
 from src.agent.tools import BaseTool
 from src.data_gateway.reads import public_data_read
 from src.tools._result_paging import fit_records
@@ -498,8 +500,3 @@ def _at(seq: Any, idx: int) -> Optional[str]:
         return None
     text = str(value).strip()
     return text or None
-
-
-def _error(message: str) -> str:
-    """Render a failure envelope as a JSON string."""
-    return json.dumps({"ok": False, "error": message}, ensure_ascii=False)

@@ -27,7 +27,7 @@ import {
   type PortfolioSnapshot,
   type PortfolioSourceCatalogItem,
 } from "@/lib/api";
-import { echarts } from "@/lib/echarts";
+import { mountChart } from "@/lib/chart-lifecycle";
 import { getChartTheme } from "@/lib/chart-theme";
 import { useThemeDark } from "@/lib/theme-store";
 import i18n from "@/i18n";
@@ -641,7 +641,8 @@ function AllocationPie({ title, data, centerLabel, onSelect }: { title: string; 
   useEffect(() => {
     if (!ref.current || ref.current.clientWidth === 0) return;
     const theme = getChartTheme();
-    const chart = echarts.init(ref.current);
+    const mounted = mountChart(ref.current);
+    const chart = mounted.chart;
     const brokerPalette = data.map((item) => BROKER_COLORS[(item.connector ?? item.name).toUpperCase()]).filter(Boolean);
     const palette = brokerPalette.length === data.length ? brokerPalette : HOLDING_COLORS;
     chart.setOption({
@@ -658,11 +659,9 @@ function AllocationPie({ title, data, centerLabel, onSelect }: { title: string; 
       series: [{ type: "pie", radius: ["46%", "70%"], center: ["50%", "43%"], avoidLabelOverlap: true, padAngle: 2, itemStyle: { borderRadius: 5 }, label: { show: true, color: theme.textColor, formatter: (params: { name: string; percent: number }) => params.percent >= 2 ? `${params.name}\n${slicePercentage(params.percent)}` : "", fontSize: 12 }, labelLine: { length: 10, length2: 7, lineStyle: { color: theme.gridColor } }, labelLayout: { hideOverlap: true }, data }],
       graphic: [{ type: "text", left: "center", top: "39%", style: { text: centerLabel, textAlign: "center", fill: theme.textColor, fontSize: 12, fontWeight: 600 } }],
     });
-    const resize = () => chart.resize();
     const select = (params: { dataIndex?: number }) => { const item = params.dataIndex == null ? undefined : data[params.dataIndex]; if (item && onSelect) onSelect(item.id ?? item.name); };
     chart.on("click", select);
-    window.addEventListener("resize", resize);
-    return () => { window.removeEventListener("resize", resize); chart.off("click", select); chart.dispose(); };
+    return () => { chart.off("click", select); mounted.dispose(); };
   }, [data, centerLabel, onSelect, dark, instance.language]);
   return <div className="rounded-xl border bg-card p-5"><h2 className="font-semibold">{title}</h2><div ref={ref} className="h-80 w-full" /></div>;
 }
@@ -674,7 +673,8 @@ function HistoryChart({ history, currency = "USD" }: { history: PortfolioHistory
   useEffect(() => {
     if (!ref.current || ref.current.clientWidth === 0) return;
     const theme = getChartTheme();
-    const chart = echarts.init(ref.current);
+    const mounted = mountChart(ref.current);
+    const chart = mounted.chart;
     const rows = history.slice(-180);
     chart.setOption({
       backgroundColor: "transparent",
@@ -690,9 +690,7 @@ function HistoryChart({ history, currency = "USD" }: { history: PortfolioHistory
       yAxis: { type: "value", scale: true, axisLabel: { color: theme.textColor, formatter: (v: number) => compactMoney(v, currency) }, splitLine: { lineStyle: { color: theme.gridColor, opacity: 0.45 } } },
       series: [{ type: "line", data: rows.map((row) => { const value = currency === "USD" ? row.total_usd : currency === "CNY" ? row.total_cny : currency === "HKD" ? row.total_hkd : currency === "EUR" ? row.total_eur : null; return value == null ? null : Number(value); }), smooth: true, symbol: rows.length < 30 ? "circle" : "none", lineStyle: { width: 2, color: "#4f6edb" }, itemStyle: { color: "#4f6edb" }, areaStyle: { color: "rgba(79,110,219,0.10)" } }],
     });
-    const resize = () => chart.resize();
-    window.addEventListener("resize", resize);
-    return () => { window.removeEventListener("resize", resize); chart.dispose(); };
+    return () => mounted.dispose();
   }, [history, dark, instance.language, currency]);
   return <section className="rounded-xl border bg-card p-5">
     <div className="flex items-start justify-between gap-3">

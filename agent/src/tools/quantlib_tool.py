@@ -54,6 +54,7 @@ coercing every list into a Series would break the ones that do not.
 
 from __future__ import annotations
 
+
 import dataclasses
 import inspect
 import json
@@ -61,6 +62,7 @@ import math
 from enum import Enum
 from typing import Any
 
+from src.tools.tool_errors import tool_error
 from src.agent.tools import BaseTool, FileBoundTool
 
 __all__ = ["ALLOWED_MODULES", "QuantlibCallTool"]
@@ -499,7 +501,4 @@ class QuantlibCallTool(FileBoundTool, BaseTool):
         from src.product.result_artifacts import persist_calculation_result
         return persist_calculation_result(json.dumps(payload, ensure_ascii=False), run_dir, roots=self.roots)
 
-    @staticmethod
-    def _error(message: str, **extra: Any) -> str:
-        """Build a uniform failure envelope."""
-        return json.dumps({"ok": False, "error": message, **extra}, ensure_ascii=False)
+    _error = staticmethod(tool_error)

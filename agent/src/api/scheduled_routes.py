@@ -661,15 +661,12 @@ def register_scheduled_routes(
     ) -> ScheduledRunResponse:
         """Update future configuration without deleting the job or its history."""
         from src.api.scheduled_guards import guard_system_job_mutation
-        from src.scheduled_research.executor import next_due
+        from src.scheduling.triggers import next_due, validate_schedule_timezone
         from src.scheduled_research.models import (
             DeliveryRecord,
             DeliveryStatus,
             JobStatus,
             is_interval_schedule,
-            validate_schedule,
-            validate_timezone,
-            validate_timezone_shape,
         )
 
         _host_validate_path_param(job_id, "job_id")
@@ -714,11 +711,7 @@ def register_scheduled_routes(
         end_at = job.end_at if "end_at" not in fields else request.end_at
 
         try:
-            validate_schedule(schedule)
-            if is_interval_schedule(schedule):
-                validate_timezone_shape(timezone)
-            else:
-                validate_timezone(timezone)
+            validate_schedule_timezone(schedule, timezone)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -940,9 +933,7 @@ def register_scheduled_routes(
         stays the agent's job at run time.
 
         Schedule and timezone are validated by ``ResearchPlaybook.to_job``,
-        which calls the same ``validate_schedule`` / ``validate_timezone`` the
-        plain ``POST /scheduled-runs`` path uses, so the two entry points can
-        never accept different schedule grammars.
+        which shares cadence and timezone checks with ``POST /scheduled-runs``.
         """
         from src.scheduled_research.playbooks import (
             PlaybookError,

@@ -1,7 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import { getChartTheme } from "@/lib/chart-theme";
-import { echarts } from "@/lib/echarts";
-import { useThemeDark } from "@/lib/theme-store";
+import { useChartLifecycle } from "@/hooks/useChartLifecycle";
 
 interface Props {
   /** Raw simulation samples (e.g. simulated Sharpe ratios). */
@@ -27,12 +26,9 @@ export function DistributionChart({
   height = 200,
 }: Props) {
   const ref = useRef<HTMLDivElement>(null);
-  const dark = useThemeDark();
 
-  useEffect(() => {
-    if (!ref.current || samples.length === 0) return;
+  useChartLifecycle(ref, () => {
     const t = getChartTheme();
-    const chart = echarts.init(ref.current);
 
     let lo = Math.min(markerValue, ...samples);
     let hi = Math.max(markerValue, ...samples);
@@ -48,7 +44,7 @@ export function DistributionChart({
     const toIndex = (value: number) =>
       Math.max(0, Math.min(binCount - 1, (value - lo) / binWidth - 0.5));
 
-    chart.setOption({
+    return {
       backgroundColor: "transparent",
       grid: { left: 8, right: 8, top: 28, bottom: 4, containLabel: true },
       tooltip: {
@@ -94,15 +90,8 @@ export function DistributionChart({
           },
         } : {}),
       }],
-    });
-
-    const ro = new ResizeObserver(() => chart.resize());
-    ro.observe(ref.current!);
-    return () => {
-      ro.disconnect();
-      chart.dispose();
     };
-  }, [samples, markerValue, markerLabel, bandFrom, bandTo, bandLabel, dark]);
+  }, [samples, markerValue, markerLabel, bandFrom, bandTo, bandLabel], false);
 
   if (samples.length === 0) return null;
   return <div ref={ref} style={{ height }} />;

@@ -14,10 +14,12 @@ other markets return an error envelope.
 
 from __future__ import annotations
 
+
 import json
 from typing import Any
 
 from backtest.loaders.eastmoney_client import datacenter_rejection, get_json, resolve_secid
+from src.tools.tool_errors import tool_error as _error
 from src.agent.tools import BaseTool
 from src.data_gateway.reads import public_data_read
 from src.tools.report_cells import optional_float as _to_number
@@ -44,7 +46,6 @@ _MAX_PERIODS = 24
 
 # A-share exchange suffixes this disclosure covers.
 _A_SHARE_SUFFIXES = ("SH", "SZ", "BJ")
-
 
 
 class ShareholderCountTool(BaseTool):
@@ -290,8 +291,3 @@ def _clean_date(value: Any) -> str | None:
     if not isinstance(value, str) or not value.strip():
         return None
     return value.strip().split(" ", 1)[0]
-
-
-def _error(message: str) -> str:
-    """Render a failure envelope as a JSON string."""
-    return json.dumps({"ok": False, "error": message}, ensure_ascii=False)

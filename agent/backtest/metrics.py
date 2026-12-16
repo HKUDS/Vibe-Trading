@@ -6,7 +6,7 @@ Provides annualisation helpers, trade statistics, and full metric calculation.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
 import numpy as np
 import pandas as pd
@@ -59,6 +59,16 @@ def _market_bars_per_year(interval: str, market: str) -> int:
     days, minutes = _annual_sessions(market)
     width = {"1m": 1, "5m": 5, "15m": 15, "30m": 30, "1H": 60, "4H": 240}.get(token)
     return days if width is None else days * ((minutes + width - 1) // width)
+
+
+def _bars_for_instruments(interval: str, codes: Iterable[str]) -> int | None:
+    """Use elapsed time for mixed markets even when their nominal bar counts match."""
+    from backtest.engines._market_hooks import _detect_market
+
+    markets = {_detect_market(code) for code in codes}
+    if len(markets) != 1:
+        return None
+    return _market_bars_per_year(interval, markets.pop())
 
 
 def effective_bars_per_year(index: Any, default: int = 252) -> int:

@@ -21,6 +21,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import api_server
+from src.config.accessor import reset_env_config
 
 # Unique substring of the non-loopback bind warning (api_server.py:3513).
 _BIND_WARN = "without API_AUTH_KEY set"
@@ -85,7 +86,8 @@ def test_non_loopback_without_key_warns(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
-    monkeypatch.setattr(api_server, "_API_KEY", None, raising=False)
+    monkeypatch.delenv("VIBE_TRADING_API_KEY", raising=False)
+    reset_env_config()
 
     _run_serve(["--host", "0.0.0.0"])
 
@@ -98,7 +100,8 @@ def test_loopback_does_not_warn(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
-    monkeypatch.setattr(api_server, "_API_KEY", None, raising=False)
+    monkeypatch.delenv("VIBE_TRADING_API_KEY", raising=False)
+    reset_env_config()
 
     _run_serve(["--host", "127.0.0.1"])
 
@@ -111,7 +114,7 @@ def test_non_loopback_with_key_does_not_warn(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("API_AUTH_KEY", "secret")
-    monkeypatch.setattr(api_server, "_API_KEY", "secret", raising=False)
+    reset_env_config()
 
     _run_serve(["--host", "0.0.0.0"])
 

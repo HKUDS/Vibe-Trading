@@ -465,22 +465,8 @@ def max_drawdown_analysis(equity: pd.Series | np.ndarray | Sequence[float]) -> d
             observation, or any value is not strictly positive (a drawdown ratio
             is undefined at or below zero).
     """
-    if not isinstance(equity, pd.Series):
-        array = np.asarray(equity, dtype=float)
-        if array.ndim > 1:
-            # Flattening an (n, k) matrix concatenates unrelated curves into one
-            # nonsense path and reports a drawdown for it. _clean_returns
-            # already refuses this shape; refuse it here too.
-            raise ValueError(f"equity must be 1-D, got shape {array.shape}")
-        equity = pd.Series(array)
-    series = equity
-    series = series.astype(float)
-    series = series[np.isfinite(series.to_numpy())]
-    if series.empty:
-        raise ValueError("equity contains no finite observation")
+    series = _clean_equity(equity)
     values = series.to_numpy()
-    if (values <= 0.0).any():
-        raise ValueError("equity must be strictly positive to express drawdown as a fraction")
 
     running_peak = np.maximum.accumulate(values)
     drawdown = values / running_peak - 1.0  # <= 0 everywhere

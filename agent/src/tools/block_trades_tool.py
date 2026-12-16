@@ -21,6 +21,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from backtest.loaders.eastmoney_client import datacenter_rejection, get_json, resolve_secid
+from src.tools.tool_errors import tool_error
 from src.agent.tools import BaseTool
 from src.data_gateway.reads import public_data_read
 from src.tools.report_cells import optional_float as _to_float
@@ -206,22 +207,12 @@ class BlockTradesTool(BaseTool):
         """
         symbol = str(kwargs.get("code") or "").strip()
         if not symbol:
-            return json.dumps(
-                {"ok": False, "error": "code is required"}, ensure_ascii=False
-            )
+            return tool_error("code is required")
 
         code = _resolve_code(symbol)
         if code is None:
-            return json.dumps(
-                {
-                    "ok": False,
-                    "error": (
-                        f"{symbol!r} is not a resolvable A-share symbol "
-                        "(use .SH/.SZ/.BJ)"
-                    ),
-                },
-                ensure_ascii=False,
-            )
+            return tool_error(f"{symbol!r} is not a resolvable A-share symbol "
+                        "(use .SH/.SZ/.BJ)")
 
         days = _clamp_days(kwargs.get("days", _DEFAULT_DAYS))
         end = datetime.now().date()
@@ -244,17 +235,11 @@ class BlockTradesTool(BaseTool):
             )
         except Exception as exc:  # noqa: BLE001 - surface upstream failure as envelope
             logger.warning("block-trade lookup failed for %s: %s", symbol, exc)
-            return json.dumps(
-                {"ok": False, "error": f"eastmoney request failed: {exc}"},
-                ensure_ascii=False,
-            )
+            return tool_error(f"eastmoney request failed: {exc}")
 
         rejection = datacenter_rejection(payload)
         if rejection is not None:
-            return json.dumps(
-                {"ok": False, "error": f"eastmoney datacenter rejected the request: {rejection}"},
-                ensure_ascii=False,
-            )
+            return tool_error(f"eastmoney datacenter rejected the request: {rejection}")
         rows = _extract_rows(payload)
         records = [_normalize_record(row) for row in rows[:_MAX_RECORDS]]
 

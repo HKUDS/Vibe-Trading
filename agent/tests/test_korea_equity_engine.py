@@ -301,7 +301,7 @@ class TestRouting:
     def test_single_market_korea_routes_to_korea_engine(self) -> None:
         from backtest.runner import _create_market_engine
 
-        engine = _create_market_engine("auto", {"initial_cash": 100_000}, ["005930.KS"])
+        engine = _create_market_engine({"source": "auto", "initial_cash": 100_000}, ["005930.KS"])
         assert isinstance(engine, KoreaEquityEngine)
 
     def test_cross_market_with_korea_builds_korea_subengine(self) -> None:

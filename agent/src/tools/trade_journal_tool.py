@@ -11,6 +11,7 @@ Strategy extraction → backtest bridge still pending (Phase 4c).
 
 from __future__ import annotations
 
+from src.tools.tool_errors import status_error
 from src.tools.path_utils import FileRoots
 
 import json
@@ -652,60 +653,37 @@ def analyze_trade_journal(file_path: str, analysis_type: str = "full", filter_ex
         date_range, market, profile / behavior (when applicable).
     """
     if not isinstance(analysis_type, str) or analysis_type not in _ANALYSIS_TYPES:
-        return json.dumps(
-            {
-                "status": "error",
-                "error": (
-                    f"Unknown analysis_type {analysis_type!r}. "
-                    f"Expected one of: {', '.join(sorted(_ANALYSIS_TYPES))}"
-                ),
-            },
-            ensure_ascii=False,
-        )
+        return status_error(f"Unknown analysis_type {analysis_type!r}. "
+                    f"Expected one of: {', '.join(sorted(_ANALYSIS_TYPES))}")
     try:
         path = safe_user_path(file_path, roots=roots)
     except ValueError as exc:
-        return json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False)
+        return status_error(str(exc))
     if not path.exists():
-        return json.dumps({"status": "error", "error": f"File not found: {file_path}"}, ensure_ascii=False)
+        return status_error(f"File not found: {file_path}")
     if path.suffix.lower() not in _ALLOWED_EXT:
-        return json.dumps(
-            {"status": "error", "error": f"Unsupported extension {path.suffix}. Expected .csv/.xlsx/.xls"},
-            ensure_ascii=False,
-        )
+        return status_error(f"Unsupported extension {path.suffix}. Expected .csv/.xlsx/.xls")
 
     try:
         fmt, records = parse_file(path)
     except (ValueError, FileNotFoundError) as exc:
-        return json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False)
+        return status_error(str(exc))
 
     if not records:
-        return json.dumps(
-            {"status": "error", "error": "No trade records parsed"}, ensure_ascii=False
-        )
+        return status_error("No trade records parsed")
 
     df = records_to_dataframe(records)
     if df["datetime"].isna().any():
-        return json.dumps(
-            {"status": "error", "error": (
-                "Trade journal contains missing or invalid dates. "
-                "Correct the datetime/date values before analysis."
-            )},
-            ensure_ascii=False,
-        )
+        return status_error("Trade journal contains missing or invalid dates. "
+                "Correct the datetime/date values before analysis.")
     quantities = df.loc[df["side"].isin(("buy", "sell")), "quantity"]
     if not (quantities.map(math.isfinite) & (quantities > 0)).all():
-        return json.dumps(
-            {"status": "error", "error": (
-                "Trade journal contains missing or invalid buy/sell quantities. "
-                "Correct quantity values to finite positive numbers before analysis."
-            )},
-            ensure_ascii=False,
-        )
+        return status_error("Trade journal contains missing or invalid buy/sell quantities. "
+                "Correct quantity values to finite positive numbers before analysis.")
     try:
         filtered = _apply_filter(df, filter_expr)
     except ValueError as exc:
-        return json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False)
+        return status_error(str(exc))
 
     result: dict[str, Any] = {
         "status": "ok",

@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 
 import api_server
 from src.api import system_routes
+from src.config.accessor import reset_env_config
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -31,7 +32,8 @@ from src.api import system_routes
 def local_client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     """Loopback client with no API key configured (dev-mode: auth passes)."""
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
-    monkeypatch.setattr(api_server, "_API_KEY", "")
+    monkeypatch.delenv("VIBE_TRADING_API_KEY", raising=False)
+    reset_env_config()
     return TestClient(api_server.app, client=("127.0.0.1", 50000))
 
 
@@ -85,7 +87,6 @@ def test_ready_returns_503_when_provider_not_ready(
 
 def test_readiness_helper_real_missing_credential(monkeypatch: pytest.MonkeyPatch):
     """The un-mocked helper flags a configured provider with no credential."""
-    from src.config.accessor import reset_env_config
     from src.providers import settings
 
     # Neutralize the .env reload inside _sync_provider_env so the test fully
@@ -103,7 +104,6 @@ def test_readiness_helper_real_missing_credential(monkeypatch: pytest.MonkeyPatc
 
 def test_readiness_helper_real_ready(monkeypatch: pytest.MonkeyPatch):
     """The un-mocked helper reports ready when provider+model+key are present."""
-    from src.config.accessor import reset_env_config
 
     monkeypatch.setenv("LANGCHAIN_PROVIDER", "openai")
     monkeypatch.setenv("LANGCHAIN_MODEL_NAME", "gpt-4o-mini")
@@ -116,7 +116,6 @@ def test_readiness_helper_real_ready(monkeypatch: pytest.MonkeyPatch):
 
 
 def test_readiness_helper_missing_provider(monkeypatch: pytest.MonkeyPatch):
-    from src.config.accessor import reset_env_config
 
     monkeypatch.setenv("LANGCHAIN_PROVIDER", "")
     monkeypatch.setenv("LANGCHAIN_MODEL_NAME", "")
@@ -135,7 +134,8 @@ def test_readiness_helper_missing_provider(monkeypatch: pytest.MonkeyPatch):
 @pytest.mark.parametrize("endpoint", ["/correlation/analysis", "/api/system/update"])
 def test_system_routes_require_auth_for_remote_client(monkeypatch: pytest.MonkeyPatch, endpoint):
     """A non-loopback caller with a configured key but no token is rejected."""
-    monkeypatch.setattr(api_server, "_API_KEY", "server-secret")
+    monkeypatch.setenv("API_AUTH_KEY", "server-secret")
+    reset_env_config()
     remote = TestClient(api_server.app, client=("203.0.113.9", 51000))
     resp = remote.get(endpoint, params={"codes": "AAPL,SPY"})
     assert resp.status_code == 401
@@ -233,7 +233,8 @@ def test_slow_analysis_does_not_block_other_api_requests(
 
     monkeypatch.setattr(importlib.import_module(module_name), function_name, compute)
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
-    monkeypatch.setattr(api_server, "_API_KEY", "")
+    monkeypatch.delenv("VIBE_TRADING_API_KEY", raising=False)
+    reset_env_config()
     transport = httpx.ASGITransport(app=api_server.app, client=("127.0.0.1", 50000))
     async def probe():
         async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as client:

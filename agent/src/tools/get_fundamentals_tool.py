@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+
+from src.tools.tool_errors import tool_error as _error
 from src.utils.json_values import json_scalar as _json_safe
 import json
 import logging
@@ -21,18 +23,6 @@ _VALID_FREQS = ("annual", "quarterly", "ttm")
 # at runtime.
 _VALID_SOURCES = ("auto", "sec")
 _SUPPORTED_FIELDS = list_supported_fields()
-
-
-def _error(message: str) -> str:
-    """Build the failure envelope as a JSON string.
-
-    Args:
-        message: Human-readable error description.
-
-    Returns:
-        A strict JSON ``{"ok": false, "error": ...}`` string.
-    """
-    return json.dumps({"ok": False, "error": message}, ensure_ascii=False)
 
 
 def _frame_records(df: pd.DataFrame) -> list[dict[str, Any]]:

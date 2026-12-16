@@ -99,6 +99,7 @@ Markets: United States only.
 
 from __future__ import annotations
 
+
 import io
 import json
 import logging
@@ -116,6 +117,7 @@ from backtest.loaders._http import throttled_get
 # shared client rather than restated: one contact string, one rate limit, one
 # place to change them. Both are stable module-level helpers.
 from backtest.loaders.sec_edgar_client import _min_interval, _pad_cik, _user_agent, get_submissions
+from src.tools.tool_errors import tool_error as _error
 from src.agent.tools import BaseTool
 from src.config.accessor import get_env_config
 from src.config.limits import TOOL_RESULT_LIMIT
@@ -1671,11 +1673,6 @@ def _clamp(value: Any, default: int, maximum: int) -> int:
         return max(1, min(int(value), maximum))
     except (TypeError, ValueError, OverflowError):
         return default
-
-
-def _error(message: str, **extra: Any) -> str:
-    """Render a failure envelope as a JSON string."""
-    return json.dumps({"ok": False, "error": message, **extra}, ensure_ascii=False)
 
 
 def _envelope(mode: str, data: Dict[str, Any], records: List[Any], record_key: str, offset: int) -> str:

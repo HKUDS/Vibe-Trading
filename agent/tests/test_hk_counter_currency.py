@@ -65,9 +65,9 @@ def test_the_settlement_currency_and_the_grounding_currency_follow_the_counter()
 )
 def test_a_backtest_holding_a_foreign_counter_is_refused(codes: list[str]) -> None:
     with pytest.raises(ValueError, match="HKEX counters traded in another currency"):
-        _create_market_engine("tencent", {}, codes)
+        _create_market_engine({"source": "tencent"}, codes)
 
 
 def test_hkd_counters_still_build_an_engine() -> None:
-    engine = _create_market_engine("tencent", {}, ["00700.HK", "09988.HK"])
+    engine = _create_market_engine({"source": "tencent"}, ["00700.HK", "09988.HK"])
     assert engine is not None

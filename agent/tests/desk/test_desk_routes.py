@@ -20,6 +20,7 @@ from src.desk.playbook import compile_playbook
 from src.providers import custom_profiles
 from src.run_store.models import RunStatus, SwarmRun
 from src.run_store.store import SwarmStore, swarm_runs_root
+from src.config.accessor import reset_env_config
 
 BASE = "/api/desk"
 TEMPLATE = "builtin/investment_committee"
@@ -34,7 +35,8 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.delenv("VIBE_TRADING_HOME", raising=False)
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
-    monkeypatch.setattr(api_server, "_API_KEY", "")
+    monkeypatch.delenv("VIBE_TRADING_API_KEY", raising=False)
+    reset_env_config()
     return TestClient(api_server.app, client=("127.0.0.1", 50000))
 
 
@@ -44,7 +46,7 @@ def _copy(client: TestClient, definition_id: str = USER):
 
 def test_desk_uses_existing_auth(client, monkeypatch):
     monkeypatch.setenv("API_AUTH_KEY", "desk-test-fixture")
-    monkeypatch.setattr(api_server, "_API_KEY", "desk-test-fixture")
+    reset_env_config()
     assert client.get(f"{BASE}/catalog").status_code == 401
     assert client.get(f"{BASE}/catalog", headers={"Authorization": "Bearer desk-test-fixture"}).status_code == 200
 

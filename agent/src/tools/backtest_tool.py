@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from src.tools.tool_errors import status_error
 from src.tools.path_utils import FileRoots
 
 import csv
@@ -228,7 +229,7 @@ def run_backtest(run_dir: str, *, roots: FileRoots) -> str:
     try:
         run_path = safe_run_dir(run_dir, roots=roots)
     except ValueError as exc:
-        return json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False)
+        return status_error(str(exc))
 
     config_path = run_path / "config.json"
     if not config_path.exists():
@@ -244,13 +245,13 @@ def run_backtest(run_dir: str, *, roots: FileRoots) -> str:
     try:
         config = json.loads(config_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as e:
-        return json.dumps({"status": "error", "error": f"config.json parse error: {e}"}, ensure_ascii=False)
+        return status_error(f"config.json parse error: {e}")
 
     if "source" not in config:
-        return json.dumps({"status": "error", "error": "config.json missing 'source' field (tushare/okx/yfinance)"}, ensure_ascii=False)
+        return status_error("config.json missing 'source' field (tushare/okx/yfinance)")
 
     if config["source"] not in VALID_SOURCES:
-        return json.dumps({"status": "error", "error": f"source must be one of {VALID_SOURCES}, got: {config['source']}"}, ensure_ascii=False)
+        return status_error(f"source must be one of {VALID_SOURCES}, got: {config['source']}")
 
     signal_path = run_path / "code" / "signal_engine.py"
     if not signal_path.exists():

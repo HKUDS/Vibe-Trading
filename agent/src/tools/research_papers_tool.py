@@ -64,6 +64,7 @@ labelled as such and are explicitly not Vibe-Trading backtest results.
 
 from __future__ import annotations
 
+
 import json
 import logging
 import re
@@ -71,6 +72,7 @@ from typing import Any, NamedTuple
 from xml.etree import ElementTree
 
 from backtest.loaders._http import resolve_min_interval, throttled_get
+from src.tools.tool_errors import tool_error as _error
 from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
 from src.config.accessor import get_env_config
@@ -579,18 +581,6 @@ _NEXT_ACTIONS = (
     "anything other than a claim; treat every falsifiable_check as a pass/fail "
     "gate on the reproduction, not as a result.",
 )
-
-
-def _error(message: str) -> str:
-    """Build the failure envelope as a JSON string.
-
-    Args:
-        message: Human-readable error description.
-
-    Returns:
-        A ``{"ok": false, "error": ...}`` JSON string.
-    """
-    return json.dumps({"ok": False, "error": message}, ensure_ascii=False)
 
 
 def _normalize(text: str) -> str:

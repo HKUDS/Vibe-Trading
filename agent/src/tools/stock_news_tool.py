@@ -24,6 +24,7 @@ raises out of :meth:`StockNewsTool.execute`.
 
 from __future__ import annotations
 
+
 import json
 import logging
 from datetime import datetime, timezone
@@ -31,6 +32,7 @@ from typing import Any
 
 from backtest.loaders import eastmoney_client, yahoo_client
 
+from src.tools.tool_errors import tool_error
 from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
 
@@ -437,14 +439,4 @@ class StockNewsTool(BaseTool):
             ensure_ascii=False,
         )
 
-    @staticmethod
-    def _error(message: str) -> str:
-        """Render a failure envelope as a JSON string.
-
-        Args:
-            message: Human-readable error text.
-
-        Returns:
-            ``{"ok": false, "error": message}`` as a JSON string.
-        """
-        return json.dumps({"ok": False, "error": message}, ensure_ascii=False)
+    _error = staticmethod(tool_error)

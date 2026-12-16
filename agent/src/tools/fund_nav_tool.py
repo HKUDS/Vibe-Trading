@@ -21,6 +21,7 @@ Field mapping (vendor -> served):
 
 from __future__ import annotations
 
+
 import json
 import logging
 import math
@@ -29,6 +30,7 @@ from typing import Any
 
 from backtest.loaders.gildata_codes import resolve_vendor_code
 from backtest.loaders.gildata_loader import _call_tool, _recall_candidates
+from src.tools.tool_errors import tool_error as _error
 from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
 from src.config.accessor import get_env_config
@@ -78,10 +80,6 @@ def _normalize_fund_code(raw: Any) -> str | None:
     if len(code) == 6 and code.isdigit():
         return code + ".OF"
     return None
-
-
-def _error(message: str) -> str:
-    return json.dumps({"ok": False, "error": message}, ensure_ascii=False)
 
 
 class GildataFundNavTool(BaseTool):

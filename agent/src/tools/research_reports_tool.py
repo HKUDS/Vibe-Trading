@@ -21,6 +21,7 @@ re-implements provider plumbing.
 
 from __future__ import annotations
 
+
 import json
 import logging
 from datetime import datetime, timedelta
@@ -32,6 +33,7 @@ from backtest.loaders._http import (
     throttled_get,
 )
 from backtest.loaders.eastmoney_client import get_json, resolve_secid
+from src.tools.tool_errors import tool_error as _error
 from src.agent.tools import BaseTool
 from src.data_gateway.reads import public_data_read
 from src.tools.report_cells import optional_float as _to_number
@@ -388,8 +390,3 @@ def _clean_date(value: Any) -> str | None:
     if not isinstance(value, str) or not value.strip():
         return None
     return value.strip().split(" ", 1)[0]
-
-
-def _error(message: str) -> str:
-    """Render a failure envelope as a JSON string."""
-    return json.dumps({"ok": False, "error": message}, ensure_ascii=False)

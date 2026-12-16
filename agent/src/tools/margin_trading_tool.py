@@ -19,6 +19,7 @@ import logging
 from typing import Any
 
 from backtest.loaders import eastmoney_client
+from src.tools.tool_errors import tool_error as _err
 from src.agent.tools import BaseTool
 from src.data_gateway.reads import public_data_read
 from src.tools import tushare_fallbacks
@@ -110,11 +111,6 @@ def _normalize_row(raw: dict[str, Any]) -> dict[str, Any]:
         else:
             row[out_key] = _to_float(value)
     return row
-
-
-def _err(message: str) -> str:
-    """Serialize a failure envelope."""
-    return json.dumps({"ok": False, "error": message}, ensure_ascii=False)
 
 
 class MarginTradingTool(BaseTool):

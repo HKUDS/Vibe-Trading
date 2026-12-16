@@ -24,6 +24,7 @@ or a transient HTTP error is reported inside the envelope.
 
 from __future__ import annotations
 
+
 import json
 import logging
 from datetime import date, timedelta
@@ -32,6 +33,7 @@ from typing import Any
 from backtest.loaders import sec_frames, yahoo_client
 from backtest.loaders.eastmoney_client import datacenter_rejection, get_json, resolve_secid
 from backtest.loaders.sec_edgar_client import cik_for, get_company_facts
+from src.tools.tool_errors import tool_error as _error
 from src.agent.tools import BaseTool
 from src.data_gateway.reads import public_data_read
 from src.tools._result_paging import fit_records
@@ -112,18 +114,6 @@ _VALID_PERIODS = ("annual", "quarter")
 # Defensive caps so a payload can never blow up the LLM context.
 _MAX_PERIODS = 40
 _MAX_FIELDS_PER_PERIOD = 200
-
-
-def _error(message: str) -> str:
-    """Build the failure envelope as a JSON string.
-
-    Args:
-        message: Human-readable error description.
-
-    Returns:
-        A ``{"ok": false, "error": ...}`` JSON string.
-    """
-    return json.dumps({"ok": False, "error": message}, ensure_ascii=False)
 
 
 def _truncate_period(record: dict[str, Any]) -> dict[str, Any]:
