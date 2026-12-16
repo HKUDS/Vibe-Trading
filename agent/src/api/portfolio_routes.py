@@ -145,7 +145,8 @@ def register_portfolio_routes(app: FastAPI) -> None:
         )
 
     @app.get("/api/portfolio", dependencies=[Depends(require_auth)])
-    def latest_portfolio():
+    def latest_portfolio(response: Response):
+        response.headers["Cache-Control"] = "private, no-store"
         snapshot = service().latest()
         if snapshot is None:
             return {"status": "empty", "snapshot": None}
@@ -274,11 +275,13 @@ def register_portfolio_routes(app: FastAPI) -> None:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/portfolio/history", dependencies=[Depends(require_auth)])
-    def portfolio_history(limit: int = Query(180, ge=1, le=2000)):
+    def portfolio_history(response: Response, limit: int = Query(180, ge=1, le=2000)):
+        response.headers["Cache-Control"] = "private, no-store"
         return {"status": "ok", "history": service().history(limit)}
 
     @app.get("/api/portfolio/analysis-context", dependencies=[Depends(require_auth)])
-    def portfolio_analysis_context(snapshot_id: str | None = Query(None, min_length=1)):
+    def portfolio_analysis_context(response: Response, snapshot_id: str | None = Query(None, min_length=1)):
+        response.headers["Cache-Control"] = "private, no-store"
         context = service().analysis_context(snapshot_id=snapshot_id)
         if context is None:
             raise HTTPException(status_code=404, detail="portfolio snapshot unavailable")

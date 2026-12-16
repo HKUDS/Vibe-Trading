@@ -3045,6 +3045,7 @@
       "refreshing": "Yenileniyor",
       "warningsTitle": "Veri notları",
       "emptyTitle": "Henüz portföy görüntüsü yok",
+      "refreshBody": "Bu hesapların anlık görüntüsünü oluşturmak için yenileyin. Eski bir sürümde kaydedilen anlık görüntüyü doğrulamak için cihazınızda {{command}} komutunu çalıştırın.",
       "emptyBody": "Başlamak için en az bir salt okunur hesap ekleyin.",
       "emptyAction": "Hesap ekle",
       "errorLoad": "Portföy alınamıyor",

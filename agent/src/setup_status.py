@@ -12,7 +12,7 @@ def local_oauth_configured() -> bool:
     """Inspect the local Codex login without triggering refresh or invalidation.
 
     Returns:
-        Whether the saved login can be used without a token refresh.
+        Whether the saved login has a currently unexpired access token.
     """
     from src.providers import openai_codex as codex
 
@@ -20,13 +20,13 @@ def local_oauth_configured() -> bool:
         token = codex._build_codex_token_storage().load()
         return bool(
             token and token.access and token.refresh and token.account_id
-            and codex._token_expiry_ms(token) > (time.time() + codex._CODEX_REFRESH_MARGIN_SECONDS) * 1000
+            and codex._token_expiry_ms(token) > time.time() * 1000
         )
     except Exception:
         return False
 
 
-def _model():
+def _model(*, oauth_check=None):
     from src.providers.selection import (
         configured_provider_name, credential_status, custom_provider_option, provider_option,
     )
@@ -64,7 +64,8 @@ def _model():
             validate_codex_base_url(_validate_model_base_url(config.base_url or option.default_base_url))
         except ValueError:
             return "incomplete", "model_required"
-        if not local_oauth_configured():
+        # Settings stays passive. Readiness can supply the runtime login check.
+        if not (oauth_check or local_oauth_configured)():
             return "unavailable", "login_not_checked"
     elif option.auth_type == "gh_cli":
         # A full SDK login check can contact the provider. Never launch it here.

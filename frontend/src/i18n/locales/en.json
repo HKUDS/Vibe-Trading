@@ -3083,6 +3083,7 @@
       "refreshing": "Refreshing",
       "warningsTitle": "Data notes",
       "emptyTitle": "No portfolio snapshot yet",
+      "refreshBody": "Refresh to create a snapshot for these accounts. To verify a saved snapshot from an older version, run {{command}} locally.",
       "emptyBody": "Add at least one read-only account to begin.",
       "emptyAction": "Add account",
       "errorLoad": "Portfolio unavailable",

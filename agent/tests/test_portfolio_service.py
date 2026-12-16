@@ -266,8 +266,11 @@ def test_latest_enriches_legacy_snapshot_with_current_compatibility(tmp_path):
         }
     )
 
-    latest = PortfolioService(store, settings_store=settings).latest()
-
+    service = PortfolioService(store, settings_store=settings)
+    assert service.latest() is None
+    # A verified older payload may lack the newer compatibility metadata.
+    store.bind_legacy(store.get("legacy-snapshot"), service._report_bindings(settings.load().sources))
+    latest = service.latest()
     assert latest is not None
     assert {row["portfolio_compatibility"]["level"] for row in latest["accounts"]} == {"native"}
 

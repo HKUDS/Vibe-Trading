@@ -158,11 +158,49 @@ def cmd_portfolio_sources(service: common.Any | None = None) -> int:
     return common.EXIT_SUCCESS
 
 
+def _recover_portfolio_snapshot() -> int:
+    """Confirm an original source mapping from a local interactive terminal."""
+    if not common.sys.stdin.isatty() or not common.sys.stdout.isatty():
+        common.console.print("Snapshot recovery requires an interactive terminal.")
+        return common.EXIT_USAGE_ERROR
+    service = _portfolio_service()
+
+    def confirm(created_at, sources):
+        common.console.print(f"Observation {created_at}", markup=False)
+        for key, profile, original, current in sources:
+            common.console.print(f"{key} ({profile})  {original!r} -> {current!r}", markup=False)
+        return common.Confirm.ask(
+            "The original account identities cannot be fully verified. Have you independently verified that "
+            "every current source is the same account and want to make this snapshot available to portfolio readers?",
+            default=False,
+        )
+
+    try:
+        found = False
+        for key, observed in service.recovery_candidates():
+            found = True
+            common.console.print(f"{observed}  {key}", markup=False)
+        if not found:
+            common.console.print("No legacy snapshots for this valuation version.")
+            return common.EXIT_SUCCESS
+        key = common.Prompt.ask("Snapshot ID to recover").strip()
+        restored = service.recover_legacy(key, confirm)
+    except (EOFError, KeyboardInterrupt):
+        return common.EXIT_RUN_FAILED
+    except (ValueError, OSError) as exc:
+        common.console.print(str(exc), markup=False)
+        return common.EXIT_RUN_FAILED
+    common.console.print("Snapshot recovered." if restored else "No changes made.")
+    return common.EXIT_SUCCESS
+
+
 def _dispatch_portfolio(args: common.argparse.Namespace) -> int:
     """Route ``vibe-trading portfolio <subcommand>``; bare ``portfolio`` shows."""
     sub = getattr(args, "portfolio_command", None) or "show"
     if sub == "show":
         return cmd_portfolio_show(snapshot_id=getattr(args, "snapshot_id", None))
+    if sub == "recover":
+        return _recover_portfolio_snapshot()
     if sub == "refresh":
         return cmd_portfolio_refresh()
     if sub == "sources":

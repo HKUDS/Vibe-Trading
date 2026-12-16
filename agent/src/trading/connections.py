@@ -257,6 +257,12 @@ class ConnectionStore:
             if previous and (previous.binding_revision != validated.binding_revision
                              or previous.created_at != validated.created_at):
                 raise ValueError("Connection changed. Reload before editing.")
+            if previous and (previous.account_ref != validated.account_ref or previous.endpoint != validated.endpoint):
+                # Retire old reports even if an address is later reused. Keep
+                # the vault state independent of the generation identifier.
+                prefix = previous.binding_revision.partition("-")[0] if "-" in previous.binding_revision else ""
+                revision = (prefix + "-" if prefix else "") + uuid4().hex
+                validated = replace(validated, binding_revision=revision)
             self._replace(rows, validated)
             return validated
 

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Portfolio } from "@/pages/Portfolio";
 import { api } from "@/lib/api";
@@ -363,7 +363,22 @@ describe("Portfolio page", () => {
     );
   });
 
-  it("renders built-in onboarding fields and saves values through the vault API", async () => {
+  it("invalidates the page after deletion even if reloading the connection list fails", async () => {
+    render(<Portfolio />);
+    await screen.findByText("AAPL");
+    fireEvent.click(screen.getByRole("button", { name: i18n.t("portfolio.page.manageAccounts") }));
+    fireEvent.click(await screen.findByRole("button", { name: i18n.t("portfolio.editor.openConnections") }));
+    const buttons = await screen.findAllByRole("button", { name: i18n.t("portfolio.connections.delete") });
+    mocked.deleteConnection.mockResolvedValueOnce({ status: "ok" });
+    mocked.getConnections.mockRejectedValueOnce(new Error("list unavailable"));
+    mocked.getPortfolio.mockResolvedValueOnce({ status: "empty", snapshot: null });
+    fireEvent.click(buttons[0]);
+    await screen.findByText("list unavailable");
+    await waitFor(() => expect(screen.queryByText("AAPL")).not.toBeInTheDocument());
+    expect(mocked.getPortfolioHistory).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([true, false])("drops stale reads and downloads after a vault edit (success=%s)", async (success) => {
     mocked.getConnections.mockResolvedValue({
       status: "ok",
       connections: [{
@@ -391,19 +406,37 @@ describe("Portfolio page", () => {
       status: "ok",
       credential_status: { api_key: true, api_secret: true },
     });
+    if (!success) mocked.saveConnectionCredentials.mockRejectedValueOnce(new Error("vault interrupted"));
+    let finishRefresh!: (value: { status: string; snapshot: typeof snapshot }) => void;
+    let rejectExport!: (reason: Error) => void;
+    mocked.refreshPortfolio.mockReturnValueOnce(new Promise((resolve) => { finishRefresh = resolve; }));
+    mocked.downloadPortfolioCsv.mockReturnValueOnce(new Promise((_, reject) => { rejectExport = reject; }));
     render(<Portfolio />);
     await screen.findByText("AAPL");
 
+    fireEvent.click(screen.getByRole("button", { name: i18n.t("portfolio.page.refreshAll") }));
+    fireEvent.click(screen.getByRole("button", { name: i18n.t("portfolio.page.exportCsv") }));
+    expect(mocked.downloadPortfolioCsv).toHaveBeenCalledWith("snap-1");
     fireEvent.click(screen.getByRole("button", { name: i18n.t("portfolio.page.manageAccounts") }));
     fireEvent.click(await screen.findByRole("button", { name: i18n.t("portfolio.editor.openConnections") }));
     fireEvent.change(await screen.findByLabelText(/API Key/), { target: { value: "local-key" } });
     fireEvent.change(screen.getByLabelText(/API Secret/), { target: { value: "local-secret" } });
+    mocked.getPortfolio.mockResolvedValueOnce({ status: "empty", snapshot: null });
     fireEvent.click(screen.getByRole("button", { name: i18n.t("portfolio.connections.saveVault") }));
 
     await waitFor(() => expect(mocked.saveConnectionCredentials).toHaveBeenCalledWith(
       "binance",
       { api_key: "local-key", api_secret: "local-secret" },
     ));
+    await waitFor(() => expect(screen.queryByText("AAPL")).not.toBeInTheDocument());
+    await act(async () => {
+      finishRefresh({ status: "ok", snapshot });
+      rejectExport(new Error("obsolete export"));
+    });
+    expect(screen.queryByText("obsolete export")).not.toBeInTheDocument();
+    expect(screen.queryByText("AAPL")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: i18n.t("portfolio.page.exportCsv") })).toBeDisabled();
+    expect(mocked.getPortfolioHistory).toHaveBeenCalledTimes(2);
     expect(screen.getByText("ccxt")).toBeInTheDocument();
   });
 

@@ -148,7 +148,21 @@ export function Portfolio() {
   const [query, setQuery] = useState("");
   const [sourceFilter, setSourceFilter] = useState<string>("all");
 
+  // A connection edit can finish while an older read or download is still in flight.
+  const generation = useRef(0);
+
+  function clearPortfolio() {
+    generation.current += 1;
+    setLoading(false);
+    setSnapshot(null);
+    setHistory([]);
+    setSourceFilter("all");
+    setRefreshState(null);
+    setRefreshing(false);
+  }
+
   async function load() {
+    const request = ++generation.current;
     setLoading(true);
     setError(null);
     try {
@@ -157,14 +171,15 @@ export function Portfolio() {
         api.getPortfolioHistory(),
         api.getPortfolioSettings(),
       ]);
+      if (request !== generation.current) return;
       setSnapshot(current.snapshot);
       setHistory(points.history ?? []);
       setPortfolioSettings(configuration.settings);
       setSourceCatalog(configuration.catalog);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("portfolio.page.errorLoad"));
+      if (request === generation.current) setError(err instanceof Error ? err.message : t("portfolio.page.errorLoad"));
     } finally {
-      setLoading(false);
+      if (request === generation.current) setLoading(false);
     }
   }
 
@@ -175,6 +190,7 @@ export function Portfolio() {
       setEditorOpen(true);
       return;
     }
+    const request = ++generation.current;
     setRefreshing(true);
     setError(null);
     setRefreshState({
@@ -184,21 +200,26 @@ export function Portfolio() {
     });
     const timer = window.setInterval(() => {
       void api.getPortfolioRefreshStatus()
-        .then((result) => setRefreshState(normalizeRefreshState(result.refresh)))
+        .then((result) => {
+          if (request === generation.current) setRefreshState(normalizeRefreshState(result.refresh));
+        })
         .catch(() => undefined);
     }, 500);
     try {
       const result = await api.refreshPortfolio();
+      if (request !== generation.current) return;
       setSnapshot(result.snapshot);
+      setHistory([]);
       const points = await api.getPortfolioHistory();
+      if (request !== generation.current) return;
       setHistory(points.history ?? []);
       const status = await api.getPortfolioRefreshStatus();
-      setRefreshState(normalizeRefreshState(status.refresh));
+      if (request === generation.current) setRefreshState(normalizeRefreshState(status.refresh));
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("portfolio.page.errorRefresh"));
+      if (request === generation.current) setError(err instanceof Error ? err.message : t("portfolio.page.errorRefresh"));
     } finally {
       window.clearInterval(timer);
-      setRefreshing(false);
+      if (request === generation.current) setRefreshing(false);
     }
   }
 
@@ -236,11 +257,9 @@ export function Portfolio() {
       setPortfolioSettings(result.settings);
       setSourceCatalog(result.catalog);
       setEditorOpen(false);
-      setSourceFilter("all");
+      clearPortfolio();
       if (result.settings.sources.some((source) => source.enabled)) {
         await refresh(result.settings);
-      } else {
-        setSnapshot(null);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : t("portfolio.page.errorSaveSettings"));
@@ -250,15 +269,16 @@ export function Portfolio() {
   }
 
   async function reloadConnections() {
-    const configuration = await api.getPortfolioSettings();
-    setPortfolioSettings(configuration.settings);
-    setSourceCatalog(configuration.catalog);
+    clearPortfolio();
+    await load();
   }
 
   async function download() {
     if (!snapshot) return;
+    const request = generation.current;
     try {
       const blob = await api.downloadPortfolioCsv(snapshot.snapshot_id);
+      if (request !== generation.current) return;
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
@@ -266,14 +286,16 @@ export function Portfolio() {
       anchor.click();
       URL.revokeObjectURL(url);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("portfolio.page.errorExport"));
+      if (request === generation.current) setError(err instanceof Error ? err.message : t("portfolio.page.errorExport"));
     }
   }
 
   async function downloadResearchSnapshot() {
     if (!snapshot) return;
+    const request = generation.current;
     try {
       const result = await api.getPortfolioAnalysisContext(snapshot.snapshot_id);
+      if (request !== generation.current) return;
       const blob = new Blob([JSON.stringify(result.context, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
@@ -282,12 +304,16 @@ export function Portfolio() {
       anchor.click();
       URL.revokeObjectURL(url);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("portfolio.page.errorExport"));
+      if (request === generation.current) setError(err instanceof Error ? err.message : t("portfolio.page.errorExport"));
     }
   }
 
-  useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    void load();
+    return () => { generation.current += 1; };
+  }, []);
 
+  const hasSources = portfolioSettings?.sources.some((source) => source.enabled);
   const positions = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return [...(snapshot?.positions ?? [])]
@@ -371,7 +397,7 @@ export function Portfolio() {
             <button onClick={() => void downloadResearchSnapshot()} disabled={!snapshot} className="inline-flex items-center gap-2 rounded-md border bg-card px-4 py-2 text-sm disabled:opacity-50" title={t("portfolio.page.researchSnapshotHint")}>
               <Download className="h-4 w-4" />{t("portfolio.page.exportResearch")}
             </button>
-            <button onClick={() => void refresh()} disabled={refreshing || reconnectingSource !== null} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">
+            <button onClick={() => void refresh()} disabled={loading || refreshing || reconnectingSource !== null} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">
               {refreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
               {refreshing ? t("portfolio.page.refreshing") : t("portfolio.page.refreshAll")}
             </button>
@@ -386,8 +412,8 @@ export function Portfolio() {
           <section className="rounded-xl border border-dashed p-12 text-center">
             <WalletCards className="mx-auto h-8 w-8 text-muted-foreground" />
             <h2 className="mt-4 font-medium">{t("portfolio.page.emptyTitle")}</h2>
-            <p className="mt-2 text-sm text-muted-foreground">{t("portfolio.page.emptyBody")}</p>
-            <button onClick={() => setEditorOpen(true)} className="mt-5 inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"><Settings2 className="h-4 w-4" />{t("portfolio.page.emptyAction")}</button>
+            <p className="mt-2 text-sm text-muted-foreground">{hasSources ? t("portfolio.page.refreshBody", { command: "vibe-trading portfolio recover" }) : t("portfolio.page.emptyBody")}</p>
+            {!hasSources && <button onClick={() => setEditorOpen(true)} className="mt-5 inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"><Settings2 className="h-4 w-4" />{t("portfolio.page.emptyAction")}</button>}
           </section>
         ) : null}
 

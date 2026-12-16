@@ -3083,6 +3083,7 @@
       "refreshing": "Actualizando",
       "warningsTitle": "Notas sobre los datos",
       "emptyTitle": "Aún no hay ninguna instantánea de la cartera",
+      "refreshBody": "Actualiza para crear una instantánea de estas cuentas. Para verificar una instantánea de una versión anterior, ejecuta {{command}} en tu equipo.",
       "emptyBody": "Añade al menos una cuenta de solo lectura para empezar.",
       "emptyAction": "Añadir cuenta",
       "errorLoad": "Cartera no disponible",

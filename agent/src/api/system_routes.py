@@ -136,7 +136,7 @@ def _client_key(request: Request) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Readiness check (network-free)
+# Readiness check (OAuth may refresh, no model inference)
 # ---------------------------------------------------------------------------
 
 
@@ -147,9 +147,10 @@ def _provider_readiness() -> Tuple[bool, str]:
         A readiness flag and a non-sensitive explanation. No model request is sent.
     """
     try:
+        from src.providers.openai_codex import get_openai_codex_login_status
         from src.setup_status import _model
 
-        state, reason = _model()
+        state, reason = _model(oauth_check=get_openai_codex_login_status)
     except Exception:
         return False, "provider configuration unavailable"
     if state == "configured":
@@ -238,7 +239,8 @@ def register_system_routes(
         provider/model/credential is not configured, so orchestrators can hold
         traffic until the agent can actually serve requests.
         """
-        ready, reason = _provider_readiness()
+        # Token renewal and its cross-process lock must not block /live.
+        ready, reason = await asyncio.to_thread(_provider_readiness)
         if not ready:
             raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=reason)
         return {

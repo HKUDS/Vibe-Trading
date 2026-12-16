@@ -3083,6 +3083,7 @@
       "refreshing": "새로고침 중",
       "warningsTitle": "데이터 참고",
       "emptyTitle": "아직 포트폴리오 스냅샷이 없습니다",
+      "refreshBody": "새로 고침하여 현재 계좌의 스냅샷을 만드세요. 이전 버전에서 저장한 스냅샷을 확인하려면 로컬에서 {{command}} 명령을 실행하세요.",
       "emptyBody": "읽기 전용 계좌를 하나 이상 추가하면 집계가 시작됩니다.",
       "emptyAction": "계좌 추가",
       "errorLoad": "포트폴리오를 불러올 수 없습니다",

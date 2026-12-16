@@ -392,3 +392,29 @@ def test_quote_uses_the_newer_extended_hours_trade_and_retains_its_time(tmp_path
     row = _service(tmp_path).refresh()["positions"][0]
     assert row["market_price"] == 120
     assert "2026-10-12T21:00:00Z" in row["pricing_basis"]
+
+
+def test_snapshot_follows_oauth_route_but_not_token_rotation(tmp_path, broker):
+    from src.config.loader import load_agent_config
+    from src.live.registry import _OAUTH_TOKEN_COLLECTION
+
+    server = load_agent_config().mcp_servers["robinhood"]
+    server.auth.cache_dir = str(tmp_path / "synthetic")
+    directory = tmp_path / "synthetic" / _OAUTH_TOKEN_COLLECTION
+    directory.mkdir(parents=True)
+    slot = directory / "slot.json"
+    slot.write_text("first")
+    service = _service(tmp_path)
+    sid = service.refresh()["snapshot_id"]
+    pending = directory / "write.tmp"
+    pending.write_text("next")
+    assert service.snapshot_by_id(sid)
+    pending.replace(slot)
+    assert service.snapshot_by_id(sid)
+    old_url = server.url
+    server.url = "https://replacement.example"
+    assert not service.snapshot_by_id(sid) and not service.export_csv(sid)
+    server.url = old_url
+    slot.unlink()
+    assert not service.snapshot_by_id(sid)
+    assert service.store.get(sid)["snapshot_id"] == sid

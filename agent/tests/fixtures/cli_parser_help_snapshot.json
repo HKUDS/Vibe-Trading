@@ -8154,6 +8154,7 @@
    {
     "choices": [
      "show",
+     "recover",
      "refresh",
      "import-extraetf",
      "rebalance",
@@ -8378,6 +8379,44 @@
    }
   ],
   "help": "Value-only proposal for a pinned snapshot"
+ },
+ "/portfolio/recover": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Confirm sources for one legacy snapshot in a local terminal"
  },
  "/portfolio/refresh": {
   "arguments": [

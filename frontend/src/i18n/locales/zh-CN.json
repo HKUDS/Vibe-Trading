@@ -3083,6 +3083,7 @@
       "refreshing": "正在刷新",
       "warningsTitle": "数据说明",
       "emptyTitle": "还没有持仓快照",
+      "refreshBody": "刷新可为当前账户创建快照。如需核对旧版快照的来源，请在本机运行 {{command}}。",
       "emptyBody": "至少添加一个只读账户后即可开始汇总。",
       "emptyAction": "添加账户",
       "errorLoad": "无法读取持仓",

@@ -60,14 +60,17 @@ export function ConnectionCenter({ open, onClose, onChanged }: Props) {
     setLabel(profile.label);
   }
 
+  async function syncConnections() {
+    await Promise.all([onChanged(), load()]);
+  }
+
   async function create() {
     if (!profileId || !connectionId.trim() || !label.trim()) return;
     setBusy("create");
     setMessage(null);
     try {
       await api.createConnection({ id: connectionId, profile_id: profileId, label });
-      await load();
-      await onChanged();
+      await syncConnections();
       setProfileId("");
       setConnectionId("");
       setLabel("");
@@ -132,8 +135,7 @@ export function ConnectionCenter({ open, onClose, onChanged }: Props) {
       return;
     }
     try {
-      await load();
-      await onChanged();
+      await syncConnections();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
     } finally {
@@ -167,7 +169,7 @@ export function ConnectionCenter({ open, onClose, onChanged }: Props) {
 
         <section>
           <div className="flex items-end justify-between"><div><h3 className="font-medium">{t("portfolio.connections.listTitle")}</h3><p className="mt-1 text-xs text-muted-foreground">{t("portfolio.connections.listCount", { count: data?.connections.length ?? 0 })}</p></div><ShieldCheck className="h-5 w-5 text-positive" /></div>
-          <div className="mt-3 space-y-3">{data?.connections.map((connection) => <ConnectionCard key={connection.id} connection={connection} busy={busy} deleteError={deleteErrors[connection.id]} testResult={testResults[connection.id]} onTest={test} onDelete={remove} onSaved={async () => { await load(); await onChanged(); }} setBusy={setBusy} setMessage={setMessage} />)}{data && !data.connections.length ? <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">{t("portfolio.connections.empty")}</div> : null}</div>
+          <div className="mt-3 space-y-3">{data?.connections.map((connection) => <ConnectionCard key={connection.id} connection={connection} busy={busy} deleteError={deleteErrors[connection.id]} testResult={testResults[connection.id]} onTest={test} onDelete={remove} onSaved={syncConnections} setBusy={setBusy} setMessage={setMessage} />)}{data && !data.connections.length ? <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">{t("portfolio.connections.empty")}</div> : null}</div>
         </section>
 
         <section className="rounded-xl border border-dashed p-4">
@@ -226,9 +228,13 @@ function ConnectionCard({ connection, busy, deleteError, testResult, onTest, onD
     setBusy(`credentials:${connection.id}`);
     setMessage(null);
     try {
-      await api.saveConnectionCredentials(connection.id, values);
-      setValues({});
-      await onSaved();
+      try {
+        await api.saveConnectionCredentials(connection.id, values);
+        setValues({});
+      } finally {
+        // Even a failed vault write may have invalidated the old binding.
+        await onSaved();
+      }
       setMessage(t("portfolio.connections.savedVault"));
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));

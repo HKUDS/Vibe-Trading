@@ -196,6 +196,87 @@ def _quote_price(payload: dict[str, Any]) -> Decimal | None:
     return bid if bid > 0 else ask if ask > 0 else None
 
 
+def _digest(identity):
+    return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+
+
+def _oauth_route(profile):
+    """Bind to the server, client and token slots without reading rotating OAuth tokens."""
+    from pathlib import Path
+
+    from src.config.loader import load_agent_config
+    from src.live.registry import _OAUTH_TOKEN_COLLECTION
+
+    name = profile.config.get("server") or profile.connector
+    server = (load_agent_config().mcp_servers or {}).get(name)
+    auth = getattr(server, "auth", None)
+    if not auth or not auth.cache_dir:
+        return ["oauth", name, None]
+    directory = Path(auth.cache_dir).expanduser().absolute() / _OAUTH_TOKEN_COLLECTION
+    try:
+        info = directory.stat()
+        # FastMCP replaces the same slot on ordinary token refresh. Neither
+        # the temporary files nor the rotating token's timestamps are identity.
+        slots = sorted(p.name for p in directory.iterdir() if p.suffix == ".json" and p.is_file())
+        cache = [info.st_dev, info.st_ino, slots] if slots else None
+    except FileNotFoundError:
+        cache = None
+    return ["oauth", name, str(server.url), getattr(auth, "client_id", None),
+            getattr(auth, "client_metadata_url", None), str(directory), cache]
+
+
+def _local_route(connection, profile):
+    """Return a private route fingerprint and last file change time, without opening the vault."""
+    import inspect
+
+    from src.trading.service import _sdk_module
+
+    route = []
+    if profile.transport == "remote_mcp":
+        return _oauth_route(profile), None
+    if profile.transport == "local_tws":
+        from src.trading.connectors.ibkr.local import config_path
+    elif profile.transport == "broker_sdk":
+        module = _sdk_module(profile.connector)
+        if profile.connector == "alpaca":
+            from src.trading import tap_forward
+
+            proxy, key = tap_forward._resolve_config()
+            if proxy and key:
+                # TAP supersedes even the connection vault. Only a digest
+                # reaches the scope table, never the proxy or credential.
+                return ["tap", _digest([proxy, key, module._tap_cred_headers()])], None
+            route.append("direct")
+        if connection.vault_bound:
+            return route, None
+        if profile.connector == "longbridge":
+            from src.trading.connectors.longbridge.credentials import _environment_values
+
+            route.append(_digest(_environment_values()))
+        elif profile.connector == "etoro":
+            from src.trading.connectors.etoro.client import _environment_values
+
+            route.append(_digest(_environment_values()))
+        # Some SDKs re-export the builder from a separate client module.
+        owner = inspect.getmodule(module.build_config)
+        config_path = getattr(module, "config_path", None) or getattr(owner, "config_path", None)
+        if config_path is None:
+            return route, None
+    else:
+        return route, None
+
+    # Include absence explicitly. An old digest without provenance cannot
+    # prove that a now-deleted settings file was absent at observation time.
+    path = config_path().absolute()
+    route.append(str(path))
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return route, None
+    route.extend([info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns])
+    return route, max(info.st_ctime_ns, info.st_mtime_ns)
+
+
 class PortfolioService:
     """Aggregate every enabled read-only source into one immutable snapshot.
 
@@ -301,7 +382,7 @@ class PortfolioService:
         connection = self.settings_store.connection_store.get(source.connection_id)
         return connection, profile_by_id(connection.profile_id)
 
-    def _report_bindings(self, sources):
+    def _report_bindings(self, sources, *, prior=None):
         bindings = {}
         for source in sources:
             if not source.enabled:
@@ -309,12 +390,22 @@ class PortfolioService:
             if source.source_kind == "extraetf":
                 identity = ["extraetf", self.settings_store.import_store.get(source.id)["imported_at"]]
             else:
-                connection, _ = self._connection_profile(source)
+                connection, profile = self._connection_profile(source)
                 if connection.credentials_pending:
                     continue
                 identity = [connection.profile_id, connection.created_at, connection.account_ref,
                             connection.endpoint, connection.credential_ref, connection.binding_revision]
-            bindings[source.id] = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+                try:
+                    route, _ = _local_route(connection, profile)
+                except (OSError, ValueError, ImportError):
+                    continue
+                if prior is not None:
+                    prior[source.id] = _digest(identity)
+                if route:
+                    identity.append(route)
+            bindings[source.id] = _digest(identity)
+            if prior is not None and source.source_kind == "extraetf":
+                prior[source.id] = bindings[source.id]
         return bindings
 
     @staticmethod
@@ -323,6 +414,82 @@ class PortfolioService:
         return bool(observed and isinstance(stored, dict) and set(stored) == observed
                     and all(current.get(key) == stored[key] and key in current for key in observed)
                     and all(p.get("source_id") in observed for p in snapshot.get("positions", [])))
+
+    def recovery_candidates(self):
+        """List legacy observations for local confirmation without exposing holdings.
+
+        Yields:
+            Snapshot identifier and observation time.
+        """
+        prior = {}
+        current = self._report_bindings(self.settings_store.load().sources, prior=prior)
+        for record, scope in self.store.report_candidates(include_unbound=True):
+            if record.get("valuation_version") != PORTFOLIO_VALUATION_VERSION:
+                continue
+            if scope is None or (self._matches_scope(record, scope, prior)
+                                 and not self._matches_scope(record, scope, current)):
+                yield record["snapshot_id"], record["created_at"]
+
+    def recover_legacy(self, snapshot_id: str, confirm: Callable) -> bool:
+        """Recover one legacy observation after the local owner verifies its sources.
+
+        Args:
+            snapshot_id: Exact legacy observation to recover.
+            confirm: Interactive CLI callback receiving the time and source descriptions.
+
+        Returns:
+            False if the owner declined, True after storing a separate binding.
+
+        Raises:
+            ValueError: Missing, already bound, incompatible or changed sources.
+        """
+        snapshot = self.store.get(snapshot_id)
+        if (not snapshot or snapshot.get("snapshot_id") != snapshot_id
+                or snapshot.get("valuation_version") != PORTFOLIO_VALUATION_VERSION):
+            raise ValueError("Select a legacy snapshot from the current valuation version.")
+        previous = self.store.report_scope(snapshot_id)
+        sources = {source.id: source for source in self.settings_store.load().sources if source.enabled}
+        accounts = snapshot.get("accounts") or []
+        prior = {}
+        bindings = self._report_bindings(sources.values(), prior=prior)
+        # A previously recorded digest must match every original field. Only
+        # the missing route proof may be added, never a different connection.
+        if previous is not None and (not self._matches_scope(snapshot, previous, prior)
+                                     or self._matches_scope(snapshot, previous, bindings)):
+            raise ValueError("The snapshot is already verified or the original sources changed.")
+        selected = {a["source_id"]: bindings[a["source_id"]] for a in accounts if a.get("source_id") in bindings}
+        if len(selected) != len(accounts) or not self._matches_scope(snapshot, selected, bindings):
+            raise ValueError("The original sources must all be enabled and available.")
+        descriptions = []
+        for account in accounts:
+            source = sources[account["source_id"]]
+            if source.source_kind != account.get("source_kind", "connection"):
+                raise ValueError("The source type changed.")
+            if source.source_kind == "extraetf":
+                original = account.get("import_metadata") or {}
+                imported = self.settings_store.import_store.get(source.id)
+                if not original.get("sha256") or original["sha256"] != imported["sha256"]:
+                    raise ValueError("The original import does not match.")
+                profile = "extraetf"
+            else:
+                connection, resolved = self._connection_profile(source)
+                profile = connection.profile_id
+                route, changed_ns = _local_route(connection, resolved)
+                if resolved.transport == "remote_mcp" and not route[-1]:
+                    raise ValueError("Reconnect the original OAuth account before recovery.")
+                observed = datetime.fromisoformat(snapshot["created_at"])
+                if (account.get("profile_id") != profile or (previous is None and connection.binding_revision)
+                        or datetime.fromisoformat(connection.created_at) > observed
+                        or (changed_ns and changed_ns > observed.timestamp() * 1_000_000_000)):
+                    raise ValueError("The original connection cannot be verified.")
+            descriptions.append((source.id, profile, account.get("label", ""), source.label))
+        if not confirm(snapshot["created_at"], descriptions):
+            return False
+        current = self._report_bindings(self.settings_store.load().sources)
+        if not self._matches_scope(snapshot, selected, current):
+            raise ValueError("Portfolio sources changed during confirmation.")
+        self.store.bind_legacy(snapshot, selected, previous=previous)
+        return True
 
     def refresh(self) -> dict[str, Any]:
         """Read every enabled source once and persist an immutable snapshot.
@@ -610,7 +777,7 @@ class PortfolioService:
             return None
 
         scope = self.store.report_scope(snapshot["snapshot_id"])
-        if scope is not None and not self._matches_scope(snapshot, scope, self._report_bindings(enabled_sources)):
+        if not self._matches_scope(snapshot, scope, self._report_bindings(enabled_sources)):
             return None
         for source in enabled_sources:
             if source.source_kind == "extraetf" and any(row.get("source_id") == source.id and row.get("status") == "ok" for row in snapshot["accounts"]):
@@ -621,15 +788,11 @@ class PortfolioService:
         compatibility_by_source = {}
         for source in enabled_sources:
             try:
-                connection, profile = self._connection_profile(source)
+                _, profile = self._connection_profile(source)
             except ValueError:
                 if source.source_kind == "connection":
                     return None
                 continue
-            # A legacy snapshot has no binding digest. Keep the old display
-            # only while the owner has not changed the saved credentials.
-            if scope is None and connection.binding_revision:
-                return None
             compatibility_by_source[source.id] = profile_compatibility(profile)
         snapshot["accounts"] = [
             {
@@ -758,10 +921,17 @@ class PortfolioService:
         Returns:
             One row per complete snapshot with its id, timestamp and totals.
         """
+        enabled = [source for source in self.settings_store.load().sources if source.enabled]
+        current = self._report_bindings(enabled)
+        if not current or len(current) != len(enabled):
+            return []
         return self.store.history(
             limit,
             complete_only=True,
             valuation_version=PORTFOLIO_VALUATION_VERSION,
+            # A still-authorized individual report can cover a subset. A value
+            # series must compare exactly the same accounts at every point.
+            authorize=lambda record, scope: scope == current and self._matches_scope(record, scope, current),
         )
 
     def export_csv(self, snapshot_id: str | None = None) -> str:

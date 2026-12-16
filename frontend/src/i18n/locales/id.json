@@ -3083,6 +3083,7 @@
       "refreshing": "Menyegarkan",
       "warningsTitle": "Catatan data",
       "emptyTitle": "Belum ada snapshot portofolio",
+      "refreshBody": "Muat ulang untuk membuat rekaman akun saat ini. Untuk memeriksa rekaman dari versi lama, jalankan {{command}} di perangkat Anda.",
       "emptyBody": "Tambahkan setidaknya satu akun read-only untuk memulai.",
       "emptyAction": "Tambah akun",
       "errorLoad": "Portofolio tidak tersedia",

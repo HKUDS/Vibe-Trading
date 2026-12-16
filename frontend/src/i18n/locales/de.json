@@ -3083,6 +3083,7 @@
       "refreshing": "Wird aktualisiert",
       "warningsTitle": "Hinweise zu den Daten",
       "emptyTitle": "Noch kein Portfolio-Snapshot",
+      "refreshBody": "Aktualisieren Sie die Ansicht, um einen Snapshot dieser Konten zu erstellen. Prüfen Sie ältere Snapshots lokal mit {{command}}.",
       "emptyBody": "Fügen Sie mindestens ein schreibgeschütztes Konto hinzu, um zu beginnen.",
       "emptyAction": "Konto hinzufügen",
       "errorLoad": "Portfolio nicht verfügbar",

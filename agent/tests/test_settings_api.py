@@ -1663,3 +1663,42 @@ def test_diagnostics_reject_effort_from_previous_provider(client, monkeypatch):
     assert _model() == ("incomplete", "model_required")
     monkeypatch.setenv("LANGCHAIN_REASONING_EFFORT", "high")
     assert _model() == ("configured", "local_configuration")
+
+
+@pytest.mark.parametrize("remaining", [240, -60])
+def test_readiness_refreshes_codex_but_settings_are_passive(client, tmp_path, monkeypatch, remaining):
+    import time
+    from types import SimpleNamespace
+    from src.providers import openai_codex as codex
+    from src.setup_status import _model
+
+    config = {"LANGCHAIN_PROVIDER": "openai-codex", "LANGCHAIN_MODEL_NAME": "openai-codex/example"}
+    for key, value in config.items():
+        monkeypatch.setenv(key, value)
+    (tmp_path / ".env").write_text("".join(f"{k}={v}\n" for k, v in config.items()))
+    login = SimpleNamespace(access="sample", refresh="sample", account_id="demo", expires=int(time.time()) + remaining)
+    storage = SimpleNamespace(load=lambda: login, get_token_path=lambda: tmp_path / "token.json")
+    monkeypatch.setattr(codex, "_build_codex_token_storage", lambda: storage)
+    calls = []
+
+    def renew(old, origin):
+        assert old is login and origin is storage
+        calls.append(True)
+        return SimpleNamespace(access="renewed", refresh="sample", account_id="demo", expires=int(time.time()) + 3600)
+
+    monkeypatch.setattr(codex, "_refresh_codex_token", renew)
+    assert (_model()[0] == "configured") is (remaining > 0)
+    assert client.get("/settings/llm").json()["api_key_configured"] is (remaining > 0)
+    assert not calls
+    assert client.get("/ready").status_code == 200
+    assert calls == [True]
+    login.expires = 0
+
+    def unavailable(*args):
+        raise RuntimeError("synthetic-private-error")
+
+    monkeypatch.setattr(codex, "_refresh_codex_token", unavailable)
+    response = client.get("/ready")
+    assert response.status_code == 503
+    assert "synthetic-private-error" not in response.text
+    assert client.get("/live").status_code == 200

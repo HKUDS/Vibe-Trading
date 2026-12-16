@@ -3083,6 +3083,7 @@
       "refreshing": "Atualizando",
       "warningsTitle": "Notas de dados",
       "emptyTitle": "Nenhum instantâneo do portfólio ainda",
+      "refreshBody": "Atualize para criar um retrato destas contas. Para verificar um registro de uma versão anterior, execute {{command}} no seu dispositivo.",
       "emptyBody": "Adicione pelo menos uma conta somente leitura para começar.",
       "emptyAction": "Adicionar conta",
       "errorLoad": "Portfólio indisponível",
