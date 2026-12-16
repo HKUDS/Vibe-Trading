@@ -50,8 +50,7 @@ _GLOBAL = {
     "LANGCHAIN_REASONING_EFFORT": "",
     "OPENROUTER_API_KEY": "sk-or-real-openrouter",
     "GROQ_API_KEY": "gsk-real-groq",
-    # The configured provider's generic fallbacks. A session that selects a
-    # different provider must not inherit them.
+    # An unrelated OpenAI-compatible gateway must never receive a named provider key.
     "OPENAI_API_KEY": "sk-generic-fallback",
     "OPENAI_BASE_URL": "https://generic.invalid/v1",
     "VIBE_TRADING_DISABLE_HTTP_PROXY": "1",
@@ -271,12 +270,12 @@ def test_concurrent_sessions_each_reach_their_own_model(server_settings, monkeyp
     assert not barrier_broken, (
         f"the three requests were never in flight together within 60s: {barrier_broken}"
     )
-    # The configured provider keeps its settings exactly as today, generic
-    # OPENAI_BASE_URL fallback included; only the other provider drops it.
+    # Named keys stay on their own providers for both inherited and
+    # explicit sessions, even with an unrelated generic endpoint present.
     assert sorted((r["host"], r["auth"], r["model"]) for r in requests) == [
         ("api.groq.com", "Bearer gsk-real-groq", "llama-a"),
-        ("generic.invalid", "Bearer sk-or-real-openrouter", "global/model"),
-        ("generic.invalid", "Bearer sk-or-real-openrouter", "vendor/model-b"),
+        ("openrouter.ai", "Bearer sk-or-real-openrouter", "global/model"),
+        ("openrouter.ai", "Bearer sk-or-real-openrouter", "vendor/model-b"),
     ]
     replies = {name: store.get_messages(s.session_id)[-1].metadata for name, s in sessions.items()}
     assert {k: replies["groq"][k] for k in ("provider", "configured_model", "model", "model_source")} == {

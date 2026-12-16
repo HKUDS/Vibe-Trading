@@ -164,17 +164,14 @@ def _install_smtp_fakes(
             host: str,
             port: int,
             timeout: float | None = None,
-            ssl_context: Any = None,
+            context: Any = None,
         ) -> None:
             calls["constructed"].append((self.kind, host, port, timeout))
-            calls["ssl_contexts"].append(ssl_context)
+            calls["ssl_contexts"].append(context)
             if connect_error is not None:
                 raise connect_error
 
-        def __enter__(self) -> "FakeSMTP":
-            return self
-
-        def __exit__(self, *exc_info: Any) -> None:
+        def close(self) -> None:
             return None
 
         def send_message(self, msg: Any) -> dict[Any, Any]:
