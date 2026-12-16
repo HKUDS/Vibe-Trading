@@ -11,6 +11,7 @@ Strategy extraction → backtest bridge still pending (Phase 4c).
 
 from __future__ import annotations
 
+from src.utils.json_values import finite_json
 from src.tools.tool_errors import status_error
 from src.tools.path_utils import FileRoots
 
@@ -19,7 +20,7 @@ import logging
 import math
 import re
 from collections import defaultdict, deque
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from typing import Any
 
 import pandas as pd
@@ -618,22 +619,6 @@ def _apply_filter(df: pd.DataFrame, expr: str) -> pd.DataFrame:
     )
 
 
-def _json_safe(value: Any) -> Any:
-    """Recursively replace non-finite floats with ``None``.
-
-    A journal with no losing round-trip yields an infinite profit/loss ratio,
-    and ``json.dumps`` would emit the non-standard ``Infinity`` literal that
-    strict JSON parsers reject.
-    """
-    if isinstance(value, float):
-        return value if math.isfinite(value) else None
-    if isinstance(value, Mapping):
-        return {key: _json_safe(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_json_safe(item) for item in value]
-    return value
-
-
 _ANALYSIS_TYPES = frozenset({"full", "profile", "behavior", "strategy"})
 
 
@@ -709,7 +694,7 @@ def analyze_trade_journal(file_path: str, analysis_type: str = "full", filter_ex
             "note": "Strategy extraction → backtest bridging lands in Phase 4c.",
         }
 
-    return json.dumps(_json_safe(result), ensure_ascii=False, default=str, allow_nan=False)
+    return json.dumps(finite_json(result, stringify_keys=False), ensure_ascii=False, default=str, allow_nan=False)
 
 
 def _format_range(df: pd.DataFrame) -> str:

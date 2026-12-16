@@ -70,11 +70,6 @@ def _discover_plugins() -> dict[str, type]:
     return plugins
 
 
-def _reset_plugin_cache() -> None:
-    """Reset the plugin discovery cache. For test isolation only."""
-    _discover_plugins.cache_clear()
-
-
 def _all_engines() -> dict[str, type]:
     """Merge built-in + plugins. Plugins override built-ins on name collision."""
     engines = dict(_BUILTIN_ENGINES)

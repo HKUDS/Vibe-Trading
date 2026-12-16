@@ -25,7 +25,7 @@ from urllib.parse import urlencode
 import requests
 
 from src.config.paths import get_runtime_root
-from src.trading.connectors._shared import build_connector_config, _as_iter, broker_float as _as_float, save_private_config
+from src.trading.connectors._shared import build_connector_config, override_payload, _as_iter, broker_float as _as_float, save_private_config
 
 CONFIG_FILENAME = "upbit.json"
 
@@ -109,13 +109,7 @@ class UpbitConfig:
         profile: str | None = None,
     ) -> "UpbitConfig":
         """Return a copy with CLI/tool overrides applied."""
-        payload = asdict(self)
-        if access_key is not None:
-            payload["access_key"] = access_key
-        if secret_key is not None:
-            payload["secret_key"] = secret_key
-        if profile is not None:
-            payload["profile"] = profile
+        payload = override_payload(self, access_key=access_key, secret_key=secret_key, profile=profile)
         return UpbitConfig.from_mapping(payload)
 
     @property

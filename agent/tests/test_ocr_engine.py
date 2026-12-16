@@ -18,10 +18,10 @@ from src.tools.ocr import engine as ocr_engine
 def _reset_config():
     """Reset the cached EnvConfig and plugin cache around each test."""
     reset_env_config()
-    ocr_engine._reset_plugin_cache()
+    ocr_engine._discover_plugins.cache_clear()
     yield
     reset_env_config()
-    ocr_engine._reset_plugin_cache()
+    ocr_engine._discover_plugins.cache_clear()
 
 
 # ---------------------------------------------------------------------------
@@ -155,15 +155,15 @@ class TestRegistry:
         assert engine.is_cloud is True
         assert engine.name == "llm-vision"
 
-    def test_reset_plugin_cache_clears_cache(self):
-        """_reset_plugin_cache should clear the lru_cache."""
+    def test_plugin_discovery_cache_can_be_cleared(self):
+        """Clearing discovery must permit a fresh plugin scan."""
         # Call _discover_plugins to populate cache
         ocr_engine._discover_plugins()
         cache_info = ocr_engine._discover_plugins.cache_info()
         assert cache_info.currsize >= 0
 
         # Reset should clear
-        ocr_engine._reset_plugin_cache()
+        ocr_engine._discover_plugins.cache_clear()
         cache_info = ocr_engine._discover_plugins.cache_info()
         assert cache_info.currsize == 0
 

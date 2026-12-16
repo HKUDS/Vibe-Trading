@@ -19,7 +19,7 @@ from urllib.parse import urlparse
 from urllib.request import getproxies
 
 from src.config.paths import get_runtime_root
-from src.trading.connectors._shared import build_connector_config, _as_iter, _obj_get, save_private_config
+from src.trading.connectors._shared import build_connector_config, override_payload, _as_iter, _obj_get, save_private_config
 from src.trading.connectors.binance.shaping import (
     nonzero_balances as _nonzero_balances,
 )
@@ -131,19 +131,14 @@ class BinanceConfig:
         testnet_host: str | None = None,
     ) -> "BinanceConfig":
         """Return a copy with CLI/tool overrides applied."""
-        payload = asdict(self)
-        if api_key is not None:
-            payload["api_key"] = api_key
-        if api_secret is not None:
-            payload["api_secret"] = api_secret
-        if profile is not None:
-            payload["profile"] = profile
-        if market_type is not None:
-            payload["market_type"] = market_type
-        if observation_absolute_tolerance is not None:
-            payload["observation_absolute_tolerance"] = observation_absolute_tolerance
-        if testnet_host is not None:
-            payload["testnet_host"] = testnet_host
+        payload = override_payload(self,
+            api_key=api_key,
+            api_secret=api_secret,
+            profile=profile,
+            market_type=market_type,
+            observation_absolute_tolerance=observation_absolute_tolerance,
+            testnet_host=testnet_host,
+        )
         return BinanceConfig.from_mapping(payload)
 
     @property

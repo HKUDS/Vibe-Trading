@@ -20,6 +20,7 @@ from typing import Any, Mapping
 from src.config.paths import get_runtime_root
 from src.trading.connectors._shared import (
     build_connector_config,
+    override_payload,
     SIMULATED_ORDER_PREFIX,
     _as_iter,
     cancel_simulated_order,
@@ -98,13 +99,7 @@ class DhanConfig:
         profile: str | None = None,
     ) -> "DhanConfig":
         """Return a copy with CLI/tool overrides applied."""
-        payload = asdict(self)
-        if client_id is not None:
-            payload["client_id"] = client_id
-        if access_token is not None:
-            payload["access_token"] = access_token
-        if profile is not None:
-            payload["profile"] = profile
+        payload = override_payload(self, client_id=client_id, access_token=access_token, profile=profile)
         return DhanConfig.from_mapping(payload)
 
     @property

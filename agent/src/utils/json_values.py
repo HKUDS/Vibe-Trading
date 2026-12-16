@@ -23,19 +23,39 @@ def json_scalar(value: Any) -> Any:
     return value
 
 
-def finite_json(value: Any) -> Any:
+def finite_float(value: Any) -> float | None:
+    """Parse a finite float.
+
+    Args:
+        value: Candidate numeric value.
+
+    Returns:
+        The finite float, or None if conversion fails or produces NaN or infinity.
+    """
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return parsed if math.isfinite(parsed) else None
+
+
+def finite_json(value: Any, *, stringify_keys: bool = True) -> Any:
     """Recursively replace non-finite floats with ``None``.
 
     Args:
         value: Nested dictionaries, sequences or scalar values.
+        stringify_keys: Convert mapping keys to strings for wire formats.
 
     Returns:
-        A tree with string keys and nulls for non-finite floats.
+        A tree with nulls for non-finite floats.
     """
     if isinstance(value, float):
         return value if math.isfinite(value) else None
     if isinstance(value, Mapping):
-        return {str(key): finite_json(item) for key, item in value.items()}
+        return {
+            str(key) if stringify_keys else key: finite_json(item, stringify_keys=stringify_keys)
+            for key, item in value.items()
+        }
     if isinstance(value, (list, tuple)):
-        return [finite_json(item) for item in value]
+        return [finite_json(item, stringify_keys=stringify_keys) for item in value]
     return value

@@ -29,6 +29,7 @@ from typing import Any, Mapping
 from src.config.paths import get_runtime_root
 from src.trading.connectors._shared import (
     build_connector_config,
+    override_payload,
     _as_iter,
     _first,
     _obj_get,
@@ -113,15 +114,12 @@ class TigerConfig:
         profile: str | None = None,
     ) -> "TigerConfig":
         """Return a copy with CLI/tool overrides applied."""
-        payload = asdict(self)
-        if tiger_id is not None:
-            payload["tiger_id"] = tiger_id
-        if private_key_path is not None:
-            payload["private_key_path"] = private_key_path
-        if account is not None:
-            payload["account"] = account
-        if profile is not None:
-            payload["profile"] = profile
+        payload = override_payload(self,
+            tiger_id=tiger_id,
+            private_key_path=private_key_path,
+            account=account,
+            profile=profile,
+        )
         return TigerConfig.from_mapping(payload)
 
     @property

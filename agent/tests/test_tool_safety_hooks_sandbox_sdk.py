@@ -228,3 +228,12 @@ def test_deferred_exposure_keeps_host_denials_and_resource_bindings(tmp_path):
     assert json.loads(result)["error_code"] == "hook_denied"
     assert runtime.registry.sandbox is parent.sandbox
     assert runtime._background_manager is parent.background
+
+
+def test_nonfinite_hook_timeout_does_not_deny_a_healthy_command(tmp_path, monkeypatch):
+    _write_hooks(tmp_path, "PreToolUse", "printf '{}'")
+    monkeypatch.setenv("VIBE_TRADING_HOOK_TIMEOUT_SECONDS", "inf")
+    manager = HookManager(tmp_path)
+    assert manager.timeout_seconds == 10
+    assert not manager.run("PreToolUse", {"tool_name": "x"}).denied
+    assert HookManager(tmp_path, timeout_seconds=float("nan")).timeout_seconds == 10

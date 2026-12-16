@@ -33,7 +33,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 from src.config.paths import get_runtime_root
-from src.trading.connectors._shared import build_connector_config, _as_iter, broker_float as _as_float, save_private_config
+from src.trading.connectors._shared import build_connector_config, override_payload, _as_iter, broker_float as _as_float, save_private_config
 
 #: KIS dates (order history, chart ranges) are Korea Standard Time, not the
 #: machine's local clock.
@@ -162,17 +162,13 @@ class KISConfig:
         profile: str | None = None,
     ) -> "KISConfig":
         """Return a copy with CLI/tool overrides applied."""
-        payload = asdict(self)
-        if app_key is not None:
-            payload["app_key"] = app_key
-        if app_secret is not None:
-            payload["app_secret"] = app_secret
-        if account_no is not None:
-            payload["account_no"] = account_no
-        if account_product_code is not None:
-            payload["account_product_code"] = account_product_code
-        if profile is not None:
-            payload["profile"] = profile
+        payload = override_payload(self,
+            app_key=app_key,
+            app_secret=app_secret,
+            account_no=account_no,
+            account_product_code=account_product_code,
+            profile=profile,
+        )
         return KISConfig.from_mapping(payload)
 
     @property

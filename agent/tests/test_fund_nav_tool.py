@@ -8,6 +8,7 @@ except where the real resolver is exercised against a stubbed transport.
 
 from __future__ import annotations
 
+from tests.gildata_cache import clear_code_memo
 from src.tools.path_utils import FileRoots
 from src.config.accessor import get_env_config
 
@@ -99,9 +100,8 @@ class TestExecute:
 
     def _patch_transport(self, monkeypatch, side_effect):
         monkeypatch.setenv("GILDATA_TOKEN", "secret")
-        from backtest.loaders import gildata_codes
 
-        gildata_codes.reset_code_cache()
+        clear_code_memo()
         monkeypatch.setattr(fnt, "_call_tool", side_effect)
         monkeypatch.setattr(fnt, "_recall_candidates", side_effect)
 

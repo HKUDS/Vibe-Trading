@@ -34,7 +34,7 @@ from types import ModuleType
 from typing import Any, Mapping
 
 from src.config.paths import get_runtime_root
-from src.trading.connectors._shared import build_connector_config, save_private_config, tcp_port_open
+from src.trading.connectors._shared import build_connector_config, override_payload, save_private_config, tcp_port_open
 
 CONFIG_FILENAME = "futu.json"
 
@@ -142,19 +142,14 @@ class FutuConfig:
         acc_id: int | None = None,
     ) -> "FutuConfig":
         """Return a copy with CLI/tool overrides applied."""
-        payload = asdict(self)
-        if host is not None:
-            payload["host"] = host
-        if port is not None:
-            payload["port"] = port
-        if profile is not None:
-            payload["profile"] = profile
-        if security_firm is not None:
-            payload["security_firm"] = security_firm
-        if filter_trdmarket is not None:
-            payload["filter_trdmarket"] = filter_trdmarket
-        if acc_id is not None:
-            payload["acc_id"] = acc_id
+        payload = override_payload(self,
+            host=host,
+            port=port,
+            profile=profile,
+            security_firm=security_firm,
+            filter_trdmarket=filter_trdmarket,
+            acc_id=acc_id,
+        )
         return FutuConfig.from_mapping(payload)
 
     @property

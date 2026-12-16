@@ -609,3 +609,16 @@ class TestSubModelDirectConstruction:
     def test_extra_fields_ignored(self) -> None:
         cfg = LLMConfig(unknown_field="ignored")
         assert not hasattr(cfg, "unknown_field")
+
+
+@pytest.mark.parametrize("raw", ["nan", "inf", "-inf", "1e400"])
+def test_nonfinite_timeouts_use_finite_defaults(monkeypatch, raw):
+    from src.tools.backtest_tool import _backtest_timeout_seconds
+
+    for name in ("TOOL", "LLM", "RUN_STALL", "HOOK"):
+        monkeypatch.setenv(f"VIBE_TRADING_{name}_TIMEOUT_SECONDS", raw)
+    tuning = get_env_config().agent_tuning
+    assert tuning.vibe_trading_tool_timeout_seconds == _backtest_timeout_seconds() == 1800
+    assert tuning.vibe_trading_llm_timeout_seconds == 300
+    assert tuning.vibe_trading_run_stall_timeout_seconds == 1800
+    assert APIConfig().vibe_trading_hook_timeout_seconds == 10

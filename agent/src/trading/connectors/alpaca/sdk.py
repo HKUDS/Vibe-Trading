@@ -33,7 +33,7 @@ from urllib.parse import urlencode
 
 from src.config.paths import get_runtime_root
 from src.trading import tap_forward
-from src.trading.connectors._shared import build_connector_config, _as_iter, _obj_get, save_private_config
+from src.trading.connectors._shared import build_connector_config, override_payload, _as_iter, _obj_get, save_private_config
 
 CONFIG_FILENAME = "alpaca.json"
 
@@ -115,15 +115,7 @@ class AlpacaConfig:
         feed: str | None = None,
     ) -> "AlpacaConfig":
         """Return a copy with CLI/tool overrides applied."""
-        payload = asdict(self)
-        if api_key is not None:
-            payload["api_key"] = api_key
-        if secret_key is not None:
-            payload["secret_key"] = secret_key
-        if profile is not None:
-            payload["profile"] = profile
-        if feed is not None:
-            payload["feed"] = feed
+        payload = override_payload(self, api_key=api_key, secret_key=secret_key, profile=profile, feed=feed)
         return AlpacaConfig.from_mapping(payload)
 
     @property

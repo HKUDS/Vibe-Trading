@@ -51,12 +51,6 @@ _SUPPLEMENTAL_TYPE_ALIASES: dict[str, int] = {
 _type_catalog_cache: tuple[dict[int, str], dict[str, int]] | None = None
 
 
-def reset_instrument_type_cache() -> None:
-    """Clear the cached instrument-type catalog (for unit tests)."""
-    global _type_catalog_cache
-    _type_catalog_cache = None
-
-
 def get_instrument_types(config: EtoroConfig | None = None) -> dict[str, Any]:
     """Return the live ``instrumentTypeID`` catalog from market-data."""
     from src.trading.connectors.etoro.client import load_config

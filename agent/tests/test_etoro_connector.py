@@ -25,18 +25,17 @@ from src.trading.connectors.etoro.client import (
     set_client_factory,
 )
 from src.trading.connectors.etoro.classification import ETORO_TOOL_CLASS
-from src.trading.connectors.etoro.profiles import ETORO_EXTENDED_CAPABILITIES, ETORO_PAPER_TRADE_CAPABILITIES
+from src.trading.connectors.etoro.profiles import ETORO_PAPER_TRADE_CAPABILITIES
 
 pytestmark = pytest.mark.unit
 
 
 @pytest.fixture(autouse=True)
-def _reset_etoro_client_factory() -> None:
-    from src.trading.connectors.etoro.instruments import reset_instrument_type_cache
+def _reset_etoro_client_factory(monkeypatch) -> None:
+    from src.trading.connectors.etoro import instruments
 
-    reset_instrument_type_cache()
+    monkeypatch.setattr(instruments, "_type_catalog_cache", None)
     yield
-    reset_instrument_type_cache()
     set_client_factory(None)
 
 

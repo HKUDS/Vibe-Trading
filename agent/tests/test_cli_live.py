@@ -358,7 +358,9 @@ class TestLiveAuthorize:
         """The only on-switch: building wrappers forces the connection/OAuth flow."""
         from cli.commands.live import cmd_live_authorize
 
-        fake_cfg = type("Cfg", (), {"auth": object()})()
+        from src.config.schema import MCPServerConfig
+
+        fake_cfg = MCPServerConfig(type="sse", url="https://example.invalid", auth={"type": "oauth"})
         with patch('cli.commands.live._live_server_config', return_value=fake_cfg), patch(
             "src.tools.mcp.build_mcp_tool_wrappers", return_value=[1, 2]
         ) as build:
@@ -450,10 +452,13 @@ class TestLiveAuthorize:
         self, raw: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Empty / non-numeric / non-positive env values fall back to 300 s."""
-        from cli.commands.live import _authorize_timeout_seconds
+        from src.config.schema import MCPServerConfig
+        from src.tools.mcp import authorization_config
 
         monkeypatch.setenv("VIBE_LIVE_AUTHORIZE_TIMEOUT_SECONDS", raw)
-        assert _authorize_timeout_seconds() == 300.0
+        server = MCPServerConfig(type="sse", url="https://example.invalid")
+        config = authorization_config(server)
+        assert config.init_timeout == config.tool_timeout == 300.0
 
 
 # ---------------------------------------------------------------------------

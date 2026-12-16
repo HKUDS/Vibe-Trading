@@ -25,6 +25,7 @@ import requests
 from src.config.paths import get_runtime_root
 from src.trading.connectors._shared import (
     build_connector_config,
+    override_payload,
     READ_ONLY_GUARD as PAPER_GUARD,
     _as_iter,
     _first,
@@ -104,15 +105,12 @@ class Trading212Config:
         base_url: str | None = None,
     ) -> "Trading212Config":
         """Return a copy with CLI/tool overrides applied."""
-        payload = asdict(self)
-        if api_key is not None:
-            payload["api_key"] = api_key
-        if api_secret is not None:
-            payload["api_secret"] = api_secret
-        if profile is not None:
-            payload["profile"] = profile
-        if base_url is not None:
-            payload["base_url"] = base_url
+        payload = override_payload(self,
+            api_key=api_key,
+            api_secret=api_secret,
+            profile=profile,
+            base_url=base_url,
+        )
         return Trading212Config.from_mapping(payload)
 
     @property

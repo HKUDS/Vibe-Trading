@@ -19,7 +19,23 @@ def split_pipe_row(line: str) -> list[str]:
     Returns:
         Trimmed cells with only the row's outermost pipes removed.
     """
-    parts = line.strip().split("|")
+    # Odd runs escape the pipe. Each pair before it represents a literal slash.
+    text = line.strip()
+    parts = []
+    start = 0
+    fragments = []
+    for match in re.finditer(r"\|", text):
+        chunk = text[start:match.start()]
+        plain = chunk.rstrip("\\")
+        count = len(chunk) - len(plain)
+        fragments.append(plain + "\\" * (count // 2))
+        if count % 2:
+            fragments.append("|")
+        else:
+            parts.append("".join(fragments))
+            fragments.clear()
+        start = match.end()
+    parts.append("".join(fragments) + text[start:])
     if parts and parts[0] == "":
         parts = parts[1:]
     if parts and parts[-1] == "":

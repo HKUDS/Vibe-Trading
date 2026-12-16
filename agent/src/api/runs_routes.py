@@ -22,7 +22,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 
 from src.api._compat import _api_host, _host_validate_path_param
-from src.api.helpers import finite_float
+from src.utils.json_values import finite_float, finite_json
 from src.api.run_artifacts import (
     EQUITY_CURVE_MAX_POINTS,
     build_run_preview,
@@ -47,24 +47,6 @@ _FACTOR_MAX_ROWS_PER_CSV = 5000
 _FACTOR_MAX_TOTAL_ROWS = 20_000
 _FACTOR_MAX_GROUP_COLUMNS = 100
 
-
-
-def _sanitize_finite_json(value: Any) -> Any:
-    """Replace non-finite JSON numeric leaves with ``None`` recursively.
-
-    Args:
-        value: Parsed JSON value.
-
-    Returns:
-        JSON-compatible value without NaN or infinities.
-    """
-    if isinstance(value, float):
-        return value if math.isfinite(value) else None
-    if isinstance(value, dict):
-        return {key: _sanitize_finite_json(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_sanitize_finite_json(item) for item in value]
-    return value
 
 
 def _claim_factor_artifact(
@@ -202,7 +184,7 @@ def _load_factor_summary(path: Path) -> Tuple[Optional[Dict[str, Any]], bool]:
         payload = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(payload, dict):
             return None, True
-        return _sanitize_finite_json(payload), False
+        return finite_json(payload, stringify_keys=False), False
     except (OSError, UnicodeError, ValueError, RecursionError):
         return None, True
 

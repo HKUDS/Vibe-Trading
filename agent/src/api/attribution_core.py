@@ -18,7 +18,7 @@ import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from src.api.helpers import finite_float
+from src.utils.json_values import finite_float
 
 # ---------------------------------------------------------------------------
 # Module constants (no magic numbers in the computation paths below)

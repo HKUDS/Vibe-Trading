@@ -34,6 +34,7 @@ import requests
 from src.config.paths import get_runtime_root
 from src.trading.connectors._shared import (
     build_connector_config,
+    override_payload,
     READ_ONLY_GUARD as PAPER_GUARD,
     _as_iter,
     _first,
@@ -120,17 +121,13 @@ class TossConfig:
         base_url: str | None = None,
     ) -> "TossConfig":
         """Return a copy with CLI/tool overrides applied."""
-        payload = asdict(self)
-        if client_id is not None:
-            payload["client_id"] = client_id
-        if client_secret is not None:
-            payload["client_secret"] = client_secret
-        if account_seq is not None:
-            payload["account_seq"] = account_seq
-        if profile is not None:
-            payload["profile"] = profile
-        if base_url is not None:
-            payload["base_url"] = base_url
+        payload = override_payload(self,
+            client_id=client_id,
+            client_secret=client_secret,
+            account_seq=account_seq,
+            profile=profile,
+            base_url=base_url,
+        )
         return TossConfig.from_mapping(payload)
 
     @property

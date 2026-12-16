@@ -29,3 +29,10 @@ def test_convert_table_keeps_trailing_empty_header_slot() -> None:
         "**Name**: a · **Qty**: 1 · ****: note\n"
         "**Name**: b · **Qty**: 2 · ****: other"
     )
+
+
+def test_escaped_pipes_do_not_displace_notes() -> None:
+    md = "|Name|Note|\n|---|---|\n" + r"|A\|B|keep me|" + "\n"
+    match = SlackChannel._TABLE_RE.search(md)
+    assert match is not None
+    assert SlackChannel._convert_table(match) == "**Name**: A|B · **Note**: keep me"

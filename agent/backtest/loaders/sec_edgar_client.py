@@ -319,10 +319,3 @@ def get_company_facts(cik: str | int) -> Dict[str, Any]:
                     destination = target.setdefault(concept, {"units": {}})
                     destination.setdefault("units", {}).setdefault(unit, []).extend(eligible)
     return merged
-
-
-def _reset_ticker_cache_for_tests() -> None:
-    """Clear the memoized ticker map. Test-only hook; never called in prod."""
-    global _TICKER_CACHE
-    with _TICKER_CACHE_LOCK:
-        _TICKER_CACHE = None

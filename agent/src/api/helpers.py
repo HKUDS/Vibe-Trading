@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import math
 import re
 from pathlib import Path
-from typing import Any
 
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse
@@ -87,22 +85,6 @@ def _project_relative_path(path: Path) -> str:
         return path.resolve().relative_to(AGENT_DIR.parent.resolve()).as_posix()
     except ValueError:
         return path.name
-
-
-def finite_float(value: Any) -> float | None:
-    """Parse a finite float.
-
-    Args:
-        value: Candidate numeric value.
-
-    Returns:
-        The finite float, or None if conversion fails or produces NaN or infinity.
-    """
-    try:
-        parsed = float(value)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    return parsed if math.isfinite(parsed) else None
 
 
 def _coerce_float(value: str, default: float) -> float:

@@ -26,6 +26,7 @@ from typing import Any, Mapping
 from src.config.paths import get_runtime_root
 from src.trading.connectors._shared import (
     build_connector_config,
+    override_payload,
     _as_iter,
     _first,
     _obj_get,
@@ -111,19 +112,14 @@ class OKXConfig:
         expected_uid: str | None = None,
     ) -> "OKXConfig":
         """Return a copy with CLI/tool overrides applied."""
-        payload = asdict(self)
-        if api_key is not None:
-            payload["api_key"] = api_key
-        if api_secret is not None:
-            payload["api_secret"] = api_secret
-        if passphrase is not None:
-            payload["passphrase"] = passphrase
-        if profile is not None:
-            payload["profile"] = profile
-        if host is not None:
-            payload["host"] = host
-        if expected_uid is not None:
-            payload["expected_uid"] = expected_uid
+        payload = override_payload(self,
+            api_key=api_key,
+            api_secret=api_secret,
+            passphrase=passphrase,
+            profile=profile,
+            host=host,
+            expected_uid=expected_uid,
+        )
         return OKXConfig.from_mapping(payload)
 
     @property

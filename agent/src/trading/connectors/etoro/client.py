@@ -12,7 +12,7 @@ import json
 import logging
 import time
 import uuid
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping
 from urllib.parse import urljoin
@@ -21,7 +21,7 @@ import requests
 
 from src.config.accessor import get_env_config
 from src.config.paths import get_runtime_root
-from src.trading.connectors._shared import build_connector_config, save_private_config
+from src.trading.connectors._shared import build_connector_config, override_payload, save_private_config
 
 logger = logging.getLogger(__name__)
 
@@ -99,13 +99,7 @@ class EtoroConfig:
         profile: str | None = None,
     ) -> "EtoroConfig":
         """Return a copy with CLI/tool overrides applied."""
-        payload = asdict(self)
-        if api_key is not None:
-            payload["api_key"] = api_key
-        if user_key is not None:
-            payload["user_key"] = user_key
-        if profile is not None:
-            payload["profile"] = profile
+        payload = override_payload(self, api_key=api_key, user_key=user_key, profile=profile)
         return EtoroConfig.from_mapping(payload)
 
     @property

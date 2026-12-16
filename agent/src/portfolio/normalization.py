@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from src.portfolio.wire import wire_number
 from src.portfolio.fx import Rates, from_usd, to_usd
 from src.trading.types import TradingProfile
 
@@ -43,10 +44,6 @@ def _decimal(value: Any, default: Decimal = Decimal("0")) -> Decimal:
         return result if result.is_finite() else default
     except (InvalidOperation, ValueError, TypeError):
         return default
-
-
-def _number(value: Decimal) -> float:
-    return float(value.quantize(Decimal("0.00000001")))
 
 
 def _now() -> str:
@@ -78,9 +75,9 @@ def normalize_position(broker: str, row: dict[str, Any]) -> dict[str, Any]:
             "market": str(row.get("exchange") or ""),
             "exchange": row.get("exchange"),
             "currency": str(row.get("currency") or "USD").upper(),
-            "quantity": _number(_decimal(row.get("position", row.get("quantity")))),
-            "cost_price": _number(_decimal(row.get("avg_cost", row.get("average_cost")))),
-            "market_price": _number(market_price) if market_price > 0 else None,
+            "quantity": wire_number(_decimal(row.get("position", row.get("quantity")))),
+            "cost_price": wire_number(_decimal(row.get("avg_cost", row.get("average_cost")))),
+            "market_price": wire_number(market_price) if market_price > 0 else None,
             "source_market_value": row.get("market_value"),
             "source_unrealized_pnl": row.get("unrealized_pnl"),
             "contract_id": row.get("contract_id"),
@@ -97,8 +94,8 @@ def normalize_position(broker: str, row: dict[str, Any]) -> dict[str, Any]:
             "asset_type": "stock",
             "market": market,
             "currency": str(row.get("currency") or "USD").upper(),
-            "quantity": _number(_decimal(row.get("quantity"))),
-            "cost_price": _number(_decimal(row.get("cost_price"))),
+            "quantity": wire_number(_decimal(row.get("quantity"))),
+            "cost_price": wire_number(_decimal(row.get("cost_price"))),
             "updated_at": _now(),
         }
 
@@ -180,9 +177,9 @@ def normalize_position(broker: str, row: dict[str, Any]) -> dict[str, Any]:
         "asset_type": asset_type,
         "market": market,
         "currency": currency,
-        "quantity": _number(quantity),
-        "cost_price": _number(cost) if cost > 0 else None,
-        "market_price": _number(market_price) if market_price > 0 else None,
+        "quantity": wire_number(quantity),
+        "cost_price": wire_number(cost) if cost > 0 else None,
+        "market_price": wire_number(market_price) if market_price > 0 else None,
         "price_currency": str(row.get("price_currency") or currency).upper(),
         "source_market_value": source_market_value,
         "source_unrealized_pnl": row.get(
@@ -226,9 +223,9 @@ def value_position(row: dict[str, Any], *, rates: Rates) -> dict[str, Any]:
     )
     row.update(
         priced=priced,
-        market_value_usd=_number(market_usd),
-        market_value_cny=_number(from_usd(market_usd, "CNY", rates)),
-        unrealized_pnl_usd=_number(pnl_usd) if pnl_usd is not None else None,
+        market_value_usd=wire_number(market_usd),
+        market_value_cny=wire_number(from_usd(market_usd, "CNY", rates)),
+        unrealized_pnl_usd=wire_number(pnl_usd) if pnl_usd is not None else None,
     )
     for key in (
         "quote_symbol",

@@ -1,5 +1,6 @@
 """Boundary regressions for the newly integrated vendor research surfaces."""
 
+from tests.gildata_cache import clear_code_memo
 from src.tools.path_utils import FileRoots
 
 
@@ -39,7 +40,7 @@ def test_every_shared_cn_index_shape_uses_index_quotes(symbol):
 
 def test_conflicting_exact_recall_matches_do_not_pick_first(tmp_path, monkeypatch):
     monkeypatch.setattr(codes, "_cache_path", lambda: tmp_path / "codes.json")
-    codes.reset_code_cache()
+    clear_code_memo()
     response = {"candidates": [{"ref_code": "00700.HK", "code": value} for value in ["1", "2"]]}
     assert codes.resolve_vendor_code("hk_equity", "00700.HK", lambda *args: response) is None
 
@@ -52,7 +53,7 @@ def test_conflicting_exact_recall_matches_do_not_pick_first(tmp_path, monkeypatc
 def test_corrupt_cache_age_triggers_fresh_recall(tmp_path, monkeypatch, timestamp):
     path = tmp_path / "codes.json"
     monkeypatch.setattr(codes, "_cache_path", lambda: path)
-    codes.reset_code_cache()
+    clear_code_memo()
     path.write_text(json.dumps({"00700.HK": {"kind": "hk_equity", "code": "wrong", "resolved_at": timestamp}}))
     assert codes.resolve_vendor_code("hk_equity", "00700.HK", lambda *args: {"candidates": [{"ref_code": "00700.HK", "code": "correct"}]}) == "correct"
     assert json.loads(path.read_text())["00700.HK"]["code"] == "correct"

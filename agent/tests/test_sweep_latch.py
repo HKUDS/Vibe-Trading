@@ -272,11 +272,11 @@ def test_orphan_claim_does_not_block_future_episode(live_root: Path) -> None:
     # episode-keyed claim must NOT block episode 2: each trip gets its own
     # claim namespace, so a new halt still sweeps.
     _trip_with_timestamp(BROKER, "2026-08-27T01:00:00+00:00")
-    ep1 = sweep_latch.halt_episode(BROKER)
+    ep1 = sweep_latch._halt_episode(BROKER)
     assert sweep_latch.claim_sweep(BROKER, ep1) is True  # crashed: never released
     clear_halt(BROKER)
     _trip_with_timestamp(BROKER, "2026-08-27T10:00:00+00:00")
-    ep2 = sweep_latch.halt_episode(BROKER)
+    ep2 = sweep_latch._halt_episode(BROKER)
     assert ep2 != ep1
     assert sweep_latch.claim_sweep(BROKER, ep2) is True  # new episode claimable
     sweep_latch.release_claim(BROKER, ep2)
@@ -287,7 +287,7 @@ def test_runner_skips_when_claim_held_by_other_process(live_root: Path) -> None:
     # (check-then-act would let both pass sweep_already_fired and duplicate
     # market closes). The held claim forces this process to skip + audit.
     _trip_with_timestamp(BROKER, "2026-08-27T01:00:00+00:00")
-    ep = sweep_latch.halt_episode(BROKER)
+    ep = sweep_latch._halt_episode(BROKER)
     assert sweep_latch.claim_sweep(BROKER, ep) is True  # "other" process holds it
     fired: list[str] = []
     asyncio.run(_build_runner(live_root, fired).run_once())
@@ -306,7 +306,7 @@ def test_runner_claims_and_releases_around_sweep(live_root: Path) -> None:
     assert fired == [BROKER]
     # The claim must be released after the sweep (crash-free path), so a
     # later re-check can claim again.
-    ep = sweep_latch.halt_episode(BROKER)
+    ep = sweep_latch._halt_episode(BROKER)
     assert not sweep_latch.claim_path(BROKER, ep).exists()
 
 
@@ -320,7 +320,7 @@ def test_runner_claim_released_after_read_failure(live_root: Path) -> None:
 
     asyncio.run(_build_runner(live_root, fired, _flatten).run_once())
     assert fired == [BROKER]
-    ep = sweep_latch.halt_episode(BROKER)
+    ep = sweep_latch._halt_episode(BROKER)
     assert not sweep_latch.claim_path(BROKER, ep).exists()
     assert not sweep_latch.latch_path(BROKER, "2026-08-27T01:00:00+00:00").exists()
 
@@ -380,7 +380,7 @@ def test_mid_sweep_retrip_does_not_release_new_episode_claim(
     def _flatten(broker, submit, read_positions, read_open_orders):
         clear_halt(BROKER)
         _trip_with_timestamp(BROKER, "2026-08-27T10:00:00+00:00")
-        ep2 = sweep_latch.halt_episode(BROKER)
+        ep2 = sweep_latch._halt_episode(BROKER)
         captured["ep2"] = ep2
         captured["other_claim"] = sweep_latch.claim_sweep(BROKER, ep2)
         return {"submitted": [], "errors": []}
@@ -470,7 +470,7 @@ def test_mid_sweep_retrip_records_only_swept_episode(live_root: Path) -> None:
     asyncio.run(_build_runner(live_root, fired, _retripping_flatten).run_once())
     # ep1 (the swept episode) is latched; ep2 (never swept) is not.
     assert sweep_latch.sweep_already_fired(BROKER, "2026-08-27T01:00:00+00:00") is True
-    ep2 = sweep_latch.halt_episode(BROKER)
+    ep2 = sweep_latch._halt_episode(BROKER)
     assert ep2 == "2026-08-27T10:00:00+00:00"
     assert sweep_latch.sweep_already_fired(BROKER, ep2) is False
     # A subsequent runner must therefore sweep the NEW episode (not skip it).

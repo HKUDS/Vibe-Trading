@@ -1,8 +1,8 @@
+import "@/tests/isolateAnalysisState";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { clearAnalysisState } from "@/hooks/useAnalysisState";
 import { api } from "@/lib/api";
-import { OptionsChainTable } from "../OptionsChainTable";
 import type { OptionsChainResponse, OptionsContractRow } from "@/lib/options";
+import { OptionsChainTable } from "../OptionsChainTable";
 
 const { t } = vi.hoisted(() => ({ t: (key: string) => key }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t }) }));
@@ -22,7 +22,6 @@ function chain(strikes: number[], atm: number | null): OptionsChainResponse {
   };
 }
 
-beforeEach(() => clearAnalysisState("options-chain"));
 afterEach(() => vi.resetAllMocks());
 
 it.each(["response", "network"])("retries the failed ticker and expiration after a %s error", async (failure) => {

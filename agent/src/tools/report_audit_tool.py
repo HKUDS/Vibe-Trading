@@ -26,6 +26,8 @@ import re
 from random import Random
 from typing import Any
 
+from src.utils.json_values import finite_float
+from src.utils.markdown_tables import split_pipe_row
 from src.agent.tools import BaseTool
 
 # ---------------------------------------------------------------------------
@@ -149,12 +151,7 @@ def _split_md_table_row(line: str) -> list[str]:
     Filtering empties would shift later values onto earlier headers
     (``| Profit |  | 25M |`` must stay under Q2, not Q1).
     """
-    parts = line.strip().split("|")
-    if parts and parts[0] == "":
-        parts = parts[1:]
-    if parts and parts[-1] == "":
-        parts = parts[:-1]
-    return [c.strip().strip("*_~").strip() for c in parts]
+    return [cell.strip("*_~").strip() for cell in split_pipe_row(line)]
 
 
 def _parse_md_tables(lines: list[str]) -> list[tuple[str, str, float, str, str, int, str]]:
@@ -341,24 +338,6 @@ def _pct_diff_for_json(diff: float) -> float | None:
     return round(diff * 100, 2)
 
 
-def _finite_number(value: Any) -> float | None:
-    """Coerce a verification value to a finite float, or None when unusable.
-
-    Args:
-        value: Raw ``reported_value``/``fetched_value`` from a result item.
-
-    Returns:
-        The value as a finite float, or ``None`` when it is missing, not
-        numeric, or non-finite (NaN/Infinity) — i.e. cannot be verified.
-        A genuine reported ``0`` is a valid number and returns ``0.0``.
-    """
-    try:
-        number = float(value)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    return number if math.isfinite(number) else None
-
-
 def render_verdict(results: list[dict[str, Any]], report_name: str = "") -> dict[str, Any]:
     """Render a PASS/FAIL verdict from per-point verification results.
 
@@ -396,7 +375,7 @@ def render_verdict(results: list[dict[str, Any]], report_name: str = "") -> dict
             continue  # not verified — skip, do not count (pinned design)
         # Coerce through _finite_number so a non-numeric fetched value (a
         # string, NaN, …) is treated as unusable evidence, not a crash.
-        fetched = _finite_number(raw_fetched)
+        fetched = finite_float(raw_fetched)
         if fetched is None:
             # Supplied but unusable is NOT "not verified" (which is silently
             # skipped): fail the point. Otherwise a junk fetch could be used
@@ -405,7 +384,7 @@ def render_verdict(results: list[dict[str, Any]], report_name: str = "") -> dict
             label = item.get("label", "?")
             fail_items.append({
                 "id": item.get("id"), "label": label,
-                "reported": _finite_number(item.get("reported_value")),
+                "reported": finite_float(item.get("reported_value")),
                 "unit": item.get("unit", ""),
                 "fetched": None, "source": item.get("fetched_source", "?"),
                 "fetched2": None, "source2": item.get("fetched_source2", ""),
@@ -427,13 +406,13 @@ def render_verdict(results: list[dict[str, Any]], report_name: str = "") -> dict
         # reported zero: fabricating 0.0 here would let `None` vs fetched 0 pass
         # the tolerance check and falsely certify the report.
         raw_reported = item.get("reported_value")
-        reported = _finite_number(raw_reported)
+        reported = finite_float(raw_reported)
         if reported is None:
             fail_items.append({
                 "id": item.get("id"), "label": label,
                 "reported": None, "unit": unit,
                 "fetched": fetched, "source": source,
-                "fetched2": _finite_number(item.get("fetched_value2")),
+                "fetched2": finite_float(item.get("fetched_value2")),
                 "source2": item.get("fetched_source2", ""),
                 "diff1_pct": None, "diff2_pct": None,
                 "reason": (
@@ -450,7 +429,7 @@ def render_verdict(results: list[dict[str, Any]], report_name: str = "") -> dict
 
         # A non-finite second source is ignored (single-source semantics)
         # instead of crashing the verdict; a garbage source verifies nothing.
-        fetched2 = _finite_number(item.get("fetched_value2"))
+        fetched2 = finite_float(item.get("fetched_value2"))
         source2 = item.get("fetched_source2", "")
         pass1 = diff1 <= _TOLERANCE
 

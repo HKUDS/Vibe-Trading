@@ -191,6 +191,21 @@ def _optional_text(value: Any) -> str | None:
     return text or None
 
 
+def override_payload(config: Any, **fields: Any) -> dict[str, Any]:
+    """Overlay only explicitly supplied values before broker validation.
+
+    Args:
+        config: Saved broker configuration dataclass.
+        **fields: Fields accepted by the broker's typed override signature.
+
+    Returns:
+        A fresh payload preserving false, zero and explicit empty strings.
+    """
+    payload = asdict(config)
+    payload.update({key: value for key, value in fields.items() if value is not None})
+    return payload
+
+
 def build_connector_config(
     saved_config: Any,
     from_mapping: Callable[[Mapping[str, Any]], Any],
