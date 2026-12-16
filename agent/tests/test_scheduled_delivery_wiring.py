@@ -24,7 +24,7 @@ from src.scheduled_research.store import ScheduledResearchJobStore
 @pytest.fixture
 def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ScheduledResearchJobStore:
     isolated = ScheduledResearchJobStore(path=tmp_path / "scheduled_jobs.json")
-    monkeypatch.setattr(scheduled_routes, "_scheduled_research_store", isolated)
+    monkeypatch.setattr("src.scheduled_research.store._default_store_path", lambda: isolated.path)
     return isolated
 
 

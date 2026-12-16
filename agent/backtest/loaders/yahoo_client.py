@@ -36,6 +36,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
+from backtest.loaders._numeric import optional_float
 from backtest.loaders._http import (
     resolve_min_interval,
     throttled_get,
@@ -280,7 +281,7 @@ def _parse_chart(
         ratio = _adjust_ratio(_at(adjclose_series, index), values["close"])
         row: Dict[str, Any] = {"trade_date": ts}
         for field in _QUOTE_FIELDS:
-            value = _to_float(values[field])
+            value = optional_float(values[field])
             if value is not None and field != "volume" and ratio is not None:
                 value *= ratio
             row[field] = value
@@ -301,24 +302,14 @@ def _adjust_ratio(adj_close: Any, raw_close: Any) -> Optional[float]:
     A ratio that is missing, non-numeric, or wildly off (a bad tick, not a
     corporate action) must not corrupt the bar; raw is the safer fallback.
     """
-    adj = _to_float(adj_close)
-    raw = _to_float(raw_close)
+    adj = optional_float(adj_close)
+    raw = optional_float(raw_close)
     if adj is None or raw is None or raw <= 0 or adj <= 0:
         return None
     ratio = adj / raw
     if not 0.01 <= ratio <= 100:
         return None
     return ratio
-
-
-def _to_float(value: Any) -> Optional[float]:
-    """Coerce a Yahoo numeric (or ``None``) to ``float``, ``None`` on failure."""
-    if value is None:
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
 
 
 def get_quote_summary(symbol: str, modules: List[str]) -> Dict[str, Any]:

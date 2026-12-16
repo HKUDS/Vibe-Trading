@@ -685,7 +685,8 @@ def test_tick_continues_past_a_job_whose_lifecycle_write_raises(tmp_path: Path) 
 
     store = ExplodingClaimStore(path=tmp_path / "jobs.json")
     good_store = ScheduledResearchJobStore(path=tmp_path / "jobs.json")
-    good_store.save({j.id: j for j in (_job("bad", next_run_at=10), _job("good", next_run_at=20))})
+    good_store.create(_job("bad", next_run_at=10))
+    good_store.create(_job("good", next_run_at=20))
     calls: list[str] = []
 
     async def dispatch(job: ScheduledResearchJob) -> None:
@@ -708,7 +709,7 @@ def test_job_with_invalid_persisted_schedule_fails_visibly_once(tmp_path: Path) 
     # A 16-digit interval was accepted by an earlier grammar; it must surface
     # as a failed job rather than retry forever.
     store = _store(tmp_path)
-    store.save({"legacy": _job("legacy", schedule="9" * 16, next_run_at=10)})
+    store.upsert(_job("legacy", schedule="9" * 16, next_run_at=10), validate=False)
     calls: list[str] = []
 
     async def dispatch(job: ScheduledResearchJob) -> None:
@@ -733,7 +734,7 @@ def test_job_with_invalid_persisted_schedule_fails_visibly_once(tmp_path: Path) 
 def test_lifecycle_writes_survive_a_schedule_the_grammar_now_rejects(tmp_path: Path) -> None:
     store = _store(tmp_path)
     job = _job("legacy", schedule="9" * 16, next_run_at=10)
-    store.save({job.id: job})
+    store.upsert(job, validate=False)
 
     with pytest.raises(ValueError):
         store.upsert(job)  # creation-style write still validates

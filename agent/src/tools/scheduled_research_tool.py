@@ -63,7 +63,7 @@ class ScheduledResearchTool(BaseTool):
                         "description": "When the job runs.",
                         "properties": {
                             "expression": {"type": "string", "description": "5-field cron expression, or an interval in milliseconds."},
-                            "timezone": {"type": ["string", "null"], "description": "IANA timezone for cron, e.g. Asia/Shanghai; null means UTC."},
+                            "timezone": {"type": ["string", "null"], "description": "IANA zone. Omit for playbook default. Null means UTC."},
                         },
                         "required": ["expression"],
                     },

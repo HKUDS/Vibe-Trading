@@ -223,16 +223,11 @@ def cmd_journal(ctx: Any = None, *args: str) -> int:
         return 0
 
     prompt = f"Analyze my trade journal at {path}"
-    if queue_prompt(ctx, prompt):
-        console.print(Text(f"→ Running: {prompt}", style="dim"))
-        return 0
-    # Fallback when the context does not support queuing (legacy callers).
-    console.print(Text(f'Type: "{prompt}"', style="bold"))
-    return 0
+    return _queue_or_print(ctx, prompt, console)
 
 
 def cmd_shadow(ctx: Any = None, *args: str) -> int:
-    """Queue a Shadow Account agent turn.
+    """Queue a personal strategy import or review of historical tracking results.
 
     Args:
         ctx: Optional interactive context accepting a pending prompt.
@@ -249,6 +244,10 @@ def cmd_shadow(ctx: Any = None, *args: str) -> int:
     else:
         prompt = "Review my saved personal strategies and existing shadow tracking results. Keep historical simulations separate from forward performance."
 
+    return _queue_or_print(ctx, prompt, console)
+
+
+def _queue_or_print(ctx: Any, prompt: str, console: Console) -> int:
     if queue_prompt(ctx, prompt):
         console.print(Text(f"→ Running: {prompt}", style="dim"))
         return 0

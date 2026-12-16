@@ -17,6 +17,7 @@ from starlette.responses import Response
 
 from src.config.accessor import get_env_config
 from src.scheduled_research.models import contains_pdf_password
+from src.scheduled_research.store import DuplicateJobError, default_store as _get_scheduled_research_store
 
 if TYPE_CHECKING:
     from src.scheduled_research.models import ScheduledResearchJob
@@ -36,7 +37,6 @@ _SCHEDULED_RESEARCH_TRUE_VALUES = {"1", "true", "yes", "on"}
 # Module-level state
 # ---------------------------------------------------------------------------
 
-_scheduled_research_store: Any = None
 _scheduled_research_executor: Any = None
 
 
@@ -45,14 +45,11 @@ def _scheduled_research_scheduler_enabled() -> bool:
     return get_env_config().agent_tuning.vibe_trading_enable_scheduler
 
 
-def _get_scheduled_research_store():
-    """Return the singleton ScheduledResearchJobStore, creating it on first call."""
-    global _scheduled_research_store
-    if _scheduled_research_store is None:
-        from src.scheduled_research.store import ScheduledResearchJobStore
-
-        _scheduled_research_store = ScheduledResearchJobStore()
-    return _scheduled_research_store
+def _create_job(job: "ScheduledResearchJob") -> None:
+    try:
+        _get_scheduled_research_store().create(job)
+    except DuplicateJobError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 async def _dispatch_scheduled_research_job(job) -> Optional[str]:
@@ -254,7 +251,7 @@ class CreateScheduledRunRequest(BaseModel):
     id: Optional[str] = Field(
         None,
         description=(
-            "Job id; auto-generated UUID when omitted. Must match the id rule "
+            "Unique job ID. Omit for an automatic UUID. Reusing an ID returns 409. Must match the id rule "
             "the delete route enforces: letters, digits, '_' and '-', 1-128 "
             "characters."
         ),
@@ -374,7 +371,7 @@ class CreateRunFromPlaybookRequest(BaseModel):
     """
 
     id: Optional[str] = Field(
-        None, description="Job id; defaults to a slug-prefixed generated id"
+        None, description="Unique job ID. Omit for a generated ID prefixed by the slug. Reusing an ID returns 409."
     )
     schedule: Optional[str] = Field(
         None,
@@ -558,7 +555,7 @@ def register_scheduled_routes(
     async def create_scheduled_run(
         request: CreateScheduledRunRequest,
     ) -> ScheduledRunResponse:
-        """Create (or replace) a scheduled research job.
+        """Create a scheduled research job. An existing ID returns 409.
 
         The job is persisted immediately. No execution is triggered.
         """
@@ -671,7 +668,7 @@ def register_scheduled_routes(
             protect_pdf=request.protect_pdf,
             project_id=_checked_project_target(request.project_id),
         )
-        _get_scheduled_research_store().upsert(job)
+        _create_job(job)
         return _job_to_response(job)
 
     @app.get(
@@ -1023,10 +1020,6 @@ def register_scheduled_routes(
         )
 
         _host_validate_path_param(slug, "slug")
-        # Unlike POST /scheduled-runs this checks the caller-supplied id up
-        # front: an id outside the safe pattern would persist fine but could
-        # never be removed through DELETE /scheduled-runs/{job_id}, which
-        # rejects it with 400.
         if request.id is not None:
             _host_validate_path_param(request.id, "id")
 
@@ -1077,9 +1070,7 @@ def register_scheduled_routes(
                 )
             job.end_at = request.end_at
         job.title = request.title or playbook.name
-        job.source_type = "playbook"
-        job.playbook_slug = playbook.slug
-        _get_scheduled_research_store().upsert(job)
+        _create_job(job)
         return _job_to_response(job)
 
     # Registered after the static /playbooks routes so "playbooks" is never

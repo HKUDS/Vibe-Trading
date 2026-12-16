@@ -12,7 +12,6 @@ from fastapi.testclient import TestClient
 
 import api_server
 from cli.commands import research_playbook, slash_router
-from src.api import scheduled_routes
 from src.scheduled_research.playbooks import get_playbook, list_playbooks
 from src.scheduled_research.store import ScheduledResearchJobStore
 
@@ -71,7 +70,7 @@ def cli_store(home: Path) -> ScheduledResearchJobStore:
 def rest_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ScheduledResearchJobStore:
     """Isolate the route module's store singleton onto a temp file."""
     isolated = ScheduledResearchJobStore(path=tmp_path / "scheduled_jobs.json")
-    monkeypatch.setattr(scheduled_routes, "_scheduled_research_store", isolated)
+    monkeypatch.setattr("src.scheduled_research.store._default_store_path", lambda: isolated.path)
     return isolated
 
 
@@ -796,3 +795,39 @@ def test_playbook_rest_rejects_nonemail_format(client, rest_store, configured_de
     response = client.post(f"/scheduled-runs/playbooks/{SAMPLE}", json={"delivery_target_ref": ref, "delivery_format": "pdf"})
     assert response.status_code == 422
     assert rest_store.load() == {}
+
+
+@pytest.mark.parametrize("options", [{}, {"timezone": None}, {"timezone": "America/New_York"}])
+def test_agent_and_rest_share_first_run_and_timezone(client, monkeypatch, options):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from src.scheduled_research.service import build_job_from_draft
+
+    zone = ZoneInfo("Asia/Shanghai")
+    now = datetime(2026, 12, 16, 7, tzinfo=zone)
+    monkeypatch.setattr("src.scheduled_research.playbooks.time.time", now.timestamp)
+    template = get_playbook(SAMPLE)
+    response = client.post(f"/scheduled-runs/playbooks/{SAMPLE}", json=options)
+    assert response.status_code == 201
+    job = build_job_from_draft({
+        "title": "My brief",
+        "source": {"kind": "playbook", "playbook_slug": SAMPLE},
+        "schedule": {"expression": template.suggested_schedule, **options},
+    })
+    assert job.title == "My brief"
+    assert job.prompt == response.json()["prompt"]
+    assert job.timezone == response.json()["timezone"] == options.get("timezone", "Asia/Shanghai")
+    assert job.next_run_at == response.json()["next_run_at"]
+    if not options:
+        assert job.next_run_at == int(now.replace(hour=8, minute=30).timestamp() * 1000)
+    elif options["timezone"] is None:
+        assert job.next_run_at == int(now.timestamp() * 1000)
+
+
+def test_cli_rejects_duplicate_playbook_id(cli_store):
+    args = ["playbook", "create", SAMPLE, "--id", "existing"]
+    assert _run_cli(args) == 0
+    first = cli_store.get("existing").to_dict()
+    assert _run_cli([*args, "--utc"]) != 0
+    assert cli_store.get("existing").to_dict() == first

@@ -26,6 +26,7 @@ from typing import Any, Dict, List, Optional
 
 import pandas as pd
 
+from backtest.loaders._numeric import optional_float
 from backtest.loaders._http import resolve_min_interval, throttled_get_json
 from backtest.loaders.base import cached_loader_fetch, validate_date_range
 from backtest.loaders.registry import register
@@ -119,7 +120,7 @@ def _rows_from_payload(payload: Any) -> List[Dict[str, Any]]:
         # Keep the raw epoch here; the resolution is normalized in one place
         # (``_fetch_one``) so the index dtype matches the other loaders.
         row: Dict[str, Any] = {"trade_date": int(epoch)}
-        row.update({field: _to_float(values[field]) for field in _OHLCV_COLUMNS})
+        row.update({field: optional_float(values[field]) for field in _OHLCV_COLUMNS})
         rows.append(row)
     return rows
 
@@ -129,16 +130,6 @@ def _at(series: Any, index: int) -> Any:
     if isinstance(series, list) and 0 <= index < len(series):
         return series[index]
     return None
-
-
-def _to_float(value: Any) -> Optional[float]:
-    """Coerce a Finnhub numeric (or ``None``) to ``float``; ``None`` on failure."""
-    if value is None:
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
 
 
 @register

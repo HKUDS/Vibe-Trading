@@ -34,7 +34,7 @@ from src.scheduled_research.store import ScheduledResearchJobStore
 def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ScheduledResearchJobStore:
     """Isolate the module-level store singleton onto a temp file."""
     isolated = ScheduledResearchJobStore(path=tmp_path / "scheduled_jobs.json")
-    monkeypatch.setattr(scheduled_routes, "_scheduled_research_store", isolated)
+    monkeypatch.setattr("src.scheduled_research.store._default_store_path", lambda: isolated.path)
     return isolated
 
 
@@ -751,3 +751,25 @@ def test_scheduled_email_dispatch_passes_only_protection_flag(monkeypatch):
         "protect_pdf": True,
     }
     assert "pdf_password" not in repr(adapter.message.metadata)
+
+
+@pytest.mark.parametrize("state", ["running", "sending", "paused", "pending"])
+def test_create_cannot_replace_existing_job(client, store, state):
+    job = _seed(
+        store,
+        status=JobStatus.RUNNING if state == "running" else JobStatus.PENDING,
+        paused=state == "paused",
+        delivery=DeliveryRecord(
+            status=DeliveryStatus.SENDING if state == "sending" else DeliveryStatus.NONE,
+            session_id="prior-run",
+        ),
+        run_history=[{"at": 1_700_000_000_000, "result": "completed"}],
+    )
+    before = store.get(job.id).to_dict()
+    for path, fields in [
+        ("/scheduled-runs", {"prompt": "replacement", "schedule": "60000"}),
+        ("/scheduled-runs/playbooks/premarket-brief", {}),
+    ]:
+        response = client.post(path, json={"id": job.id, **fields})
+        assert response.status_code == 409, response.text
+        assert store.get(job.id).to_dict() == before

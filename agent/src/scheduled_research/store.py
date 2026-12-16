@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from contextlib import closing, contextmanager
+from functools import lru_cache
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -29,6 +30,10 @@ def _default_store_path() -> Path:
     :func:`src.config.paths.get_runtime_root`.
     """
     return get_runtime_root() / "scheduled_research" / _STORE_FILENAME
+
+
+class DuplicateJobError(ValueError):
+    """A creation request would overwrite an existing task."""
 
 
 class LegacyImportError(RuntimeError):
@@ -131,6 +136,10 @@ class ScheduledResearchJobStore:
     # Public API
     # ------------------------------------------------------------------
 
+    def _has_storage(self) -> bool:
+        # Read-only checks on disabled schedulers must not create an empty DB.
+        return self.path.exists() or self.path.with_suffix(".json").exists()
+
     def load(self) -> Dict[str, ScheduledResearchJob]:
         """Load all persisted jobs.
 
@@ -141,6 +150,8 @@ class ScheduledResearchJobStore:
         Raises:
             LegacyImportError: When the first SQLite import cannot read the old store.
         """
+        if not self._has_storage():
+            return {}
         with self._connection() as db:
             return {key: self._decode(raw)
                     for key, raw in db.execute("SELECT id,row FROM jobs")}
@@ -155,48 +166,46 @@ class ScheduledResearchJobStore:
         jobs = (ScheduledResearchJob.from_dict(item) for item in rows)
         return {job.id: job for job in jobs}
 
-    def save(self, jobs: Dict[str, ScheduledResearchJob]) -> None:
-        """Atomically persist the full job set.
+    def create(self, job: ScheduledResearchJob) -> None:
+        """Insert a newly authored job without replacing any existing state.
 
         Args:
-            jobs: Mapping of job id to job (the full set, not a delta).
+            job: Validated user request, including its final ID.
 
         Raises:
-            OSError: When the directory cannot be created or the write fails.
+            ValueError: The schedule or timezone is invalid.
+            DuplicateJobError: Another job already owns this ID.
         """
+        validate_schedule(job.schedule)
+        validate_timezone_shape(job.timezone)
         with self._connection() as db:
-            db.execute("DELETE FROM jobs")
-            for job in jobs.values():
-                self._put(db, job)
+            inserted = db.execute(
+                "INSERT INTO jobs(id, row) VALUES (?, ?) ON CONFLICT(id) DO NOTHING",
+                (job.id, json.dumps(job.to_dict(), ensure_ascii=False)),
+            ).rowcount
+            if not inserted:
+                raise DuplicateJobError(
+                    f"Job {job.id!r} already exists. Choose another ID or edit the existing job."
+                )
 
     def upsert(self, job: ScheduledResearchJob, *, validate: bool = True) -> None:
-        """Insert or replace a job by id.
+        """Write a trusted system job during reconciliation.
 
-        Validates the schedule string and the timezone's shape before
-        persisting. The timezone key is deliberately not resolved here — see
-        :func:`~src.scheduled_research.models.validate_timezone_shape` — so
-        executor lifecycle writes keep working on a host whose timezone
-        database lacks a key that validated where the job was created.
+        User-facing creation uses create(). Edits and executor writes use
+        update_current() to detect concurrent changes.
 
         Args:
-            job: The job to store.
-            validate: When ``False``, skip schedule/timezone validation. Set by
-                the executor when recording lifecycle state (RUNNING, FAILED,
-                a retry time) for a job that is *already* persisted: such a
-                write must always land, otherwise a record whose schedule no
-                longer validates could never be marked failed and would retry
-                every tick forever. Creation paths keep the default.
+            job: Job to insert or replace.
+            validate: Disable for repairs of records with invalid schedules.
 
         Raises:
-            ValueError: When ``job.schedule`` or ``job.timezone`` is malformed
-                and *validate* is true.
+            ValueError: The schedule or timezone shape fails validation.
         """
         if validate:
             validate_schedule(job.schedule)
             validate_timezone_shape(job.timezone)
         with self._connection() as db:
             self._put(db, job)
-        return
 
     def get(self, job_id: str) -> Optional[ScheduledResearchJob]:
         """Return a job by id, or ``None`` when it does not exist.
@@ -207,6 +216,8 @@ class ScheduledResearchJobStore:
         Returns:
             The matching job or ``None``.
         """
+        if not self._has_storage():
+            return None
         with self._connection() as db:
             row = db.execute("SELECT row FROM jobs WHERE id=?", (job_id,)).fetchone()
             return self._decode(row[0]) if row else None
@@ -245,3 +256,17 @@ class ScheduledResearchJobStore:
         """
         with self._connection() as db:
             return bool(db.execute("DELETE FROM jobs WHERE id=?", (job_id,)).rowcount)
+
+
+@lru_cache(maxsize=1)
+def _store_for_path(path: Path) -> ScheduledResearchJobStore:
+    return ScheduledResearchJobStore(path)
+
+
+def default_store() -> ScheduledResearchJobStore:
+    """Resolve the research store for this runtime root.
+
+    Returns:
+        Shared store handle. Each transaction opens its own SQLite connection.
+    """
+    return _store_for_path(_default_store_path())

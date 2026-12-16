@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from src.config.paths import get_runtime_root
+from src.scheduled_research.store import DuplicateJobError
 from src.scheduled_research.service import (
     build_job_from_draft,
     default_store,
@@ -104,7 +105,7 @@ def propose_create(
     draft: Mapping[str, Any], *, session_id: str | None = None
 ) -> dict[str, Any]:
     job = build_job_from_draft(draft, session_id=session_id)
-    _ensure_not_system_job(job.id, job.source_type, "created or replaced")
+    _ensure_not_system_job(job.id, job.source_type, "created")
     now = int(time.time() * 1000)
     payload = {
         "proposal_id": f"srp_{uuid.uuid4().hex}",
@@ -231,18 +232,21 @@ def commit_proposal(proposal_id: str) -> dict[str, Any]:
             # live under <runtime root>/scheduled_research/proposals/ and can
             # be hand-written or edited between propose and commit, and the
             # row on disk may have become a system job in between.
-            _ensure_not_system_job(job.id, job.source_type, "created or replaced")
+            _ensure_not_system_job(job.id, job.source_type, "created")
             existing = store.get(job.id)
             if existing is not None:
                 _ensure_not_system_job(
-                    existing.id, existing.source_type, "created or replaced"
+                    existing.id, existing.source_type, "created"
                 )
             if job.protect_pdf:
                 from src.scheduled_research.service import email_pdf_password_configured
 
                 if not email_pdf_password_configured():
                     raise ProposalError("PDF protection requested but no PDF password is configured")
-            store.upsert(job)
+            try:
+                store.create(job)
+            except DuplicateJobError as exc:
+                raise ProposalError(str(exc)) from exc
             payload["committed_job_id"] = job.id
         elif payload["operation"] in ("pause", "resume", "check"):
             from src.scheduling.automation import control

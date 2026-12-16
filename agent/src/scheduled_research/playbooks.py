@@ -155,7 +155,7 @@ class ResearchPlaybook:
     ) -> ScheduledResearchJob:
         """Build a schedulable job from this playbook.
 
-        The result is ready for ``ScheduledResearchJobStore.upsert`` and mirrors
+        The result is ready for ``ScheduledResearchJobStore.create`` and mirrors
         what ``POST /scheduled-runs`` builds, including its first-fire rule: a
         cron job carrying a timezone first fires at its first authored
         occurrence, while interval jobs and timezone-less jobs fire immediately.

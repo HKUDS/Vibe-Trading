@@ -112,7 +112,24 @@ def _governance_readout(idea: Any) -> dict[str, Any]:
     return readout
 
 
-class ProjectTool(BaseTool):
+class _ProjectStoreAccess:
+    _store: Any
+
+    @property
+    def store(self) -> Any:
+        """The project store.
+
+        Returns:
+            The injected store, else the shared one.
+        """
+        if self._store is not None:
+            return self._store
+        from src.projects.shared import get_store
+
+        return get_store()
+
+
+class ProjectTool(_ProjectStoreAccess, BaseTool):
     """Read research projects, ideas, notes and regime evidence."""
 
     name = "project"
@@ -181,19 +198,6 @@ class ProjectTool(BaseTool):
         """
         self._store = store
         self._catalog = catalog
-
-    @property
-    def store(self) -> Any:
-        """The project store.
-
-        Returns:
-            The injected store, else the shared one.
-        """
-        if self._store is not None:
-            return self._store
-        from src.projects.shared import get_store
-
-        return get_store()
 
     @property
     def catalog(self) -> Any:
@@ -378,7 +382,7 @@ class ProjectTool(BaseTool):
         return _ok(**check(self.store, _text(kwargs, "id") or ""))
 
 
-class ProjectWriteTool(FileBoundTool, BaseTool):
+class ProjectWriteTool(_ProjectStoreAccess, FileBoundTool, BaseTool):
     """Create and change research projects, ideas, notes and their links."""
 
     name = "project_write"
@@ -486,19 +490,6 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
         self.default_session_id = default_session_id
         self.event_callback = event_callback
         self._store = store
-
-    @property
-    def store(self) -> Any:
-        """The project store.
-
-        Returns:
-            The injected store, else the shared one.
-        """
-        if self._store is not None:
-            return self._store
-        from src.projects.shared import get_store
-
-        return get_store()
 
     def execute(self, **kwargs: Any) -> str:
         """Run one write action.

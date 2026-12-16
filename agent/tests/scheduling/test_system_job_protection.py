@@ -44,7 +44,6 @@ from fastapi.testclient import TestClient
 
 import api_server
 from cli.commands.research_playbook import build_job_from_playbook
-from src.api import scheduled_routes
 from src.scheduled_research import proposals
 from src.scheduled_research.models import JobStatus, ScheduledResearchJob
 from src.scheduled_research.proposals import ProposalError
@@ -70,7 +69,7 @@ def _hermetic_catalogue(monkeypatch: pytest.MonkeyPatch) -> None:
 def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ScheduledResearchJobStore:
     """Isolate the route module's store singleton onto a temp file."""
     isolated = ScheduledResearchJobStore(path=tmp_path / "scheduled_jobs.json")
-    monkeypatch.setattr(scheduled_routes, "_scheduled_research_store", isolated)
+    monkeypatch.setattr("src.scheduled_research.store._default_store_path", lambda: isolated.path)
     return isolated
 
 

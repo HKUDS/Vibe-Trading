@@ -180,11 +180,11 @@ def build_job_from_playbook(
 
 
 def _persist(job: Any) -> Optional[str]:
-    """Upsert ``job`` into the shared store. Returns an error message or None."""
-    from src.scheduled_research.store import ScheduledResearchJobStore
+    """Insert ``job`` into the shared store. Returns an error message or None."""
+    from src.scheduled_research.store import default_store
 
     try:
-        ScheduledResearchJobStore().upsert(job)
+        default_store().create(job)
     except Exception as exc:  # noqa: BLE001 — surfaced as one line, never a traceback
         return f"{type(exc).__name__}: {exc}"
     return None

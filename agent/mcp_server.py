@@ -85,7 +85,6 @@ from pydantic import BeforeValidator
 from cli._version import __version__ as APP_VERSION
 from src.market_data import (
     DEFAULT_MAX_ROWS,
-    detect_source,
     get_loader,
 )
 from src.factors.research_contract import RESEARCH_MODES, RESEARCH_STAGES
@@ -1995,10 +1994,6 @@ def desk_runs(action: Literal["list", "status", "read", "cancel", "retry", "resu
 # ---------------------------------------------------------------------------
 # Market data tool
 # ---------------------------------------------------------------------------
-
-
-def _detect_source(code: str) -> str:
-    return detect_source(code)
 
 
 def _get_loader(source: str):

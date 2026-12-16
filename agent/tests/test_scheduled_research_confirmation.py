@@ -310,3 +310,20 @@ def test_cli_confirmation_displays_format_and_legacy_relay_preserves_it(monkeypa
         _render_scheduled_proposal(Console(file=output, width=200), recovered)
         assert f"邮件格式: {label}" in output.getvalue()
         assert "[y/N]" in output.getvalue()
+
+
+def test_proposal_cannot_replace_job_created_before_confirmation(tmp_path, monkeypatch):
+    import pytest
+
+    from src.scheduled_research import proposals
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    monkeypatch.setattr(proposals, "scheduler_status", lambda: {"executable": True})
+    draft = {**_draft(), "id": "collision", "end_at": None}
+    proposal = proposals.propose_create(draft)
+    store = ScheduledResearchJobStore()
+    store.create(build_job_from_draft({**draft, "title": "Existing"}))
+    before = store.get("collision").to_dict()
+    with pytest.raises(proposals.ProposalError, match="already exists"):
+        proposals.commit_proposal(proposal["proposal_id"])
+    assert store.get("collision").to_dict() == before
