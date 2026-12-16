@@ -924,7 +924,7 @@ describe("Portfolio page", () => {
   });
 
   it("distinguishes two identically labelled accounts at one broker", async () => {
-    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(640);
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(280);
     mocked.getPortfolio.mockResolvedValue({ status: "ok", snapshot: {
       ...snapshot,
       accounts: ["east", "west"].map(source_id => ({ ...snapshot.accounts[1], source_id, label: "Demo" })),
@@ -936,6 +936,9 @@ describe("Portfolio page", () => {
       const chart = chartOptions.mock.calls.map(([option]) => option).find(option => option.series?.[0]?.data?.[0]?.id === "east");
       expect(chart.series[0].data.map((item: { name: string }) => item.name)).toEqual(["Demo · east", "Demo · west"]);
       expect(chart.color[0]).not.toEqual(chart.color[1]);
+      expect(chart.series[0].label.show).toBe(false);
+      expect(chart.legend.formatter("Demo · east")).toContain("50.0%");
+      expect(chart.tooltip.formatter({ name: "<Demo>", value: 1, percent: 50 })).toContain("&lt;Demo&gt;");
     } finally {
       width.mockRestore();
     }

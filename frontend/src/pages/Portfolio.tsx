@@ -33,6 +33,7 @@ import {
   type PortfolioSourceCatalogItem,
 } from "@/lib/api";
 import { echarts } from "@/lib/echarts";
+import { escapeHtml } from "@/lib/escapeHtml";
 import { getChartTheme } from "@/lib/chart-theme";
 import { useThemeDark } from "@/lib/theme-store";
 import i18n from "@/i18n";
@@ -624,7 +625,7 @@ function Metric({ label, value, note, warningNote, icon, tone }: { label: ReactN
   return <div className="rounded-xl border bg-card p-5">
     <div className="flex items-center justify-between text-xs text-muted-foreground"><span>{label}</span>{icon}</div>
     <div className={`mt-3 text-2xl font-semibold tracking-tight ${toneClass}`}>{value}</div>
-    {note ? <div className="mt-1 truncate text-xs text-muted-foreground" title={note}>{note}</div> : null}
+    {note ? <div className="mt-1 break-words text-xs text-muted-foreground" title={note}>{note}</div> : null}
     {warningNote ? <div className="mt-1 flex items-start gap-1.5 text-xs text-warning"><AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" /><span>{warningNote}</span></div> : null}
   </div>;
 }
@@ -817,6 +818,18 @@ function AllocationPie({ title, data, centerLabel, onSelect, currency, fx, note 
     if (!ref.current || ref.current.clientWidth === 0) return;
     const theme = getChartTheme();
     const chart = echarts.init(ref.current);
+    const element = ref.current;
+    const needsCompactLegend = () => element.clientWidth < 460;
+    let compact = needsCompactLegend();
+    const total = data.reduce((sum, item) => sum + item.value, 0);
+    const shares = new Map(data.map(item => [item.name, percentage(total ? item.value / total : null)]));
+    const legendLayout = () => ({
+      orient: compact ? "vertical" : "horizontal",
+      height: compact ? 54 : 24,
+      itemWidth: 12,
+      itemHeight: 10,
+      formatter: (name: string) => compact && shares.has(name) ? `${name}  ${shares.get(name)}` : name,
+    });
     const brokerPalette = data.map((item) => BROKER_COLORS[(item.connector ?? item.name).toUpperCase()]).filter(Boolean);
     const palette = new Set(brokerPalette).size === data.length ? brokerPalette : HOLDING_COLORS;
     chart.setOption({
@@ -827,17 +840,24 @@ function AllocationPie({ title, data, centerLabel, onSelect, currency, fx, note 
         backgroundColor: theme.tooltipBg,
         borderColor: theme.tooltipBorder,
         textStyle: { color: theme.tooltipText },
-        formatter: (params: { name: string; value: number; percent: number }) => `${params.name}<br/>${money(displayValue(params.value, null, currency, fx), currency)} · ${slicePercentage(params.percent)}`,
+        formatter: (params: { name: string; value: number; percent: number }) => `${escapeHtml(params.name)}<br/>${money(displayValue(params.value, null, currency, fx), currency)} · ${slicePercentage(params.percent)}`,
       },
-      legend: { type: "scroll", bottom: 0, left: "center", textStyle: { color: theme.textColor }, pageTextStyle: { color: theme.textColor } },
-      series: [{ type: "pie", radius: ["46%", "70%"], center: ["50%", "43%"], avoidLabelOverlap: true, padAngle: 2, itemStyle: { borderRadius: 5 }, label: { show: true, color: theme.textColor, formatter: (params: { name: string; percent: number }) => params.percent >= 2 ? `${params.name}\n${slicePercentage(params.percent)}` : "", fontSize: 12 }, labelLine: { length: 10, length2: 7, lineStyle: { color: theme.gridColor } }, labelLayout: { hideOverlap: true }, data }],
+      legend: { type: "scroll", ...legendLayout(), bottom: 0, left: "center", textStyle: { color: theme.textColor }, pageTextStyle: { color: theme.textColor } },
+      series: [{ type: "pie", radius: ["46%", "70%"], center: ["50%", "43%"], avoidLabelOverlap: true, padAngle: 2, itemStyle: { borderRadius: 5 }, label: { show: !compact, color: theme.textColor, formatter: (params: { name: string; percent: number }) => params.percent >= 2 ? `${params.name}\n${slicePercentage(params.percent)}` : "", fontSize: 12 }, labelLine: { show: !compact, length: 10, length2: 7, lineStyle: { color: theme.gridColor } }, labelLayout: { hideOverlap: true }, data }],
       graphic: [{ type: "text", left: "center", top: "39%", style: { text: centerLabel, textAlign: "center", fill: theme.textColor, fontSize: 12, fontWeight: 600 } }],
     });
-    const resize = () => chart.resize();
+    const observer = new ResizeObserver(() => {
+      const next = needsCompactLegend();
+      if (next !== compact) {
+        compact = next;
+        chart.setOption({ legend: legendLayout(), series: [{ label: { show: !compact }, labelLine: { show: !compact } }] });
+      }
+      chart.resize();
+    });
+    observer.observe(element);
     const select = (params: { dataIndex?: number }) => { const item = params.dataIndex == null ? undefined : data[params.dataIndex]; if (item && onSelect) onSelect(item.id ?? item.name); };
     chart.on("click", select);
-    window.addEventListener("resize", resize);
-    return () => { window.removeEventListener("resize", resize); chart.off("click", select); chart.dispose(); };
+    return () => { observer.disconnect(); chart.off("click", select); chart.dispose(); };
   }, [data, centerLabel, onSelect, currency, fx, dark, instance.language]);
   return <div className="min-w-0 rounded-xl border bg-card p-5">
     <h2 className="font-semibold">{title}</h2>
