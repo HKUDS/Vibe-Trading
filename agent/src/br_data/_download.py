@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import csv
 import io
 import logging
 import zipfile
 import math
 from datetime import datetime
-from typing import Optional
+from typing import Iterator, Optional
 
 from backtest.loaders._http import throttled_get
 
@@ -42,6 +43,21 @@ def decode_text(raw: bytes) -> str:
         return raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         return raw.decode("latin-1")
+
+
+def cvm_rows(text: str) -> Iterator[dict[str, str]]:
+    """Read CVM semicolon-separated CSV with normalized headers and cells.
+
+    Args:
+        text: Decoded CVM CSV contents.
+
+    Yields:
+        Rows with stripped upper-case headers and stripped cell values.
+        Missing cells are empty strings.
+    """
+    reader = csv.DictReader(io.StringIO(text), delimiter=";")
+    for row in reader:
+        yield {str(k or "").strip().upper(): (v or "").strip() for k, v in row.items()}
 
 
 def to_float(value: str | None) -> Optional[float]:

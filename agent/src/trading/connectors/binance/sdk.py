@@ -41,6 +41,7 @@ from src.trading.connectors.binance.usdm import (
     assert_exchange_endpoints,
     read_account_observation,
 )
+from src.utils.json_values import finite_float
 from src.utils.numeric import optional_float
 
 CONFIG_FILENAME = "binance.json"
@@ -544,11 +545,12 @@ def place_order(
         config: Connector config; falls back to the saved config when ``None``.
         symbol: Trading pair in any accepted form (normalized to ``BASE/QUOTE``).
         side: ``"buy"`` or ``"sell"``.
-        quantity: Base-asset amount. Mutually exclusive with ``notional``.
-        notional: Quote-asset spend (market orders only). Mutually exclusive
-            with ``quantity``.
+        quantity: Finite positive base-asset amount. Mutually exclusive with
+            ``notional``.
+        notional: Finite positive quote-asset spend (market orders only).
+            Mutually exclusive with ``quantity``.
         order_type: ``"market"`` or ``"limit"``.
-        limit_price: Required when ``order_type`` is ``"limit"``.
+        limit_price: Finite positive price, required for ``"limit"`` orders.
         time_in_force: Limit-order policy; ``"day"`` maps to Binance GTC.
 
     Returns:
@@ -578,19 +580,19 @@ def place_order(
     if qty_given == notional_given:
         return {"status": "error", "error": "provide exactly one of 'quantity' or 'notional'."}
 
-    qty_value = optional_float(quantity) if qty_given else None
-    notional_value = optional_float(notional) if notional_given else None
+    qty_value = finite_float(quantity) if qty_given else None
+    notional_value = finite_float(notional) if notional_given else None
     if qty_given and (qty_value is None or qty_value <= 0):
-        return {"status": "error", "error": "quantity must be a positive number."}
+        return {"status": "error", "error": "quantity must be a finite positive number."}
     if notional_given and (notional_value is None or notional_value <= 0):
-        return {"status": "error", "error": "notional must be a positive number."}
+        return {"status": "error", "error": "notional must be a finite positive number."}
 
     if type_clean == "limit":
         if notional_given:
             return {"status": "error", "error": "limit orders require 'quantity', not 'notional'."}
-        price_value = optional_float(limit_price)
+        price_value = finite_float(limit_price)
         if price_value is None or price_value <= 0:
-            return {"status": "error", "error": "limit orders require a positive 'limit_price'."}
+            return {"status": "error", "error": "limit orders require a finite positive 'limit_price'."}
     else:
         price_value = None
 

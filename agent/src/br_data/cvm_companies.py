@@ -15,15 +15,15 @@ highest ``VERSAO`` wins. Consolidated statements are stored as ``DRE``,
 
 from __future__ import annotations
 
-import csv
-import io
 import logging
 import re
 import sqlite3
 from datetime import date
 from typing import Iterator, Optional
 
-from src.br_data._download import br_date, decode_text, digits, fetch_bytes, to_float, zip_members
+from src.br_data._download import (
+    br_date, cvm_rows, decode_text, digits, fetch_bytes, to_float, zip_members,
+)
 from src.br_data.store import is_done, mark_done
 
 logger = logging.getLogger(__name__)
@@ -43,19 +43,13 @@ _UPSERT_STATEMENT = (
 )
 
 
-def _rows(text: str) -> Iterator[dict[str, str]]:
-    reader = csv.DictReader(io.StringIO(text), delimiter=";")
-    for row in reader:
-        yield {str(k or "").strip().upper(): (v or "").strip() for k, v in row.items()}
-
-
 def _opt(value: Optional[str]) -> Optional[str]:
     return value or None
 
 
 def parse_register(text: str) -> Iterator[tuple]:
     """Yield ``cvm_companies`` tuples from cad_cia_aberta.csv."""
-    for row in _rows(text):
+    for row in cvm_rows(text):
         cnpj = digits(row.get("CNPJ_CIA"))
         if not cnpj:
             continue
@@ -71,7 +65,7 @@ def parse_register(text: str) -> Iterator[tuple]:
 
 def parse_tickers(text: str) -> Iterator[tuple[str, str]]:
     """Yield ``(ticker, cnpj)`` from an FCA valor_mobiliario CSV."""
-    for row in _rows(text):
+    for row in cvm_rows(text):
         ticker = (row.get("CODIGO_NEGOCIACAO") or "").upper()
         cnpj = digits(row.get("CNPJ_COMPANHIA") or row.get("CNPJ_CIA"))
         if ticker and cnpj and re.fullmatch(r"[A-Z0-9]{4,12}", ticker):
@@ -80,7 +74,7 @@ def parse_tickers(text: str) -> Iterator[tuple[str, str]]:
 
 def parse_statement(text: str, doc: str, statement: str) -> Iterator[tuple]:
     """Yield ``cvm_statements`` tuples from one DFP/ITR statement CSV."""
-    for row in _rows(text):
+    for row in cvm_rows(text):
         order = row.get("ORDEM_EXERC", "").upper()
         if order and not order.startswith(("ÚLTIMO", "ULTIMO")):
             continue
