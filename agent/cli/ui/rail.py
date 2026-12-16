@@ -50,8 +50,6 @@ class RailStep:
         call_id: Identifier used to match progress and completion to the step.
         status: Current display state.
         lines: Detail lines shown beneath the step label.
-        started_at: Monotonic start time, defaulting to construction time.
-        duration_s: Recorded elapsed seconds, initially zero.
     """
     title: str
     tool: str = ""
@@ -59,8 +57,6 @@ class RailStep:
     call_id: str = ""
     status: StepStatus = "active"
     lines: list[str] = field(default_factory=list)
-    started_at: float = field(default_factory=time.monotonic)
-    duration_s: float = 0.0
 
 
 def _strip_markup(value: Any) -> str:
@@ -85,7 +81,7 @@ def _format_tool_name(name: str) -> str:
     return " ".join(part[:1].upper() + part[1:] for part in cleaned.split()) or "Tool"
 
 
-def _tool_title(tool: str, args: Any) -> str:
+def _tool_title(tool: str) -> str:
     lower = str(tool or "tool").lower()
     if lower in {"bash", "background_run", "shell"}:
         return "shell command"
@@ -377,7 +373,7 @@ class RailRunDashboard:
             args = data.get("arguments") or {}
             call_id = str(data.get("call_id") or "")
             self.iterations += 1
-            step = RailStep(title=_tool_title(tool, args), tool=tool, args=args, call_id=call_id)
+            step = RailStep(title=_tool_title(tool), tool=tool, args=args, call_id=call_id)
             detail = _initial_detail(tool, args)
             if detail:
                 step.lines.append(detail)
@@ -414,7 +410,6 @@ class RailRunDashboard:
             status = str(data.get("status") or "ok")
             step = self._active_step(tool, call_id=str(data.get("call_id") or ""))
             step.status = "done" if status == "ok" else "error"
-            step.duration_s = float(data.get("elapsed_ms") or 0.0) / 1000
             for line in _result_summary(tool, status, data.get("preview")):
                 if not step.lines or step.lines[-1] != line:
                     if step.lines and step.lines[-1].startswith("still running…"):
@@ -433,25 +428,21 @@ class RailRunDashboard:
                     tool="compact",
                     status="warning",
                     lines=[f"{tokens} tokens summarized"],
-                    duration_s=0.0,
                 )
             )
             self.steps = self.steps[-10:]
             self.refresh()
 
-    def finish(self, result: dict[str, Any], elapsed: float | None = None) -> None:
+    def finish(self, result: dict[str, Any]) -> None:
         """Finalize dashboard state and stop periodic refreshes.
 
         Args:
             result: Run result with status and optional content or reason.
-            elapsed: Optional elapsed seconds used to fill missing durations on active steps.
         """
         self.status = str(result.get("status") or "done")
         for step in self.steps:
             if step.status == "active":
                 step.status = "done"
-                if not step.duration_s and elapsed is not None:
-                    step.duration_s = max(0.0, elapsed)
         content = _collapse_ws(result.get("content"))
         reason = _collapse_ws(result.get("reason"))
         if content:
@@ -477,7 +468,7 @@ class RailRunDashboard:
         for step in self.steps:
             rows.append(self._step_line(step, width=max(18, width - 3)))
             for line in self._render_lines(step):
-                rows.extend(self._detail_lines(line, width=detail_width, active=step.status == "active"))
+                rows.extend(self._detail_lines(line, width=detail_width))
 
         if self.completion_summary is None:
             rows.append(self._activity_line())
@@ -505,7 +496,7 @@ class RailRunDashboard:
             for step in reversed(self.steps):
                 if step.status == "active" and (not raw_tool or step.tool == raw_tool):
                     return step
-        step = RailStep(title=_tool_title(raw_tool or "tool", None), tool=raw_tool, call_id=raw_call_id)
+        step = RailStep(title=_tool_title(raw_tool or "tool"), tool=raw_tool, call_id=raw_call_id)
         self.steps.append(step)
         self.steps = self.steps[-10:]
         return step
@@ -546,8 +537,7 @@ class RailRunDashboard:
             verb = "Running" if step.status == "active" else "Ran"
             command = _command_from_args(step.args)
             exe, rest = _split_command(command)
-            duration = self._duration_label(step)
-            budget = max(12, width - len(verb) - len(exe) - len(duration) - 7)
+            budget = max(12, width - len(verb) - len(exe) - 7)
             line.append(verb, style=_ACTION)
             if exe:
                 line.append(" ")
@@ -557,29 +547,18 @@ class RailRunDashboard:
                 _append_arg_text(line, rest, limit=budget)
             elif not exe:
                 line.append(" shell command", style=_ACTION)
-            self._append_duration(line, duration)
             return line
 
         action = self._action_label(step)
-        duration = self._duration_label(step)
         line.append(action, style=_ACTION)
         detail = self._title_detail(step)
         if detail:
             line.append(" ")
             if _looks_like_path(detail):
-                line.append(_clip(detail, max(12, width - len(action) - len(duration) - 6)), style=_PATH)
+                line.append(_clip(detail, max(12, width - len(action) - 6)), style=_PATH)
             else:
-                line.append(_clip(detail, max(12, width - len(action) - len(duration) - 6)), style=_ARG)
-        self._append_duration(line, duration)
+                line.append(_clip(detail, max(12, width - len(action) - 6)), style=_ARG)
         return line
-
-    def _duration_label(self, step: RailStep) -> str:
-        return ""
-
-    def _append_duration(self, line: Text, duration: str) -> None:
-        if duration:
-            line.append("  ")
-            line.append(duration, style=Theme.muted)
 
     def _action_label(self, step: RailStep) -> str:
         lower = step.tool.lower()
@@ -614,7 +593,7 @@ class RailRunDashboard:
             return f'"{query}"' if query else ""
         return _arg_value(args, "symbol", "ticker", "code", "asset")
 
-    def _detail_lines(self, body: str, *, width: int, active: bool) -> list[Text]:
+    def _detail_lines(self, body: str, *, width: int) -> list[Text]:
         style = _DETAIL
         parts = _wrap(_strip_markup(body), width)
         rows: list[Text] = []

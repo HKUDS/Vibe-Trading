@@ -450,16 +450,6 @@ def _fetch_cvm_statement(code: str, *, statement: str, period: str) -> dict[str,
             "basis": "latest stored CVM revisions"}
 
 
-def _pick_sec_unit(units: dict[str, Any]) -> tuple[str, list[Any]]:
-    """Pick the SEC XBRL unit bucket with the most reported rows."""
-    best_key = ""
-    best_rows: list[Any] = []
-    for key, rows in units.items():
-        if isinstance(rows, list) and len(rows) >= len(best_rows):
-            best_key, best_rows = str(key), rows
-    return best_key, best_rows
-
-
 def _sec_instant_matches(row: dict[str, Any], period: str) -> bool:
     """Return whether an instant (balance-sheet) fact belongs in the cadence.
 
@@ -721,7 +711,7 @@ def _fetch_sec_statement(code: str, *, statement: str, period: str) -> dict[str,
         units = concept.get("units") if isinstance(concept, dict) else None
         if not isinstance(units, dict):
             continue
-        unit_key, rows = _pick_sec_unit(units)
+        unit_key, rows = sec_frames.pick_unit(units)
         for row in rows:
             if not isinstance(row, dict):
                 continue

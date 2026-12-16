@@ -16,9 +16,11 @@ from __future__ import annotations
 
 
 import json
+from functools import partial
 from typing import Any
 
 from backtest.loaders.eastmoney_client import datacenter_rejection, get_json, resolve_secid
+from src.tools._result_paging import clamp_limit
 from src.tools.report_cells import clean_date
 from src.tools.tool_errors import tool_error as _error
 from src.agent.tools import BaseTool
@@ -44,6 +46,7 @@ _LATEST_COLUMNS = (
 
 # Hard cap on returned periods so a long history cannot bloat the payload.
 _MAX_PERIODS = 24
+_clamp_periods = partial(clamp_limit, default=_MAX_PERIODS, maximum=_MAX_PERIODS)
 
 # A-share exchange suffixes this disclosure covers.
 _A_SHARE_SUFFIXES = ("SH", "SZ", "BJ")
@@ -171,15 +174,6 @@ class ShareholderCountTool(BaseTool):
             {"ok": True, "market": "CN", "source": "eastmoney", "data": data},
             ensure_ascii=False,
         )
-
-
-def _clamp_periods(value: Any) -> int:
-    """Coerce a requested period count into the supported ``1.._MAX_PERIODS`` range."""
-    try:
-        n = int(value)
-    except (TypeError, ValueError, OverflowError):
-        return _MAX_PERIODS
-    return max(1, min(n, _MAX_PERIODS))
 
 
 def _parse_periods(payload: Any) -> list[dict]:

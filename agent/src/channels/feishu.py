@@ -22,6 +22,7 @@ from rich.markup import escape
 from rich.panel import Panel
 from rich.text import Text
 
+from src.utils.markdown_tables import split_pipe_row
 from src.channels.bus.events import DeliveryReceipt, OutboundMessage
 from src.channels.bus.queue import MessageBus
 from src.channels import feishu_probe
@@ -1136,18 +1137,8 @@ class FeishuChannel(BaseChannel):
         if len(lines) < 3:
             return None
 
-        def split(_line: str) -> list[str]:
-            # Peel only the row's bounding pipes; str.strip("|") would also
-            # drop empty leading/trailing cells (||Name| → Name).
-            parts = _line.strip().split("|")
-            if parts and parts[0] == "":
-                parts = parts[1:]
-            if parts and parts[-1] == "":
-                parts = parts[:-1]
-            return [c.strip() for c in parts]
-
-        headers = [cls._strip_md_formatting(h) for h in split(lines[0])]
-        rows = [[cls._strip_md_formatting(c) for c in split(_line)] for _line in lines[2:]]
+        headers = [cls._strip_md_formatting(h) for h in split_pipe_row(lines[0])]
+        rows = [[cls._strip_md_formatting(c) for c in split_pipe_row(_line)] for _line in lines[2:]]
         columns = [
             {"tag": "column", "name": f"c{i}", "display_name": h, "width": "auto"}
             for i, h in enumerate(headers)

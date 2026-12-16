@@ -19,8 +19,6 @@ shows both what the strategy asked for and what actually reached the book
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
 from typing import Any, Dict, List
 
 import numpy as np
@@ -29,7 +27,6 @@ import pandas as pd
 from backtest.loaders.base import bar_label
 from backtest.metrics import calc_fill_turnover_series
 from backtest.models import FillRecord
-from backtest.validation import _json_safe
 
 
 def compute_rebalance_notes(
@@ -187,20 +184,3 @@ def render_rebalance_notes_markdown(notes: Dict[str, Any]) -> str:
             lines.append(f"- {move['code']}: {move['from']:.4f} -> {move['to']:.4f} ({move['delta']:+.4f})")
         lines.append("")
     return "\n".join(lines)
-
-
-def write_rebalance_notes(path: Path, notes: Dict[str, Any]) -> Dict[str, Any]:
-    """Write notes to ``path`` as strict, RFC-8259 JSON.
-
-    Mirrors :func:`backtest.validation.write_validation_json`: sanitize with
-    ``_json_safe`` (non-finite -> null) and serialize with ``allow_nan=False``
-    so every strict parser accepts the artifact. Returns the sanitized
-    payload that was written.
-    """
-    safe_notes = _json_safe(notes)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(safe_notes, indent=2, ensure_ascii=False, allow_nan=False) + "\n",
-        encoding="utf-8",
-    )
-    return safe_notes

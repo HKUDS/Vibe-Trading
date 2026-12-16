@@ -8,10 +8,10 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
+from backtest.validation import write_report_json
 from backtest.risk_xray import (
     compute_risk_xray,
     render_risk_xray_markdown,
-    write_risk_xray,
 )
 from backtest.risk_xray_drawdowns import describe_drawdown_episodes
 from src.tools.portfolio_risk_tool import PortfolioRiskXrayTool
@@ -84,7 +84,7 @@ def test_saved_max_drawdown_uses_the_observed_peak(
     closes = pd.DataFrame({"AAA": prices}, index=dates)
     report = compute_risk_xray(closes, {"AAA": 1.0}, min_history=3)
     artifact = tmp_path / "risk_xray.json"
-    write_risk_xray(artifact, report)
+    write_report_json(artifact, report)
 
     drawdown = json.loads(artifact.read_text(encoding="utf-8"))["drawdown"]
     episode = drawdown["episodes"]["items"][0]
@@ -343,7 +343,7 @@ def test_tool_and_strict_json_artifact_preserve_drawdown_periods(
     assert episodes["current"]["recovery"] is None
     assert episodes["current"]["depth"] == pytest.approx(-0.25)
     path = tmp_path / "risk_xray.json"
-    safe = write_risk_xray(path, payload["data"])
+    safe = write_report_json(path, payload["data"])
     assert json.loads(path.read_text(encoding="utf-8")) == safe == payload["data"]
     json.dumps(safe, allow_nan=False)
 

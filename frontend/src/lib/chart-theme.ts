@@ -1,19 +1,4 @@
-function css(name: string): string {
-  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-}
-
-function hslToHex(hsl: string): string {
-  if (!hsl) return "";
-  const [h, s, l] = hsl.split(/\s+/).map(parseFloat);
-  if (isNaN(h)) return "";
-  const a = (s / 100) * Math.min(l / 100, 1 - l / 100);
-  const f = (n: number) => {
-    const k = (n + h / 30) % 12;
-    const color = l / 100 - a * Math.max(Math.min(k - 3, 9 - k, 1), -1);
-    return Math.round(255 * color).toString(16).padStart(2, "0");
-  };
-  return `#${f(0)}${f(8)}${f(4)}`;
-}
+import { themeColor } from "./theme-color";
 
 function isChinese(): boolean {
   return (document.documentElement.lang || navigator.language || "").startsWith("zh");
@@ -26,13 +11,13 @@ function buildTheme() {
   const cn = isChinese();
   const isDark = document.documentElement.classList.contains("dark");
 
-  const successHex = hslToHex(css("--success")) || "#22c55e";
-  const dangerHex = hslToHex(css("--danger")) || "#ef4444";
-  const infoHex = hslToHex(css("--info")) || "#3b82f6";
-  const warningHex = hslToHex(css("--warning")) || "#f59e0b";
-  const gridHex = hslToHex(css("--chart-grid")) || (isDark ? "#1e2433" : "#e5e7eb");
-  const textHex = hslToHex(css("--chart-text")) || "#6b7280";
-  const axisHex = hslToHex(css("--chart-axis")) || "#374151";
+  const successHex = themeColor("--success") || "#22c55e";
+  const dangerHex = themeColor("--danger") || "#ef4444";
+  const infoHex = themeColor("--info") || "#3b82f6";
+  const warningHex = themeColor("--warning") || "#f59e0b";
+  const gridHex = themeColor("--chart-grid") || (isDark ? "#1e2433" : "#e5e7eb");
+  const textHex = themeColor("--chart-text") || "#6b7280";
+  const axisHex = themeColor("--chart-axis") || "#374151";
 
   // Locale-aware candlestick colors: China = red up / green down
   const upHex = cn ? dangerHex : successHex;

@@ -19,6 +19,7 @@ from typing import Any, Mapping
 
 from src.config.paths import get_runtime_root
 from src.trading.connectors._shared import (
+    build_connector_config,
     SIMULATED_ORDER_PREFIX,
     _as_iter,
     cancel_simulated_order,
@@ -123,17 +124,9 @@ def build_config(
     overrides: Mapping[str, Any] | None = None,
 ) -> "DhanConfig":
     """Resolve config: saved file ← profile defaults ← CLI overrides."""
-    base = asdict(load_config())
-    for key, value in dict(profile_config or {}).items():
-        if value is not None:
-            base[key] = value
-    cfg = DhanConfig.from_mapping(base)
-    clean = {
-        k: v
-        for k, v in dict(overrides or {}).items()
-        if k in _OVERRIDE_KEYS and v not in (None, "")
-    }
-    return cfg.with_overrides(**clean) if clean else cfg
+    return build_connector_config(
+        load_config(), DhanConfig.from_mapping, _OVERRIDE_KEYS, profile_config, overrides
+    )
 
 
 def config_path() -> Path:

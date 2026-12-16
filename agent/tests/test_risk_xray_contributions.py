@@ -11,10 +11,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from backtest.validation import write_report_json
 from backtest.risk_xray import (
     compute_risk_xray,
     render_risk_xray_markdown,
-    write_risk_xray,
 )
 from evals.grounding.ledger import GroundingLedger
 from src.tools.portfolio_risk_tool import PortfolioRiskXrayTool
@@ -156,7 +156,7 @@ def test_json_artifact_and_markdown_keep_hedging_sign(tmp_path):
         _correlated_panel(), {"AAA": 1.5, "BBB": -0.5}, min_history=2
     )
     path = tmp_path / "risk.json"
-    write_risk_xray(path, report)
+    write_report_json(path, report)
     assert _by_symbol(json.loads(path.read_text()))["BBB"][
         "contribution_pct"
     ] == pytest.approx(-200)

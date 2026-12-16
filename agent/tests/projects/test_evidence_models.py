@@ -11,7 +11,6 @@ and part of AC7 (no bundled YAML next to the models) are covered here.
 from __future__ import annotations
 
 import dataclasses
-import inspect
 import math
 import pathlib
 
@@ -252,87 +251,13 @@ class TestBreakevenFeeBps:
         assert sd_models.breakeven_fee_bps(0.20, 10, float("nan")) is None
 
 
-def _call_build_warnings(scenario: dict) -> tuple:
-    """Call ``build_warnings`` tolerantly across plausible signatures.
-
-    The contract pins behavior (tuple with stable prefixes), not the exact
-    parameter list; this helper tries keyword mapping by known aliases first,
-    then positional shapes. A signature that beats every shape fails loudly.
-    """
-    bw = sd_models.build_warnings
-    aliases = {
-        "trades": ("trades", "trades_in_regime", "n_trades", "trade_count"),
-        "coverage_days": ("coverage_days", "coverage", "total_coverage_days"),
-        "breakeven_fee_bps": ("breakeven_fee_bps", "breakeven", "breakeven_bps"),
-        "quality": ("quality", "evidence_quality"),
-        "cost_sensitive": ("cost_sensitive",),
-    }
-    try:
-        sig = inspect.signature(bw)
-    except (TypeError, ValueError):
-        sig = None
-
-    if sig is not None:
-        kwargs = {}
-        for param in sig.parameters.values():
-            if param.kind in (param.VAR_POSITIONAL, param.VAR_KEYWORD):
-                continue
-            for key, names in aliases.items():
-                if param.name in names and key in scenario:
-                    kwargs[param.name] = scenario[key]
-        required = [
-            p
-            for p in sig.parameters.values()
-            if p.default is p.empty and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)
-        ]
-        if len(kwargs) >= len(required):
-            try:
-                out = bw(**kwargs)
-                if isinstance(out, tuple):
-                    return out
-            except TypeError:
-                pass
-
-    fallbacks = [
-        lambda: bw(
-            scenario["trades"],
-            scenario["coverage_days"],
-            scenario["breakeven_fee_bps"],
-            scenario["quality"],
-            scenario["cost_sensitive"],
-        ),
-        lambda: bw(
-            scenario["trades"], scenario["coverage_days"], scenario["breakeven_fee_bps"]
-        ),
-        lambda: bw(
-            scenario["trades"],
-            scenario["coverage_days"],
-            scenario["breakeven_fee_bps"],
-            scenario["cost_sensitive"],
-        ),
-    ]
-    for shape in fallbacks:
-        try:
-            out = shape()
-        except TypeError:
-            continue
-        if isinstance(out, tuple):
-            return out
-
-    pytest.fail(
-        "contract drift: build_warnings could not be called with "
-        f"{{trades, coverage_days, breakeven_fee_bps, quality, cost_sensitive}} — scenario={scenario}"
-    )
 class TestBuildWarnings:
     def test_insufficient_trades_prefix(self) -> None:
-        warns = _call_build_warnings(
-            {
-                "trades": 5,
-                "coverage_days": 2000,
-                "breakeven_fee_bps": 50.0,
-                "quality": "insufficient",
-                "cost_sensitive": False,
-            }
+        warns = sd_models.build_warnings(
+            trades_in_regime=5,
+            coverage_days=2000,
+            breakeven=50.0,
+            cost_sensitive=False,
         )
         assert isinstance(warns, tuple)
         assert any(
@@ -340,42 +265,33 @@ class TestBuildWarnings:
         ), f"expected an 'insufficient-trades:' warning for 5 trades, got {warns!r}"
 
     def test_short_coverage_prefix(self) -> None:
-        warns = _call_build_warnings(
-            {
-                "trades": 50,
-                "coverage_days": 200,
-                "breakeven_fee_bps": 50.0,
-                "quality": "marginal",
-                "cost_sensitive": False,
-            }
+        warns = sd_models.build_warnings(
+            trades_in_regime=50,
+            coverage_days=200,
+            breakeven=50.0,
+            cost_sensitive=False,
         )
         assert any(
             isinstance(w, str) and w.startswith("short-coverage:") for w in warns
         ), f"expected a 'short-coverage:' warning for 200 days coverage, got {warns!r}"
 
     def test_cost_sensitive_prefix(self) -> None:
-        warns = _call_build_warnings(
-            {
-                "trades": 50,
-                "coverage_days": 2000,
-                "breakeven_fee_bps": 2.0,
-                "quality": "adequate",
-                "cost_sensitive": True,
-            }
+        warns = sd_models.build_warnings(
+            trades_in_regime=50,
+            coverage_days=2000,
+            breakeven=2.0,
+            cost_sensitive=True,
         )
         assert any(
             isinstance(w, str) and w.startswith("cost-sensitive:") for w in warns
         ), f"expected a 'cost-sensitive:' warning for breakeven 2.0 bps, got {warns!r}"
 
     def test_clean_evidence_yields_empty_tuple(self) -> None:
-        warns = _call_build_warnings(
-            {
-                "trades": 200,
-                "coverage_days": 2200,
-                "breakeven_fee_bps": 120.0,
-                "quality": "adequate",
-                "cost_sensitive": False,
-            }
+        warns = sd_models.build_warnings(
+            trades_in_regime=200,
+            coverage_days=2200,
+            breakeven=120.0,
+            cost_sensitive=False,
         )
         assert warns == ()
 class TestNoSeedCorpusInModels:

@@ -123,7 +123,7 @@ from src.config.accessor import get_env_config
 from src.config.limits import TOOL_RESULT_LIMIT
 from src.data_gateway.reads import public_data_read
 from src.tools._arguments import boolean_argument
-from src.tools._result_paging import fit_records
+from src.tools._result_paging import clamp_limit, fit_records
 from src.tools.report_cells import reported_float as _to_number
 
 logger = logging.getLogger(__name__)
@@ -1664,14 +1664,6 @@ def _at(seq: Any, idx: int) -> Optional[str]:
     return (str(value).strip() or None) if value is not None else None
 
 
-def _clamp(value: Any, default: int, maximum: int) -> int:
-    """Coerce a count into ``1..maximum``, falling back to ``default``."""
-    try:
-        return max(1, min(int(value), maximum))
-    except (TypeError, ValueError, OverflowError):
-        return default
-
-
 def _envelope(mode: str, data: Dict[str, Any], records: List[Any], record_key: str, offset: int) -> str:
     """Serialize an envelope whose ``record_key`` list is paged to fit one result."""
 
@@ -1892,7 +1884,7 @@ class InstitutionalHoldingsTool(BaseTool):
                 ],
             )
 
-        top_n = _clamp(kwargs.get("top_n", _DEFAULT_TOP_N), _DEFAULT_TOP_N, _MAX_TOP_N)
+        top_n = clamp_limit(kwargs.get("top_n", _DEFAULT_TOP_N), default=_DEFAULT_TOP_N, maximum=_MAX_TOP_N)
         positions = resolved["positions"]
         total_value = round(sum(p["value_usd"] for p in positions), 2)
 
@@ -2013,8 +2005,8 @@ class InstitutionalHoldingsTool(BaseTool):
             return _error("mode='ticker_holders' requires 'ticker' or 'cusip'")
 
         target = period_end or _latest_reportable_quarter()
-        sample_size = _clamp(
-            kwargs.get("top_n", _DEFAULT_HOLDER_SAMPLE), _DEFAULT_HOLDER_SAMPLE, _MAX_HOLDER_SAMPLE
+        sample_size = clamp_limit(
+            kwargs.get("top_n", _DEFAULT_HOLDER_SAMPLE), default=_DEFAULT_HOLDER_SAMPLE, maximum=_MAX_HOLDER_SAMPLE
         )
         budget = _Budget()
 
@@ -2141,8 +2133,8 @@ class InstitutionalHoldingsTool(BaseTool):
     def _top_managers(self, kwargs: Dict[str, Any], period_end: Optional[str], offset: int) -> str:
         """Rank 13F filers by reported portfolio value within a bounded sample."""
         target = period_end or _latest_reportable_quarter()
-        scan_limit = _clamp(kwargs.get("scan_limit", _DEFAULT_SCAN), _DEFAULT_SCAN, _MAX_SCAN)
-        top_n = _clamp(kwargs.get("top_n", 20), 20, _MAX_TOP_N)
+        scan_limit = clamp_limit(kwargs.get("scan_limit", _DEFAULT_SCAN), default=_DEFAULT_SCAN, maximum=_MAX_SCAN)
+        top_n = clamp_limit(kwargs.get("top_n", 20), default=20, maximum=_MAX_TOP_N)
 
         budget = _Budget()
         candidates: Dict[str, Dict[str, Any]] = {}

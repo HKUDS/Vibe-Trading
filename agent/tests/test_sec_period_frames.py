@@ -23,6 +23,14 @@ from src.tools.financial_statements_tool import FinancialStatementsTool
 from src.tools.sec_filings_tool import _parse_metric
 
 
+def test_xbrl_unit_selection_retains_later_ties_and_ignores_malformed_buckets():
+    first = [{"val": 10}]
+    later = [{"val": 20}]
+    assert sec_frames.pick_unit({"USD": first, "EUR": later, "broken": "not rows"}) == ("EUR", later)
+    assert sec_frames.pick_unit({"USD": first, "EUR": []}) == ("USD", first)
+    assert sec_frames.pick_unit({"broken": None}) == ("", [])
+
+
 def _row(start, end, val, *, fy, fp, form, accn, filed):
     """Build one companyfacts unit row; ``start=None`` makes it an instant fact."""
     row = {

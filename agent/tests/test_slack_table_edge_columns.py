@@ -2,19 +2,11 @@
 
 from __future__ import annotations
 
-import re
-
 from tests.slack_stubs import install_slack_stubs
 
 install_slack_stubs()
 
 from src.channels.slack import SlackChannel  # noqa: E402
-
-
-def test_split_md_row_keeps_empty_edge_cells() -> None:
-    assert SlackChannel._split_md_row("|Name|Qty||") == ["Name", "Qty", ""]
-    assert SlackChannel._split_md_row("||Name|Qty|") == ["", "Name", "Qty"]
-    assert SlackChannel._split_md_row("|a|1|note|") == ["a", "1", "note"]
 
 
 def test_convert_table_keeps_leading_empty_header_row_labels() -> None:

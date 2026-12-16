@@ -173,7 +173,9 @@ def test_external_total_and_per_bar_returns_agree():
     )
     window = _DATES[2:]
 
-    total = result.total_return_over(window)
+    equity = result.normalized_equity_over(window)
+    assert equity is not None
+    total = equity.iloc[-1] - 1
     per_bar = result.returns_over(window)
 
     assert total == pytest.approx(300 / 230 - 1)

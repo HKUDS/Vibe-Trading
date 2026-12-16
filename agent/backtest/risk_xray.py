@@ -19,9 +19,7 @@ Conventions:
 
 from __future__ import annotations
 
-import json
 import math
-from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 import numpy as np
@@ -30,7 +28,6 @@ import pandas as pd
 from backtest.loaders.base import bar_label
 from backtest.metrics import effective_bars_per_year
 from backtest.risk_xray_drawdowns import describe_drawdown_episodes
-from backtest.validation import _json_safe
 
 MIN_HISTORY_DAYS = 30
 PERIODS_PER_YEAR = 252
@@ -226,7 +223,7 @@ def compute_risk_xray(
             complete=len(returns) == len(aligned) - 1,
         ),
         "tail_risk": _tail_risk(port_returns, var_levels),
-        "diversification": _diversification(returns, w, port_returns, periods_per_year),
+        "diversification": _diversification(returns, w, port_returns),
         "correlation": _correlation(returns, port_returns),
         "skipped": skipped,
         "warnings": warnings,
@@ -394,7 +391,7 @@ def _tail_risk(port: pd.Series, levels: Sequence[float]) -> dict[str, Any]:
 
 
 def _diversification(
-    returns: pd.DataFrame, w: np.ndarray, port: pd.Series, ppy: int
+    returns: pd.DataFrame, w: np.ndarray, port: pd.Series
 ) -> dict[str, Any]:
     if returns.shape[1] < 2:
         return {"diversification_ratio": None, "note": "needs at least 2 assets"}
@@ -593,18 +590,3 @@ def render_risk_xray_markdown(report: dict[str, Any]) -> str:
             lines.append(f"\n- contribution status: {contributions['status']}")
     lines.append("")
     return "\n".join(lines)
-
-
-def write_risk_xray(path: Path, report: dict[str, Any]) -> dict[str, Any]:
-    """Write the report to ``path`` as strict, RFC-8259 JSON.
-
-    Same contract as ``write_rebalance_notes``: sanitize with ``_json_safe``
-    and serialize with ``allow_nan=False``. Returns the sanitized payload.
-    """
-    safe_report = _json_safe(report)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(safe_report, indent=2, ensure_ascii=False, allow_nan=False) + "\n",
-        encoding="utf-8",
-    )
-    return safe_report

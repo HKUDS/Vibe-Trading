@@ -1,4 +1,4 @@
-"""Shared period-frame selection for SEC XBRL ``companyfacts`` rows.
+"""Shared unit and period-frame selection for SEC XBRL ``companyfacts`` rows.
 
 ``companyfacts`` interleaves several kinds of fact row that can share an ``end``
 date:
@@ -37,6 +37,24 @@ INSTANT = "instant"
 QUARTER = "quarter"
 ANNUAL = "annual"
 YTD = "ytd"
+
+
+def pick_unit(units: dict[str, Any]) -> tuple[str, list[Any]]:
+    """Choose the SEC XBRL unit bucket with the most reported rows.
+
+    Args:
+        units: Unit names mapped to reported rows. Non-list values are ignored.
+
+    Returns:
+        The unit name and its rows, with later buckets winning ties. An empty
+        name and list indicate that no list-valued bucket was supplied.
+    """
+    best_key = ""
+    best_rows: list[Any] = []
+    for key, rows in units.items():
+        if isinstance(rows, list) and len(rows) >= len(best_rows):
+            best_key, best_rows = str(key), rows
+    return best_key, best_rows
 
 
 def span_days(row: dict[str, Any]) -> int | None:

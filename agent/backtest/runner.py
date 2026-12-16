@@ -1087,40 +1087,21 @@ def _selected_factor_specs(config: dict) -> list[Any]:
     return specs
 
 
-def _fund_columns_required(selected_factors: Iterable[Any]) -> list[str]:
-    """Collect requested ``fund:*`` panel columns from selected factors.
+def _prefixed_columns_required(selected_factors: Iterable[Any], prefix: str) -> list[str]:
+    """Collect requested factor input columns with a provider prefix.
 
     Args:
         selected_factors: Factor metadata/spec objects.
+        prefix: Required column prefix, such as ``fund:`` or ``val:``.
 
     Returns:
-        Stable, de-duplicated ``fund:*`` column names.
+        Stable, de-duplicated column names.
     """
     seen: set[str] = set()
     out: list[str] = []
     for spec in selected_factors:
         for column in _columns_required_from_factor_spec(spec):
-            if not column.startswith(_FUND_PREFIX) or column in seen:
-                continue
-            seen.add(column)
-            out.append(column)
-    return out
-
-
-def _val_columns_required(selected_factors: Iterable[Any]) -> list[str]:
-    """Collect requested ``val:*`` panel columns from selected factors.
-
-    Args:
-        selected_factors: Factor metadata/spec objects.
-
-    Returns:
-        Stable, de-duplicated ``val:*`` column names.
-    """
-    seen: set[str] = set()
-    out: list[str] = []
-    for spec in selected_factors:
-        for column in _columns_required_from_factor_spec(spec):
-            if not column.startswith(_VAL_PREFIX) or column in seen:
+            if not column.startswith(prefix) or column in seen:
                 continue
             seen.add(column)
             out.append(column)
@@ -1332,8 +1313,8 @@ def _maybe_inject_fundamentals_for_factor_panel(
 ) -> dict[str, pd.DataFrame]:
     """Inject ``fund:*``/``val:*`` factor dependencies when selected factors request them."""
     selected_factors = _selected_factor_specs(config)
-    fund_columns = _fund_columns_required(selected_factors)
-    val_columns = _val_columns_required(selected_factors)
+    fund_columns = _prefixed_columns_required(selected_factors, _FUND_PREFIX)
+    val_columns = _prefixed_columns_required(selected_factors, _VAL_PREFIX)
     if not fund_columns and not val_columns:
         return data_map
 

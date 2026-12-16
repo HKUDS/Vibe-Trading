@@ -5,18 +5,13 @@ scheduler. The reference scheduler is time-only; trading additionally needs mark
 awareness ("is the US equity market open right now?") and event-driven
 predicates (price crossings, fill notifications). This module owns that layer.
 
-Purity contract (CRITICAL): the testable core takes ``now_ms`` (epoch
-milliseconds, UTC) and any market/event state as *arguments* — it never reads
-the wall clock. This keeps :func:`due_now` and :func:`market_is_open`
-deterministic under test. The only clock read lives in the thin
-:func:`due_now_at` convenience wrapper, which delegates straight into the pure
-core.
+All triggers take an explicit UTC epoch timestamp in milliseconds. The
+scheduler supplies one instant for the entire tick, so its market checks
+cannot disagree across a session boundary.
 
-Frozen public contract (imported blind by R2):
-
-* :class:`Trigger` — the immutable trigger descriptor.
-* :func:`market_is_open` ``(market) -> bool`` — is the given market open *now*.
-* :func:`due_now` ``(trigger, now_ms) -> bool`` — is the trigger due at ``now_ms``.
+* :class:`Trigger` describes the trigger.
+* :func:`market_is_open_at` evaluates a market at the supplied instant.
+* :func:`due_now` evaluates a trigger and any supplied event state.
 
 Imports are stdlib only (``datetime`` / ``zoneinfo``); no other parcel.
 """
@@ -349,51 +344,3 @@ def due_now(trigger: Trigger, now_ms: int, *, event_state: Mapping[str, object] 
         return bool(trigger.predicate(event_state or {}))
 
     raise ValueError(f"unknown trigger kind: {trigger.kind!r}")
-
-
-# --------------------------------------------------------------------------- #
-# Clock-reading convenience wrappers (delegate to the pure core)               #
-# --------------------------------------------------------------------------- #
-
-
-def _now_ms() -> int:
-    """Current wall-clock time in epoch milliseconds, UTC.
-
-    Returns:
-        Epoch milliseconds for the current instant.
-    """
-    return int(datetime.now(tz=timezone.utc).timestamp() * 1000)
-
-
-def market_is_open(market: str) -> bool:
-    """Is ``market`` open right now (wall clock).
-
-    Thin convenience wrapper around the pure :func:`market_is_open_at`; the
-    only clock read happens here and is delegated immediately.
-
-    Args:
-        market: A key into :data:`MARKET_SPECS`.
-
-    Returns:
-        ``True`` if the market is open now, else ``False``.
-
-    Raises:
-        ValueError: If ``market`` is not a registered market.
-    """
-    return market_is_open_at(market, _now_ms())
-
-
-def due_now_at(trigger: Trigger, *, event_state: Mapping[str, object] | None = None) -> bool:
-    """Is ``trigger`` due right now (wall clock).
-
-    Thin convenience wrapper around the pure :func:`due_now`; the only clock
-    read happens here and is delegated immediately.
-
-    Args:
-        trigger: The trigger to evaluate.
-        event_state: Event-source state for EVENT triggers.
-
-    Returns:
-        ``True`` if the trigger is due now, else ``False``.
-    """
-    return due_now(trigger, _now_ms(), event_state=event_state)

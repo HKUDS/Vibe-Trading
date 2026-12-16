@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { REQUEST_TIMEOUT_MS } from "../apiTransport";
 import { getApiAuthKey, setApiAuthKey, authHeaders, withAuthTicket } from "../apiAuth";
 
 describe("apiAuth", () => {
@@ -8,6 +9,7 @@ describe("apiAuth", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
 
   describe("getApiAuthKey", () => {
@@ -117,6 +119,27 @@ describe("apiAuth", () => {
       );
       const url = await withAuthTicket("http://api/stream?replay=active");
       expect(url).toBe("http://api/stream?replay=active&ticket=t1");
+    });
+
+    it.each(["connection", "body"])("bounds the ticket %s read and aborts without replaying the POST", async (stage) => {
+      vi.useFakeTimers();
+      setApiAuthKey("token-xyz");
+      let requestSignal: AbortSignal | undefined;
+      const hangUntilAbort = (signal: AbortSignal) => new Promise<never>((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+      });
+      const fetch = vi.fn((_path, options: RequestInit) => {
+        requestSignal = options.signal as AbortSignal;
+        if (stage === "connection") return hangUntilAbort(requestSignal);
+        return Promise.resolve({ ok: true, json: () => hangUntilAbort(requestSignal!) });
+      });
+      vi.stubGlobal("fetch", fetch);
+      const timedOut = expect(withAuthTicket("/stream")).rejects.toThrow(/timed out/i);
+      await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS);
+      await timedOut;
+      expect(requestSignal?.aborted).toBe(true);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
     });
 
     it("throws when the ticket endpoint returns a non-OK status", async () => {

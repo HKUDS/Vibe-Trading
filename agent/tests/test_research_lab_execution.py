@@ -241,7 +241,8 @@ def test_cost_study_preserves_benchmark_prices(saved_benchmark_run, tmp_path):
 @pytest.mark.parametrize("saved_benchmark_run", [("1W", False), ("1M", False)], indirect=True, ids=["weekly", "monthly"])
 def test_trial_uses_already_aggregated_benchmark_inside_its_window(saved_benchmark_run, tmp_path):
     from backtest.frozen import read_benchmark_prices
-    from src.research_lab.execution import digest, freeze_run, trial
+    from src.research_lab.execution import freeze_run, trial
+    from src.utils.file_hash import file_sha256
 
     study = tmp_path / "study"
     config, manifest, calendar, _ = freeze_run(saved_benchmark_run, study)
@@ -258,7 +259,7 @@ def test_trial_uses_already_aggregated_benchmark_inside_its_window(saved_benchma
     measured = trial(study, "shorter", {**config, "start_date": start, "end_date": end}, manifest)
     child = Path(measured["run_dir"]) / "snapshot"
     entry = json.loads((child / "manifest.json").read_text())["benchmark_input"]
-    assert digest(child / entry["path"]) == entry["sha256"]
+    assert file_sha256(child / entry["path"]) == entry["sha256"]
     visible = prices.loc[start:end]
     assert 2 <= len(visible) < len(prices)
     assert entry["rows"] == len(visible)
@@ -331,7 +332,9 @@ def test_benchmark_price_round_trip_preserves_zone_and_signed_closes(tmp_path):
     pd.testing.assert_frame_equal(restored, prices, check_exact=True)
     result = benchmark_from_prices("SPY.US", restored)
     assert result is not None and result.total_ret is None
-    assert result.total_return_over(dates) == restored["close"].iloc[-1] / restored["open"].iloc[0] - 1
+    equity = result.normalized_equity_over(dates)
+    assert equity is not None
+    assert equity.iloc[-1] == restored["close"].iloc[-1] / restored["open"].iloc[0]
 
 
 def test_training_selection_precedes_frozen_oos_and_holdout(saved_run, tmp_path):

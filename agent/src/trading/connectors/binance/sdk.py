@@ -19,7 +19,7 @@ from urllib.parse import urlparse
 from urllib.request import getproxies
 
 from src.config.paths import get_runtime_root
-from src.trading.connectors._shared import _as_iter, _obj_get, save_private_config
+from src.trading.connectors._shared import build_connector_config, _as_iter, _obj_get, save_private_config
 from src.trading.connectors.binance.shaping import (
     nonzero_balances as _nonzero_balances,
 )
@@ -178,13 +178,9 @@ def build_config(profile_config: Mapping[str, Any] | None = None, overrides: Map
     ``profile`` intent; CLI/tool overrides win last.
 
     """
-    base = asdict(load_config())
-    for key, value in dict(profile_config or {}).items():
-        if value is not None:
-            base[key] = value
-    cfg = BinanceConfig.from_mapping(base)
-    clean = {k: v for k, v in dict(overrides or {}).items() if k in _OVERRIDE_KEYS and v not in (None, "")}
-    return cfg.with_overrides(**clean) if clean else cfg
+    return build_connector_config(
+        load_config(), BinanceConfig.from_mapping, _OVERRIDE_KEYS, profile_config, overrides
+    )
 
 
 def config_path() -> Path:

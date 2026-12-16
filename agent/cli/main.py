@@ -418,7 +418,7 @@ def _run_one_turn(user_input: str, ctx: InteractiveContext) -> None:
                 session_id=ctx.session_id or "",
                 proposal_sink=_capture_proposal,
             )
-            dashboard.finish(result, time.perf_counter() - start)
+            dashboard.finish(result)
     except (KeyboardInterrupt, BrokenPipeError):
         dashboard.close()
         # Printing may also fail when a downstream pipe closes.

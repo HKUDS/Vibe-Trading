@@ -22,7 +22,7 @@ from backtest.validation import (
     monte_carlo_test,
     run_validation,
     walk_forward_analysis,
-    write_validation_json,
+    write_report_json,
 )
 
 
@@ -370,7 +370,7 @@ class TestWriteValidationJson:
                 "n_trades": 3,
             }
         }
-        written = write_validation_json(out, results)
+        written = write_report_json(out, results)
 
         text = out.read_text(encoding="utf-8")
         assert "NaN" not in text
@@ -383,7 +383,7 @@ class TestWriteValidationJson:
 
     def test_creates_parent_dir(self, tmp_path: Path) -> None:
         out = tmp_path / "does" / "not" / "exist" / "validation.json"
-        write_validation_json(out, {"ok": 1.0})
+        write_report_json(out, {"ok": 1.0})
         assert out.is_file()
         assert _strict_json_load(out.read_text(encoding="utf-8")) == {"ok": 1.0}
 
@@ -411,7 +411,7 @@ class TestWriteValidationJson:
         }
         out = tmp_path / "validation.json"
 
-        written = write_validation_json(out, results)
+        written = write_report_json(out, results)
 
         parsed = _strict_json_load(out.read_text(encoding="utf-8"))
         assert parsed["monte_carlo"]["n_simulations"] == 2
@@ -491,7 +491,7 @@ def test_unmeasurable_monte_carlo_has_no_numeric_result(tmp_path, pnls):
     result = monte_carlo_test(_make_trades(pnls), 100, n_simulations=50, seed=42)
     assert set(result) == {"error"}
     path = tmp_path / "validation.json"
-    write_validation_json(path, {"monte_carlo": result})
+    write_report_json(path, {"monte_carlo": result})
     assert _summary_scalars(path) == []
 
 

@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+from src.utils.file_hash import file_sha256
 from src.tools.path_utils import FileRoots
 
-import hashlib
 import json
 from pathlib import Path
 from typing import Any, Callable
@@ -62,15 +62,6 @@ def _coerce_audit_rows(value: Any) -> list[AuditRow]:
     return rows
 
 
-def _sha256_file(path: Path) -> str:
-    """Return the sha256 digest for a local artifact."""
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def _trace_fields_from_runtime(kwargs: dict[str, Any], *, roots: FileRoots) -> tuple[str | None, str | None, str | None]:
     """Resolve host-injected run metadata into ledger-verifiable evidence fields."""
     run_id = str(kwargs.get("run_id") or "").strip() or None
@@ -105,7 +96,7 @@ def _trace_fields_from_runtime(kwargs: dict[str, Any], *, roots: FileRoots) -> t
             artifact_candidate = resolved
 
     if artifact_candidate is not None and artifact_candidate.is_file() and not artifact_hash:
-        artifact_hash = _sha256_file(artifact_candidate)
+        artifact_hash = file_sha256(artifact_candidate)
 
     return run_id, artifact_path, artifact_hash
 

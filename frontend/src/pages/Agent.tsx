@@ -65,6 +65,7 @@ import {
   type ComposerAttachment,
   type ComposerHandle,
 } from "@/components/chat/Composer";
+import { criterionCovered } from "@/lib/goal-criteria";
 import { GoalPanel } from "@/components/chat/GoalPanel";
 import {
   LiveActionChip,
@@ -210,20 +211,8 @@ function withProjectLines(items: LiveItem[], lines: Array<{ timestamp: number; e
     : items;
 }
 
-function isCriterionStatusMet(status: string): boolean {
-  return !["", "pending", "open", "unsatisfied"].includes(status.toLowerCase());
-}
-
 function isTerminalGoalStatus(status: string): boolean {
   return ["complete", "cancelled", "blocked", "superseded", "usage_limited"].includes(status);
-}
-
-function criterionEvidenceCount(snapshot: GoalSnapshot, criterionId: string): number {
-  return snapshot.evidence.filter((item) => item.criterion_id === criterionId).length;
-}
-
-function criterionCovered(snapshot: GoalSnapshot, criterion: GoalSnapshot["criteria"][number]): boolean {
-  return isCriterionStatusMet(criterion.status) || criterionEvidenceCount(snapshot, criterion.criterion_id) > 0;
 }
 
 function goalKickoffPrompt(objective: string): string {

@@ -6,7 +6,7 @@ import socket
 import tempfile
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 
 def safe_call(obj: Any, name: str, *args: Any, **kwargs: Any) -> Any:
@@ -189,3 +189,34 @@ def _optional_text(value: Any) -> str | None:
         return None
     text = str(value).strip()
     return text or None
+
+
+def build_connector_config(
+    saved_config: Any,
+    from_mapping: Callable[[Mapping[str, Any]], Any],
+    override_keys: tuple[str, ...],
+    profile_config: Mapping[str, Any] | None,
+    overrides: Mapping[str, Any] | None,
+) -> Any:
+    """Apply profile defaults and approved call overrides to saved settings.
+
+    Args:
+        saved_config: Broker settings read for this call.
+        from_mapping: Broker-specific settings parser.
+        override_keys: Fields that may be changed by a call.
+        profile_config: Profile defaults; None values keep saved fields.
+        overrides: Call overrides; unknown keys and blank values are ignored.
+
+    Returns:
+        The broker's settings object with the effective values.
+    """
+    base = asdict(saved_config)
+    for key, value in dict(profile_config or {}).items():
+        if value is not None:
+            base[key] = value
+    config = from_mapping(base)
+    clean = {
+        key: value for key, value in dict(overrides or {}).items()
+        if key in override_keys and value not in (None, "")
+    }
+    return config.with_overrides(**clean) if clean else config

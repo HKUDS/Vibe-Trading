@@ -36,11 +36,13 @@ from __future__ import annotations
 import datetime as dt
 import json
 import logging
+from functools import partial
 from typing import Any
 
 import requests
 
 from backtest.loaders import eastmoney_client
+from src.tools._result_paging import clamp_limit
 from src.tools.tool_errors import tool_error
 from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
@@ -64,6 +66,7 @@ _HKEX_HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; vibe-trading)"}
 
 _DEFAULT_LOOKBACK_DAYS = 30
 _MAX_LOOKBACK_DAYS = 250
+_clamp_lookback = partial(clamp_limit, default=_DEFAULT_LOOKBACK_DAYS, maximum=_MAX_LOOKBACK_DAYS)
 
 _NOTE = (
     "Southbound daily net buy is still officially disclosed (HKEX Buy/Sell "
@@ -86,15 +89,6 @@ def _trade_date(raw: Any) -> str | None:
     """Normalize an Eastmoney ``TRADE_DATE`` cell to ``YYYY-MM-DD``."""
     text = str(raw or "").strip()
     return text[:10] if len(text) >= 10 else None
-
-
-def _clamp_lookback(value: Any) -> int:
-    """Clamp a requested lookback to ``[1, _MAX_LOOKBACK_DAYS]``."""
-    try:
-        days = int(value)
-    except (TypeError, ValueError, OverflowError):
-        return _DEFAULT_LOOKBACK_DAYS
-    return max(1, min(days, _MAX_LOOKBACK_DAYS))
 
 
 def _fetch_eastmoney_channel(mutual_type: str, days: int) -> list[dict[str, Any]]:

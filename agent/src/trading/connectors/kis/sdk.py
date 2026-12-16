@@ -33,7 +33,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 from src.config.paths import get_runtime_root
-from src.trading.connectors._shared import _as_iter, broker_float as _as_float, save_private_config
+from src.trading.connectors._shared import build_connector_config, _as_iter, broker_float as _as_float, save_private_config
 
 #: KIS dates (order history, chart ranges) are Korea Standard Time, not the
 #: machine's local clock.
@@ -199,17 +199,9 @@ def build_config(
     overrides: Mapping[str, Any] | None = None,
 ) -> "KISConfig":
     """Resolve config: saved file ← profile defaults ← CLI overrides."""
-    base = asdict(load_config())
-    for key, value in dict(profile_config or {}).items():
-        if value is not None:
-            base[key] = value
-    cfg = KISConfig.from_mapping(base)
-    clean = {
-        k: v
-        for k, v in dict(overrides or {}).items()
-        if k in _OVERRIDE_KEYS and v not in (None, "")
-    }
-    return cfg.with_overrides(**clean) if clean else cfg
+    return build_connector_config(
+        load_config(), KISConfig.from_mapping, _OVERRIDE_KEYS, profile_config, overrides
+    )
 
 
 def config_path() -> Path:

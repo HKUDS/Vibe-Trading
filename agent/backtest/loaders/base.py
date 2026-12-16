@@ -13,6 +13,7 @@ import datetime as dt
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import time
@@ -621,36 +622,48 @@ def resample_bars(frame: pd.DataFrame, interval: str) -> pd.DataFrame:
     return out
 
 
-def positive_env_int(name: str, default: int) -> int:
-    """Read a positive integer env var, warning and falling back on invalid values."""
+_Number = TypeVar("_Number", int, float)
+
+
+def _positive_env_number(name: str, default: _Number, parse: Callable[[str], _Number]) -> _Number:
     raw = os.getenv(name)  # noqa: env-gate — generic env var helper
     if raw is None or not raw.strip():
         return default
     try:
-        value = int(raw)
+        value = parse(raw)
     except ValueError:
         logger.warning("invalid %s=%r, using default %s", name, raw, default)
         return default
-    if value <= 0:
-        logger.warning("non-positive %s=%r, using default %s", name, raw, default)
+    if value <= 0 or (isinstance(value, float) and not math.isfinite(value)):
+        logger.warning("non-positive or non-finite %s=%r, using default %s", name, raw, default)
         return default
     return value
+
+
+def positive_env_int(name: str, default: int) -> int:
+    """Read a positive integer environment setting.
+
+    Args:
+        name: Environment variable to read.
+        default: Fallback for missing, blank, invalid or non-positive settings.
+
+    Returns:
+        The parsed positive integer or the default.
+    """
+    return _positive_env_number(name, default, int)
 
 
 def positive_env_float(name: str, default: float) -> float:
-    """Read a positive float env var, warning and falling back on invalid values."""
-    raw = os.getenv(name)  # noqa: env-gate — generic env var helper
-    if raw is None or not raw.strip():
-        return default
-    try:
-        value = float(raw)
-    except ValueError:
-        logger.warning("invalid %s=%r, using default %s", name, raw, default)
-        return default
-    if value <= 0:
-        logger.warning("non-positive %s=%r, using default %s", name, raw, default)
-        return default
-    return value
+    """Read a finite positive floating-point environment setting.
+
+    Args:
+        name: Environment variable to read.
+        default: Fallback for missing, blank, invalid or non-positive settings.
+
+    Returns:
+        The parsed finite positive number or the default.
+    """
+    return _positive_env_number(name, default, float)
 
 
 def check_budget(deadline: float, label: str, budget_s: float | None = None) -> None:

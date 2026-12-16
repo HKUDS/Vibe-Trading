@@ -54,37 +54,19 @@ class BenchmarkResult:
             prices.insert(0, "open", self.open.reindex(prices.index))
         return prices
 
-    def total_return_over(self, dates: pd.DatetimeIndex) -> Optional[float]:
-        """Return the buy-and-hold return restricted to ``dates``.
-
-        ``total_ret`` spans everything that was fetched, which is the requested
-        ``start_date``..``end_date``. When the run declares a warm-up boundary
-        the evaluated window is shorter than that, and grading a strategy over
-        the short window against a benchmark measured over the long one is the
-        mismatched-window error the warm-up boundary exists to prevent (#1240).
-
-        The position is bought at the open of the first benchmark bar inside
-        the window, the price the engine fills the strategy at (see
-        ``metrics.entry_returns``), or at that bar's close when it has no
-        usable open. Computed as a price relative rather than the compounded
-        product of ``ret_series``, which is the only form that stays honest
-        once a price series contains a non-positive prior close (#872).
-
-        Args:
-            dates: The evaluated bar index.
-
-        Returns:
-            The buy-and-hold return over the overlap, or ``None`` when fewer
-            than two benchmark closes fall inside it.
-        """
-        equity = self.normalized_equity_over(dates)
-        return float(equity.iloc[-1]) - 1.0 if equity is not None else None
-
     def normalized_equity_over(self, dates: pd.DatetimeIndex) -> Optional[pd.Series]:
         """Mark one fixed benchmark position against its entry price.
 
+        Buy at the first observed bar's usable open, falling back to its close.
         Keep cash before entry and carry the last close through missing bars.
-        Compounding per-bar returns would lose moves after a negative close.
+        Price relatives preserve moves after a negative close.
+
+        Args:
+            dates: Evaluated bar index, excluding any warm-up bars.
+
+        Returns:
+            Normalized equity on the evaluated dates, or None with fewer than
+            two observed closes or an invalid entry or final close.
         """
         aligned = self.close.reindex(dates)
         observed = aligned.dropna()
@@ -104,8 +86,8 @@ class BenchmarkResult:
             dates: The evaluated bar index.
 
         Returns:
-            Returns on ``dates`` whose compounded total equals
-            :meth:`total_return_over` while prices are positive.
+            Returns on ``dates`` whose compounded total equals the final
+            normalized equity minus one while prices are positive.
         """
         close = self.close.reindex(dates)
         opens = self.open.reindex(dates) if self.open is not None else None

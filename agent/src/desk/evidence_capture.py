@@ -8,12 +8,12 @@ from collections.abc import Callable, Mapping, Sequence
 from copy import copy, deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
-from hashlib import sha256
 from pathlib import Path
 from threading import Lock
 from types import MappingProxyType
 from typing import Any
 
+from src.utils.file_hash import file_sha256
 from src.agent.tools import BaseTool, ToolRegistry
 from src.config.limits import TOOL_RESULT_LIMIT
 from src.product.tool_results import _is_tool_success, parse_tool_payload
@@ -375,7 +375,7 @@ class EvidenceCapture:
             manifest = json.loads(receipt_path.read_text(encoding="utf-8"))
             manifest["evidence"] = _computation_binding(record, snapshot_id)
             _atomic_write_json(receipt_path, manifest)
-            ref = replace(ref, content_hash=sha256(receipt_path.read_bytes()).hexdigest())
+            ref = replace(ref, content_hash=file_sha256(receipt_path))
             record = replace(record, execution_receipt=ref)
             self.head = self.ledger._publish_computation(
                 replace(record, content_hash=evidence_content_hash(record)),

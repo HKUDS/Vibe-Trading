@@ -814,13 +814,9 @@ def verify_markdown(
     price_ranges = _price_ranges(evidence)
     paragraphs = []
     has_gaps = False
-    receipt_keys = frozenset(
-        key for record in evidence.values() if record.source == "backtest" and _eligible(record)
-        and isinstance(record.value, Mapping) for key in record.value
-    )
     blocks = tuple(_blocks(text))
     register = close_register(blocks, pairs)
-    for block, backtest, decision, in_gaps in _report_layout(blocks, decision_sections, receipt_keys):
+    for block, backtest, decision, in_gaps in _report_layout(blocks, decision_sections):
         if in_gaps:
             has_gaps |= any(
                 line.strip(" -*.。").casefold() not in _NO_GAPS
@@ -833,13 +829,13 @@ def verify_markdown(
     return MarkdownOutput(tuple(paragraphs), has_gaps)
 
 
-def _report_layout(blocks, decision_sections, receipt_keys=frozenset()):
+def _report_layout(blocks, decision_sections):
     """Resolve report headings and backtest context for each block."""
     decisions = {heading.casefold() for heading in decision_sections}
     decision_depth = None
     in_gaps = False
     masked = "\n\n".join(_mask_references(block) for block in blocks)
-    backtest = {start: metric for start, _, metric, _ in _backtest_figures(masked, report=True, receipt_keys=receipt_keys)}
+    backtest = {start: metric for start, _, metric, _ in _backtest_figures(masked)}
     offset = 0
     for block in blocks:
         start = offset

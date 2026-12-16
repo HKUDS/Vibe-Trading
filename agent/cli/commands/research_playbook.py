@@ -180,7 +180,7 @@ def _scheduler_enabled() -> bool:
         return False
 
 
-def _schedule_note(job: Any) -> str:
+def _schedule_note() -> str:
     """Return the one-line caveat printed after a job is stored."""
     if _scheduler_enabled():
         return "The scheduler is enabled. Keep the API server running and verify execution in Automations."
@@ -378,7 +378,7 @@ def run(ctx: Any = None, *args: str) -> int:
         console.print(f"[bold red]{store_error}[/bold red]")
         return 0
     console.print(_job_summary(job, slug))
-    console.print(f"[dim]{_schedule_note(job)}[/dim]")
+    console.print(f"[dim]{_schedule_note()}[/dim]")
     return 0
 
 
@@ -556,7 +556,7 @@ def _cmd_create(args: argparse.Namespace) -> int:
         _print(f"[dim]{job.prompt}[/dim]")
         return 0
     _print(_job_summary(job, args.slug))
-    _print(f"[dim]{_schedule_note(job)}[/dim]")
+    _print(f"[dim]{_schedule_note()}[/dim]")
     return 0
 
 

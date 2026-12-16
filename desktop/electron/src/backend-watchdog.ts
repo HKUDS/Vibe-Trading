@@ -1,3 +1,4 @@
+import { isProcessAlive } from "./process-alive";
 import { ChildProcess, spawn } from "node:child_process";
 
 type WatchdogCommand = {
@@ -122,18 +123,6 @@ function sendToParent(message: unknown): void {
     process.send?.(message);
   } catch {
     // The Electron main process can disappear between the connected check and send.
-  }
-}
-
-function isProcessAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException)?.code;
-    if (code === "EPERM") return true;
-    if (code === "ESRCH") return false;
-    return false;
   }
 }
 

@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+from src.utils.file_hash import file_sha256
 from src.tools.path_utils import FileRoots
 
-import hashlib
 import json
 import sqlite3
 import threading
@@ -882,7 +882,7 @@ class GoalStore:
         if not expected_hash:
             return False
         try:
-            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            digest = file_sha256(path)
         except OSError:
             return False
         return digest == expected_hash.lower().removeprefix("sha256:")

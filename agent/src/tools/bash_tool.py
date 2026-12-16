@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -12,6 +11,7 @@ from pathlib import Path
 from stat import S_ISREG
 from typing import Any
 
+from src.utils.file_hash import file_sha256
 from src.tools.tool_errors import status_error
 from src.agent.tools import BaseTool
 from src.data_gateway.guidance import SHELL_DATA_GUIDANCE
@@ -90,7 +90,7 @@ def _changed_files(
             continue
         try:
             # The hash is what lets a consumer bind a file to the command that wrote it.
-            digest = hashlib.sha256(Path(str(cwd), relative).read_bytes()).hexdigest()
+            digest = file_sha256(Path(str(cwd), relative))
         except OSError:
             continue
         changed.append({"path": relative, "bytes": stat[1], "sha256": digest})

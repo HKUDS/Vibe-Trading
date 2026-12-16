@@ -90,6 +90,9 @@ def _resolve_columns(
     header: Sequence[str],
     columns: Mapping[str, str] | None,
     path: Path,
+    *,
+    aliases: Mapping[str, tuple[str, ...]],
+    error_type: type[ValueError],
 ) -> dict[str, str]:
     """Map canonical field names onto this file's actual column headers.
 
@@ -97,38 +100,40 @@ def _resolve_columns(
         header: Column names as they appear in the file.
         columns: Explicit overrides, canonical field -> file column name.
         path: File path, used only for error messages.
+        aliases: Accepted source names for each canonical field.
+        error_type: Cash-flow or panel validation exception.
 
     Returns:
         Mapping of canonical field name to the file's column name, containing
         only fields that were actually found.
 
     Raises:
-        CashFlowIngestError: If an explicit override names a column that the
-            file does not contain, or overrides an unknown field.
+        ValueError: The supplied error type if a mapping names an absent
+            source column or an unknown canonical field.
     """
     resolved: dict[str, str] = {}
     lookup = {_canonical(col): col for col in header}
 
     if columns:
         for field_name, source_name in columns.items():
-            if field_name not in DEFAULT_COLUMN_ALIASES:
-                known = ", ".join(sorted(DEFAULT_COLUMN_ALIASES))
-                raise CashFlowIngestError(
+            if field_name not in aliases:
+                known = ", ".join(sorted(aliases))
+                raise error_type(
                     f"{path}: unknown column mapping {field_name!r}; "
                     f"mappable fields are: {known}"
                 )
             if source_name not in header:
-                raise CashFlowIngestError(
+                raise error_type(
                     f"{path}: mapped column {source_name!r} for field "
                     f"{field_name!r} is not in the file. Columns present: "
                     f"{', '.join(header)}"
                 )
             resolved[field_name] = source_name
 
-    for field_name, aliases in DEFAULT_COLUMN_ALIASES.items():
+    for field_name, field_aliases in aliases.items():
         if field_name in resolved:
             continue
-        for alias in aliases:
+        for alias in field_aliases:
             if alias in lookup:
                 resolved[field_name] = lookup[alias]
                 break
@@ -432,7 +437,9 @@ def load_cashflows(
 
     path = Path(path).expanduser()
     header, rows = _read_rows(path, delimiter, encoding)
-    resolved = _resolve_columns(header, columns, path)
+    resolved = _resolve_columns(
+        header, columns, path, aliases=DEFAULT_COLUMN_ALIASES, error_type=CashFlowIngestError
+    )
 
     for required in ("date", "amount"):
         if required not in resolved:
@@ -740,63 +747,6 @@ class EntityPanel:
         return tuple(sorted({o.metric for o in self.observations}))
 
 
-def _resolve_panel_long_columns(
-    header: Sequence[str],
-    columns: Mapping[str, str] | None,
-    path: Path,
-) -> dict[str, str]:
-    """Map canonical panel fields onto a long-layout file's column headers.
-
-    Mirrors ``_resolve_columns``'s matching strategy (case-insensitive alias
-    lookup via ``_canonical``, with explicit overrides taking precedence) for
-    the panel's own field set. ``_resolve_columns`` itself is hard-wired to
-    ``DEFAULT_COLUMN_ALIASES`` and cash-flow's ``date``/``amount``/``kind``/
-    ``currency`` fields, so it cannot be reused directly for ``entity`` and
-    ``metric``.
-
-    Args:
-        header: Column names as they appear in the file.
-        columns: Explicit overrides, canonical field -> file column name.
-        path: File path, used only for error messages.
-
-    Returns:
-        Mapping of canonical field name to the file's column name, containing
-        only fields that were actually found.
-
-    Raises:
-        PanelIngestError: If an explicit override names a column the file
-            does not contain, or overrides an unknown field.
-    """
-    resolved: dict[str, str] = {}
-    lookup = {_canonical(col): col for col in header}
-
-    if columns:
-        for field_name, source_name in columns.items():
-            if field_name not in _PANEL_COLUMN_ALIASES:
-                known = ", ".join(sorted(_PANEL_COLUMN_ALIASES))
-                raise PanelIngestError(
-                    f"{path}: unknown column mapping {field_name!r}; "
-                    f"mappable fields are: {known}"
-                )
-            if source_name not in header:
-                raise PanelIngestError(
-                    f"{path}: mapped column {source_name!r} for field "
-                    f"{field_name!r} is not in the file. Columns present: "
-                    f"{', '.join(header)}"
-                )
-            resolved[field_name] = source_name
-
-    for field_name, aliases in _PANEL_COLUMN_ALIASES.items():
-        if field_name in resolved:
-            continue
-        for alias in aliases:
-            if alias in lookup:
-                resolved[field_name] = lookup[alias]
-                break
-
-    return resolved
-
-
 def _looks_like_date(text: str, date_format: str | None) -> bool:
     """Best-effort probe for whether a header cell parses as a date.
 
@@ -961,7 +911,9 @@ def _load_panel_long(
         PanelIngestError: If a required column/argument is missing or a row
             fails to parse.
     """
-    resolved = _resolve_panel_long_columns(header, columns, path)
+    resolved = _resolve_columns(
+        header, columns, path, aliases=_PANEL_COLUMN_ALIASES, error_type=PanelIngestError
+    )
 
     for required in ("date", "value"):
         if required not in resolved:

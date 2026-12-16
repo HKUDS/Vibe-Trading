@@ -1,6 +1,7 @@
 import { downloadBlob } from "@/lib/download";
 import i18n from "@/i18n";
 import { authHeaders, withAuthTicket } from "@/lib/apiAuth";
+import { fetchWithTimeout, RequestTimeoutError, REQUEST_TIMEOUT_MS } from "@/lib/apiTransport";
 import type {
   OptionsChainResponse,
   OptionsPayoffRequest,
@@ -14,9 +15,6 @@ import type {
 } from "@/components/desk/types";
 
 const BASE = "";
-const configuredTimeout = Number(import.meta.env.VITE_API_TIMEOUT_MS);
-const REQUEST_TIMEOUT_MS = Number.isFinite(configuredTimeout) && configuredTimeout > 0
-  ? configuredTimeout : 120_000;
 const METADATA_TIMEOUT_MS = Math.min(REQUEST_TIMEOUT_MS, 15_000);
 
 /** Bound both the connection and body read; never automatically replay writes. */
@@ -26,21 +24,13 @@ async function performRequest<T>(
   read: (response: Response) => Promise<T>,
   timeoutMs = REQUEST_TIMEOUT_MS,
 ): Promise<T> {
-  const controller = new AbortController();
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, timeoutMs);
-  const abort = () => controller.abort(options.signal?.reason);
-  if (options.signal?.aborted) abort();
-  else options.signal?.addEventListener("abort", abort, { once: true });
   try {
-    const response = await fetch(`${BASE}${path}`, { ...options, signal: controller.signal });
-    if (!response.ok) throw await errorFromResponse(response);
-    return await read(response);
+    return await fetchWithTimeout(`${BASE}${path}`, options, async (response) => {
+      if (!response.ok) throw await errorFromResponse(response);
+      return read(response);
+    }, timeoutMs);
   } catch (error) {
-    if (timedOut) {
+    if (error instanceof RequestTimeoutError) {
       const mutation = options.method && !["GET", "HEAD"].includes(options.method.toUpperCase());
       throw new ApiError(i18n.t(mutation ? "connection.requestTimeoutMutation" : "connection.requestTimeout"), 0, "request_timeout");
     }
@@ -49,9 +39,6 @@ async function performRequest<T>(
       throw new ApiError(i18n.t("connection.requestFailed"), 0, "network_error");
     }
     throw error;
-  } finally {
-    clearTimeout(timer);
-    options.signal?.removeEventListener("abort", abort);
   }
 }
 
@@ -2705,14 +2692,9 @@ export interface PaperAccount extends PaperSummary {
   events: {id: number; instant: string; code: string; detail: Record<string,unknown>}[];
   versions: {binding_id: string; sha256: string; stored_at_utc: string}[];
 }
-export interface PaperPreview {
-  version: string; symbols: string[];
-  differences: {market: "us" | "hk" | "cn_a"; backtest_slippage: number; whole_shares: boolean};
-}
 export const paperApi = {
   list: (hidden = false) => request<PaperSummary[]>(`/api/paper-accounts?include_hidden=${hidden}&limit=500`),
   get: (id: string) => request<PaperAccount>(`/api/paper-accounts/${encodeURIComponent(id)}`),
-  preview: (id: string) => request<PaperPreview>(`/api/paper-strategy?run_id=${encodeURIComponent(id)}`),
   write: (body: Record<string,unknown>) =>
     request<{id?: string; status?: string; reason?: string; market?: string}>("/api/paper-accounts",
       { method: "POST", body: JSON.stringify(body) }, 35000),

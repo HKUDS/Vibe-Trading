@@ -38,7 +38,7 @@ class TestBuildFrontendCmd:
 
     def test_windows_pins_typescript_and_vite_packages(self) -> None:
         with patch.object(_cmd_common.sys, "platform", "win32"):
-            steps = _cmd_setup_memory._build_frontend_cmd(Path("frontend"))
+            steps = _cmd_setup_memory._build_frontend_cmd()
         # First step is always `npm install`.
         assert steps[0][:1] == ["npm"]
         assert steps[0][1] == "install"
@@ -54,14 +54,14 @@ class TestBuildFrontendCmd:
 
     def test_posix_uses_npm_run_build(self) -> None:
         with patch.object(_cmd_common.sys, "platform", "linux"):
-            steps = _cmd_setup_memory._build_frontend_cmd(Path("frontend"))
+            steps = _cmd_setup_memory._build_frontend_cmd()
         assert steps[-1] == ["npm", "run", "build"]
 
     def test_posix_does_not_pin_packages(self) -> None:
         """On POSIX, npm's local PATH magic makes ``npm run build`` work
         without explicit package pinning. Keep it that way."""
         with patch.object(_cmd_common.sys, "platform", "linux"):
-            steps = _cmd_setup_memory._build_frontend_cmd(Path("frontend"))
+            steps = _cmd_setup_memory._build_frontend_cmd()
         for step in steps:
             assert "--package=" not in step, f"unexpected pin on POSIX: {step}"
 

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Mapping
 
 import pytest
@@ -19,7 +19,6 @@ from src.live.runtime.triggers import (
     Trigger,
     TriggerKind,
     due_now,
-    market_is_open,
     market_is_open_at,
 )
 
@@ -310,7 +309,7 @@ def test_event_trigger_without_predicate_raises() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# Immutability + clock wrappers                                                #
+# Immutability                                                                 #
 # --------------------------------------------------------------------------- #
 
 
@@ -320,27 +319,9 @@ def test_trigger_is_frozen() -> None:
         trig.interval_ms = 2000  # type: ignore[misc]
 
 
-def test_market_is_open_wrapper_delegates_to_pure_core(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Pin the wall clock to a known weekend instant; the wrapper must agree
-    # with the pure core fed the same now_ms.
-    fixed = _ms(*_SAT, 12, 0, "America/New_York")
-    monkeypatch.setattr(triggers, "_now_ms", lambda: fixed)
-    assert market_is_open("us_equity") is False
-    assert market_is_open("us_equity") == market_is_open_at("us_equity", fixed)
-    assert market_is_open("crypto") is True
-
-
-def test_due_now_at_wrapper_delegates(monkeypatch: pytest.MonkeyPatch) -> None:
-    fixed = _ms(*_FRI, 12, 0, "America/New_York")
-    monkeypatch.setattr(triggers, "_now_ms", lambda: fixed)
-    trig = Trigger.market("us_equity")
-    assert triggers.due_now_at(trig) is True
-    assert triggers.due_now_at(trig) == due_now(trig, fixed)
-
-
-def test_now_ms_is_utc_epoch_ms() -> None:
-    # Sanity: the real clock reader returns a plausible epoch-ms value.
-    before = int(datetime.now(tz=timezone.utc).timestamp() * 1000)
-    val = triggers._now_ms()
-    after = int(datetime.now(tz=timezone.utc).timestamp() * 1000)
-    assert before <= val <= after + 1000
+def test_market_triggers_share_the_scheduler_instant() -> None:
+    weekend = _ms(*_SAT, 12, 0, "America/New_York")
+    weekday = _ms(*_FRI, 12, 0, "America/New_York")
+    assert not due_now(Trigger.market("us_equity"), weekend)
+    assert due_now(Trigger.market("crypto"), weekend)
+    assert due_now(Trigger.market("us_equity"), weekday)

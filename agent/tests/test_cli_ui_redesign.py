@@ -20,7 +20,7 @@ def test_rail_uses_codex_marker_and_output_branch() -> None:
         'item.delta', {"kind": 'tool.progress', 'progress': {'tool': 'get_market_data', 'stage': 'fetch', 'current': 1, 'total': 2, 'message': 'downloaded candles'}, 'heartbeat': False, 'live_id': "tool:" + str('')},
     )
     dash.handle_event('item.completed', {"kind": 'tool.completed', 'item': {'type': 'tool_result', 'name': 'get_market_data', 'content': 'AAPL 195.00', 'status': 'ok', 'elapsed_ms': 1200}, 'live_id': "tool:" + str('')})
-    dash.finish({"status": "success", "content": "AAPL is trading near 195.00."}, 1.2)
+    dash.finish({"status": "success", "content": "AAPL is trading near 195.00."})
 
     out = _render(dash.render())
 

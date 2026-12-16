@@ -34,7 +34,7 @@ from types import ModuleType
 from typing import Any, Mapping
 
 from src.config.paths import get_runtime_root
-from src.trading.connectors._shared import save_private_config, tcp_port_open
+from src.trading.connectors._shared import build_connector_config, save_private_config, tcp_port_open
 
 CONFIG_FILENAME = "futu.json"
 
@@ -186,13 +186,9 @@ def build_config(profile_config: Mapping[str, Any] | None = None, overrides: Map
     Returns:
         A normalized :class:`FutuConfig`.
     """
-    base = asdict(load_config())
-    for key, value in dict(profile_config or {}).items():
-        if value is not None:
-            base[key] = value
-    cfg = FutuConfig.from_mapping(base)
-    clean = {k: v for k, v in dict(overrides or {}).items() if k in _OVERRIDE_KEYS and v not in (None, "")}
-    return cfg.with_overrides(**clean) if clean else cfg
+    return build_connector_config(
+        load_config(), FutuConfig.from_mapping, _OVERRIDE_KEYS, profile_config, overrides
+    )
 
 
 def config_path() -> Path:

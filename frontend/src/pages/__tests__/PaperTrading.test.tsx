@@ -9,7 +9,7 @@ vi.mock("react-i18next", () => ({
 vi.mock("@/lib/api", () => ({
   combineShadows: vi.fn(),
   personalApi: { list: vi.fn(), execute: vi.fn() },
-  paperApi: { list: vi.fn(), get: vi.fn(), write: vi.fn(), preview: vi.fn() },
+  paperApi: { list: vi.fn(), get: vi.fn(), write: vi.fn() },
 }));
 const account = {
   id: "paper-1",

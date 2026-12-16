@@ -18,9 +18,11 @@ from __future__ import annotations
 import json
 import logging
 from datetime import date, datetime, timedelta
+from functools import partial
 from typing import Any
 
 from backtest.loaders.eastmoney_client import datacenter_rejection, get_json, resolve_secid
+from src.tools._result_paging import clamp_limit
 from src.tools.tool_errors import tool_error
 from src.agent.tools import BaseTool
 from src.data_gateway.reads import public_data_read
@@ -45,6 +47,7 @@ _FIELDS = (
 _MAX_RECORDS = 200
 _MAX_DAYS = 365
 _DEFAULT_DAYS = 30
+_clamp_days = partial(clamp_limit, default=_DEFAULT_DAYS, maximum=_MAX_DAYS)
 
 
 def _resolve_code(symbol: str) -> str | None:
@@ -73,26 +76,6 @@ def _resolve_code(symbol: str) -> str | None:
         return None
     code = secid.split(".", 1)[1].strip().upper()
     return code or None
-
-
-def _clamp_days(days: Any) -> int:
-    """Coerce the ``days`` argument into the supported ``[1, _MAX_DAYS]`` range.
-
-    Args:
-        days: Caller-supplied lookback window; may be missing or malformed.
-
-    Returns:
-        A bounded integer day count, defaulting to ``_DEFAULT_DAYS``.
-    """
-    try:
-        value = int(days)
-    except (TypeError, ValueError, OverflowError):
-        return _DEFAULT_DAYS
-    if value < 1:
-        return 1
-    if value > _MAX_DAYS:
-        return _MAX_DAYS
-    return value
 
 
 def _date_filter(code: str, start: date, end: date) -> str:

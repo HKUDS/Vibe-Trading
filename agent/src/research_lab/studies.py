@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from src.utils.file_hash import file_sha256
 from src.tools.path_utils import FileRoots
 
 from src.config.accessor import get_env_config
@@ -15,7 +16,7 @@ import numpy as np
 import pandas as pd
 
 from backtest.metrics import period_returns
-from src.research_lab.execution import constructor_defaults, digest, freeze_run, source_run, trial
+from src.research_lab.execution import constructor_defaults, freeze_run, source_run, trial
 from src.research_lab.models import CostRequest, WalkForwardRequest
 
 Progress = Callable[[dict], None]
@@ -73,7 +74,7 @@ def cost_sensitivity(request: CostRequest, root: Path, progress: Progress) -> di
         "break_even_brackets": brackets,
         "break_even_method": "observed_sign_change_only",
         "strategy_sha256": source_hash,
-        "input_manifest_sha256": digest(manifest),
+        "input_manifest_sha256": file_sha256(manifest),
         "cost_scope": "engine execution commissions and transaction taxes; funding and borrow charges unchanged",
         "slippage_scope": "additional adverse basis points before the engine's normal slippage and tick rounding",
         "ranking": [row["name"] for row in sorted(rows, key=lambda row: row["total_return"], reverse=True)],
@@ -110,7 +111,7 @@ def walk_forward(request: WalkForwardRequest, root: Path, progress: Progress) ->
     sealed = {
         "request": request.model_dump(),
         "strategy_sha256": code_hash,
-        "input_manifest_sha256": digest(manifest),
+        "input_manifest_sha256": file_sha256(manifest),
         "fold_test_starts": [str(calendar[i]) for i in boundaries],
         "holdout_start": str(calendar[limit]) if request.holdout_bars else None,
     }
@@ -181,7 +182,7 @@ def walk_forward(request: WalkForwardRequest, root: Path, progress: Progress) ->
         }
         selection_path = root / f"selection-{'holdout' if holdout else number}.json"
         selection_path.write_text(json.dumps(selection, sort_keys=True, indent=2), encoding="utf-8")
-        selection_hash = digest(selection_path)
+        selection_hash = file_sha256(selection_path)
         progress(
             {
                 "phase": "holdout" if holdout else "testing",
@@ -195,7 +196,7 @@ def walk_forward(request: WalkForwardRequest, root: Path, progress: Progress) ->
             f"{'holdout' if holdout else 'fold'}-{number}-test",
             "test", boundary, end, chosen["parameters"],
         )
-        if digest(selection_path) != selection_hash or digest(manifest.parent / "signal_engine.py") != code_hash:
+        if file_sha256(selection_path) != selection_hash or file_sha256(manifest.parent / "signal_engine.py") != code_hash:
             raise ValueError("selected parameters or strategy changed during the frozen test")
         returns = period_returns(measured["equity"]["equity"], float(config.get("initial_cash", 1_000_000)))
         if returns.isna().any() or not np.isfinite(returns).all():
@@ -225,7 +226,7 @@ def walk_forward(request: WalkForwardRequest, root: Path, progress: Progress) ->
         "mode": "locked" if request.holdout_bars else "strict",
         "plan_sha256": seal,
         "strategy_sha256": code_hash,
-        "input_manifest_sha256": digest(manifest),
+        "input_manifest_sha256": file_sha256(manifest),
         "folds": folds,
         "oos_total_return": float((1 + combined).prod() - 1),
         "oos_bars": len(combined),

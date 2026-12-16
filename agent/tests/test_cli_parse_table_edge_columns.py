@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from cli.ui.transcript import _parse_table, _split_row
+from cli.ui.transcript import _parse_table
+from src.utils.markdown_tables import split_pipe_row
 
 
 def test_split_row_keeps_empty_edge_cells() -> None:
-    assert _split_row("|Name|Qty||") == ["Name", "Qty", ""]
-    assert _split_row("||Name|Qty|") == ["", "Name", "Qty"]
-    assert _split_row("|a|1|note|") == ["a", "1", "note"]
+    assert split_pipe_row("|Name|Qty||") == ["Name", "Qty", ""]
+    assert split_pipe_row("||Name|Qty|") == ["", "Name", "Qty"]
+    assert split_pipe_row("|a|1|note|") == ["a", "1", "note"]
 
 
 def test_parse_table_keeps_trailing_empty_header_column() -> None:

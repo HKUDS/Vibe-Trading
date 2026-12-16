@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import sys
 import types
 
@@ -49,31 +50,35 @@ def _stub_telegram_deps() -> None:
 
 _stub_telegram_deps()
 
-from src.channels.telegram import _render_table_box  # noqa: E402
+from src.channels.telegram import _markdown_to_telegram_html  # noqa: E402
 
 
 def test_render_table_box_keeps_trailing_empty_column() -> None:
-    box = _render_table_box(
-        [
+    rendered = _markdown_to_telegram_html(
+        "\n".join([
             "|Name|Qty||",
             "|---|---|---|",
             "|a|1||",
             "|b|2||",
-        ]
+        ])
     )
+    assert rendered.startswith("<pre><code>") and rendered.endswith("</code></pre>")
+    box = html.unescape(rendered.removeprefix("<pre><code>").removesuffix("</code></pre>"))
     rule = box.split("\n")[1]
     assert rule.count("  ") == 2
 
 
 def test_render_table_box_keeps_leading_empty_header_with_row_labels() -> None:
-    box = _render_table_box(
-        [
+    rendered = _markdown_to_telegram_html(
+        "\n".join([
             "||Name|Qty|",
             "|---|---|---|",
             "|row1|a|1|",
             "|row2|b|2|",
-        ]
+        ])
     )
+    assert rendered.startswith("<pre><code>") and rendered.endswith("</code></pre>")
+    box = html.unescape(rendered.removeprefix("<pre><code>").removesuffix("</code></pre>"))
     header, _rule, data_row = box.split("\n")[:3]
     assert data_row.startswith("row1")
     # Empty leading header must keep Name aligned over the second data cell.

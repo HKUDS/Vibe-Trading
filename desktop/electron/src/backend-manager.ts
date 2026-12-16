@@ -1,3 +1,4 @@
+import { isProcessAlive } from "./process-alive";
 import { errorText } from "./errors";
 import { ChildProcess, spawn } from "node:child_process";
 import {
@@ -476,18 +477,6 @@ async function shutdownEvidence(
 
 function isCompleteShutdownEvidence(evidence: BackendShutdownEvidence): boolean {
   return evidence.backendExited && evidence.watchdogExited && evidence.listenerClosed;
-}
-
-function isProcessAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException)?.code;
-    if (code === "EPERM") return true;
-    if (code === "ESRCH") return false;
-    return false;
-  }
 }
 
 async function listenerIsClosed(baseUrl: string): Promise<boolean> {

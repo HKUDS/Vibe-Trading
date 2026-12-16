@@ -548,7 +548,7 @@ def test_every_contract_key_requires_a_backtest_receipt_in_a_neutral_table(key):
         assert "9.99" not in render_markdown(checked, labels=_LABELS, chinese=False)
 
 
-def test_r6_receipt_keys_drive_neutral_table_rows_with_optional_outer_pipes():
+def test_backtest_receipt_fields_drive_neutral_table_rows_with_optional_outer_pipes():
     receipt = ArtifactRef(
         node_id="review", port="execution_receipt", schema="compute_receipt/v1", revision=1,
         locator="receipt.json", content_hash="sealed", snapshot_id="snapshot",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from src.utils.file_hash import file_sha256
 from src.tools.path_utils import FileRoots
 
 import ast
@@ -32,15 +33,6 @@ from src.config.paths import get_runs_dir
 from src.core.runner import Runner
 from src.tools.backtest_tool import _backtest_timeout_seconds
 from src.tools.path_utils import safe_run_dir
-
-
-def digest(path: Path) -> str:
-    """Hash a file's exact bytes."""
-    hasher = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            hasher.update(block)
-    return hasher.hexdigest()
 
 
 def source_run(value: str, *, roots: FileRoots) -> Path:
@@ -161,7 +153,7 @@ def freeze_run(
                 calendar = pd.DatetimeIndex(instants)
         filename = f"frame-{index}.csv"
         (snapshot / filename).write_bytes(raw)
-        frames[symbol] = {"path": filename, "sha256": digest(snapshot / filename), "rows": len(frame)}
+        frames[symbol] = {"path": filename, "sha256": file_sha256(snapshot / filename), "rows": len(frame)}
         if zone is not None:
             frames[symbol]["timezone"] = zone
         if relative in currencies:
@@ -291,7 +283,7 @@ def trial(study: Path, name: str, config: dict, manifest: Path, *, parameters: d
             write_benchmark_prices(target, visible)
         else:
             visible.to_csv(target)
-        entry.update(sha256=digest(target), rows=len(visible))
+        entry.update(sha256=file_sha256(target), rows=len(visible))
     frozen["parent_manifest_sha256"] = parent_hash
     frozen["visible_window"] = {key: settings[key] for key in ("start_date", "end_date")}
     local_manifest = local_snapshot / "manifest.json"
@@ -309,11 +301,11 @@ def trial(study: Path, name: str, config: dict, manifest: Path, *, parameters: d
     )
     if not process.success:
         raise ValueError(f"trial {name} failed; inspect its logs in {root}")
-    if digest(manifest) != parent_hash or digest(manifest.parent / "signal_engine.py") != parent_snapshot["strategy_sha256"]:
+    if file_sha256(manifest) != parent_hash or file_sha256(manifest.parent / "signal_engine.py") != parent_snapshot["strategy_sha256"]:
         raise ValueError("sealed manifest or strategy changed during trial execution")
     for entry, _ in _snapshot_price_entries(parent_snapshot):
         path = manifest.parent / entry["path"]
-        if not path.is_file() or digest(path) != entry["sha256"]:
+        if not path.is_file() or file_sha256(path) != entry["sha256"]:
             raise ValueError("sealed prices changed during trial execution")
     card = json.loads((root / "run_card.json").read_text(encoding="utf-8"))
     timezones = card.get("calendar_timezones", {})
