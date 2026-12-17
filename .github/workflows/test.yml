@@ -110,10 +110,10 @@ jobs:
     name: test / Python ${{ matrix.python-version }}
     needs: change-scope
     runs-on: ubuntu-latest
-    # The suite runs under pytest-xdist without coverage. Serial runs with
-    # coverage took 17-18 min on 3.14 and 28+ min on 3.11, hitting the
-    # 20/30-minute limits. The same suite takes about 3 min on 4 local workers.
-    timeout-minutes: 15
+    # The 28K-test suite outgrew the 15-minute job budget: run 50016116444
+    # reached 83% on 3.11 (after 4 minutes of setup) and 98% on 3.14.
+    # Allow the full verdict and print failing test names before any timeout.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -193,7 +193,7 @@ jobs:
         # the suite never silently switches state on env presence.
         # Coverage is not collected: nothing consumed it (fail_under = 0, no
         # upload), and on 3.11 its tracer was most of the job's runtime.
-        run: pytest -n auto --reruns 2 --reruns-delay 1 --ignore=agent/tests/e2e_backtest --ignore=agent/tests/test_e2e_harness_v2.py --tb=short -q
+        run: pytest -n auto --maxfail=1 --reruns 2 --reruns-delay 1 --ignore=agent/tests/e2e_backtest --ignore=agent/tests/test_e2e_harness_v2.py --tb=short -v
 
   frontend:
     name: frontend
