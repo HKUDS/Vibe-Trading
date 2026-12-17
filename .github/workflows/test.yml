@@ -193,7 +193,7 @@ jobs:
         # the suite never silently switches state on env presence.
         # Coverage is not collected: nothing consumed it (fail_under = 0, no
         # upload), and on 3.11 its tracer was most of the job's runtime.
-        run: pytest -n auto --maxfail=1 --reruns 2 --reruns-delay 1 --ignore=agent/tests/e2e_backtest --ignore=agent/tests/test_e2e_harness_v2.py --tb=short -v
+        run: pytest -n auto --reruns 2 --reruns-delay 1 --ignore=agent/tests/e2e_backtest --ignore=agent/tests/test_e2e_harness_v2.py --tb=short -v
 
   frontend:
     name: frontend
