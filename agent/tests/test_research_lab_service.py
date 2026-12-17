@@ -1,6 +1,7 @@
 """Entry points share validation, persistence, authentication and failure semantics."""
 
 import json
+import os
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -10,6 +11,7 @@ import pytest
 from src.research_lab import service
 from src.api.research_lab_routes import register_research_lab_routes
 from src.tools.research_lab_tool import ResearchLabTool
+from tests.module_os_helpers import patch_module_os
 
 
 @pytest.fixture
@@ -649,14 +651,17 @@ def test_delayed_worker_rechecks_job_after_claim(isolated, monkeypatch):
     def delayed_claim(path, *args, **kwargs):
         if Path(path).name == "execution.lock" and not winner:
             with monkeypatch.context() as other:
-                other.setattr(service.os, "open", real_open)
+                patch_module_os(other, service, open=real_open)
+                assert os.open is real_open
                 winner.append(service.execute_job(job["id"]))
+            assert service.os.open is delayed_claim
         return real_open(path, *args, **kwargs)
 
-    monkeypatch.setattr(service.os, "open", delayed_claim)
+    patch_module_os(monkeypatch, service, open=delayed_claim)
     result = service.execute_job(job["id"])
     assert len(calls) == 1
     assert result == winner[0] == service.get_job(job["id"])
+    assert os.open is real_open
     assert not (service.job_root(job["id"]) / "execution.lock").exists()
 
 
@@ -764,9 +769,10 @@ def test_claim_releases_lock_if_job_was_replaced(isolated, monkeypatch):
             service._write(root / "study.json", replacement)
         return original_open(path, *args, **kwargs)
 
-    monkeypatch.setattr(service.os, "open", replace_during_claim)
+    patch_module_os(monkeypatch, service, open=replace_during_claim)
     with pytest.raises(ValueError, match="identifier"):
         service.execute_job(state["id"])
+    assert os.open is original_open
     assert json.loads((root / "study.json").read_bytes()) == replacement
     assert not (root / "execution.lock").exists()
     assert not (root / "report.json").exists()

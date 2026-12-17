@@ -16,7 +16,8 @@
 #   (c) No per-stock-code data leaking into the wiki/alpha-library tree
 #       (spec.md §"Vendor 数据 ToS").
 #   (d) No deprecated `datetime.utcnow(` usage or bare `datetime.now()` calls
-#       in Python sources; `datetime.now(timezone.utc)` is allowed.
+#       in selected Python sources; explicit UTC and ZoneInfo are allowed.
+#       AST-based; uses `tools/ci_datetime_gate.py`.
 #   (e) No raw `os.getenv` / `os.environ.get` / `os.environ["KEY"]` reads
 #       outside the centralized config layer (`agent/src/config/`).
 #       AST-based; uses `tools/ci_env_var_gate.py`.
@@ -119,12 +120,10 @@ TARGET_FILES=(
   agent/src/trading/connectors/dhan/sdk.py
   agent/src/trading/connectors/shoonya/sdk.py
 )
-D_HITS=$(grep -Hn -E 'datetime\.utcnow\(|datetime\.now\(' "${TARGET_FILES[@]}" 2>/dev/null \
-    | grep -v "$SELF" \
-    | grep -vE 'datetime\.now\([^)]*(timezone\.utc|tz=timezone\.utc)' \
-    || true)
-if [ -n "$D_HITS" ]; then
-    echo "${RED}FAIL${NC}: deprecated datetime.utcnow() or bare datetime.now() found:"
+D_HITS=$(python tools/ci_datetime_gate.py "${TARGET_FILES[@]}" 2>&1)
+D_RC=$?
+if [ "$D_RC" -ne 0 ]; then
+    echo "${RED}FAIL${NC}: deprecated or timezone-naive datetime calls:"
     echo "$D_HITS"
     FAILED=1
 else

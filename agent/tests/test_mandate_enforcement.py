@@ -9,6 +9,7 @@ floors are exercised by monkeypatching the loader-backed helpers (no network).
 from __future__ import annotations
 
 import json
+import os
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -37,6 +38,7 @@ from src.live.mandate.model import (
 )
 from src.tools.mcp import MCPRemoteToolSpec
 from tests import robinhood_mcp_helpers as rh
+from tests.module_os_helpers import patch_module_os
 
 
 # --------------------------------------------------------------------------- #
@@ -738,6 +740,8 @@ def test_mcp_counter_persistence_failure_stops_before_dispatch(live_runtime, mon
 
     _write_mandate(live_runtime, _mandate())
     adapter = _MockAdapter(positions=[], balance=5000.0)
-    monkeypatch.setattr(daily_count.os, "fsync", failed)
+    original_fsync = os.fsync
+    patch_module_os(monkeypatch, daily_count, fsync=failed)
     out = json.loads(_guard(adapter).execute(symbol="AAPL", side="buy", instrument_type="equity", notional_usd=100.0))
     assert not adapter.order_calls and out["status"] == "blocked"
+    assert os.fsync is original_fsync

@@ -2195,7 +2195,8 @@ def test_duplicate_evidence_fields_cannot_select_another_strategy(run, field, re
         read()
 
 
-def test_paper_worker_checks_runtime_before_loading_strategy(tmp_path, monkeypatch):
+@pytest.mark.parametrize("mismatch", ["code", "environment_missing", "environment_changed", "environment_empty"])
+def test_paper_worker_checks_runtime_before_loading_strategy(tmp_path, monkeypatch, mismatch):
     from backtest.strategy_replay import CHILD_ENV, runtime_identity
     from src.paper._signal import _main
 
@@ -2204,7 +2205,12 @@ def test_paper_worker_checks_runtime_before_loading_strategy(tmp_path, monkeypat
         monkeypatch.setenv(k, v)
     identity = runtime_identity()
     assert len(identity["execution_sha256"]) == 64
-    identity["execution_sha256"] = "0" * 64
+    if mismatch == "code":
+        identity["execution_sha256"] = "0" * 64
+    elif mismatch == "environment_missing":
+        monkeypatch.delenv("PYTHONHASHSEED")
+    else:
+        monkeypatch.setenv("PYTHONHASHSEED", "1" if mismatch == "environment_changed" else "")
     (tmp_path / "inputs.json").write_text(json.dumps({"strategy_runtime": identity}))
     (tmp_path / "signal_engine.py").write_text("raise AssertionError('must not run')")
     with pytest.raises(ValueError, match="strategy_runtime_mismatch"):

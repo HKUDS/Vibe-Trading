@@ -13,6 +13,7 @@ from src.live.mandate.commit import CommitError, _profile_to_hard_caps, commit_m
 from src.live.enforcement import OrderIntent, check_mandate
 from src.live.mandate.model import InstrumentType
 from src.live.mandate.store import load_mandate
+from tests.module_os_helpers import patch_module_os
 
 pytestmark = pytest.mark.unit
 
@@ -302,12 +303,14 @@ def test_failed_publication_preserves_previous_mandate_and_consumes_proposal(liv
             raise OSError("publication failed")
         replace(src, dst)
 
-    monkeypatch.setattr(commit.os, "replace", reject_publication)
+    patch_module_os(monkeypatch, commit, replace=reject_publication)
+    assert os.replace is replace
     with pytest.raises(OSError, match="publication failed"):
         commit_mandate(proposal_id=second, account_ref="second", **params)
     with pytest.raises(CommitError, match="not live"):
         commit_mandate(proposal_id=second, account_ref="second", **params)
     assert mandate.read_bytes() == before
+    assert os.replace is replace
     assert not list(root.rglob("*.tmp"))
 
 

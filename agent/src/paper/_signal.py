@@ -7,13 +7,15 @@ from pathlib import Path
 
 import pandas as pd
 
+from src.config.accessor import get_env_value
+
 
 def _main(fd):
     payload = json.loads(Path("inputs.json").read_text(encoding="utf-8"))
     if "strategy_runtime" in payload:
         from backtest.strategy_replay import CHILD_ENV, verify_runtime
 
-        if sys.flags.ignore_environment or any(os.environ.get(k) != v for k, v in CHILD_ENV.items()):
+        if sys.flags.ignore_environment or any(get_env_value(k, None) != v for k, v in CHILD_ENV.items()):
             raise ValueError("strategy_runtime_mismatch: restore the strategy process environment")
         verify_runtime({"_strategy_runtime": payload["strategy_runtime"]},
                        Path("signal_engine.py").read_text(encoding="utf-8"))

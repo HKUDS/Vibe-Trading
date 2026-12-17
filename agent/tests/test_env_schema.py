@@ -583,6 +583,14 @@ class TestGetEnvValue:
         monkeypatch.delenv("DYNAMIC_PROVIDER_API_KEY", raising=False)
         assert get_env_value("DYNAMIC_PROVIDER_API_KEY", "fallback") == "fallback"
 
+    def test_optional_default_preserves_missing_empty_and_fresh_values(self, monkeypatch) -> None:
+        monkeypatch.delenv("PROCESSOR_ARCHITECTURE", raising=False)
+        assert get_env_value("PROCESSOR_ARCHITECTURE", None) is None
+        monkeypatch.setenv("PROCESSOR_ARCHITECTURE", "")
+        assert get_env_value("PROCESSOR_ARCHITECTURE", None) == ""
+        monkeypatch.setenv("PROCESSOR_ARCHITECTURE", "ARM64")
+        assert get_env_value("PROCESSOR_ARCHITECTURE", None) == "ARM64"
+
 
 # ===================================================================
 # TestSubModelDirectConstruction
