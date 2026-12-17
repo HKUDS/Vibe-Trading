@@ -110,10 +110,10 @@ jobs:
     name: test / Python ${{ matrix.python-version }}
     needs: change-scope
     runs-on: ubuntu-latest
-    # The 28K-test suite outgrew the 15-minute job budget: run 50016116444
-    # reached 83% on 3.11 (after 4 minutes of setup) and 98% on 3.14.
-    # Allow the full verdict and print failing test names before any timeout.
-    timeout-minutes: 20
+    # The 28K-test suite took 18m03s on 3.14 in run 50029307104, leaving
+    # only seconds of the 20-minute job budget after setup. Reserve room
+    # for dependency installation and runner variance around the full suite.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
