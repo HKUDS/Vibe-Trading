@@ -17,6 +17,11 @@
 </p>
 
 <p align="center">
+  <a href="https://x.com/Warren_Wu1"><img src="https://img.shields.io/badge/X%20%E3%81%A7%E3%83%95%E3%82%A9%E3%83%AD%E3%83%BC-%E6%9C%80%E6%96%B0%E3%81%AE%E9%80%B2%E6%8D%97%E3%82%92%E3%83%81%E3%82%A7%E3%83%83%E3%82%AF-000000?style=for-the-badge&amp;logo=x&amp;logoColor=white" alt="X でフォロー – 最新の進捗をチェック"></a>
+  <a href="https://haozhewu.substack.com"><img src="https://img.shields.io/badge/Substack-Vibe--Trading%20%E3%81%A7%E6%9B%B8%E3%81%84%E3%81%9F%E5%B8%82%E5%A0%B4%E3%83%AA%E3%82%B5%E3%83%BC%E3%83%81-FF6719?style=for-the-badge&amp;logo=substack&amp;logoColor=white" alt="Substack – Vibe-Trading で書いた市場リサーチ"></a>
+</p>
+
+<p align="center">
   <a href="https://www.star-history.com/HKUDS/Vibe-Trading"><img src="https://api.star-history.com/badge?repo=HKUDS/Vibe-Trading&amp;type=trending" height="55" alt="Star History: GitHub Trending"/></a>
   <a href="https://trendshift.io/repositories/25527"><img src="https://trendshift.io/api/badge/trendshift/repositories/25527/daily" height="55" alt="Trendshift: daily ranking"/></a>
   <a href="https://www.star-history.com/HKUDS/Vibe-Trading"><img src="https://api.star-history.com/badge?repo=HKUDS/Vibe-Trading" height="55" alt="Star History: global star ranking"/></a>

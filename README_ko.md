@@ -17,6 +17,11 @@
 </p>
 
 <p align="center">
+  <a href="https://x.com/Warren_Wu1"><img src="https://img.shields.io/badge/X%20%ED%8C%94%EB%A1%9C%EC%9A%B0-%EC%B5%9C%EC%8B%A0%20%EC%A7%84%ED%96%89%20%EC%83%81%ED%99%A9%20%ED%99%95%EC%9D%B8-000000?style=for-the-badge&amp;logo=x&amp;logoColor=white" alt="X 팔로우 – 최신 진행 상황 확인"></a>
+  <a href="https://haozhewu.substack.com"><img src="https://img.shields.io/badge/Substack-Vibe--Trading%EC%9C%BC%EB%A1%9C%20%EC%93%B4%20%EC%8B%9C%EC%9E%A5%20%EB%A6%AC%EC%84%9C%EC%B9%98-FF6719?style=for-the-badge&amp;logo=substack&amp;logoColor=white" alt="Substack – Vibe-Trading으로 쓴 시장 리서치"></a>
+</p>
+
+<p align="center">
   <a href="https://www.star-history.com/HKUDS/Vibe-Trading"><img src="https://api.star-history.com/badge?repo=HKUDS/Vibe-Trading&amp;type=trending" height="55" alt="Star History: GitHub Trending"/></a>
   <a href="https://trendshift.io/repositories/25527"><img src="https://trendshift.io/api/badge/trendshift/repositories/25527/daily" height="55" alt="Trendshift: daily ranking"/></a>
   <a href="https://www.star-history.com/HKUDS/Vibe-Trading"><img src="https://api.star-history.com/badge?repo=HKUDS/Vibe-Trading" height="55" alt="Star History: global star ranking"/></a>
