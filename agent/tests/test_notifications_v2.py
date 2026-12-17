@@ -927,14 +927,10 @@ def test_legacy_channel_without_receipt_cannot_imply_acceptance():
 
 
 def test_overdue_digest_waits_for_all_pages(monkeypatch):
-    from src.notifications.contracts import record
-
     store.configure(Rule(scope="research", targets=["primary"], mode="daily"))
     monkeypatch.setattr(store, "deadline", lambda occurred, spec: 0)
-    with inbox._db(True) as db:
-        for n in range(205):
-            key = inbox._insert(db, dict(kind="research", symbol="MSFT.US"), state="completed")
-            record(db, "inbox", key, n, "completed")
+    for _ in range(205):
+        _ticket()
     sent = []
 
     async def send(msg, _):

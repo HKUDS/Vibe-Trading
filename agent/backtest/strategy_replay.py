@@ -12,6 +12,8 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from threading import Lock
 
+from src.config.accessor import get_env_value
+
 CHILD_ENV = {
     "TZ": "UTC",
     "PYTHONHASHSEED": "0",
@@ -81,7 +83,7 @@ def runtime_identity(source: str = ""):
     return dict(
         policy=2,
         execution_sha256=digest.hexdigest(),
-        machine=os.uname().machine if hasattr(os, "uname") else os.environ.get("PROCESSOR_ARCHITECTURE"),
+        machine=os.uname().machine if hasattr(os, "uname") else get_env_value("PROCESSOR_ARCHITECTURE", None),
         python=sys.version.split()[0],
         platform=sys.platform,
         implementation=sys.implementation.name,

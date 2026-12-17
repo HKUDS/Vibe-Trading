@@ -652,6 +652,7 @@ def test_weight_ticket_rechecks_scope_before_any_prompt(case, monkeypatch):
 
     _, ticket, settings = _queue_portfolio_change()
     if case == "rebound":
+        monkeypatch.setattr(settings.connection_store.credentials, "delete", lambda *_: None)
         settings.connection_store.delete("demo")
         settings.connection_store.ensure("demo", "longbridge-live-sdk-readonly", "Private")
     elif case == "duplicate_binding":

@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import os
 import threading
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, overload
 
 if TYPE_CHECKING:
     from src.config.env_schema import EnvConfig
@@ -147,11 +147,26 @@ def get_env_or(primary: str, fallback: str, default: str = "") -> str:
     return default
 
 
-def get_env_value(name: str, default: str = "") -> str:
+@overload
+def get_env_value(name: str, default: str = "") -> str: ...
+
+
+@overload
+def get_env_value(name: str, default: None) -> str | None: ...
+
+
+def get_env_value(name: str, default: str | None = "") -> str | None:
     """Read a dynamically named environment value through the config layer.
 
     Most application settings should use typed :class:`EnvConfig` fields.
     This narrow accessor exists for data-driven registries whose environment
     aliases are loaded at runtime, such as provider credential metadata.
+
+    Args:
+        name: Environment variable to read without caching or coercion.
+        default: Value returned only when the variable is absent.
+
+    Returns:
+        The exact environment value, including an empty string, or the default.
     """
     return os.getenv(name, default)

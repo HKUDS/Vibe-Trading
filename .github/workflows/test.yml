@@ -110,10 +110,10 @@ jobs:
     name: test / Python ${{ matrix.python-version }}
     needs: change-scope
     runs-on: ubuntu-latest
-    # The suite runs under pytest-xdist without coverage. Serial runs with
-    # coverage took 17-18 min on 3.14 and 28+ min on 3.11, hitting the
-    # 20/30-minute limits. The same suite takes about 3 min on 4 local workers.
-    timeout-minutes: 15
+    # The 28K-test suite took 18m03s on 3.14 in run 50029307104, leaving
+    # only seconds of the 20-minute job budget after setup. Reserve room
+    # for dependency installation and runner variance around the full suite.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -173,7 +173,7 @@ jobs:
 
       - name: Test repository safety gates
         if: needs.change-scope.outputs.scope == 'full'
-        run: pytest tools/test_ci_env_var_gate.py tools/test_ci_private_files_gate.py tools/test_ci_readme.py -q
+        run: pytest tools/test_ci_datetime_gate.py tools/test_ci_env_var_gate.py tools/test_ci_private_files_gate.py tools/test_ci_readme.py -q
 
       - name: Syntax check
         if: needs.change-scope.outputs.scope == 'full'
@@ -193,7 +193,7 @@ jobs:
         # the suite never silently switches state on env presence.
         # Coverage is not collected: nothing consumed it (fail_under = 0, no
         # upload), and on 3.11 its tracer was most of the job's runtime.
-        run: pytest -n auto --reruns 2 --reruns-delay 1 --ignore=agent/tests/e2e_backtest --ignore=agent/tests/test_e2e_harness_v2.py --tb=short -q
+        run: pytest -n auto --reruns 2 --reruns-delay 1 --ignore=agent/tests/e2e_backtest --ignore=agent/tests/test_e2e_harness_v2.py --tb=short -v
 
   frontend:
     name: frontend

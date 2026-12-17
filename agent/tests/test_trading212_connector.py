@@ -268,9 +268,11 @@ def test_summary_to_portfolio(profile, host, tmp_path, monkeypatch):
 
     from src.portfolio.accounts import account_overview
     from src.portfolio.compatibility import current_account_valuation
+    from src.trading.credentials import CredentialStore
     from src.trading.evidence import capability_evidence
 
     monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    monkeypatch.setattr(CredentialStore, "load", lambda *_: {})
     t212.save_config(t212.Trading212Config(api_key="fixture"))
     summary = {
         "id": 7654321, "currency": "EUR", "totalValue": 300,

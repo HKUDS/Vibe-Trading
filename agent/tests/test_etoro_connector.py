@@ -1063,8 +1063,10 @@ def test_etoro_account_uses_equity_and_directional_exposure(tmp_path, monkeypatc
     from src.portfolio.config import PortfolioSettingsStore
     from src.portfolio.service import PortfolioService
     from src.portfolio.store import PortfolioStore
+    from src.trading.credentials import CredentialStore
 
     monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    monkeypatch.setattr(CredentialStore, "load", lambda *_: {})
     cfg = EtoroConfig(profile="paper" if env == "paper" else "live-readonly", api_key="k", user_key="u")
     settings = PortfolioSettingsStore()
     profile = "etoro-paper-sdk" if env == "paper" else "etoro-live-sdk-readonly"
