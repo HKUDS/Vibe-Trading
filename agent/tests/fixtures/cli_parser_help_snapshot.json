@@ -362,6 +362,7 @@
      "list",
      "show",
      "bench",
+     "strategy",
      "compare",
      "export-manifest"
     ],
@@ -1086,6 +1087,60 @@
    }
   ],
   "help": "Show alpha metadata and source code"
+ },
+ "/alpha/strategy": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "spec",
+    "help": "JSON with alpha_ids, codes, start_date, end_date, top_n",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--spec"
+    ],
+    "required": true,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help",
+     "spec"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Build and backtest an Alpha Zoo cash portfolio"
  },
  "/automation": {
   "arguments": [

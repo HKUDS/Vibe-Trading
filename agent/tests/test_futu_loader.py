@@ -12,6 +12,10 @@ from unittest.mock import MagicMock
 import pandas as pd
 import pytest
 
+from backtest.loaders._hk_minutes import _close_labelled, _daily_shares, _reconcile_volume
+from backtest.loaders.base import NoAvailableSourceError, _read_loader_cache_frame, _write_loader_cache_frame
+from tests.loader_contract import assert_loader_contract
+
 
 # ---------------------------------------------------------------------------
 # Define the test-local futu stub
@@ -40,8 +44,6 @@ from backtest.loaders.futu import (  # noqa: E402
     _to_futu_symbol,
     _to_futu_ktype,
 )
-from tests.loader_contract import assert_loader_contract
-from backtest.loaders.base import NoAvailableSourceError  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -371,7 +373,74 @@ class TestFetch:
                 fetch()
             return
         frame = fetch()["700.HK"]
+        assert frame.attrs["adjustment"] == "raw"
+        assert all(call.kwargs["autype"] == _futu_stub.AuType.NONE
+                   for call in mock_ctx.request_history_kline.call_args_list)
         assert len(frame) == 330 and frame.iloc[0].volume == 0
         assert frame.attrs["coverage_verified"] and frame.attrs["excluded_auction_points"] == 1
         assert frame.index[0].isoformat() == "2024-01-02T09:30:00+08:00"
         assert frame.index[150].isoformat() == "2024-01-02T13:00:00+08:00"
+
+
+def _hk_half_day(auction_volume=100):
+    day = "2025-01-28"
+    times = pd.date_range(day + " 09:30", day + " 12:00", freq="min")
+    data = pd.DataFrame(dict(time_key=times, open=10, high=11, low=9, close=10, volume=100))
+    data.loc[0, "volume"] = auction_volume
+    return _close_labelled(_normalize_frame(data, hk_minutes=True), "futu", "0700.HK", day, day)
+
+
+def test_hk_volume_keeps_auction_and_signed_residual_out_of_capacity(tmp_path):
+    frame = _hk_half_day(auction_volume=4000)
+    daily = pd.DataFrame({"volume": [19001]}, index=pd.to_datetime(["2025-01-28"]))
+    before = frame.copy()
+    assert _reconcile_volume(frame, daily)["2025-01-28"] == dict(
+        continuous=15000, excluded=4000, daily=19001, residual=1,
+    )
+    pd.testing.assert_frame_equal(before, frame)
+    path = tmp_path / "bars.parquet"
+    _write_loader_cache_frame(path, frame, "raw")
+    assert _read_loader_cache_frame(path, "adjusted") is None
+    cached = _read_loader_cache_frame(path, "raw")
+    assert _reconcile_volume(cached, daily - 2)["2025-01-28"]["residual"] == -1
+    with pytest.raises(ValueError, match="sessions differ"):
+        _reconcile_volume(frame, daily.iloc[:0])
+    with pytest.raises(ValueError, match="Duplicate"):
+        _reconcile_volume(frame, pd.concat([daily, daily]))
+
+
+def test_reconcile_revalidates_minute_grid_and_explicit_share_basis():
+    from fractions import Fraction
+
+    day = "2025-01-28"
+    frame = _hk_half_day()
+    daily = pd.DataFrame({"volume": [5100]}, index=pd.to_datetime([day]))
+    before = frame.copy()
+    assert _reconcile_volume(frame, daily, daily_to_minute_ratio={day: 3})[day]["residual"] == 200
+    pd.testing.assert_frame_equal(frame, before)
+    assert daily.iloc[0, 0] == 5100
+    for bad in ({}, {day: 0}, {day: True}, {day: Fraction(1, 7)}):
+        with pytest.raises(ValueError):
+            _reconcile_volume(frame, daily, daily_to_minute_ratio=bad)
+    with pytest.raises(ValueError, match="grid mismatch"):
+        _reconcile_volume(frame.iloc[1:], daily)
+
+
+@pytest.mark.parametrize("dtype,large", [("int64", 2**62), ("uint64", 2**63), ("float64", 2**53)])
+def test_hk_share_sums_do_not_wrap_or_round(dtype, large):
+    volume = pd.Series([large, large, 1], index=pd.date_range("2025-01-28", periods=3, freq="min"), dtype=dtype)
+    assert _daily_shares(volume) == {"2025-01-28": 2 * large + 1}
+
+
+def test_hk_cached_auction_metadata_rejects_missing_and_duplicate_days(tmp_path):
+    day = "2025-01-28"
+    frame = _hk_half_day()
+    daily = pd.DataFrame({"volume": [15100]}, index=pd.to_datetime([day]))
+    path = tmp_path / "bars.parquet"
+    _write_loader_cache_frame(path, frame, "raw")
+    cached = _read_loader_cache_frame(path, "raw")
+    assert _reconcile_volume(cached, daily)[day]["residual"] == 0
+    for payload in ("{}", '{"2025-01-28":100,"2025-01-28":0}'):
+        cached.attrs["hk_excluded_volume"] = payload
+        with pytest.raises(ValueError, match="auction"):
+            _reconcile_volume(cached, daily)

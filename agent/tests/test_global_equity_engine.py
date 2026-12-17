@@ -235,3 +235,32 @@ def test_us_ignored_commission_is_refused_and_explicit_slippage_changes_fills():
     assert costs['commission_rate'] == 0
     # A composite portfolio may apply the generic commission to crypto.
     _us_engine(codes=['SPY.US', 'BTC-USDT'], commission=.001)
+
+
+def test_explicit_us_commission_uses_fill_side_and_fractional_quantity():
+    engine = _us_engine(commission_min=1., commission_per_share=.005, sec_fee_rate=.001)
+    assert engine.calc_commission(1.5, 100, 1, True) == 1.
+    assert engine.calc_commission(1.5, 100, 1, False) == 1.15
+    assert engine.calc_commission(1.5, 100, -1, True) == 1.15
+    assert engine.calc_commission(1.5, 100, -1, False) == 1.
+    assert engine.calc_commission(201, 100, 1, True) == 1.01
+    costs = engine._engine_diagnostics()["execution_costs"]
+    assert costs["commission_min"] == 1 and "commission_rate" not in costs
+    stress = _us_engine(commission_per_share=.005, execution_cost_multiplier=2)
+    assert stress._execution_commission(201, 100, 1, True) == 2.01
+    mixed = _us_engine(codes=["AAPL.US", "600519.SH"], commission_min=5)
+    assert mixed.calc_commission(1, 100, 1, True) == 0
+
+
+def test_us_schedule_in_a_mixed_usd_portfolio_is_order_independent():
+    from backtest.engines.composite import CompositeEngine
+    from backtest.runner import _unrecognized_config_warning
+
+    for codes in (["BTC-USDT", "SPY.US"], ["SPY.US", "BTC-USDT"]):
+        config = dict(codes=codes, initial_cash=100000, commission_per_share=.005,
+                      commission_min=1., execution_cost_multiplier=2)
+        assert not _unrecognized_config_warning(config)
+        engine = CompositeEngine(config, codes)
+        engine._active_symbol = "SPY.US"
+        assert engine._execution_commission(201, 100, 1, True) == 2.01
+        assert engine._execution_commission(1, 100, 1, True) == 2.

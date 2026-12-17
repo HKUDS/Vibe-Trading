@@ -3,7 +3,7 @@
 Market rules:
   US:
     - T+0, long/short allowed
-    - Zero commission (retail brokers)
+    - Zero commission by default, configurable per-share and minimum fees
     - Fractional shares supported (round to 0.01)
     - Low slippage (high liquidity)
   HK:
@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import logging
 import math
+from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
@@ -62,6 +63,8 @@ class GlobalEquityEngine(BaseEngine):
 
     Config keys:
       - slippage_us: default 0.0005
+      - commission_per_share, commission_min, sec_fee_rate: US fee schedule
+        overrides (zero by default). The SEC charge applies to sales.
       - slippage_hk: default 0.001
       - hk_stamp_tax: default 0.001 (0.1% bilateral)
       - hk_commission: default 0.00015 (万1.5)
@@ -87,12 +90,23 @@ class GlobalEquityEngine(BaseEngine):
             raise ValueError(
                 "US equities do not apply the generic 'commission' setting. "
                 "Remove it; use 'slippage_us' for per-side execution slippage "
-                "(5 bps = 0.0005). US broker commission is zero in this engine. "
+                "(5 bps = 0.0005). Set commission_per_share and commission_min for broker fees. "
                 "Do not describe a commission setting as slippage."
             )
         config = {**config, "leverage": config.get("leverage", 1.0)}
         super().__init__(config)
         self.market = market
+
+        self._us_fees = None
+        if market == "us" and not config.get("cash_execution"):
+            from src.paper.fees import schedule_defaults, snapshot
+
+            overrides = {k: config[k] for k in schedule_defaults("engine", "us") if k in config}
+            # A composite config also carries A-share commission_min.
+            if any(_detect_market(code) == "a_share" for code in config.get("codes", [])):
+                overrides.pop("commission_min", None)
+            if overrides:
+                self._us_fees = snapshot("engine", "us", overrides)
 
         # US defaults
         self.slippage_us: float = config.get("slippage_us", 0.0005)
@@ -153,12 +167,16 @@ class GlobalEquityEngine(BaseEngine):
     def _engine_diagnostics(self) -> dict[str, Any]:
         """Report effective US costs and HK board-lot assumptions."""
         if self.market == "us":
+            fees = {"commission_rate": 0.0}
+            if self._us_fees:
+                fees = {k: float(v) for k, v in self._us_fees["overrides"].items()}
+                fees["execution_cost_multiplier"] = self.config.get("execution_cost_multiplier", 1.0)
             return {"execution_costs": {
                 "market": "us_equity",
                 "slippage_config_key": "slippage_us",
                 "slippage_buy_rate": self._execution_price(1.0, 1) - 1.0,
                 "slippage_sell_rate": 1.0 - self._execution_price(1.0, -1),
-                "commission_rate": self._execution_commission(1.0, 1.0, 1, True),
+                **fees,
             }}
         if not self.lot_assumptions:
             return {}
@@ -188,8 +206,27 @@ class GlobalEquityEngine(BaseEngine):
             return float(math.floor(max(raw_size, 0.0)))
         return round(max(raw_size, 0.0), 2)
 
+    def _us_commission(self, size, price, direction, is_open, multiplier):
+        from src.paper.fees import calculate
+
+        if not math.isfinite(multiplier) or multiplier < 0:
+            raise ValueError("execution_cost_multiplier must be finite and non-negative")
+        if size == 0:
+            return 0.0
+        side = "buy" if (direction > 0) == is_open else "sell"
+        day = self._bar_ts.date() if self._bar_ts is not None else date.min
+        params = {**self._us_fees, "execution_cost_multiplier": multiplier}
+        return float(calculate(params, "us", day, side, Decimal(str(size)), Decimal(str(price))).total)
+
+    def _execution_commission(self, size, price, direction, is_open):
+        if self._us_fees:
+            # Scale components before rounding, exactly as the Paper ledger does.
+            multiplier = float(self.config.get("execution_cost_multiplier", 1.0))
+            return self._us_commission(size, price, direction, is_open, multiplier)
+        return super()._execution_commission(size, price, direction, is_open)
+
     def calc_commission(self, size: float, price: float, direction: int, is_open: bool) -> float:
-        """US: zero; HK: stamp tax + levies; Canada: configured broker rate;
+        """US: configurable; HK: stamp tax + levies; Canada: configured broker rate;
         UK: SDRT on the buyer only.
 
         ``direction`` is the order/position side (1=buy-long/short-cover,
@@ -222,7 +259,8 @@ class GlobalEquityEngine(BaseEngine):
                 tax = consideration * Decimal(str(self.uk_stamp_tax))
                 return float(tax.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
             return 0.0
-        # US: zero commission (SEC fee negligible)
+        if self._us_fees:
+            return self._us_commission(size, price, direction, is_open, 1.0)
         return 0.0
 
     def apply_slippage(self, price: float, direction: int) -> float:

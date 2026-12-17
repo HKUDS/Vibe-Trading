@@ -74,16 +74,24 @@ DEFAULT_DELAY_BARS = 1
 _BPS_PER_UNIT = 10_000.0
 
 
-def _execution_tick(price, direction, bps, size, volume, coefficient, tick: Decimal) -> Decimal:
+def _execution_tick(price, direction, bps, size, volume, coefficient, tick: Decimal,
+                    *, bands: tuple[tuple[int, Decimal], ...] = ()) -> Decimal:
     """Apply both impacts on validated bar inputs, rounding only the final tick.
 
     The scalar research API returns floats. For a directed exchange rounding
     even a one-ulp error at a grid boundary changes the execution by one tick.
     Keep participation rational, including when size / volume repeats.
     """
-    units = Fraction(str(price)) / Fraction(tick)
+    units = Fraction(str(price))
     units *= 1 + direction * Fraction(str(bps)) / int(_BPS_PER_UNIT)
     units *= 1 + direction * Fraction(str(coefficient)) * size / volume
+    # Select the grid after impact, before directed rounding. A boundary
+    # price belongs to both grids, so neither side needs a second rounding.
+    if bands:
+        if units < Fraction(1, 100) or units > bands[-1][0]:
+            raise ValueError("Execution price outside the exchange spread table")
+        tick = next(step for upper, step in bands if units <= upper)
+    units /= Fraction(tick)
     return tick * (ceil(units) if direction > 0 else floor(units))
 
 

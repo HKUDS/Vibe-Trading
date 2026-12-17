@@ -268,6 +268,69 @@ def test_queue_competes_with_cancel_arrival(ahead, delay, filled):
     assert order["cancelled_at"] == str(T + 2000 + delay)
 
 
+def _resting(prints, cuts=(), ahead=85):
+    return _request(
+        initial_cash=100000,
+        observations=[dict(at=T, target=200, decided_at=T - 1, bids=[[100, ahead]], asks=[[101, 500]])],
+        passive=dict(
+            cancel_at=T + 5000,
+            latency_ns=1000,
+            ahead_cancellations=[dict(at=T + t, size=q) for t, q in cuts],
+            trades=[
+                dict(at=T + t, price=p, size=q, aggressor="seller")
+                for t, p, q in [*prints, (7000, 100, 200)]
+            ],
+        ),
+    )
+
+
+@pytest.mark.parametrize("prints,cuts,expected", [
+    ([(1000, 100, 100), (2000, 100, 100)], [], [(1000, 15), (2000, 100)]),
+    ([(1000, 100, 100), (2000, 100, 100)], [(500, 85)], [(1000, 100), (2000, 100)]),
+    ([(1000, 100, 40), (3000, 100, 100)], [(2000, 20)], [(3000, 75)]),
+    ([(1000, 100, 40), (5500, 100, 10)], [(5100, 45)], [(5500, 10)]),
+    ([(1000, 100, 87), (2000, 99, 1)], [], [(1000, 2), (2000, 1)]),
+    ([(1000, 100, 85), (2000, 99, 1)], [(500, 1)], [(1000, 1), (2000, 1)]),
+    ([(1000, 100, 20)], [(500, 5)], []),
+])
+def test_passive_prints_respect_event_time_and_size(prints, cuts, expected):
+    pytest.importorskip("nautilus_trader")
+    result = compare_execution(_resting(prints, cuts))
+    assert result["identical"]
+    fills = result["batch"]["fills"]
+    assert [(int(f["at"]) - T, int(f["quantity"])) for f in fills] == expected
+    order = result["batch"]["orders"][0]
+    assert order["ahead"] == 85
+    assert order["filled"] + order.get("cancelled", 0) == 200
+
+
+@pytest.mark.parametrize("cuts", [
+    [(0, 1)], [(1000, 1)], [(1200, 46)], [(1500, 2), (1200, 1)],
+    [(1200, 2), (1200, 1)], [(6000, 1)], [(8000, 1)],
+])
+def test_passive_rejects_unordered_or_unavailable_queue_reductions(cuts):
+    with pytest.raises(ValueError, match="[Cc]ancellation"):
+        _resting([(1000, 100, 40)], cuts)
+
+
+@pytest.mark.parametrize("sequence,filled", [(1, 0), (4, 10)])
+def test_venue_sequence_orders_withdrawals_and_print_at_same_nanosecond(sequence, filled):
+    pytest.importorskip("nautilus_trader")
+    data = _resting([(1000, 99, 10)]).model_dump()
+    data["passive"]["trades"][0]["sequence"] = sequence
+    data["passive"]["ahead_cancellations"] = [
+        dict(at=T + 1000, size=35, sequence=2),
+        dict(at=T + 1000, size=50, sequence=3),
+    ]
+    result = compare_execution(ExecutionRequest.model_validate(data))
+    assert result["identical"]
+    assert result["batch"]["orders"][0]["filled"] == filled
+    for invalid in (None, 2):
+        data["passive"]["trades"][0]["sequence"] = invalid
+        with pytest.raises(ValueError, match="sequence"):
+            ExecutionRequest.model_validate(data)
+
+
 def test_incomplete_lifecycle_evidence_is_rejected():
     with pytest.raises(ValueError, match="fixing"):
         _request(
@@ -422,6 +485,34 @@ def test_independent_execution_statement_matches_and_rejects_drift():
     assert "fills.fee" in partial["broker_check"]["unchecked"]
     absent = compare_execution(_request(broker=dict(currency="USD", fills=[])))
     assert absent["broker_check"]["differences"]["fills"]["simulation_only"] == 3
+
+
+def test_simultaneous_price_fee_and_time_drift_keeps_exact_verdict():
+    from decimal import Decimal
+    from src.paper.reconciliation import reconcile
+
+    actual = dict(symbol="X", at=str(T), quantity=-26, price="104.52", fee=".418608")
+    broker = dict(actual, at=str(T + 1), price="104.45", fee=".418568")
+    journal = dict(fills=[actual], orders=[], position=0, balance="1")
+
+    def check(**change):
+        request = _request(broker=dict(currency="USD", fills=[dict(broker, **change)]))
+        result = reconcile(request, journal)
+        assert result["status"] == "mismatch"
+        return result["fill_diagnostics"]
+
+    drift = check()
+    assert drift["excluding_time_venue_and_fee"]["broker_only"] == 1
+    assert drift["excluding_time_venue_and_price"]["broker_only"] == 1
+    assert drift["excluding_time_venue_price_and_fee"]["broker_only"] == 0
+    group, = drift["simulation_minus_broker"]["groups"]
+    assert group["side"] == "sell"
+    assert Decimal(group["gross_cash"]) == Decimal("1.82")
+    assert Decimal(group["fee"]) == Decimal(".000040")
+    assert Decimal(group["net_cash"]) == Decimal("1.819960")
+    assert check(fee=None)["simulation_minus_broker"]["groups"][0]["net_cash"] is None
+    for change in (dict(quantity=26), dict(symbol="Y"), dict(currency="HKD")):
+        assert "simulation_minus_broker" not in check(**change)
 
 
 def test_broker_scope_is_strict():
@@ -641,3 +732,191 @@ def test_regulatory_fee_changes_with_execution_price(price, expected):
     estimated = charges.prepare(at, "sell", 26, Decimal(price) * 26, "IBKRATS")
     fee = charges.fill(10, Decimal(price)) + charges.fill(16, Decimal(price))
     assert estimated == fee == Decimal(expected)
+
+
+@pytest.mark.parametrize("field", ["components", "fee_components"])
+def test_fee_breakdown_is_compared_even_with_equal_totals(field):
+    from types import SimpleNamespace
+    from src.paper.reconciliation import BrokerReference, reconcile
+
+    fill = dict(symbol="X", at=str(T), quantity=1, price="10", fee=".03")
+    order = dict(symbol="X", at=str(T), requested=1, submitted=1, filled=1)
+    row = fill if field == "components" else order
+    row[field] = {"commission": ".01", "exchange": ".02"}
+    broker = BrokerReference(currency="USD", orders=[order], fills=[fill], position=1, balance=10)
+    req = SimpleNamespace(broker=broker, kind="equity", settlement=None)
+    journal = dict(fills=[fill], orders=[order], position=1, balance="10")
+    row[field] = {"exchange": ".020", "commission": ".010"}
+    assert reconcile(req, journal)["status"] == "matched"
+    row[field] = {"exchange": ".01", "commission": ".02"}
+    check = reconcile(req, journal)
+    key = "fills" if field == "components" else "orders"
+    assert check["status"] == "mismatch"
+    assert check["differences"][key]["broker"][field]["commission"] == "0.01"
+    if key == "fills":
+        assert check["fill_diagnostics"]["excluding_time_venue_and_fee"]["broker_only"] == 0
+
+
+def test_broker_reference_rejects_contradictory_status_and_partial_fee_details():
+    from src.paper.reconciliation import BrokerReference
+
+    order = dict(symbol="X", at=str(T), requested=1, submitted=1, filled=1)
+    with pytest.raises(ValueError, match="Inconsistent broker"):
+        BrokerReference(currency="USD", orders=[dict(order, rejected="rejected")])
+    fill = dict(symbol="X", at=str(T), quantity=1, price="10", fee=".03")
+    with pytest.raises(ValueError, match="every executed row"):
+        BrokerReference(currency="USD", fills=[fill, dict(fill, components={"exchange": ".03"})])
+
+
+def test_equal_fill_multisets_cannot_mask_swapped_parents():
+    pytest.importorskip("nautilus_trader")
+    rows = [
+        dict(at=T + i, decided_at=T - 1, target=i + 1, bids=[[98, 1]], asks=[[100 + i, 1]],
+             route=dict(venue=venue, latency_ns=1))
+        for i, venue in enumerate(("XNAS", "XNYS"))
+    ]
+    orders = [dict(order_id=str(i), symbol="X", at=str(T + i), requested=1, submitted=1, filled=1,
+                   sent_at=str(T - 1), arrived_at=str(T), venue=r["route"]["venue"])
+              for i, r in enumerate(rows)]
+    fills = [dict(order_id=str(i), execution_id=str(i), symbol="X", at=str(T + i),
+                  quantity=1, price=100 + i, fee=".01", venue=r["route"]["venue"])
+             for i, r in enumerate(rows)]
+    broker = dict(currency="USD", orders=orders, fills=fills, position=2, balance="9798.98")
+    # Both orders arrived before either execution. Their snapshots differ.
+    result = compare_execution(_request(observations=rows, broker=broker))
+    assert result["identical"]
+    fills[0]["order_id"], fills[1]["order_id"] = "1", "0"
+    swapped = compare_execution(_request(observations=rows, broker=broker))
+    assert swapped["batch"] == result["batch"]
+    assert swapped["differences"] == ["broker.orders.fill_links"]
+    assert swapped["broker_check"]["differences"]["orders.fill_links"] == dict(broker_only=2, simulation_only=2)
+
+
+def test_reject_mixed_currency_partial_executions_on_one_order():
+    from src.paper.reconciliation import BasketReference
+
+    order = dict(order_id="a", symbol="X", at=str(T), requested=2, submitted=2, filled=2)
+    fill = dict(order_id="a", symbol="X", at=str(T), quantity=1, price=100)
+    with pytest.raises(ValueError, match="currency changed"):
+        BasketReference(currency="USD", orders=[order], fills=[dict(fill, currency=c) for c in ("USD", "HKD")])
+
+
+def test_reconcile_two_levels_with_minimum_and_venue_rebate():
+    pytest.importorskip("nautilus_trader")
+    settings = dict(
+        fee_per_unit=0, route=dict(venue="XNAS", latency_ns=1),
+        observations=[dict(at=T, decided_at=T-1, target=5, bids=[[99, 10]], asks=[[100, 2], [101, 3]])],
+        fee_periods=[_period(clearing_per_share=".0002", venue_per_share={"XNAS": "-.0016"}, fee_decimals=6)],
+    )
+    order = dict(order_id="A", symbol="X", at=str(T), requested=5, submitted=5, filled=5,
+                 sent_at=str(T-1), arrived_at=str(T), venue="XNAS",
+                 fee_components=dict(commission=".35", sec_fee=0, taf=0, clearing=".001", venue="-.008"))
+    common = dict(order_id="A", symbol="X", at=str(T), venue="XNAS")
+    fills = [
+        dict(common, quantity=2, price=100, fee=".3472", execution_id="1",
+             components=dict(commission=".35", sec_fee=0, taf=0, clearing=".0004", venue="-.0032")),
+        dict(common, quantity=3, price=101, fee="-.0042", execution_id="2",
+             components=dict(commission="0", sec_fee=0, taf=0, clearing=".0006", venue="-.0048")),
+    ]
+    broker = dict(currency="USD", fills=fills, orders=[order], position=5, balance="9496.657")
+    assert compare_execution(_request(**settings, broker=broker))["identical"]
+    # Keep both total fees and the aggregate breakdown intact.
+    fills[0]["components"].update(clearing=".0005", venue="-.0033")
+    fills[1]["components"].update(clearing=".0005", venue="-.0047")
+    result = compare_execution(_request(**settings, broker=broker))
+    assert result["differences"] == ["broker.fills"]
+    assert result["broker_check"]["differences"]["fills"]["broker_only"] == 2
+
+
+@pytest.mark.parametrize("basis", ["receipt", "status"])
+def test_late_report_does_not_set_execution_time(basis):
+    from src.paper.reconciliation import reconcile
+
+    order = dict(symbol="X", at=str(T), requested=4, submitted=4, filled=2, cancelled_at=str(T+2), cancelled=2)
+    fill = dict(symbol="X", at=str(T+1), quantity=2, price="100", fee=".01")
+    reference = dict(currency="USD", orders=[dict(order, order_id="1")], position=2, balance="12",
+                     fills=[dict(fill, order_id="1", at=str(T+4), time_basis=basis)])
+    request = _request(broker=reference, observations=[
+        dict(at=T, decided_at=T-1, target=4, bids=[[100, 1]], asks=[[101, 100]])
+    ], passive=dict(cancel_at=T+2, latency_ns=0, trades=[
+        dict(at=T+1, price=100, size=3, aggressor="seller"),
+        dict(at=T+3, price=100, size=2, aggressor="seller"),
+    ]))
+    # A confirmed fill can be reported after a cancellation acknowledgement.
+    journal = dict(fills=[fill], orders=[order], position=2, balance="12")
+    check = reconcile(request, journal)
+    assert check["status"] == "partial"
+    assert check["unchecked"] == ["fills.execution_time"]
+    assert check["fill_time_basis"] == basis
+    check = reconcile(request, dict(journal, fills=[dict(fill, at=str(T+5))]))
+    assert check["status"] == "mismatch"
+    assert check["differences"]["fills.after_report"] == {"count": 1}
+    for offset, reason in [(-1, "before_arrival"), (3, "after_cancel")]:
+        check = reconcile(request, dict(journal, fills=[dict(fill, at=str(T+offset))]))
+        assert check["status"] == "mismatch"
+        assert check["differences"] == {"fills." + reason: {"count": 1}}
+    for offset in (0, 2):
+        assert reconcile(request, dict(journal, fills=[dict(fill, at=str(T+offset))]))["status"] == "partial"
+    check = reconcile(request, dict(journal, fills=[dict(fill, at=str(T-1), price="101")]))
+    assert check["status"] == "mismatch"
+    assert check["fill_diagnostics"]["timing"]["simulation_before_submission"]
+    with pytest.raises(ValueError, match="conflicts"):
+        _request(broker=dict(reference, fills=[dict(reference["fills"][0], time_basis="execution")]))
+
+
+def test_equal_timestamp_prints_use_exchange_order_across_stream_chunks():
+    pytest.importorskip("nautilus_trader")
+    data = _resting([(1000, 100, 100), (2000, 100, 100)]).model_dump()
+    first, second, _ = data["passive"]["trades"]
+    first.update(sequence=1)
+    second.update(at=first["at"], sequence=2)
+    result = compare_execution(ExecutionRequest.model_validate(data))
+    assert result["identical"]
+    assert [int(row["quantity"]) for row in result["batch"]["fills"]] == [15, 100]
+    for invalid in (None, 1, 0):
+        second["sequence"] = invalid
+        with pytest.raises(ValueError, match="sequence"):
+            ExecutionRequest.model_validate(data)
+
+
+@pytest.mark.parametrize("with_cut", [False, True])
+@pytest.mark.parametrize("sequence,expected", [(0, []), (3, [15]), (5, [15, 100])])
+def test_cancel_arrival_splits_same_nanosecond_prints(sequence, expected, with_cut):
+    pytest.importorskip("nautilus_trader")
+    data = _resting([(1000, 100, 100), (2000, 100, 100)], ahead=90 if with_cut else 85).model_dump()
+    passive = data["passive"]
+    arrival = int(passive["cancel_at"]) + passive["latency_ns"]
+    passive["cancel_sequence"] = sequence
+    for trade, seq in zip(passive["trades"], (2, 4)):
+        trade.update(at=arrival, sequence=seq)
+    if with_cut:
+        passive["ahead_cancellations"] = [dict(at=arrival if sequence else arrival - 1, size=5, sequence=1)]
+    result = compare_execution(ExecutionRequest.model_validate(data))
+    assert result["identical"]
+    assert [int(f["quantity"]) for f in result["batch"]["fills"]] == expected
+    assert result["batch"]["orders"][0]["cancelled_at"] == str(arrival)
+    for bad in (None, 2, 4):
+        passive["cancel_sequence"] = bad
+        with pytest.raises(ValueError, match="cancellation"):
+            ExecutionRequest.model_validate(data)
+
+
+def test_split_receipts_compare_signed_cash_without_relaxing_exact_matching():
+    from decimal import Decimal
+    from src.paper.reconciliation import reconcile
+
+    order = dict(symbol="X", order_id="A", at=str(T), requested=-5, submitted=5, filled=5)
+    sale = dict(symbol="X", at=str(T-1), quantity=-5, price="10", fee="0.1")
+    fills = [dict(sale, at=str(T+i), quantity=-i, price="9.9", order_id="A", time_basis="status") for i in (2, 3)]
+    request = _request(broker=dict(currency="USD", orders=[order], fills=fills))
+    journal = dict(orders=[], position=0, balance="1", fills=[sale])
+    check = reconcile(request, journal)
+    assert check["status"] == "mismatch"
+    detail = check["fill_diagnostics"]
+    assert detail["different_fill_sizes"] and detail["fills_before_submission"] == 1
+    group, = detail["simulation_minus_broker"]["groups"]
+    assert Decimal(group["gross_cash"]) == Decimal("0.50")
+    assert Decimal(group["net_cash"]) == Decimal("0.60")
+    for wrong in ([dict(sale, quantity=-6), dict(sale, quantity=1)], [dict(sale, quantity=-4)]):
+        bad = reconcile(request, dict(journal, fills=wrong))
+        assert "simulation_minus_broker" not in bad["fill_diagnostics"]

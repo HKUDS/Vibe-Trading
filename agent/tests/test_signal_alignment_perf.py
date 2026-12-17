@@ -460,29 +460,29 @@ class TestAlignPerformance:
             f"All timings (ms): {[f'{t*1000:.2f}' for t in timings]}"
         )
 
-    @pytest.mark.skip(reason="Baseline comparison - enable manually if needed")
     def test_speedup_ratio(self) -> None:
-        """Compare optimized vs naive reindex-based implementation."""
-        data_map, signal_map, codes = _build_synthetic_dataset(
-            n_bars=5000, n_symbols=50, nan_ratio=0.02
-        )
+        """Compare full alignment with the original pandas implementation."""
+        inputs = _build_synthetic_dataset(n_bars=5000, n_symbols=50, nan_ratio=0.02)
+        dates, close, marks, pos, ret = _align(*inputs)
+        ref_dates, ref_close, ref_pos, ref_ret = _align_pandas_reference(*inputs)
+        pd.testing.assert_index_equal(dates, ref_dates)
+        for result, expected in (
+            (close, ref_close), (marks, ref_close.ffill()), (pos, ref_pos), (ret, ref_ret)
+        ):
+            pd.testing.assert_frame_equal(result, expected, rtol=1e-10, atol=1e-12)
 
-        # Optimized path
-        start = time.perf_counter()
-        _align(data_map, signal_map, codes)
-        opt_time = time.perf_counter() - start
-
-        # Naive reference: per-symbol reindex
-        all_dates = sorted(set().union(*(df.index for df in data_map.values())))
-        unified_idx = pd.DatetimeIndex(all_dates)
-        start = time.perf_counter()
-        for code in codes:
-            data_map[code]["close"].reindex(unified_idx).ffill(limit=5)
-        naive_time = time.perf_counter() - start
-
-        ratio = naive_time / opt_time if opt_time > 0 else float("inf")
-        print(f"\n  Speedup ratio: {ratio:.2f}x (naive={naive_time*1000:.1f}ms, opt={opt_time*1000:.1f}ms)")
-        assert ratio > 1.0, "Optimized path should be faster than naive reindex"
+        # Warm both paths above. Interleave timings to reduce load bias.
+        # The old baseline timed close reindexing alone, omitting signals,
+        # the calendar union, return calculation and weight normalization.
+        optimized, reference = [], []
+        for _ in range(3):
+            for fn, samples in ((_align, optimized), (_align_pandas_reference, reference)):
+                start = time.perf_counter()
+                fn(*inputs)
+                samples.append(time.perf_counter() - start)
+        ratio = np.median(reference) / np.median(optimized)
+        print(f"Full alignment speedup: {ratio:.2f}x")
+        assert ratio > 1.0, (optimized, reference)
 
 
 # ---------------------------------------------------------------------------

@@ -532,10 +532,9 @@ def run_bench_strict(
         ic_count_train: int | None = None
         ic_count_test: int | None = None
         if oos_ts is not None:
-            # Train-inclusive, test-exclusive on the boundary date so
-            # the OOS guard cannot leak the split bar across buckets.
-            # See A1 in the PR's code review notes.
-            train_mask = alpha_full.index <= oos_ts
+            # A label is not known until the end of its forward return.
+            ends = return_df.index.to_series().shift(-horizon)
+            train_mask = ends.reindex(alpha_full.index).le(oos_ts)
             test_mask = alpha_full.index > oos_ts
             train_slice = alpha_full[train_mask]
             test_slice = alpha_full[test_mask]
@@ -557,6 +556,9 @@ def run_bench_strict(
         return {
             **row,
             "_alpha_t_full_raw": float(alpha_t_full),
+            "_alpha_t_train_raw": alpha_t_train,
+            "ic_count_purged": (len(alpha_full) - ic_count_train - ic_count_test
+                                if oos_ts is not None else None),
             "ic_count_train": ic_count_train,
             "ic_count_test": ic_count_test,
             "random_ic_mean": round(float(random_ic.mean()), 6),
@@ -666,6 +668,13 @@ def run_bench_strict(
             "by_theme": by_theme,
             "top5_by_ir": [_slim(r) for r in rows_by_ir[: min(5, top)]],
             "top5_by_alpha_t": [_slim(r) for r in rows_by_alpha[: min(5, top)]],
+            "top5_by_alpha_t_train": [
+                {key: r[key] for key in ("id", "alpha_t_train", "ic_count_train")}
+                for r in sorted(
+                    (row for row in rows if row["_alpha_t_train_raw"] is not None),
+                    key=lambda row: (-row["_alpha_t_train_raw"], row["id"]),
+                )[: min(5, top)]
+            ],
             "dead_examples": [_slim(r) for r in rows_by_ic[:5]],
             "rows": public_rows,
             "skipped": skipped,

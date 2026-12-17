@@ -333,6 +333,7 @@ def combine_factors(
     min_assets: int = _MIN_ASSETS,
     min_periods: int = 20,
     insufficient: str = "skip",
+    diagnostics: bool = True,
 ) -> CombinationResult:
     """Combine factor panels into one composite score.
 
@@ -362,6 +363,7 @@ def combine_factors(
             for an IC observation to count.
         min_periods: Minimum IC observations required before a weight is
             estimated.
+        diagnostics: Compute research summaries. Set false for decision-only replay.
         insufficient: ``"skip"`` leaves rows before the first estimate ``NaN``
             (honest empty); ``"equal"`` falls back to equal weights there.
 
@@ -459,7 +461,7 @@ def combine_factors(
         where=denominator > 0,
     )
 
-    diagnostics: dict[str, Any] = {
+    summaries = {
         "method": method,
         # ``explicit`` is a frame for both kinds by now; ask the caller's input.
         "weights_source": (
@@ -495,7 +497,7 @@ def combine_factors(
             f"weights are re-estimated every {rebalance} observation(s); set "
             "rebalance to the holding horizon the strategy will use",
         ],
-    }
+    } if diagnostics else {}
 
     composite_frame = pd.DataFrame(composite, index=index, columns=columns)
     if index is not output_index:
@@ -504,6 +506,6 @@ def combine_factors(
     return CombinationResult(
         composite=composite_frame,
         weights=weights_frame,
-        diagnostics=diagnostics,
+        diagnostics=summaries,
         method=method,
     )

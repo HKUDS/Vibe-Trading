@@ -279,6 +279,51 @@ class TestFetchMinutesRouting:
         loader.api = MagicMock()
         return loader
 
+    @pytest.mark.parametrize("fault", [None, "wrong_symbol", "missing_day", "missing_volume", "denied"])
+    def test_hk_minutes_paginate_by_session_without_lot_conversion(self, fault):
+        from src.data_gateway.calendars import schedule
+
+        loader = self._make_loader()
+        sessions = schedule("hk_equity", "2024-11-15", "2024-12-31")[2]
+        calls = []
+
+        def page(ts_code, freq, start_date, end_date):
+            calls.append((ts_code, freq))
+            days = sessions.loc[start_date[:10]:end_date[:10]]
+            assert 0 < len(days) <= 24
+            if len(calls) == 2:
+                if fault == "denied":
+                    raise ValueError("No subscription")
+                if fault == "wrong_symbol":
+                    ts_code = "00001.HK"
+                if fault == "missing_day":
+                    days = days.iloc[1:]
+            times = []
+            for _, day in days.iterrows():
+                grid = pd.date_range(day.open, day.close, freq="min")
+                grid = grid[~((grid > day.break_start) & (grid <= day.break_end))]
+                times.extend(grid.tolist() + [day.close + pd.Timedelta(minutes=10)])
+            stamps = pd.DatetimeIndex(times).tz_convert("Asia/Hong_Kong").tz_localize(None)
+            data = pd.DataFrame(dict(ts_code=ts_code, trade_time=stamps, open=10, high=10,
+                                     low=10, close=10, vol=123.0))
+            if len(calls) == 2 and fault == "missing_volume":
+                data.loc[1, "vol"] = float("nan")
+            return data.iloc[::-1]
+
+        loader.api.hk_mins.side_effect = page
+        result = loader._fetch_minutes(["700.HK"], "2024-11-15", "2024-12-31", "1m")
+        assert calls == [("00700.HK", "1min")] * 2
+        loader.api.stk_mins.assert_not_called()
+        if fault:
+            assert not result
+            return
+        frame = result["700.HK"]
+        assert frame.attrs["coverage_verified"] and frame.attrs["sessions"] == len(sessions)
+        assert frame.attrs["excluded_auction_points"] == 2 * len(sessions)
+        assert frame.volume.eq(123).all()
+        assert len(frame.loc["2024-12-24"]) == 150
+        assert frame.index[0].isoformat() == "2024-11-15T09:30:00+08:00"
+
     def test_stock_routes_to_stk_mins(self) -> None:
         loader = self._make_loader()
         loader.api.stk_mins.return_value = _make_minute_df()

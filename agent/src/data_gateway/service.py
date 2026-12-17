@@ -302,6 +302,13 @@ class MarketDataGateway:
             if shared_bulk:
                 self.fanout_slots.release()
             raise GatewayBusy("Data source capacity reached")
+        def release():
+            self.source_slots.release()
+            if is_background:
+                self.background_slots.release()
+            if shared_bulk:
+                self.fanout_slots.release()
+
         try:
             if admit is not None and not admit():
                 raise GatewayBusy("Source rate admission is not ready")
@@ -320,23 +327,21 @@ class MarketDataGateway:
                 source_deadline.set(min(until, parent_deadline) if parent_deadline is not None else until)
                 return function(**params)
 
-            future = self.sources.submit(context.run, acquire)
+            def run():
+                # Future.result() can wake before callbacks run. Release
+                # capacity before a sequential loader requests its next batch.
+                try:
+                    return context.run(acquire)
+                finally:
+                    release()
+
+            future = self.sources.submit(run)
         except Exception:
-            self.source_slots.release()
-            if is_background:
-                self.background_slots.release()
-            if shared_bulk:
-                self.fanout_slots.release()
+            release()
             raise
 
-        def release(_):
-            self.source_slots.release()
-            if is_background:
-                self.background_slots.release()
-            if shared_bulk:
-                self.fanout_slots.release()
-
-        future.add_done_callback(release)
+        # Cancellation before dispatch is the only path that skips run().
+        future.add_done_callback(lambda done: release() if done.cancelled() else None)
         return future
 
     def _historical_bars(self, routing_policy=None, exact_source=False, **params):

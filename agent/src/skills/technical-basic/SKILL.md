@@ -24,7 +24,8 @@ Three-dimensional voting mechanism:
 
 ## Key Implementation Details
 
-- RSI and ADX use **Wilder EWM** (`ewm(alpha=1/period)`), not a rolling mean
+- RSI uses the same SMA-seeded Wilder recursion as the indicator tool (`src.quantlib.indicators.compute_rsi`, flat value 100). ADX uses exponential smoothing.
+- Import the indicators from `src.quantlib.indicators`. Bollinger bands use population standard deviation (`ddof=0`).
 - Full ADX chain: +DM/-DM → TR → +DI/-DI → DX → ADX
 - OBV = `(volume * sign(close.diff())).cumsum()`
 

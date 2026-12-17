@@ -5,6 +5,15 @@ category: strategy
 tools: [backtest, read_run_artifact, project, project_write]
 ---
 
+## Daily Alpha Zoo portfolios
+
+For a long-only daily basket in one US, mainland Chinese or HK equity market, call
+`backtest(alpha_strategy={"alpha_ids":["alpha101_012","alpha101_101"],"codes":["AAPL.US","MSFT.US","GOOG.US"],"start_date":"2023-01-03","end_date":"2025-12-31","top_n":1,"rebalance":"weekly"})`.
+Use verified identifiers and a complete aligned OHLCV panel. Set explicit ETF symbols and HK board lots where applicable.
+Specify signed weights with method `explicit` or use `equal`, `ic` or `icir`. Include the chosen project idea_id when known.
+Keep the returned run_id and report_sha256 for Research Lab and Paper. Inspect execution.jsonl and account.csv.
+A factor screen or in-sample result alone cannot establish out-of-sample performance.
+
 ## Workflow
 
 1. **Requirements parsing**: parse user intent, extract instrument codes, time range, and strategy logic, then write `config.json`
@@ -194,7 +203,10 @@ still adds its normal next-open delay, and the run card discloses the extra lag.
 - `commission`: market-specific, not a universal cost knob. For US stocks/ETFs,
   remove nonzero `commission`: the US engine refuses it because it is unused.
   Use `slippage_us` for per-side execution-price slippage (`0.0005` = 5 bps;
-  default `0.0005`). US broker commission is zero. Read the backtest result's
+  default `0.0005`). US fees default to zero. Set `commission_per_share`,
+  `commission_min` and sell-side `sec_fee_rate` on single-market US runs.
+  For Python cash runs, keep `cash_execution.slippage_bps` consistent with
+  `slippage_us` if both are supplied. Read the backtest result's
   `execution_costs` for the rates actually applied, including extra slippage.
   Cite metrics with the returned `metric_sources`; never copy a sample `rp/` path.
 - Crypto: `commission` sets both fee sides unless `maker_rate` / `taker_rate` explicitly override that side. Bare spot pairs such as `BTC-USDT` do not pay funding by default. `-PERP`, `-SWAP`, CCXT settled contract codes and strict perpetual mode retain funding; a nonzero explicit `funding_rate` also opts a bare pair into a perpetual proxy assumption. `crypto_funding_pnl` in metrics reports the signed funding actually applied, separately from trade P&L.

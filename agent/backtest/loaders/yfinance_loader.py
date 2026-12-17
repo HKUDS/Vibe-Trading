@@ -69,9 +69,9 @@ def _to_yfinance_symbol(code: str) -> str:
         # form returns empty data (live-verified), so map BRK.B.US -> BRK-B.
         return upper[:-3].replace(".", "-")
     if upper.endswith(".HK"):
-        digits = upper[:-3]
-        width = max(4, len(digits))
-        return f"{digits.zfill(width)}.HK"
+        from backtest.loaders.yahoo_client import map_symbol
+
+        return map_symbol(upper)
     # Crypto: BTC-USDT -> BTC-USD, ETH-USDT -> ETH-USD, etc.
     if upper.endswith("-USDT"):
         return upper[:-5] + "-USD"
@@ -224,13 +224,16 @@ def _normalize_frame(
     if frame.empty:
         return pd.DataFrame(columns=_OHLCV_COLUMNS)
 
+    from backtest.loaders.yahoo_loader import _hk_minutes, _hk_volume
+
+    check_volume = _hk_minutes(code, requested_interval)
     normalized = _flatten_columns(frame.copy(), "")
     normalized = normalized.rename(columns=_COLUMN_RENAMES)
 
     for column in _OHLCV_COLUMNS:
         if column not in normalized.columns:
             if column == "volume":
-                normalized[column] = 0.0
+                normalized[column] = float("nan") if check_volume else 0.0
             else:
                 return pd.DataFrame(columns=_OHLCV_COLUMNS)
 
@@ -248,7 +251,8 @@ def _normalize_frame(
     normalized.index = index
     normalized.index.name = "trade_date"
     normalized = normalized.sort_index()
-    normalized["volume"] = normalized["volume"].fillna(0.0)
+    if not check_volume:
+        normalized["volume"] = normalized["volume"].fillna(0.0)
     normalized = normalized.dropna(subset=["open", "high", "low", "close"])
     normalized = validate_ohlc(normalized)
     if intraday:
@@ -288,7 +292,7 @@ def _normalize_frame(
         if source_timezone:
             normalized.attrs["timezone"] = source_timezone
         normalized.attrs["timestamp_basis"] = "session_date"
-    return normalized
+    return _hk_volume(normalized) if check_volume else normalized
 
 
 @register
@@ -353,8 +357,19 @@ class DataLoader:
         for code in codes:
             symbol_groups[_to_yfinance_symbol(code)].append(code)
 
-        unique_symbols = list(symbol_groups.keys())
+        # yf.download replaces null volume with zero before returning its
+        # DataFrame. Use the shared raw Yahoo chart reader for HK minutes.
+        from backtest.loaders.yahoo_loader import DataLoader as YahooLoader, _hk_minutes
+
+        hk = [s for s in symbol_groups if _hk_minutes(s, requested_interval)]
+        unique_symbols = [s for s in symbol_groups if s not in hk]
         results: Dict[str, pd.DataFrame] = {}
+
+        if hk:
+            frames = YahooLoader().fetch(hk, start_date, end_date, interval=requested_interval)
+            for symbol, frame in frames.items():
+                for original_code in symbol_groups[symbol]:
+                    results[original_code] = frame.copy()
 
         # Serve cached symbols first so a fully-cached request skips the bulk
         # download entirely; only uncached symbols hit the network.

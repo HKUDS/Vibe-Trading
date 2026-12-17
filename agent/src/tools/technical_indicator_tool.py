@@ -18,13 +18,12 @@ import pandas as pd
 
 from src.agent.tools import BaseTool
 from src.market_data import fetch_market_data
-from src.quantlib.indicators import compute_rsi as _compute_wilder_rsi
+from src.quantlib.indicators import RSI_PERIOD as _RSI_PERIOD, compute_bollinger, compute_rsi as _compute_wilder_rsi
 from src.tools.market_data_tool import _canonicalize_interval, _matches_daily_window, _WINDOW_ERROR
 
 logger = logging.getLogger(__name__)
 
 # ── Indicator defaults ────────────────────────────────────────────────────────
-_RSI_PERIOD = 14
 _MACD_FAST = 12
 _MACD_SLOW = 26
 _MACD_SIGNAL = 9
@@ -258,16 +257,14 @@ def _compute_bollinger(
     """Bollinger Bands: upper, middle (SMA), lower using population std (ddof=0)."""
     if len(close) < period:
         return None
-    sma = close.rolling(window=period).mean()
-    std = close.rolling(window=period).std(ddof=0)
-    middle = float(sma.iloc[-1])
-    spread = num_std * float(std.iloc[-1])
-    if not (math.isfinite(middle) and math.isfinite(spread)):
+    bands = compute_bollinger(close, period, num_std).iloc[-1]
+    middle, upper, lower = (float(bands[key]) for key in ("bb_mid", "bb_upper", "bb_lower"))
+    if not all(map(math.isfinite, (middle, upper, lower))):
         return None
     return {
-        "upper": _round_keeping_precision(middle + spread, 2, reference=middle),
+        "upper": _round_keeping_precision(upper, 2, reference=middle),
         "middle": _round_keeping_precision(middle, 2, reference=middle),
-        "lower": _round_keeping_precision(middle - spread, 2, reference=middle),
+        "lower": _round_keeping_precision(lower, 2, reference=middle),
     }
 
 

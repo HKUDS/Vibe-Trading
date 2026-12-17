@@ -144,6 +144,9 @@ def test_broker_is_not_a_price_or_fee_input():
         dict(at=str(T + i * MINUTE), symbol=s, requested=r, submitted=n, filled=n)
         for i, s, r, n in [(1, "AAA", 50, 49), (1, "BBB", 100, 99), (2, "AAA", -49, 49), (2, "BBB", 100, 100)]
     ]
+    assert _check(data)["broker_check"]["unchecked"] == ["fills.components"]
+    for row in evidence["fills"]:
+        row["components"] = dict(commission="1", sec_fee="0", taf="0")
     assert _check(data)["broker_check"]["status"] == "matched"
     evidence["fills"][0]["fee"] = "1.000001"
     evidence["positions"]["AAA"] = 1

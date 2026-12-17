@@ -765,7 +765,8 @@ _LOADER_CACHE_TRUE_VALUES = {"1", "true", "yes", "on"}
 # 2026-12-11); entries holding naive UTC or bar-close labels must not be served.
 _LOADER_CACHE_VERSION = 13
 _LOADER_FRAME_METADATA_ATTRS = (
-    "quote_currency", "currency_conversion", "adjustment", "timezone", "timestamp_basis",
+    "quote_currency", "currency_conversion", "adjustment", "timezone", "timestamp_basis", "hk_excluded_volume",
+    "hk_auction_counts",
 )
 
 

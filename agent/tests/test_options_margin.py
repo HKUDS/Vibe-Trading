@@ -150,3 +150,47 @@ def test_rejected_opens_do_not_count_as_trades(tmp_path: Path) -> None:
     assert (trades["side"] == "reject").sum() == 1
     assert metrics.iloc[0]["options_rejected_opens"] == 1
     assert metrics.iloc[0]["trade_count"] == 0
+
+
+_PM = {"margin_model": "portfolio", "contract_multiplier": 1, "risk_free_rate": 0}
+_SHORT = {"type": "call", "strike": 100, "qty": -1, "expiry": "2025-03-21"}
+
+
+def test_portfolio_open_atomic_and_order_independent(tmp_path):
+    first = None
+    hedge = dict(_SHORT, strike=105, qty=1)
+    for i, legs in enumerate(([_SHORT, hedge], [hedge, _SHORT], [_SHORT], [_SHORT, dict(hedge, strike=200)])):
+        trades, curve, _ = _run(tmp_path / str(i), [_open("2025-01-01", legs)], 6, _PM)
+        if i < 2:
+            assert set(trades.side) == {"sell", "buy"}
+            assert 0 < curve.margin_hold.iloc[1] < 6
+            if i:
+                pd.testing.assert_frame_equal(curve, first)
+            first = curve
+        else:
+            assert set(trades.side) == {"reject"}
+            assert curve.margin_hold.max() == 0
+            assert curve.cash.eq(6).all()
+
+
+def test_portfolio_forced_exit_waits_for_tradable_close(tmp_path, monkeypatch):
+    bars = _BARS.copy()
+    bars.loc["2025-01-07", "volume"] = 0
+    monkeypatch.setitem(globals(), "_BARS", bars)
+    trades, curve, _ = _run(tmp_path, [_open("2025-01-01", [_SHORT])], 22, _PM)
+    assert curve.liquidation_pending.tolist() == [False, False, False, True, True, False]
+    assert trades.side.tolist() == ["sell", "close"]
+    assert trades.iloc[-1].reason == "margin_liquidation"
+    assert trades.iloc[-1].timestamp == "2025-01-08"
+    assert curve.margin_hold.iloc[-1] == 0
+
+
+def test_portfolio_margin_offsets_only_matching_underlyings():
+    from src.quantlib.option_margin import Exposure, PortfolioMargin, stress_margin
+
+    def leg(code, units):
+        return Exposure(code, "call", 100, 0.5, 100, 0.2, units)
+
+    policy = PortfolioMargin(volatility_shock=0.1)
+    assert stress_margin([leg("A", 1), leg("A", -1)], policy) == (0, 0)
+    assert stress_margin([leg("A", 1), leg("B", -1)], policy)[1] > 10

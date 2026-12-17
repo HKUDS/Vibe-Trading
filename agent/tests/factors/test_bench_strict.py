@@ -386,19 +386,17 @@ def test_run_bench_strict_random_control_false_is_explicit_opt_out(
 # ── Regression tests for the 2026-05-26 code review findings ────────────────
 
 
-def test_oos_train_test_split_does_not_double_count_boundary() -> None:
-    """Regression for A1: ``.loc[:t]`` and ``.loc[t:]`` both inclusive."""
-    idx = pd.date_range("2024-01-01", periods=80, freq="D")
-    series = pd.Series(np.linspace(-1.0, 1.0, 80), index=idx)
-    boundary = pd.Timestamp("2024-02-15")  # exists in the index
-    # Use the same convention as run_bench_strict: train inclusive,
-    # test strictly after the boundary.
-    train = series[series.index <= boundary]
-    test = series[series.index > boundary]
-    assert len(train) + len(test) == len(series)
-    # Crucially, the boundary date appears once across the two buckets.
-    assert (boundary in train.index) is True
-    assert (boundary in test.index) is False
+def test_oos_excludes_labels_crossing_the_boundary(monkeypatch):
+    _stub_panel(monkeypatch)
+    result = run_bench_strict(
+        "alpha101", "csi300", "2024-2024", random_control=False,
+        oos_split="2024-02-15", registry=_StubRegistry(panel={}),
+    )
+    assert len(result["rows"]) == 2
+    for row in result["rows"]:
+        assert row["ic_count_train"] == 45
+        assert row["ic_count_test"] == 33
+        assert row["ic_count_purged"] == 1
 
 
 def test_shuffle_handles_inf_like_nan() -> None:
@@ -696,7 +694,7 @@ def test_an_oos_split_inside_the_prices_but_outside_the_ic_skips_the_alpha(
     monkeypatch: pytest.MonkeyPatch, split: str
 ) -> None:
     # Prices run 2024-01-01..03-20 and the forward return drops the last bar, so
-    # 03-19 leaves 0 test IC observations and 01-01 leaves 1 train observation.
+    # 03-19 leaves 0 test IC observations and 01-01 leaves 0 train observations.
     # Both pass the sample-range check; t_stat read the empty side as 0.0 and the
     # alpha was still given a category.
     _stub_panel(monkeypatch, n_rows=80)

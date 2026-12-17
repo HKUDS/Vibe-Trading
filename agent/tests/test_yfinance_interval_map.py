@@ -43,3 +43,20 @@ def test_normalization_labels_intraday_bars_on_the_exchange_clock() -> None:
     assert naive.index.equals(minute.index)
     with pytest.raises(ValueError, match="symbol"):
         _normalize_frame(frame, "1m")
+
+
+def test_hk_ticker_aliases_and_absent_minute_volume():
+    import pandas as pd
+    import pytest
+    from backtest.loaders.yfinance_loader import _normalize_frame, _to_yfinance_symbol
+
+    assert _to_yfinance_symbol("00700.HK") == _to_yfinance_symbol("700.HK") == "0700.HK"
+    assert _to_yfinance_symbol("80011.HK") == "80011.HK"
+    frame = pd.DataFrame(
+        {"Open": [10], "High": [11], "Low": [9], "Close": [10]},
+        index=pd.DatetimeIndex(["2026-11-17 09:30"], tz="Asia/Hong_Kong"),
+    )
+    with pytest.raises(ValueError, match="whole shares"):
+        _normalize_frame(frame, "1m", code="00700.HK")
+    frame["Volume"] = 0
+    assert _normalize_frame(frame, "1m", code="00700.HK").volume.iloc[0] == 0

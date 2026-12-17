@@ -12,26 +12,9 @@ Source: Kakushadze (2015), "101 Formulaic Alphas", arXiv:1601.00991, eq. 84.
 
 from __future__ import annotations
 
-import numpy as np
 import pandas as pd
 
-from src.factors.base import (
-    decay_linear,
-    delta,
-    rank,
-    safe_div,
-    scale,
-    signed_power,
-    ts_argmax,
-    ts_argmin,
-    ts_corr,
-    ts_cov,
-    ts_max,
-    ts_mean,
-    ts_min,
-    ts_rank,
-    ts_std,
-)
+from src.factors.base import delta, signed_power, ts_max, ts_rank
 
 ALPHA_ID = "alpha101_084"
 
@@ -53,16 +36,6 @@ __alpha_meta__ = {
 
 def compute(panel: dict) -> pd.DataFrame:
     """Compute the alpha on the OHLCV+ panel and return a wide DataFrame."""
-    close = panel["close"]
     vwap = panel["vwap"]
-
-
-    # Helper aliases (local closures keep the file standalone & purity-safe).
     base = ts_rank(vwap - ts_max(vwap, 15), 21)
-    exponent_df = delta(close, 5)
-    base_arr = base.to_numpy(dtype=np.float64, na_value=np.nan)
-    exp_arr = exponent_df.to_numpy(dtype=np.float64, na_value=np.nan)
-    out_arr = np.sign(base_arr) * np.power(np.abs(base_arr), exp_arr)
-    out_arr = np.where(np.isfinite(out_arr), out_arr, np.nan)
-    out = pd.DataFrame(out_arr, index=close.index, columns=close.columns)
-    return out
+    return signed_power(base, delta(panel["close"], 5))

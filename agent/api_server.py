@@ -323,7 +323,7 @@ from src.api.live_routes import (  # noqa: F401, E402
 
 # --- Alpha Zoo ---
 from src.api.alpha_routes import register_alpha_routes  # noqa: E402
-register_alpha_routes(app)
+register_alpha_routes(app, require_write_auth=require_settings_write_auth)
 
 # --- Options analysis ---
 from src.api.options_routes import register_options_routes  # noqa: E402

@@ -1,3 +1,4 @@
+import { AlphaExecution } from "./AlphaStrategyBuilder";
 import i18n from '@/i18n';
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -421,6 +422,10 @@ export function RunDetail() {
               {promptExpanded ? t("runDetail.showLessPrompt") : t("runDetail.showFullPrompt")}
             </button>
           </div>
+        )}
+        {!variant && runId && run.run_card?.alpha_portfolio && (
+          <AlphaExecution portfolio={run.run_card.alpha_portfolio}
+            onStudy={() => navigate(`/research-lab?run=${encodeURIComponent(runId)}${reportPin ? "&report_sha256=" + encodeURIComponent(reportPin) : ""}`)} />
         )}
         {!variant && runId && (run.metrics || run.run_card?.schema_version === "personal-v1") && (
           <button type="button" className="text-sm font-medium text-primary hover:underline"

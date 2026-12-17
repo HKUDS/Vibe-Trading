@@ -90,6 +90,8 @@ The simulator calls a fresh strategy on history through each underlying's
 last observed bar of the day. Return an empty list during insufficient warmup.
 Only instructions dated for that decision are accepted. Set expiries from
 known contract terms or a calendar. Future rows and the run's end are unavailable.
+An open position requires a valid price on its own expiry date. If it is
+missing, reload the history or check the expiry before rerunning.
 
 ## `config.json` Format
 
@@ -102,7 +104,14 @@ known contract terms or a calendar. Future rows and the run's end are unavailabl
     "engine": "options",
     "initial_cash": 1000000,
     "commission": 0.001,
+    "signal_parameters": {
+        "strategy": "iron_condor",
+        "capital": 1000000,
+        "commission": 0.001,
+        "risk_free_rate": 0.05
+    },
     "options_config": {
+        "margin_model": "portfolio",
         "risk_free_rate": 0.05,
         "iv_source": "historical",
         "contract_multiplier": 1.0,
@@ -118,6 +127,7 @@ Key fields:
 - `options_config.iv_source`: volatility source, currently supports `"historical"` (30-day rolling historical volatility computed from underlying closes)
 - `options_config.contract_multiplier`: contract multiplier, default `1.0`
 - `options_config.same_day_fill`: `false` (default) fills a signal dated T on its underlying's own next bar close; `true` restores the legacy same-date fill (signal and fill share the underlying's T close and IV). Dates come from the underlying's own bars, not from other codes in the run: a signal dated a day its underlying has no bar is recorded as a `reject` (`underlying has no bar on the signal date`), and an open whose fill bar falls after expiry is rejected (`option expired before the fill bar`)
+- `options_config.margin_model` defaults to `strategy`. Use `portfolio` to stress a multi-leg open as one instruction. Keep the legs together and set explicit assumptions under `options_config.portfolio_margin`. Review `margin_hold`, `margin_excess`, `liquidation_pending` and trades with `reason=margin_liquidation`. Explain that a forced exit uses a subsequent tradable model close and that broker margin and execution may differ.
 - `options_config.default_iv`: volatility used for bars without a full rolling window (warm-up and NaN gaps), default `0.3`; must be finite and positive
 
 ## BS Model Principles
@@ -159,7 +169,10 @@ Theta decay is not linear — the closer the option is to expiry, the faster the
 
 ### Early Exercise
 
-This engine supports European options only (exercise only at expiry), not American options. In scenarios with meaningful early-exercise value (for example, deep ITM puts or calls on high-dividend underlyings), pricing will be biased.
+The default `european` style settles at expiry. With `options_config.exercise_style`
+set to `american`, the simulator checks for early cash settlement on observed
+underlying bars when intrinsic value exceeds 102% of the modeled continuation
+price. This heuristic cannot predict actual assignment or share delivery.
 
 ### Liquidity and Slippage
 

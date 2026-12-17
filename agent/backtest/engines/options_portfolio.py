@@ -30,9 +30,11 @@ import numpy as np
 import pandas as pd
 
 from backtest.engines.base import evaluation_start_index
-from backtest.signal_timing import verified_signals
+from backtest.loaders.base import is_intraday_interval
 from backtest.metric_keys import validate_metric_keys
 from backtest.metrics import effective_bars_per_year, period_returns
+from backtest.signal_timing import verified_signals
+from src.quantlib.option_margin import Exposure, PortfolioMargin, stress_margin
 from src.quantlib.options import bs_greeks, bs_price, normalise_option_type
 
 
@@ -211,9 +213,7 @@ class OptionPosition:
         Returns:
             Intrinsic value.
         """
-        if self.option_type == "call":
-            return max(spot - self.strike, 0.0)
-        return max(self.strike - spot, 0.0)
+        return bs_price(spot, self.strike, 0.0, 0.0, 0.0, self.option_type)
 
 
 # --- Backtest driver ---
@@ -247,6 +247,7 @@ def run_options_backtest(
         Metrics dictionary.
 
     Raises:
+        ValueError: Invalid option inputs or a missing settlement price.
         SystemExit: When no data is fetched.
     """
     trace_started_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
@@ -275,6 +276,22 @@ def run_options_backtest(
     margin_rate = float(options_cfg.get("margin_rate", 0.20))
     margin_floor_rate = float(options_cfg.get("margin_floor_rate", 0.10))
 
+    model = options_cfg.get("margin_model", "strategy")
+    if model not in {"strategy", "portfolio"} or ("portfolio_margin" in options_cfg and model != "portfolio"):
+        raise ValueError("Select margin_model=portfolio to supply portfolio_margin parameters")
+    if model == "portfolio" and (not margin_enabled or not math.isfinite(contract_multiplier) or contract_multiplier <= 0):
+        raise ValueError("Portfolio margin requires enabled margin and a positive multiplier")
+    portfolio = None
+    if model == "portfolio":
+        params = options_cfg.get("portfolio_margin", {})
+        if not isinstance(params, dict):
+            raise ValueError("Supply portfolio_margin as a scenario parameter object")
+        portfolio = PortfolioMargin.model_validate({"risk_free_rate": risk_free_rate, **params})
+        if "risk_free_rate" in options_cfg and risk_free_rate != portfolio.risk_free_rate:
+            raise ValueError("Use one risk_free_rate for margin and valuation")
+        risk_free_rate = portfolio.risk_free_rate
+    liquidating = False
+
     # Load underlying data
     data_map = loader.fetch(codes, start_date, end_date)
     if not data_map:
@@ -293,6 +310,7 @@ def run_options_backtest(
     # Build trading date sequence
     if len({frame.index.tz is None for frame in data_map.values()}) > 1:
         raise ValueError("Cannot align option bars with and without time zones")
+    intraday = is_intraday_interval(config.get("interval", "1D"))
     all_dates = set()
     for df in data_map.values():
         all_dates.update(df.index)
@@ -304,6 +322,7 @@ def run_options_backtest(
     clock = pd.to_datetime(full_dates, utc=True) if mixed_zones else pd.DatetimeIndex(full_dates)
     warmup_end = evaluation_start_index(config, clock)
     dates = full_dates[warmup_end:]
+
     fills_by_bar, unpriced_by_bar = _schedule_instructions(
         engine, data_map, codes[0] if codes else "", dates, full_dates, same_day_fill
     )
@@ -345,9 +364,47 @@ def run_options_backtest(
             ) * abs(pos.qty) * contract_multiplier
         return total
 
+    def close_lot(pos, price, expiry, requested=None, *, reason=None):
+        """Use identical cash, commission and P&L accounting on both exit paths."""
+        nonlocal cash
+        magnitude = abs(pos.qty) if requested is None else min(abs(requested), abs(pos.qty))
+        if magnitude <= 0:
+            return
+        closed = magnitude if pos.qty > 0 else -magnitude
+        remaining = pos.qty - closed
+        gross = price * closed * contract_multiplier
+        cash += gross * (1 - commission if closed > 0 else 1 + commission)
+        record = dict(
+            timestamp=date_str, code=pos.underlying_code, option_type=pos.option_type,
+            strike=pos.strike, expiry=expiry, side="close", price=round(price, 4), qty=closed,
+            pnl=round((price - pos.entry_price) * closed * contract_multiplier, 4),
+            entry_date=pos.entry_date,
+        )
+        if reason:
+            record["reason"] = reason
+        trade_records.append(record)
+        if abs(remaining) < 1e-9:
+            positions.remove(pos)
+        else:
+            positions[positions.index(pos)] = OptionPosition(
+                pos.option_type, pos.strike, pos.expiry, remaining, pos.entry_price,
+                pos.entry_date, pos.underlying_code, calendar_tz=pos.calendar_tz,
+            )
+
+    def risk(ts):
+        legs = []
+        for pos in positions:
+            code = pos.underlying_code
+            spot = spot_prices[code]
+            vol = leg_iv(spot, pos.strike, ivs[code], iv_skew, iv_curvature)
+            legs.append(Exposure(code, pos.option_type, pos.strike, pos.time_to_expiry(ts),
+                                 spot, vol, pos.qty * contract_multiplier))
+        value, hold = stress_margin(legs, portfolio)
+        return cash + value, hold
+
     for current_date in dates:
         ts = pd.Timestamp(current_date)
-        date_str = str(ts.date()) if hasattr(ts, "date") else str(ts)
+        date_str = ts.isoformat() if intraday else ts.date().isoformat()
 
         # 1. Get underlying price and IV for the current day
         spot_prices: Dict[str, float] = {}
@@ -372,11 +429,17 @@ def run_options_backtest(
                         else default_iv
                     )
 
+        # Previous marks are fine for intervening NAVs, never for expiry.
+        # Check before close orders can remove a contract with a missing fixing.
+        for pos in positions:
+            if pos.is_expired(ts):
+                _validate_expiry_bar(pos, ts, data_map[pos.underlying_code])
+
         # 2a. American early exercise (v2): exercise if intrinsic > continuation
         if exercise_style == "american":
             for pos in list(positions):
-                if pos.is_expired(ts):
-                    continue  # handled below
+                if pos.is_expired(ts) or ts not in data_map[pos.underlying_code].index:
+                    continue
                 spot = spot_prices.get(pos.underlying_code, 0.0)
                 iv_val_ex = ivs.get(pos.underlying_code, default_iv)
                 T_ex = pos.time_to_expiry(ts)
@@ -426,6 +489,21 @@ def run_options_backtest(
                     "entry_date": date_str,
                     "reason": "underlying has no bar on the signal date",
                 })
+        # A breach on the previous close has priority. Do not sell a
+        # hedge against a stale mark on another exchange's holiday.
+        forced = liquidating
+        if forced:
+            for pos in list(positions):
+                code = pos.underlying_code
+                if pos.is_expired(ts) or ts not in data_map[code].index:
+                    continue
+                if "volume" in data_map[code] and not data_map[code].at[ts, "volume"] > 0:
+                    continue
+                spot = spot_prices[code]
+                vol = leg_iv(spot, pos.strike, ivs[code], iv_skew, iv_curvature)
+                price = bs_price(spot, pos.strike, pos.time_to_expiry(ts), risk_free_rate, vol, pos.option_type)
+                close_lot(pos, price, str(pos.expiry.date()), reason="margin_liquidation")
+
         for sig in fills_by_bar.get(ts, []):
             action = sig.get("action", "")
             legs = sig.get("legs", [])
@@ -435,6 +513,15 @@ def run_options_backtest(
             spot = spot_prices.get(underlying, 0.0)
             iv_val = ivs.get(underlying, default_iv)
 
+            if forced:
+                for leg in legs:
+                    rejected_opens += int(action == "open")
+                    trade_records.append(dict(timestamp=date_str, code=underlying, option_type=leg.get("type"),
+                                              strike=leg.get("strike"), expiry=leg.get("expiry"), side="reject",
+                                              qty=leg.get("qty", 1), reason="margin_liquidation"))
+                continue
+            if portfolio and action == "open":
+                initial = cash, len(positions), len(trade_records), rejected_opens
             for leg in legs:
                 # Fold before it is priced, matched and recorded: config comes
                 # from the user, and a raw "Call" would price as a call and
@@ -472,7 +559,7 @@ def run_options_backtest(
                 if action == "open":
                     # Open: long pays premium, short receives premium
                     abs_cost = opt_price * abs(qty) * contract_multiplier
-                    if margin_enabled:
+                    if margin_enabled and not portfolio:
                         # Buying power: cash already posted as short margin is
                         # not spendable. Longs need the premium; shorts need
                         # the new leg's margin net of the premium it brings in.
@@ -537,63 +624,27 @@ def run_options_backtest(
                     matched = _find_matching_position(
                         positions, underlying, leg_type, strike, expiry)
                     if matched:
-                        # An explicit leg ``qty`` closes only that many contracts
-                        # (clamped to the open size); a close leg with no ``qty``
-                        # closes the whole lot (legacy behavior). Cash/PnL and the
-                        # remaining position all scale to the amount actually closed
-                        # so a partial close no longer flattens the lot (#577).
-                        requested = leg.get("qty")
-                        full_mag = abs(matched.qty)
-                        close_mag = full_mag if requested is None else min(abs(requested), full_mag)
-                        if close_mag <= 0:
-                            continue
-                        sign = 1 if matched.qty > 0 else -1
-                        closed_qty = sign * close_mag
-                        remaining_qty = matched.qty - closed_qty
+                        close_lot(matched, opt_price, expiry, leg.get("qty"))
 
-                        pnl = (opt_price - matched.entry_price) * closed_qty * contract_multiplier
-                        abs_close = opt_price * close_mag * contract_multiplier
-                        if matched.qty > 0:
-                            # Long close: sell to recover
-                            cash += abs_close * (1 - commission)
-                        else:
-                            # Short close: buy back
-                            cash -= abs_close * (1 + commission)
-
-                        trade_records.append({
-                            "timestamp": date_str,
-                            "code": underlying,
-                            "option_type": leg_type,
-                            "strike": strike,
-                            "expiry": expiry,
-                            "side": "close",
-                            "price": round(opt_price, 4),
-                            "qty": closed_qty,
-                            "pnl": round(pnl, 4),
-                            "entry_date": matched.entry_date,
-                        })
-                        if abs(remaining_qty) < 1e-9:
-                            positions.remove(matched)
-                        else:
-                            # Reduce the open lot to its remainder instead of
-                            # removing it (new object; positions stay immutable).
-                            positions[positions.index(matched)] = OptionPosition(
-                                option_type=matched.option_type,
-                                strike=matched.strike,
-                                expiry=matched.expiry,
-                                qty=remaining_qty,
-                                entry_price=matched.entry_price,
-                                entry_date=matched.entry_date,
-                                underlying_code=matched.underlying_code,
-                                calendar_tz=matched.calendar_tz,
-                            )
+            if portfolio and action == "open":
+                # An instruction is atomic. Evaluate all legs together so a
+                # credit spread does not depend on which leg was listed first.
+                previous_cash, npos, ntrades, nreject = initial
+                equity, required = risk(ts)
+                if rejected_opens != nreject or cash < 0 or equity < required * portfolio.initial_factor:
+                    cash = previous_cash
+                    del positions[npos:]
+                    rejected_opens = nreject + len(legs)
+                    for trade in trade_records[ntrades:]:
+                        if trade["side"] != "reject":
+                            trade.update(side="reject", reason="portfolio buying power or invalid companion leg")
 
         # 4. Handle expiry. Runs after signal execution so a fill dated the
         # bar before expiry settles on the expiry bar itself: an option is
         # never carried past its expiry and never settled a bar late (#1293).
-        expired = [p for p in positions if p.is_expired(ts)]
+        expired = [p for p in positions if p.is_expired(ts) and ts in data_map[p.underlying_code].index]
         for pos in expired:
-            spot = spot_prices.get(pos.underlying_code, 0.0)
+            spot = spot_prices[pos.underlying_code]
             intrinsic = pos.intrinsic_value(spot)
 
             # Expiry: recover intrinsic value (entry_price already deducted at open)
@@ -641,12 +692,22 @@ def run_options_backtest(
             total_vega += greeks["vega"] * pos.qty * contract_multiplier
             total_rho += greeks["rho"] * pos.qty * contract_multiplier
 
+        risk_fields = {}
+        if portfolio:
+            marked, hold = risk(ts)
+            if not math.isclose(marked, portfolio_value, abs_tol=1e-7):
+                raise ValueError("Margin and NAV marks disagree")
+            liquidating = bool(positions) and (forced or marked < hold or cash < 0)
+            risk_fields = dict(margin_excess=round(marked - hold, 4), liquidation_pending=liquidating)
+        else:
+            hold = current_short_margin(ts) if margin_enabled else 0.0
         equity_records.append({
             "timestamp": date_str,
             "equity": round(portfolio_value, 4),
             "cash": round(cash, 4),
             "positions_value": round(portfolio_value - cash, 4),
-            "margin_hold": round(current_short_margin(ts), 4) if margin_enabled else 0.0,
+            "margin_hold": round(hold, 4),
+            **risk_fields,
         })
 
         greeks_records.append({
@@ -659,13 +720,23 @@ def run_options_backtest(
             "num_positions": len(positions),
         })
 
+    # A missing last day gives the union loop no later bar to trigger the
+    # expiry check. A date-only end includes that entire local session.
+    if end_date:
+        end = pd.Timestamp(end_date)
+        if len(str(end_date)) == 10:
+            end += pd.Timedelta(days=1) - pd.Timedelta(nanoseconds=1)
+        for pos in positions:
+            if pos.is_expired(end):
+                raise ValueError(f"Missing valid expiry close for {pos.underlying_code} on {pos.expiry.date()}")
+
     # Compute metrics
     equity_df = pd.DataFrame(equity_records)
     if equity_df.empty:
         print(json.dumps({"error": "No equity data generated"}))
         sys.exit(1)
 
-    equity_series = equity_df.set_index("timestamp")["equity"]
+    equity_series = pd.Series(equity_df["equity"].to_numpy(), index=clock[warmup_end:])
     metrics = _calc_options_metrics(equity_series, initial_cash, trade_records, bars_per_year)
     if margin_enabled:
         metrics["options_margin_hold"] = round(
@@ -699,13 +770,17 @@ def run_options_backtest(
         for code, frame in data_map.items()
         if frame.index.tz is not None
     }
+    warnings = list(config.get("content_filter_warnings") or [])
+    if same_day_fill:
+        warnings.append("same_day_fill uses the decision close and IV for execution. "
+                        "Close-based signals may overstate achievable performance.")
     write_run_card(
         run_dir,
         config,
         metrics,
         data_sources=[str(getattr(loader, "name", config.get("source", "")))],
         strategy_path=run_dir / "code" / "signal_engine.py",
-        warnings=config.get("content_filter_warnings") or None,
+        warnings=warnings or None,
         calendar_timezones={path: zone for path, zone in calendar_timezones.items() if zone is not None},
         unsupported_calendar_timezones=[path for path, zone in calendar_timezones.items() if zone is None],
         tool_traces=[
@@ -725,6 +800,22 @@ def run_options_backtest(
 
 
 # ─── Helpers ─────────────────────────────────────────────────────────────────
+
+
+def _validate_expiry_bar(pos: OptionPosition, ts: pd.Timestamp, frame: pd.DataFrame) -> None:
+    """Allow a later own bar on the expiry date, never a stale or next-day spot."""
+    index = frame.index
+    i = index.searchsorted(ts)
+    expiry = pos.expiry
+    if expiry.tz is not None and index.tz is not None:
+        expiry = expiry.tz_convert(index.tz)
+    if i < len(index) and index[i].date() == expiry.date():
+        if index[i] != ts:
+            return  # Another exchange traded first. Wait for the actual fixing.
+        spot = float(frame.at[ts, "close"])
+        if math.isfinite(spot) and spot > 0:
+            return
+    raise ValueError(f"Missing valid expiry close for {pos.underlying_code} on {expiry.date()}")
 
 
 def _schedule_instructions(engine, frames, default_code, dates, timeline, same_day):

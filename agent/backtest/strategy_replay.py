@@ -1,14 +1,17 @@
 """Shared execution policy for user Python in backtest and Paper."""
 
 import ast
-from hashlib import sha256
+from hashlib import file_digest, sha256
 import os
 import pickle
 import random
 import sys
 from contextlib import contextmanager
 from contextvars import ContextVar
+from decimal import Context, DivisionByZero, InvalidOperation, Overflow, ROUND_HALF_EVEN, localcontext
+from functools import lru_cache
 from importlib.metadata import PackageNotFoundError, version
+from importlib.util import find_spec
 from pathlib import Path
 from threading import Lock
 
@@ -36,6 +39,51 @@ SKLEARN_IMPORTS = frozenset({
 })
 
 
+@lru_cache(maxsize=16384)
+def _file_digest(path, device, inode, size, modified_ns, changed_ns):
+    # These stat fields are part of the cache key only. Never fingerprint
+    # checkout paths or timestamps, which vary across equivalent installs.
+    with open(path, "rb") as handle:
+        return file_digest(handle, "sha256").digest()
+
+
+def _dependency_digest(module):
+    """Fingerprint resolved code, including wheel libraries, without importing it."""
+    spec = find_spec(module)
+    if spec is None:
+        return None
+    if not spec.origin or not os.path.isfile(spec.origin):
+        raise ValueError(f"strategy_runtime_mismatch: cannot fingerprint {module}")
+    entry = Path(spec.origin)
+    if spec.submodule_search_locations is None:
+        return sha256(entry.read_bytes()).hexdigest()
+    # RECORD and version metadata can both survive a local patch. Read the
+    # installed bytes on each verification, including newly added submodules.
+    root = entry.parent
+    digest = sha256()
+    for folder in (root, root.with_name(module + ".libs")):
+        if not folder.is_dir():
+            continue
+        pending = [(str(folder), folder.name)]
+        while pending:
+            directory, prefix = pending.pop()
+            children = []
+            with os.scandir(directory) as entries:
+                for entry in sorted(entries, key=lambda item: item.name):
+                    name = entry.name
+                    if entry.is_dir(follow_symlinks=False):
+                        if name != "__pycache__":
+                            children.append((entry.path, prefix + "/" + name))
+                    elif (name.endswith((".py", ".so", ".dylib", ".pyd", ".dll"))
+                          or ".so." in name or module in {"pytz", "tzdata"}):
+                        digest.update((prefix + "/" + name).encode() + b"\0")
+                        st = entry.stat()
+                        digest.update(_file_digest(entry.path, st.st_dev, st.st_ino, st.st_size,
+                                                   st.st_mtime_ns, st.st_ctime_ns))
+            pending.extend(reversed(children))
+    return digest.hexdigest()
+
+
 def runtime_identity(source: str = ""):
     """Identify the numerical runtime recorded in a run card.
 
@@ -46,7 +94,8 @@ def runtime_identity(source: str = ""):
         JSON-compatible execution policy and dependency versions.
     """
     versions = {}
-    packages = ["numpy", "pandas", "scipy"]
+    packages = ["numpy", "pandas", "scipy", "python-dateutil", "six", "pytz", "tzdata",
+                "bottleneck", "numexpr", "pyarrow"]
     modules = set()
     if "sklearn" in source or "src" in source:
         for node in ast.walk(ast.parse(source)):
@@ -56,6 +105,8 @@ def runtime_identity(source: str = ""):
                 modules.update(name.name for name in node.names)
     if any(m == "sklearn" or m.startswith("sklearn.") for m in modules):
         packages.extend(("scikit-learn", "joblib", "threadpoolctl", "narwhals"))
+    if any(m == "src.quantlib" or m.startswith("src.quantlib.timeseries") for m in modules):
+        packages.extend(("statsmodels", "arch", "patsy", "formulaic", "packaging"))
     if any(m.startswith(("src.quantlib.", "src.factors.")) or m in {"src.quantlib", "src.factors"}
            for m in modules):
         # Hash paths and contents, independent of the checkout location.
@@ -69,19 +120,23 @@ def runtime_identity(source: str = ""):
                 digest.update(file.relative_to(root).as_posix().encode() + b"\0")
                 digest.update(sha256(file.read_bytes()).digest())
             versions[library + "_sha256"] = digest.hexdigest()
+    resolved = {}
     for package in packages:
         try:
             versions[package] = version(package)
         except PackageNotFoundError:
             versions[package] = None
+        module = {"scikit-learn": "sklearn", "python-dateutil": "dateutil"}.get(package, package)
+        resolved[package] = _dependency_digest(module)
     root = Path(__file__).resolve().parents[1]
     digest = sha256()
-    for name in ("backtest/strategy_replay.py", "backtest/signal_timing.py",
-                 "src/paper/_signal.py", "src/paper/matching/strategy_api.py"):
+    for name in ("backtest/runner.py", "backtest/strategy_replay.py", "backtest/signal_timing.py",
+                 "src/paper/_signal.py", "src/paper/matching/strategy_api.py", "src/paper/matching/strategy_exec.py"):
         digest.update(name.encode() + b"\0")
         digest.update(sha256((root / name).read_bytes()).digest())
     return dict(
-        policy=2,
+        policy=3,
+        dependency_sha256=resolved,
         execution_sha256=digest.hexdigest(),
         machine=os.uname().machine if hasattr(os, "uname") else get_env_value("PROCESSOR_ARCHITECTURE", None),
         python=sys.version.split()[0],
@@ -155,18 +210,27 @@ def strategy_inputs():
     # legacy singleton without a visible random call in the strategy AST.
     python_state = random.getstate()
     numpy_state = np.random.get_state(legacy=False)
+    # Even an indirect read of the state must give the same answer in a
+    # fresh Paper process. Still reject draws from either shared generator.
     token = _active.set(True)
     try:
-        yield
+        random.seed(0)
+        np.random.seed(0)
+        initial = random.getstate(), pickle.dumps(np.random.get_state(legacy=False))
+        # Context() inherits mutable decimal.DefaultContext. Specify every
+        # field, including signal traps, independently of the parent process.
+        arithmetic = Context(prec=28, rounding=ROUND_HALF_EVEN, Emin=-999999, Emax=999999,
+                             capitals=1, clamp=0, flags=[], traps=[InvalidOperation, DivisionByZero, Overflow])
+        with (localcontext(arithmetic),
+              np.errstate(divide="warn", over="warn", under="ignore", invalid="warn"),
+              np.printoptions(precision=8, threshold=1000, edgeitems=3, linewidth=75,
+                              suppress=False, nanstr="nan", infstr="inf", sign="-", legacy=False,
+                              floatmode="maxprec")):
+            yield
+        changed = initial != (random.getstate(), pickle.dumps(np.random.get_state(legacy=False)))
     finally:
         _active.reset(token)
-        changed = random.getstate() != python_state
-        if changed:
-            random.setstate(python_state)
-        # The state dict can contain nested arrays and cached Gaussian draws.
-        # Compare bytes only, never deserialize a strategy-supplied object.
-        if pickle.dumps(np.random.get_state(legacy=False)) != pickle.dumps(numpy_state):
-            np.random.set_state(numpy_state)
-            changed = True
+        random.setstate(python_state)
+        np.random.set_state(numpy_state)
     if changed:
         raise ValueError("Strategy uses ambient randomness. Use a local generator with an explicit seed.")

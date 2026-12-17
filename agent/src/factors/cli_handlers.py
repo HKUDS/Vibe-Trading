@@ -101,6 +101,9 @@ _STRICT_ROW_FIELDS = (
     "alpha_t_full",
     "alpha_t_train",
     "alpha_t_test",
+    "ic_count_train",
+    "ic_count_purged",
+    "ic_count_test",
     "random_ic_mean",
 )
 
@@ -829,6 +832,9 @@ def cmd_alpha_bench(args: argparse.Namespace) -> int:
                     envelope[key] = result[key]
             if result.get("oos_split") is not None:
                 envelope["oos_split"] = result["oos_split"]
+            if result.get("oos_split") is not None or result.get("training_cutoff") is not None:
+                envelope["top_scope"] = "full_sample_ir"
+                envelope["top_by_training_t"] = result.get("top5_by_alpha_t_train", [])
             if result.get("training_cutoff") is not None:
                 envelope["training_cutoff"] = result["training_cutoff"]
         if universe_meta:
@@ -1007,11 +1013,38 @@ def _horizon_arg(value: str) -> int:
     return ivalue
 
 
+def cmd_alpha_strategy(args: argparse.Namespace) -> int:
+    """Generate and execute a daily Alpha Zoo strategy.
+
+    Args:
+        args: CLI arguments including the inline JSON spec.
+
+    Returns:
+        Zero for a completed run and nonzero on invalid input or execution failure.
+    """
+    from contextlib import redirect_stdout
+    import sys
+
+    from src.config.accessor import get_env_config
+    from src.tools.backtest_tool import build_alpha_run
+    from src.tools.path_utils import FileRoots
+
+    _load_cli_env()
+    try:
+        with redirect_stdout(sys.stderr):
+            result = build_alpha_run(json.loads(args.spec), roots=FileRoots.from_config(get_env_config().api))
+        print(result)
+        return 0 if json.loads(result)["status"] == "ok" else 1
+    except (ValueError, OSError) as exc:
+        return _handle_exception(args, "alpha strategy failed", exc)
+
+
 _DISPATCH: dict[str, Callable[[argparse.Namespace], int]] = {
     "list": cmd_alpha_list,
     "show": cmd_alpha_show,
     "bench": cmd_alpha_bench,
     "compare": cmd_alpha_compare,
+    "strategy": cmd_alpha_strategy,
     "export-manifest": cmd_alpha_export_manifest,
 }
 
@@ -1149,6 +1182,8 @@ def add_subparser(subparsers: Any) -> argparse.ArgumentParser:
         help="Skip the 'bench every alpha?' prompt when --zoo is omitted",
     )
 
+    strategy = alpha_sub.add_parser("strategy", help="Build and backtest an Alpha Zoo cash portfolio")
+    strategy.add_argument("--spec", required=True, help="JSON with alpha_ids, codes, start_date, end_date, top_n")
     p_compare = alpha_sub.add_parser("compare", help="Compare alphas head-to-head")
     p_compare.add_argument("alpha_ids", nargs="*", help="Alpha ids to compare (>= 2)")
     p_compare.add_argument(

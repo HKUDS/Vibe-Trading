@@ -1,6 +1,8 @@
 """Offline target replay through NautilusTrader's simulated exchange."""
 
+from collections import deque
 from hashlib import sha256
+from heapq import merge
 import json
 from typing import Annotated, Literal
 
@@ -62,14 +64,33 @@ class Observation(BaseModel):
         return self
 
 
-class Print(BaseModel):
-    """An observed aggressor trade on the same venue as the depth snapshot."""
+class _VenueEvent(BaseModel):
+    """One exchange event, optionally ordered within a nanosecond."""
 
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     at: _TS
-    price: _Price
+    sequence: int | None = Field(default=None, strict=True, ge=0, lt=2**63)
     size: _Size
+
+    def _key(self):
+        return self.at, self.sequence or 0
+
+
+def _in_order(previous, event):
+    if previous.at != event.at:
+        return previous.at < event.at
+    return previous.sequence is not None and event.sequence is not None and previous.sequence < event.sequence
+
+
+class Print(_VenueEvent):
+    """An observed aggressor trade on the same venue as the depth snapshot."""
+
+    price: _Price
     aggressor: Literal["buyer", "seller"]
+
+
+class _AheadCancellation(_VenueEvent):
+    """Confirmed reduction of an older displayed order at the resting price."""
 
 
 class PassiveOrder(BaseModel):
@@ -77,8 +98,49 @@ class PassiveOrder(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     trades: list[Print] = Field(min_length=1, max_length=50000)
+    ahead_cancellations: list[_AheadCancellation] = Field(default_factory=list, max_length=50000)
     cancel_at: _TS
+    cancel_sequence: int | None = Field(default=None, strict=True, ge=0, lt=2**63)
     latency_ns: int = Field(strict=True, ge=0, le=10**12)
+
+    def _before_cancel(self, event):
+        arrival = self.cancel_at + self.latency_ns
+        if event.at != arrival:
+            return event.at < arrival
+        if self.cancel_sequence is None or event.sequence is None or event.sequence == self.cancel_sequence:
+            raise ValueError("Supply distinct venue sequences for a cancellation and any simultaneous events")
+        return event.sequence < self.cancel_sequence
+
+    def _eligible_prints(self, row: Observation):
+        """Apply confirmed withdrawals in event order, without creating volume."""
+        if not self.ahead_cancellations:
+            # Nautilus tracks the entire queue in the ordinary trades-only case.
+            for trade in self.trades:
+                if trade.at != self.cancel_at + self.latency_ns or self._before_cancel(trade):
+                    yield trade
+            return
+        buy = row.target > 0
+        price, ahead = (row.bids if buy else row.asks)[0]
+        opposing = "seller" if buy else "buyer"
+        end = self.cancel_at + self.latency_ns
+        previous = None
+        for event in merge(self.trades, self.ahead_cancellations, key=_VenueEvent._key):
+            if previous and not _in_order(previous, event):
+                raise ValueError("Supply ordered cancellations and distinct venue sequences for tied events")
+            previous = event
+            if isinstance(event, _AheadCancellation):
+                if event.at <= row.at or not self._before_cancel(event) or event.size > ahead:
+                    raise ValueError("Check ahead cancellation time, priority and remaining displayed size")
+                ahead -= event.size
+                continue
+            trade = event
+            if trade.at > end:
+                yield trade  # Advance the venue clock past the cancel acknowledgement.
+            elif self._before_cancel(trade) and trade.aggressor == opposing:
+                used = min(ahead, trade.size) if trade.price == price else 0
+                ahead -= used
+                if not ahead and trade.size > used:
+                    yield trade.model_copy(update={"size": trade.size - used})
 
 
 class Settlement(BaseModel):
@@ -163,13 +225,19 @@ class ExecutionRequest(BaseModel):
             if len(self.observations) != 1 or not row.bids or not row.target or self.rolls or self.settlement:
                 raise ValueError("Use one initial depth and one nonzero target for passive execution")
             end = self.passive.cancel_at + self.passive.latency_ns
-            previous = row.at
+            previous = None
             for trade in self.passive.trades:
-                if trade.at <= previous or decimal(trade.price) % decimal(self.tick):
+                if trade.at <= row.at or decimal(trade.price) % decimal(self.tick):
                     raise ValueError("Supply ordered, tick-aligned aggressor prints after the book")
-                previous = trade.at
-            if self.passive.cancel_at <= row.at or end >= previous or self.expiration and previous >= self.expiration:
+                if previous and not _in_order(previous, trade):
+                    raise ValueError("Supply ordered prints and distinct venue sequences for tied events")
+                previous = trade
+            last = self.passive.trades[-1].at
+            if self.passive.cancel_at <= row.at or end >= last or self.expiration and last >= self.expiration:
                 raise ValueError("Cover cancellation arrival within the pre-expiry trade history")
+            if self.passive.ahead_cancellations or any(t.at == end for t in self.passive.trades):
+                # Reject inconsistent evidence before creating the simulated venue.
+                deque(self.passive._eligible_prints(row), maxlen=0)
         if self.settlement:
             if self.kind not in ("call", "put") or not self.expiration or self.underlying == self.symbol:
                 raise ValueError("Supply a distinct underlying for an expiring option")
@@ -279,7 +347,6 @@ def _simulate(req, streaming):
         InstrumentClose,
         OrderBookDelta,
         OrderBookDeltas,
-        QuoteTick,
         TradeTick,
     )
     from nautilus_trader.accounting.margin_models import StandardMarginModel
@@ -353,10 +420,19 @@ def _simulate(req, streaming):
     charges = None
     if req.fee_periods:
         charges = OrderFees(req.fee_periods, req.month_to_date_shares, req.observations[0].at)
+        pending_costs = deque()
 
         class ScheduledFees(FeeModel):
             def get_commission(self, order, fill_qty, fill_px, instrument):
-                return Money(charges.fill(int(fill_qty), fill_px.as_decimal()), currency)
+                # The exchange can price several levels before delivering
+                # their fill callbacks. Capture each delta at pricing time.
+                previous = charges.components if charges.size else {}
+                charge = charges.fill(int(fill_qty), fill_px.as_decimal())
+                pending_costs.append({
+                    name: str(amount - previous.get(name, 0))
+                    for name, amount in charges.components.items()
+                })
+                return Money(charge, currency)
 
         fee_model = ScheduledFees()
     else:
@@ -471,10 +547,7 @@ def _simulate(req, streaming):
 
         def on_start(self):
             """Subscribe to the simulation venue only."""
-            if req.passive:
-                self.subscribe_quote_ticks(iid)
-            else:
-                self.subscribe_order_book_deltas(iid, book_type=BookType.L2_MBP)
+            self.subscribe_order_book_deltas(iid, book_type=BookType.L2_MBP)
 
         def on_order_book_deltas(self, update):
             """Submit the committed target against visible depth."""
@@ -530,8 +603,6 @@ def _simulate(req, streaming):
                     )
                 )
 
-        on_quote_tick = on_order_book_deltas
-
         def on_order_filled(self, event):
             """Record the exchange fill at its native price."""
             if req.settlement and event.ts_event >= req.expiration:
@@ -551,6 +622,7 @@ def _simulate(req, streaming):
             )
 
             if charges:
+                fills[-1]["components"] = pending_costs.popleft()
                 orders[-1].update(fee=str(charges.charged),
                                   fee_components={k: str(v) for k, v in charges.components.items()})
             if "venue" in orders[-1]:
@@ -571,9 +643,9 @@ def _simulate(req, streaming):
             AccountType.MARGIN if req.kind == "future" or req._opening or short_option else AccountType.CASH,
             [starting],
             base_currency=currency,
-            book_type=BookType.L1_MBP if req.passive else BookType.L2_MBP,
+            book_type=BookType.L2_MBP,
             liquidity_consumption=True,
-            queue_position=req.passive is not None,
+            queue_position=req.passive is not None and not req.passive.ahead_cancellations,
             fee_model=fee_model,
         )
         engine.add_instrument(instrument)
@@ -611,20 +683,7 @@ def _simulate(req, streaming):
             for j, (side, price, size) in enumerate(levels, 1):
                 order = BookOrder(side, Price(float(price), precision), Quantity.from_int(size), j)
                 deltas.append(OrderBookDelta(iid, BookAction.ADD, order, 128 if j == len(levels) else 0, j + 1, ts, ts))
-            if req.passive:
-                batch.append(
-                    QuoteTick(
-                        iid,
-                        Price(bids[0][0], precision),
-                        Price(asks[0][0], precision),
-                        Quantity.from_int(bids[0][1]),
-                        Quantity.from_int(asks[0][1]),
-                        ts,
-                        ts,
-                    )
-                )
-            else:
-                batch.append(OrderBookDeltas(iid, deltas))
+            batch.append(OrderBookDeltas(iid, deltas))
             last = index + 1 == len(rows)
             if (
                 last
@@ -660,31 +719,33 @@ def _simulate(req, streaming):
                             )
                         ]
                     )
-                engine.run(streaming=bool(streaming or not last or req.passive))
+                if req.passive:
+                    trades = [
+                        TradeTick(
+                            iid,
+                            Price(t.price, precision),
+                            Quantity.from_int(t.size),
+                            AggressorSide.BUYER if t.aggressor == "buyer" else AggressorSide.SELLER,
+                            TradeId(str(i)),
+                            t.at,
+                            t.at,
+                        )
+                        for i, t in enumerate(req.passive._eligible_prints(row))
+                    ]
+                    if streaming:
+                        step = min(128, max(1, len(trades) // 2))
+                        engine.add_data_iterator("prints", (trades[i : i + step] for i in range(0, len(trades), step)))
+                    else:
+                        engine.add_data(trades)
+                engine.run(end=req.passive.trades[-1].at if req.passive else None, streaming=streaming or not last)
                 engine.clear_data()
                 batch = []
-        if req.passive and strategy.passive_order is not None:
-            trades = [
-                TradeTick(
-                    iid,
-                    Price(t.price, precision),
-                    Quantity.from_int(t.size),
-                    AggressorSide.BUYER if t.aggressor == "buyer" else AggressorSide.SELLER,
-                    TradeId(str(i)),
-                    t.at,
-                    t.at,
-                )
-                for i, t in enumerate(req.passive.trades)
-            ]
-            step = max(1, min(128, len(trades) // 2)) if streaming else len(trades)
-            for start in range(0, len(trades), step):
-                engine.add_data(trades[start : start + step])
-                engine.run(streaming=streaming or start + step < len(trades))
-                engine.clear_data()
-            if strategy.passive_order.is_open:
-                raise ValueError("Cancel was not acknowledged within the tape")
+        if req.passive and strategy.passive_order is not None and strategy.passive_order.is_open:
+            raise ValueError("Cancel was not acknowledged within the tape")
         if streaming:
             engine.end()
+        if charges and pending_costs:
+            raise ValueError("Unmatched scheduled fee calculation in execution replay")
         balance = engine.cache.account_for_venue(venue).balance_total(currency)
         result = dict(fills=fills, orders=orders, position=strategy.position, balance=str(balance.as_decimal()))
         if strategy.liquidating and strategy.position and not req.settlement:
@@ -893,6 +954,20 @@ def compare_execution(request):
     if not request.fee_periods:
         omit.update(("fee_periods", "month_to_date_shares"))
     payload = request.model_dump(exclude=omit)
+    if request.broker and request.broker.fills:
+        for fill in payload["broker"]["fills"]:
+            if fill["time_basis"] == "execution":
+                del fill["time_basis"]
+    if request.passive:
+        passive = payload["passive"]
+        if passive["cancel_sequence"] is None:
+            del passive["cancel_sequence"]
+        for records in (passive["trades"], passive["ahead_cancellations"]):
+            for record in records:
+                if record["sequence"] is None:
+                    del record["sequence"]
+        if not passive["ahead_cancellations"]:
+            del passive["ahead_cancellations"]
     return dict(
         kind="execution",
         engine="nautilus_trader",

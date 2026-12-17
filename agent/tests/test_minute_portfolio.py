@@ -244,6 +244,8 @@ def test_require_fx_and_rights_for_full_broker_match(tmp_path):
 
     assert check()["status"] == "partial"
     broker.update(receivables=[], conversions=[dict(result["conversions"][0])])
+    assert check()["unchecked"] == ["fills.components"]
+    broker["fills"] = result["fills"]
     assert check()["status"] == "matched"
     broker["conversions"][0]["usd"] = "-7511.03"
     assert check()["status"] == "mismatch"
@@ -452,3 +454,45 @@ def test_hk_half_day_settlement_follows_effective_date(sold, due):
 
     trade = session("hk", date.fromisoformat(sold))
     assert sale_release("hk", trade, 2).day == date.fromisoformat(due)
+
+
+@pytest.mark.parametrize("start,step,expected", [
+    (5, ".001", ("5.005", "4.998")),
+    (5, ".01", ("5.01", "4.99")),
+    (1, ".001", ("1.002", "0.999")),
+    (10, ".001", ("10.01", "9.995")),
+])
+def test_etp_crosses_tick_boundary_after_slippage(tmp_path, start, step, expected):
+    data = _req()
+    hk = _at("2025-01-02T01:30")
+    data["instruments"]["ETF.HK"] = dict(market="hk", lot=100, tick=step, is_etf=True)
+    del data["instruments"]["0700.HK"]
+    data.update(slippage_bps=1, bars=[
+        _row(hk, {"ETF.HK": start}),
+        _row(hk + N, {"ETF.HK": start}, {"ETF.HK": 0.1}),
+        _row(hk + 2 * N, {"ETF.HK": start}, {"ETF.HK": 0}),
+    ])
+    result = _run(tmp_path, data)
+    assert [Decimal(row["price"]) for row in result["fills"]] == list(map(Decimal, expected))
+
+
+@pytest.mark.parametrize("day,start,step,expected", [
+    ("2025-08-01", 50, ".001", ("50.05", "49.95")),
+    ("2025-08-04", 50, ".001", ("50.05", "49.98")),
+    ("2025-08-04", 20, ".001", ("20.02", "19.99")),
+    ("2026-07-31", 10, ".001", ("10.01", "9.99")),
+    ("2026-08-03", 10, ".001", ("10.01", "9.995")),
+    ("2025-08-04", 50, ".01", ("50.01", "49.99")),
+])
+def test_hk_stock_dated_ticks_after_impact(tmp_path, day, start, step, expected):
+    data = _req()
+    hk = _at(day + "T01:30")
+    symbol = "0700.HK"
+    data["instruments"][symbol]["tick"] = step
+    data.update(slippage_bps=1, bars=[
+        _row(hk, {symbol: start}),
+        _row(hk + N, {symbol: start}, {symbol: 0.1}),
+        _row(hk + 2 * N, {symbol: start}, {symbol: 0}),
+    ])
+    result = _run(tmp_path, data)
+    assert [Decimal(row["price"]) for row in result["fills"]] == list(map(Decimal, expected))
