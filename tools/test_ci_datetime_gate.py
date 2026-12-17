@@ -16,6 +16,8 @@ from ci_datetime_gate import main, violations
     "datetime.now(\n    timezone.utc,\n)",
     'datetime.datetime.now(zoneinfo.ZoneInfo("Asia/Kolkata"))',
     "datetime.datetime.now(datetime.timezone.utc)",
+    "import datetime as dt\ndt.datetime.now(dt.timezone.utc)",
+    "from datetime import datetime as local_datetime, timezone as local_timezone\nlocal_datetime.now(local_timezone.utc)",
 ])
 def test_explicit_timezones_pass(call):
     assert violations(call) == []
@@ -36,6 +38,10 @@ def test_explicit_timezones_pass(call):
     'datetime.now(ZoneInfo(""))',
     "datetime.datetime.now()",
     "datetime.datetime.utcnow()",
+    "dt.datetime.now()",
+    "dt.datetime.utcnow()",
+    "local_datetime.now()",
+    "local_datetime.utcnow()",
 ])
 def test_deprecated_or_unconfirmed_timezones_fail(call):
     findings = violations(call)

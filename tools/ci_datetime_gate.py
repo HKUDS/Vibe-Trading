@@ -17,7 +17,7 @@ def _name(node: ast.AST) -> str:
 
 
 def _is_timezone(node: ast.AST) -> bool:
-    if _name(node) in {"timezone.utc", "datetime.timezone.utc"}:
+    if _name(node).endswith("timezone.utc"):
         return True
     return (
         isinstance(node, ast.Call)
@@ -46,7 +46,8 @@ def violations(source: str) -> list[tuple[int, str]]:
     for node in ast.walk(ast.parse(source)):
         if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
             continue
-        if _name(node.func.value) not in {"datetime", "datetime.datetime"}:
+        # Preserve the old grep's suffix coverage, including module aliases.
+        if not _name(node.func.value).endswith("datetime"):
             continue
         if node.func.attr == "utcnow":
             findings.append((node.lineno, "deprecated datetime.utcnow()"))
