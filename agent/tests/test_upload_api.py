@@ -14,6 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import api_server
+from src.config.accessor import reset_env_config
 
 
 @pytest.fixture
@@ -34,7 +35,7 @@ def test_cross_site_browser_upload_is_rejected_even_from_loopback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("API_AUTH_KEY", "secret")
-    monkeypatch.setattr(api_server, "_API_KEY", "secret")
+    reset_env_config()
 
     response = client.post(
         "/upload",
@@ -60,7 +61,7 @@ def test_loopback_upload_requires_bearer_when_key_configured(
     # bearer the loopback upload is rejected; with the bearer it succeeds — the
     # bundled frontend sends Authorization once the key is stored in Settings.
     monkeypatch.setenv("API_AUTH_KEY", "secret")
-    monkeypatch.setattr(api_server, "_API_KEY", "secret")
+    reset_env_config()
 
     unauth = client.post(
         "/upload",
@@ -87,7 +88,7 @@ def test_remote_same_origin_browser_upload_with_api_key_is_allowed(
     monkeypatch.setattr(api_server, "MAX_UPLOAD_SIZE", 4 * 1024)
     monkeypatch.setattr(api_server, "_UPLOAD_CHUNK_SIZE", 1024)
     monkeypatch.setenv("API_AUTH_KEY", "secret")
-    monkeypatch.setattr(api_server, "_API_KEY", "secret")
+    reset_env_config()
     remote_client = TestClient(
         api_server.app,
         base_url="http://192.168.1.10:8899",
@@ -117,7 +118,7 @@ def test_remote_cross_origin_browser_upload_with_api_key_is_rejected(
     monkeypatch.setattr(api_server, "MAX_UPLOAD_SIZE", 4 * 1024)
     monkeypatch.setattr(api_server, "_UPLOAD_CHUNK_SIZE", 1024)
     monkeypatch.setenv("API_AUTH_KEY", "secret")
-    monkeypatch.setattr(api_server, "_API_KEY", "secret")
+    reset_env_config()
     remote_client = TestClient(
         api_server.app,
         base_url="http://192.168.1.10:8899",

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from src.tools.tool_errors import status_error
 from src.agent.tools import BaseTool, FileBoundTool
 from src.config.limits import TOOL_RESULT_LIMIT
 from src.tools.path_utils import safe_path as _safe_path
@@ -260,13 +261,7 @@ class ReadFileTool(FileBoundTool, BaseTool):
                     workspace.mkdir(parents=True, exist_ok=True)
                     allowed_roots.append(workspace)
             except ValueError as exc:
-                return json.dumps(
-                    {
-                        "status": "error",
-                        "error": str(exc),
-                    },
-                    ensure_ascii=False,
-                )
+                return status_error(str(exc))
         # Read-only access to skills/
         skills_dir = _bundled_skills_dir()
         if skills_dir.exists():
@@ -326,17 +321,9 @@ class ReadFileTool(FileBoundTool, BaseTool):
                 resolved = matches[0][1]
             elif len(matches) > 1:
                 owners = ", ".join(name for name, _ in matches)
-                return json.dumps(
-                    {
-                        "status": "error",
-                        "error": (
-                            f"Ambiguous skill-relative path: {file_path} exists in "
+                return status_error(f"Ambiguous skill-relative path: {file_path} exists in "
                             f"{len(matches)} skills ({owners}). Prefix it with the "
-                            f"skill name, e.g. skills/<skill>/{file_path}."
-                        ),
-                    },
-                    ensure_ascii=False,
-                )
+                            f"skill name, e.g. skills/<skill>/{file_path}.")
 
         if resolved is None:
             if contained:
@@ -421,10 +408,4 @@ class ReadFileTool(FileBoundTool, BaseTool):
             body["_structure"] = _source_structure(document, body["path"])
             return json.dumps(body, ensure_ascii=False)
         except Exception as exc:
-            return json.dumps(
-                {
-                    "status": "error",
-                    "error": redact_internal_paths(str(exc)),
-                },
-                ensure_ascii=False,
-            )
+            return status_error(redact_internal_paths(str(exc)))

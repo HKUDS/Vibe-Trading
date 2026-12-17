@@ -49,6 +49,7 @@ from src.scheduling.triggers import (
     DEFAULT_TRIGGER_INTERVAL_MS,
     ONCE_SPEC,
     day_matches,
+    first_run_at,
     is_interval_schedule,
     local_wall_time_to_epoch_ms,
     next_cron_due,
@@ -57,6 +58,7 @@ from src.scheduling.triggers import (
     parse_cron_field,
     trigger_interval_ms,
     validate_schedule,
+    validate_schedule_timezone,
     validate_timezone,
     validate_timezone_shape,
 )
@@ -88,6 +90,7 @@ __all__ = [
     "SchedulerKernel",
     "SleepHintFn",
     "day_matches",
+    "first_run_at",
     "is_executor_kind",
     "is_interval_schedule",
     "is_registered",
@@ -101,6 +104,7 @@ __all__ = [
     "resolve_internal",
     "trigger_interval_ms",
     "validate_schedule",
+    "validate_schedule_timezone",
     "validate_timezone",
     "validate_timezone_shape",
     # Lazily resolved (PEP 562) — see the comment below.

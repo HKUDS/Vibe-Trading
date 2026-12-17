@@ -219,25 +219,6 @@ def test_sessions_db_and_goal_db_follow_home_override(
         importlib.reload(goal_store)
 
 
-def test_banner_session_probe_follows_home_override(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    import sqlite3
-
-    import importlib
-
-    cli_main = importlib.import_module("cli.main")
-
-    root = tmp_path / "state-root"
-    root.mkdir()
-    monkeypatch.setenv("VIBE_TRADING_HOME", str(root))
-    with sqlite3.connect(str(root / "sessions.db")) as conn:
-        conn.execute("CREATE TABLE sessions (id TEXT)")
-        conn.execute("INSERT INTO sessions VALUES ('a'), ('b')")
-
-    assert cli_main._probe_session_count() == 2
-
-
 def test_canonical_banner_renders_without_legacy_panel(monkeypatch: pytest.MonkeyPatch) -> None:
     import importlib
 
@@ -245,8 +226,8 @@ def test_canonical_banner_renders_without_legacy_panel(monkeypatch: pytest.Monke
 
     monkeypatch.setattr(
         cli_main,
-        "_collect_banner_stats",
-        lambda: {"model": "offline", "skills": 1, "tools": 1, "sessions": 0},
+        "_probe_model_name",
+        lambda: "offline",
     )
     cli_main._show_banner()
 

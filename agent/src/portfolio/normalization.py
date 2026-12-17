@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from src.portfolio.wire import wire_number
 from src.portfolio.fx import Rates, from_usd, to_usd
 from src.trading.types import MARGIN_LIMITS_ONLY, TradingProfile
 
@@ -132,17 +133,13 @@ def _decimal(value: Any, default: Decimal = Decimal("0")) -> Decimal:
         return default
 
 
-def _number(value: Decimal) -> float:
-    return float(value.quantize(Decimal("0.00000001")))
-
-
 def _optional_cost(value: Any) -> float | None:
     """Keep an explicitly reported zero separate from absent or unusable cost."""
     cost = _decimal(value, Decimal("NaN"))
     if not cost.is_finite():
         return None
     try:
-        return _number(cost)
+        return wire_number(cost)
     except InvalidOperation:
         return None
 
@@ -164,7 +161,7 @@ def normalize_position(broker: str, row: dict[str, Any]) -> dict[str, Any]:
         ``None`` rather than guessed.
     """
     if broker == "etoro" and "contract_exposure_usd" in row:
-        units, exposure = _number(row["quantity"]), _number(row["contract_exposure_usd"])
+        units, exposure = wire_number(row["quantity"]), wire_number(row["contract_exposure_usd"])
         if not units or not exposure:
             raise ValueError("eToro exposure is below portfolio precision. Review the position separately.")
         return {
@@ -183,8 +180,8 @@ def normalize_position(broker: str, row: dict[str, Any]) -> dict[str, Any]:
         return {
             "broker": broker, "symbol": row["symbol"], "name": row["symbol"],
             "market": "MT5", "asset_type": "contract", "currency": "USD",
-            "quantity": _number(sign * lots), "cost_price": None, "market_price": None,
-            "contract_exposure_usd": _number(sign * notional) if notional.is_finite() and notional > 0 else None,
+            "quantity": wire_number(sign * lots), "cost_price": None, "market_price": None,
+            "contract_exposure_usd": wire_number(sign * notional) if notional.is_finite() and notional > 0 else None,
             "updated_at": _now(),
         }
     if broker == "ibkr":
@@ -200,9 +197,9 @@ def normalize_position(broker: str, row: dict[str, Any]) -> dict[str, Any]:
             "market": str(row.get("exchange") or ""),
             "exchange": row.get("exchange"),
             "currency": str(row.get("currency") or "USD").upper(),
-            "quantity": _number(_decimal(row.get("position", row.get("quantity")))),
+            "quantity": wire_number(_decimal(row.get("position", row.get("quantity")))),
             "cost_price": _optional_cost(row.get("avg_cost", row.get("average_cost"))),
-            "market_price": _number(market_price) if market_price > 0 else None,
+            "market_price": wire_number(market_price) if market_price > 0 else None,
             "source_market_value": row.get("market_value"),
             "source_unrealized_pnl": row.get("unrealized_pnl"),
             "contract_id": row.get("contract_id") or row.get("con_id"),
@@ -216,7 +213,7 @@ def normalize_position(broker: str, row: dict[str, Any]) -> dict[str, Any]:
                 "broker": broker, "symbol": symbol, "name": str(row.get("symbol_name") or symbol),
                 "instrument_id_kind": "longbridge_fund", "instrument_id": symbol,
                 "asset_type": "fund", "market": "FUND", "currency": str(row["currency"]).upper(),
-                "quantity": _number(_decimal(row["quantity"])), "cost_price": row["cost_price"],
+                "quantity": wire_number(_decimal(row["quantity"])), "cost_price": row["cost_price"],
                 "market_price": row.get("market_price"), "price_as_of": row.get("price_as_of"),
                 "updated_at": _now(),
             }
@@ -228,7 +225,7 @@ def normalize_position(broker: str, row: dict[str, Any]) -> dict[str, Any]:
             "asset_type": "stock",
             "market": market,
             "currency": str(row.get("currency") or "USD").upper(),
-            "quantity": _number(_decimal(row.get("quantity"))),
+            "quantity": wire_number(_decimal(row.get("quantity"))),
             "cost_price": _optional_cost(row.get("cost_price")),
             "updated_at": _now(),
         }
@@ -288,7 +285,7 @@ def normalize_position(broker: str, row: dict[str, Any]) -> dict[str, Any]:
         )
     )
     source_market_value = row.get("market_value", row.get("market_val", row.get("value")))
-    if broker == "okx" and (_number(quantity) == 0 or _number(_decimal(source_market_value)) == 0):
+    if broker == "okx" and (wire_number(quantity) == 0 or wire_number(_decimal(source_market_value)) == 0):
         raise ValueError("OKX spot units or USD value exceed portfolio precision. Check the balance detail.")
     signed_short = broker == "futu" and quantity < 0 and _decimal(source_market_value) < 0
     if market_price <= 0 and quantity != 0 and (_decimal(source_market_value) > 0 or signed_short):
@@ -314,9 +311,9 @@ def normalize_position(broker: str, row: dict[str, Any]) -> dict[str, Any]:
         "asset_type": asset_type,
         "market": market,
         "currency": currency,
-        "quantity": _number(quantity),
-        "cost_price": _number(cost) if cost > 0 else None,
-        "market_price": _number(market_price) if market_price > 0 else None,
+        "quantity": wire_number(quantity),
+        "cost_price": wire_number(cost) if cost > 0 else None,
+        "market_price": wire_number(market_price) if market_price > 0 else None,
         "price_currency": str(row.get("price_currency") or currency).upper(),
         "source_market_value": source_market_value,
         **({"wallet_currency": row["wallet_currency"]} if broker == "trading212" and row.get("wallet_currency") else {}),
@@ -371,9 +368,9 @@ def value_position(row: dict[str, Any], *, rates: Rates) -> dict[str, Any]:
                 pnl_usd = to_usd(reported, row.get("wallet_currency") or currency, rates)
     row.update(
         priced=priced,
-        market_value_usd=_number(market_usd),
-        market_value_cny=_number(from_usd(market_usd, "CNY", rates)),
-        unrealized_pnl_usd=_number(pnl_usd) if pnl_usd is not None else None,
+        market_value_usd=wire_number(market_usd),
+        market_value_cny=wire_number(from_usd(market_usd, "CNY", rates)),
+        unrealized_pnl_usd=wire_number(pnl_usd) if pnl_usd is not None else None,
     )
     for key in (
         "quote_symbol",

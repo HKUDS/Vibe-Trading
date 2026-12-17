@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from src.utils.file_hash import file_sha256
 from src.utils.json_values import finite_json as _json_safe
 import csv
 import hashlib
@@ -210,12 +211,12 @@ def write_run_card(
 
     config_file = run_dir / "config.json"
     reproducibility: dict[str, Any] = {
-        "config_hash": _file_hash(config_file) if config_file.exists() else _json_hash(config),
+        "config_hash": file_sha256(config_file) if config_file.exists() else _json_hash(config),
     }
     if strategy_path is not None:
         strategy_file = Path(strategy_path)
         if strategy_file.exists() and strategy_file.is_file():
-            reproducibility["strategy_hash"] = _file_hash(strategy_file)
+            reproducibility["strategy_hash"] = file_sha256(strategy_file)
             if not config.get("alpha_portfolio"):
                 from backtest.strategy_replay import runtime_identity
 
@@ -334,14 +335,6 @@ def _json_hash(value: Mapping[str, Any]) -> str:
         ensure_ascii=False,
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
-
-
-def _file_hash(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _backtest_summary(config: Mapping[str, Any]) -> dict[str, Any]:
@@ -465,7 +458,7 @@ def _list_artifacts(run_dir: Path) -> list[dict[str, Any]]:
             {
                 "path": path.relative_to(run_dir).as_posix(),
                 "size_bytes": path.stat().st_size,
-                "sha256": _file_hash(path),
+                "sha256": file_sha256(path),
             }
         )
     return artifacts
@@ -555,7 +548,7 @@ def _metric_citations(
             row = next(reader, None)
             if row is None or next(reader, None) is not None or len(set(columns)) != len(columns):
                 return []
-        if _file_hash(path) != artifact["sha256"]:
+        if file_sha256(path) != artifact["sha256"]:
             return []
     except (OSError, UnicodeError, csv.Error):
         return []

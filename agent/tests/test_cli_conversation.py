@@ -263,8 +263,8 @@ class _QuietDashboard:
     def handle_event(self, event_type: str, data: dict) -> None:
         del event_type, data
 
-    def finish(self, result: dict, elapsed: float) -> None:
-        del result, elapsed
+    def finish(self, result: dict) -> None:
+        del result
 
     def close(self) -> None:
         return None

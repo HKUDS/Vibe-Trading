@@ -246,7 +246,7 @@ def d1_archive(tmp_path, monkeypatch):
 
     archive = tmp_path / "archive"
     packed = subprocess.check_output(
-        ["git", "archive", legacy.REVISION, "agent/src", "agent/evals"],
+        ["git", "archive", legacy.REVISION, *legacy.ARCHIVE_PATHS],
         cwd=Path(__file__).resolve().parents[3],
     )
     with tarfile.open(fileobj=io.BytesIO(packed)) as snapshot:

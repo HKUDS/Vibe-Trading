@@ -18,6 +18,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import api_server
+from src.config.accessor import reset_env_config
 
 
 def _loopback_client() -> TestClient:
@@ -31,12 +32,13 @@ def clear_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
     monkeypatch.delenv("VIBE_TRADING_TRUST_DOCKER_LOOPBACK", raising=False)
     monkeypatch.delenv("VIBE_TRADING_ENABLE_SHELL_TOOLS", raising=False)
-    monkeypatch.setattr(api_server, "_API_KEY", "")
+    monkeypatch.delenv("VIBE_TRADING_API_KEY", raising=False)
+    reset_env_config()
 
 
 def _set_key(monkeypatch: pytest.MonkeyPatch, key: str = "secret") -> None:
     monkeypatch.setenv("API_AUTH_KEY", key)
-    monkeypatch.setattr(api_server, "_API_KEY", key)
+    reset_env_config()
 
 
 # (a) Key configured + NO credential on a require_auth route -> rejected, even for a loopback peer.

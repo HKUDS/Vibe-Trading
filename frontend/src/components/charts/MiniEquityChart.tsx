@@ -1,7 +1,6 @@
-import { useEffect, useRef } from "react";
-import { echarts } from "@/lib/echarts";
+import { useRef } from "react";
+import { useChartLifecycle } from "@/hooks/useChartLifecycle";
 import { getChartTheme } from "@/lib/chart-theme";
-import { useThemeDark } from "@/lib/theme-store";
 
 interface Props {
   data: Array<{ time: string; equity: number | string | null }>;
@@ -11,18 +10,15 @@ interface Props {
 
 export function MiniEquityChart({ data, height = 80, currency }: Props) {
   const ref = useRef<HTMLDivElement>(null);
-  const dark = useThemeDark();
 
-  useEffect(() => {
-    if (!ref.current || data.length < 2) return;
+  useChartLifecycle(ref, () => {
     const t = getChartTheme();
-    const chart = echarts.init(ref.current);
 
     const values = data.map(d => d.equity == null ? null : Number(d.equity));
     const gaps = values.includes(null);
     const color = gaps ? t.textColor : Number(values[values.length - 1]) >= Number(values[0]) ? t.upColor : t.downColor;
 
-    chart.setOption({
+    return {
       backgroundColor: "transparent",
       grid: { left: 0, right: 0, top: gaps ? 5 : 0, bottom: gaps ? 5 : 0 },
       tooltip: currency ? {
@@ -43,23 +39,8 @@ export function MiniEquityChart({ data, height = 80, currency }: Props) {
           },
         },
       }],
-    });
-
-    let resizeFrame: number | null = null;
-    const ro = new ResizeObserver(() => {
-      if (resizeFrame !== null) cancelAnimationFrame(resizeFrame);
-      resizeFrame = requestAnimationFrame(() => {
-        resizeFrame = null;
-        chart.resize();
-      });
-    });
-    ro.observe(ref.current);
-    return () => {
-      ro.disconnect();
-      if (resizeFrame !== null) cancelAnimationFrame(resizeFrame);
-      chart.dispose();
     };
-  }, [data, dark, currency]);
+  }, [data, currency], false);
 
   if (data.length < 2) return null;
   return <div ref={ref} style={{ height }} className="rounded-lg overflow-hidden" />;

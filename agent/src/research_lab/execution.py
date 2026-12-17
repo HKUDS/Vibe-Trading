@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from src.utils.file_hash import file_sha256
 from src.tools.path_utils import FileRoots
 
 import ast
@@ -32,15 +33,6 @@ from src.core.runner import Runner
 from src.research_lab.provenance import evidence_json, _file, trial_files
 from src.tools.backtest_tool import _backtest_timeout_seconds
 from src.tools.path_utils import safe_run_dir
-
-
-def digest(path: Path) -> str:
-    """Hash a file's exact bytes."""
-    hasher = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            hasher.update(block)
-    return hasher.hexdigest()
 
 
 def source_run(value: str, *, roots: FileRoots) -> Path:
@@ -361,12 +353,12 @@ def trial(
             write_benchmark_prices(target, visible)
         else:
             visible.to_csv(target)
-        entry.update(sha256=digest(target), rows=len(visible))
+        entry.update(sha256=file_sha256(target), rows=len(visible))
     frozen["parent_manifest_sha256"] = parent_hash
     frozen["visible_window"] = {key: settings[key] for key in ("start_date", "end_date")}
     local_manifest = local_snapshot / "manifest.json"
     local_manifest.write_text(json.dumps(frozen, ensure_ascii=False, allow_nan=False), encoding="utf-8")
-    manifest_hash = digest(local_manifest)
+    manifest_hash = file_sha256(local_manifest)
     settings["frozen_data_manifest"] = str(local_manifest)
     if parameters is not None:
         settings["signal_parameters"] = {**settings.get("signal_parameters", {}), **parameters}
@@ -382,17 +374,17 @@ def trial(
     )
     if not process.success:
         raise ValueError(f"trial {name} failed; inspect its logs in {root}")
-    if (digest(_file(study, "snapshot/manifest.json")) != parent_hash
-            or digest(_file(study, "snapshot/signal_engine.py")) != parent_snapshot["strategy_sha256"]):
+    if (file_sha256(_file(study, "snapshot/manifest.json")) != parent_hash
+            or file_sha256(_file(study, "snapshot/signal_engine.py")) != parent_snapshot["strategy_sha256"]):
         raise ValueError("sealed manifest or strategy changed during trial execution")
     for entry, _ in _snapshot_price_entries(parent_snapshot):
         path = _file(manifest.parent, entry["path"])
-        if digest(path) != entry["sha256"]:
+        if file_sha256(path) != entry["sha256"]:
             raise ValueError("sealed prices changed during trial execution")
     card_bytes = _file(root, "run_card.json").read_bytes()
     card = evidence_json(card_bytes)
     hashes = trial_files(card, parent_snapshot["strategy_sha256"], config_hash)
-    if digest(_file(root, "snapshot/manifest.json")) != manifest_hash:
+    if file_sha256(_file(root, "snapshot/manifest.json")) != manifest_hash:
         raise ValueError("Frozen trial inputs changed. Rerun the study.")
 
     def measurement(relative):

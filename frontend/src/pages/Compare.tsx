@@ -5,9 +5,8 @@ import { toast } from "sonner";
 import { GitCompare, ArrowLeftRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { api, type RunListItem, type RunData, type EquityPoint } from "@/lib/api";
-import { echarts, CHART_GROUP, connectCharts } from "@/lib/echarts";
-import { getChartTheme } from "@/lib/chart-theme";
-import { useThemeDark } from "@/lib/theme-store";
+import { useChartLifecycle } from "@/hooks/useChartLifecycle";
+import { crosshairTooltip, getChartTheme } from "@/lib/chart-theme";
 import { escapeHtml } from "@/lib/escapeHtml";
 import { barInstant, compareBarTimes, formatBarTime, useBarTimeMode } from "@/lib/barTime";
 import { SkeletonChart, SkeletonMetrics } from "@/components/common/Skeleton";
@@ -120,17 +119,10 @@ interface EquityChartOverlayProps {
 
 function EquityChartOverlay({ leftCurve, rightCurve, leftLabel, rightLabel, rebase }: EquityChartOverlayProps) {
   const ref = useRef<HTMLDivElement>(null);
-  const dark = useThemeDark();
   const timeMode = useBarTimeMode();
 
-  useEffect(() => {
-    if (!ref.current) return;
-    if (leftCurve.length === 0 && rightCurve.length === 0) return;
-
+  useChartLifecycle(ref, () => {
     const t = getChartTheme();
-    const chart = echarts.init(ref.current);
-    chart.group = CHART_GROUP;
-    connectCharts();
 
     // Merge both curves on one axis. Intraday labels carry their offset, so
     // two runs on different exchange clocks meet at the same instant; session
@@ -163,14 +155,10 @@ function EquityChartOverlay({ leftCurve, rightCurve, leftLabel, rightLabel, reba
     const PRIMARY_COLOR = getComputedStyle(document.documentElement).getPropertyValue("--chart-compare-a").trim() || "#3b82f6";
     const SECONDARY_COLOR = getComputedStyle(document.documentElement).getPropertyValue("--chart-compare-b").trim() || "#f59e0b";
 
-    chart.setOption({
+    return {
       backgroundColor: "transparent",
       tooltip: {
-        trigger: "axis",
-        axisPointer: { type: "cross" },
-        backgroundColor: t.tooltipBg,
-        borderColor: t.tooltipBorder,
-        textStyle: { color: t.tooltipText, fontSize: 11 },
+        ...crosshairTooltip(t),
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         formatter: (params: any) => {
           if (!Array.isArray(params) || !params.length) return "";
@@ -223,27 +211,52 @@ function EquityChartOverlay({ leftCurve, rightCurve, leftLabel, rightLabel, reba
           connectNulls: true,
         },
       ],
-    });
-
-    let resizeFrame: number | null = null;
-    const ro = new ResizeObserver(() => {
-      if (resizeFrame !== null) cancelAnimationFrame(resizeFrame);
-      resizeFrame = requestAnimationFrame(() => {
-        resizeFrame = null;
-        chart.resize();
-      });
-    });
-    ro.observe(ref.current!);
-    return () => {
-      ro.disconnect();
-      if (resizeFrame !== null) cancelAnimationFrame(resizeFrame);
-      chart.dispose();
     };
-  }, [leftCurve, rightCurve, leftLabel, rightLabel, rebase, dark, timeMode]);
+  }, [leftCurve, rightCurve, leftLabel, rightLabel, rebase, timeMode]);
 
   if (leftCurve.length === 0 && rightCurve.length === 0) return null;
 
   return <div ref={ref} style={{ height: 320 }} />;
+}
+
+function useComparedRun(runId: string) {
+  const [data, setData] = useState<Record<string, number> | null>(null);
+  const [curve, setCurve] = useState<EquityPoint[]>([]);
+  const [loading, setLoading] = useState(false);
+  const requestGeneration = useRef(0);
+
+  useEffect(() => {
+    const generation = ++requestGeneration.current;
+    setData(null);
+    setCurve([]);
+
+    if (!runId) {
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    api.getRun(runId).then((d: RunData) => {
+      if (requestGeneration.current === generation) {
+        setData(d.metrics || null);
+        setCurve(d.equity_curve || []);
+      }
+    }).catch((error) => {
+      if (requestGeneration.current === generation) {
+        setData(null);
+        setCurve([]);
+        toast.error(error instanceof Error ? error.message : i18n.t("compare.loadError"));
+      }
+    }).finally(() => {
+      if (requestGeneration.current === generation) setLoading(false);
+    });
+
+    return () => {
+      if (requestGeneration.current === generation) requestGeneration.current += 1;
+    };
+  }, [runId]);
+
+  return { data, curve, loading };
 }
 
 export function Compare() {
@@ -251,15 +264,9 @@ export function Compare() {
   const [runs, setRuns] = useState<RunListItem[]>([]);
   const [leftId, setLeftId] = useState("");
   const [rightId, setRightId] = useState("");
-  const [leftData, setLeftData] = useState<Record<string, number> | null>(null);
-  const [rightData, setRightData] = useState<Record<string, number> | null>(null);
-  const [leftCurve, setLeftCurve] = useState<EquityPoint[]>([]);
-  const [rightCurve, setRightCurve] = useState<EquityPoint[]>([]);
-  const [leftLoading, setLeftLoading] = useState(false);
-  const [rightLoading, setRightLoading] = useState(false);
+  const { data: leftData, curve: leftCurve, loading: leftLoading } = useComparedRun(leftId);
+  const { data: rightData, curve: rightCurve, loading: rightLoading } = useComparedRun(rightId);
   const [rebase, setRebase] = useState(true);
-  const leftRequestGeneration = useRef(0);
-  const rightRequestGeneration = useRef(0);
 
   useEffect(() => {
     api.listRuns().then((items) => {
@@ -270,68 +277,6 @@ export function Compare() {
       toast.error(error instanceof Error ? error.message : i18n.t("compare.loadError"));
     });
   }, []);
-
-  useEffect(() => {
-    const generation = ++leftRequestGeneration.current;
-    setLeftData(null);
-    setLeftCurve([]);
-
-    if (!leftId) {
-      setLeftLoading(false);
-      return;
-    }
-
-    setLeftLoading(true);
-    api.getRun(leftId).then((d: RunData) => {
-      if (leftRequestGeneration.current === generation) {
-        setLeftData(d.metrics || null);
-        setLeftCurve(d.equity_curve || []);
-      }
-    }).catch((error) => {
-      if (leftRequestGeneration.current === generation) {
-        setLeftData(null);
-        setLeftCurve([]);
-        toast.error(error instanceof Error ? error.message : i18n.t("compare.loadError"));
-      }
-    }).finally(() => {
-      if (leftRequestGeneration.current === generation) setLeftLoading(false);
-    });
-
-    return () => {
-      if (leftRequestGeneration.current === generation) leftRequestGeneration.current += 1;
-    };
-  }, [leftId]);
-
-  useEffect(() => {
-    const generation = ++rightRequestGeneration.current;
-    setRightData(null);
-    setRightCurve([]);
-
-    if (!rightId) {
-      setRightLoading(false);
-      return;
-    }
-
-    setRightLoading(true);
-    api.getRun(rightId).then((d: RunData) => {
-      if (rightRequestGeneration.current === generation) {
-        setRightData(d.metrics || null);
-        setRightCurve(d.equity_curve || []);
-      }
-    }).catch((error) => {
-      if (rightRequestGeneration.current === generation) {
-        setRightData(null);
-        setRightCurve([]);
-        toast.error(error instanceof Error ? error.message : i18n.t("compare.loadError"));
-      }
-    }).finally(() => {
-      if (rightRequestGeneration.current === generation) setRightLoading(false);
-    });
-
-    return () => {
-      if (rightRequestGeneration.current === generation) rightRequestGeneration.current += 1;
-    };
-  }, [rightId]);
 
   const leftRun = runs.find((r) => r.run_id === leftId);
   const rightRun = runs.find((r) => r.run_id === rightId);

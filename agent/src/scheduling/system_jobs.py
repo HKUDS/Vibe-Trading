@@ -96,7 +96,7 @@ from src.scheduled_research.models import (
     validate_timezone_shape,
 )
 from src.scheduled_research.store import ScheduledResearchJobStore
-from src.scheduling.triggers import is_interval_schedule, next_due
+from src.scheduling.triggers import first_run_at
 from src.scheduling.types import ExecutorKind
 
 logger = logging.getLogger(__name__)
@@ -314,9 +314,7 @@ def _seed_job(spec: SystemJobSpec, now_ms: int) -> ScheduledResearchJob:
     """Build a fresh row for *spec* (mirrors ``build_job_from_draft``'s next-run
     convention: cron-with-tz waits for its next slot; interval/UTC-cron due now)."""
     schedule = spec.resolved_schedule()
-    next_run_at = now_ms
-    if spec.timezone is not None and not is_interval_schedule(schedule):
-        next_run_at = next_due(schedule, now_ms, spec.timezone)
+    next_run_at = first_run_at(schedule, now_ms, spec.timezone)
     return ScheduledResearchJob(
         id=spec.id,
         prompt=spec.prompt,

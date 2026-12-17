@@ -1,9 +1,10 @@
+import "@/tests/isolateAnalysisState";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { shannon } from "@/lib/shannon";
+import type { CorrelationAnalysisResponse } from "@/lib/api";
+
 vi.mock("@/lib/shannon", () => ({ shannon: { status: vi.fn() } }));
 import { Correlation } from "../Correlation";
-import { clearAnalysisState } from "@/hooks/useAnalysisState";
-import type { CorrelationAnalysisResponse } from "@/lib/api";
 
 const apiMock = vi.hoisted(() => ({ getCorrelationAnalysis: vi.fn() }));
 vi.mock("@/lib/api", () => ({ api: apiMock }));
@@ -17,7 +18,7 @@ function response(label: string): CorrelationAnalysisResponse {
   return { correlation: { labels: [label], matrix: [[1]] }, regime: null, errors: {},
     coverage: { requested: [label], missing: [], observations: 30, first_date: "2026-01-01", last_date: "2026-02-12", diagnostics: {} } };
 }
-beforeEach(() => { vi.mocked(shannon.status).mockResolvedValue({configured: false}); clearAnalysisState("correlation"); apiMock.getCorrelationAnalysis.mockReset(); });
+beforeEach(() => { vi.mocked(shannon.status).mockResolvedValue({configured: false}); apiMock.getCorrelationAnalysis.mockReset(); });
 
 it("marks old results and rejects a late response after editing the query", async () => {
   apiMock.getCorrelationAnalysis.mockResolvedValueOnce(response("OLD"));

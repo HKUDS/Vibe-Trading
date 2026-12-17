@@ -33,6 +33,7 @@ import pandas as pd
 from backtest.loaders.base import cached_loader_fetch, label_intraday_bars, validate_date_range, validate_ohlc
 from backtest.loaders.registry import register
 from src.data_gateway.reads import availability_probe
+from src.utils.symbols import normalize_base
 
 logger = logging.getLogger(__name__)
 
@@ -124,16 +125,6 @@ def _ensure_initialized() -> bool:
     return ok
 
 
-def _to_query_base(code: str) -> str:
-    """``EUR/USD`` / ``EURUSD.FX`` → ``EURUSD`` (upper, separators stripped)."""
-    token = code.strip().upper()
-    if token.endswith(".FX"):
-        token = token[: -len(".FX")]
-    for separator in ("/", "-", "_", " "):
-        token = token.replace(separator, "")
-    return token
-
-
 def _resolve_broker_symbol(mt5: ModuleType, code: str) -> str | None:
     """Resolve a project code to one unambiguous broker symbol name.
 
@@ -141,7 +132,7 @@ def _resolve_broker_symbol(mt5: ModuleType, code: str) -> str | None:
     the normalized base, then suffix discovery via ``symbols_get(f"{base}*")``
     — multiple matches are refused, requiring an exact native symbol.
     """
-    base = _to_query_base(code)
+    base = normalize_base(code)
     raw = code.strip()
     for candidate in dict.fromkeys((raw, base)):  # ordered, deduped
         if candidate and mt5.symbol_info(candidate) is not None:

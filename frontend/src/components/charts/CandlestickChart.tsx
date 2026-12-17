@@ -4,9 +4,9 @@ import { cn } from "@/lib/utils";
 import { ChevronDown } from "lucide-react";
 import type { PriceBar, TradeMarker, IndicatorPoint } from "@/lib/api";
 import { calcMA, calcBOLL, calcMACD, calcRSI, calcKDJ, calcEMA } from "@/lib/indicators";
-import { getChartTheme } from "@/lib/chart-theme";
+import { crosshairTooltip, getChartTheme } from "@/lib/chart-theme";
 import { abbreviateNum } from "@/lib/formatters";
-import { echarts, CHART_GROUP, connectCharts } from "@/lib/echarts";
+import { mountChart } from "@/lib/chart-lifecycle";
 import { escapeHtml } from "@/lib/escapeHtml";
 import { useThemeDark } from "@/lib/theme-store";
 import { formatBarTime, useBarTimeMode } from "@/lib/barTime";
@@ -37,7 +37,7 @@ interface Props {
 
 export function CandlestickChart({ data, markers, indicators, height = 500 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const chartRef = useRef<ReturnType<typeof echarts.init> | null>(null);
+  const chartRef = useRef<ReturnType<typeof mountChart>["chart"] | null>(null);
   const [sub, setSub] = useState<Sub>("vol");
   const [range, setRange] = useState<Range>("ALL");
   const [overlays, setOverlays] = useState<Set<Overlay>>(new Set(["ma5", "ma20"]));
@@ -90,24 +90,10 @@ export function CandlestickChart({ data, markers, indicators, height = 500 }: Pr
   // Init chart instance — only on mount/unmount and dark mode change
   useEffect(() => {
     if (!containerRef.current || data.length === 0) return;
-    const chart = echarts.init(containerRef.current);
-    chart.group = CHART_GROUP;
-    connectCharts();
-    chartRef.current = chart;
-
-    let resizeFrame: number | null = null;
-    const ro = new ResizeObserver(() => {
-      if (resizeFrame !== null) cancelAnimationFrame(resizeFrame);
-      resizeFrame = requestAnimationFrame(() => {
-        resizeFrame = null;
-        chart.resize();
-      });
-    });
-    ro.observe(containerRef.current);
+    const mounted = mountChart(containerRef.current, true);
+    chartRef.current = mounted.chart;
     return () => {
-      ro.disconnect();
-      if (resizeFrame !== null) cancelAnimationFrame(resizeFrame);
-      chart.dispose();
+      mounted.dispose();
       chartRef.current = null;
     };
   }, [data.length === 0, dark]); // only re-init when going empty↔non-empty or theme changes
@@ -218,9 +204,7 @@ export function CandlestickChart({ data, markers, indicators, height = 500 }: Pr
     chart.setOption({
       backgroundColor: "transparent",
       tooltip: {
-        trigger: "axis", axisPointer: { type: "cross" },
-        backgroundColor: t.tooltipBg, borderColor: t.tooltipBorder,
-        textStyle: { color: t.tooltipText, fontSize: 11 },
+        ...crosshairTooltip(t),
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         formatter: (params: any) => {
           if (!Array.isArray(params) || !params.length) return "";

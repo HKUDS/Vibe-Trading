@@ -8,6 +8,7 @@ must stay importable and correct on any platform.
 from __future__ import annotations
 
 from src.live.mandate.model import AssetClass, InstrumentType
+from src.utils.symbols import normalize_base
 
 #: ISO-4217 codes accepted as halves of a spot forex pair. Deliberately
 #: EXCLUDES metals (XAU/XAG/XPT/XPD): metal symbols classify as CFD so the
@@ -24,21 +25,6 @@ _CURRENCIES: frozenset[str] = frozenset(
 #: Longest broker account-type suffix still treated as a suffix ("m", "z",
 #: "c", "raw", ".r", "micro" is NOT — 5 chars means a different instrument).
 _MAX_SUFFIX_LEN = 4
-
-
-def normalize_base(symbol: str) -> str:
-    """Collapse ``EUR/USD`` / ``eur-usd`` / ``EURUSD.FX`` to ``EURUSD``.
-
-    Uppercases and strips separators plus the project's ``.FX`` market tag.
-    Broker suffixes are preserved (``EURUSDm`` → ``EURUSDM``); stripping them
-    is :func:`split_suffix`'s job.
-    """
-    token = symbol.strip().upper()
-    if token.endswith(".FX"):
-        token = token[: -len(".FX")]
-    for separator in ("/", "-", "_", " "):
-        token = token.replace(separator, "")
-    return token
 
 
 def split_suffix(token: str) -> tuple[str, str]:

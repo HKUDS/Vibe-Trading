@@ -564,3 +564,22 @@ def test_yfinance_loader_caches_each_price_policy(monkeypatch, fake_duckdb, load
     assert strict["close"].tolist() == [1.2]
     assert signed["close"].tolist() == [1.2, -2.2]
     assert len(downloads) == 2
+
+
+@pytest.mark.parametrize("raw", [None, "", "   "])
+def test_positive_env_numbers_preserve_defaults_for_unset_values(monkeypatch, raw):
+    if raw is None:
+        monkeypatch.delenv("VT_TEST_NUMBER", raising=False)
+    else:
+        monkeypatch.setenv("VT_TEST_NUMBER", raw)
+    assert base.positive_env_int("VT_TEST_NUMBER", 8) == 8
+    assert base.positive_env_float("VT_TEST_NUMBER", 0.0) == 0.0
+
+
+def test_positive_env_numbers_preserve_exact_integers_and_fractional_budgets(monkeypatch):
+    count = 10 ** 400
+    monkeypatch.setenv("VT_TEST_NUMBER", str(count))
+    assert base.positive_env_int("VT_TEST_NUMBER", 8) == count
+    monkeypatch.setenv("VT_TEST_NUMBER", " 0.25 ")
+    assert base.positive_env_float("VT_TEST_NUMBER", 90.0) == 0.25
+    assert base.positive_env_int("VT_TEST_NUMBER", 8) == 8

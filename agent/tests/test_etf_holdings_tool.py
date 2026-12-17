@@ -1062,7 +1062,9 @@ class TestArgumentValidation:
         [(None, 25), (0, 1), (-5, 1), (10_000, 6000), ("30", 30), ("junk", 25)],
     )
     def test_top_n_is_clamped(self, value, expected):
-        assert etf._clamp(value, 25, etf._MAX_TOP_N) == expected
+        from src.tools._result_paging import clamp_limit
+
+        assert clamp_limit(value, default=25, maximum=etf._MAX_TOP_N) == expected
 
     def test_top_n_ceiling_clears_a_real_full_portfolio(self):
         # Measured on the live 2025 annual reports: 510500 → 541, 159845 → 1044,

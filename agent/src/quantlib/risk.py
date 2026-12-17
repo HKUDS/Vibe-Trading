@@ -252,19 +252,8 @@ def historical_cvar(
     return float(-tail.mean() * np.sqrt(horizon))
 
 
-def drawdown_series(equity: pd.Series | np.ndarray | Sequence[float]) -> pd.Series:
-    """Compute continuous percentage drawdown from running peak as a positive loss fraction.
-
-    Args:
-        equity: Net-value / equity series, strictly positive.
-
-    Returns:
-        A pandas Series of drawdown fractions in ``[0.0, 1.0)`` where 0.0 means
-        at peak and 0.25 means 25% below the running peak.
-
-    Raises:
-        ValueError: If ``equity`` is not 1-D, has no finite observations, or contains values <= 0.
-    """
+def _clean_equity(equity: pd.Series | np.ndarray | Sequence[float]) -> pd.Series:
+    """Keep finite positive equity observations and their original index."""
     if not isinstance(equity, pd.Series):
         array = np.asarray(equity, dtype=float)
         if array.ndim > 1:
@@ -280,7 +269,24 @@ def drawdown_series(equity: pd.Series | np.ndarray | Sequence[float]) -> pd.Seri
     values = series.to_numpy()
     if (values <= 0.0).any():
         raise ValueError("equity must be strictly positive to express drawdown as a fraction")
+    return series
 
+
+def drawdown_series(equity: pd.Series | np.ndarray | Sequence[float]) -> pd.Series:
+    """Compute continuous percentage drawdown from running peak as a positive loss fraction.
+
+    Args:
+        equity: Net-value / equity series, strictly positive.
+
+    Returns:
+        A pandas Series of drawdown fractions in ``[0.0, 1.0)`` where 0.0 means
+        at peak and 0.25 means 25% below the running peak.
+
+    Raises:
+        ValueError: If ``equity`` is not 1-D, has no finite observations, or contains values <= 0.
+    """
+    series = _clean_equity(equity)
+    values = series.to_numpy()
     running_peak = np.maximum.accumulate(values)
     dd = -(values / running_peak - 1.0)  # non-negative loss fraction
     return pd.Series(dd, index=series.index, name="drawdown")
@@ -346,22 +352,8 @@ def drawdown_distribution_analysis(
     Raises:
         ValueError: If ``equity`` is not 1-D, has no finite observations, or contains values <= 0.
     """
-    if not isinstance(equity, pd.Series):
-        array = np.asarray(equity, dtype=float)
-        if array.ndim > 1:
-            raise ValueError(f"equity must be 1-D, got shape {array.shape}")
-        series = pd.Series(array)
-    else:
-        series = equity.copy()
-
-    series = series.astype(float)
-    series = series[np.isfinite(series.to_numpy())]
-    if series.empty:
-        raise ValueError("equity contains no finite observation")
+    series = _clean_equity(equity)
     values = series.to_numpy()
-    if (values <= 0.0).any():
-        raise ValueError("equity must be strictly positive to express drawdown as a fraction")
-
     n = len(values)
     running_peak = np.maximum.accumulate(values)
     dd = -(values / running_peak - 1.0)
@@ -473,22 +465,8 @@ def max_drawdown_analysis(equity: pd.Series | np.ndarray | Sequence[float]) -> d
             observation, or any value is not strictly positive (a drawdown ratio
             is undefined at or below zero).
     """
-    if not isinstance(equity, pd.Series):
-        array = np.asarray(equity, dtype=float)
-        if array.ndim > 1:
-            # Flattening an (n, k) matrix concatenates unrelated curves into one
-            # nonsense path and reports a drawdown for it. _clean_returns
-            # already refuses this shape; refuse it here too.
-            raise ValueError(f"equity must be 1-D, got shape {array.shape}")
-        equity = pd.Series(array)
-    series = equity
-    series = series.astype(float)
-    series = series[np.isfinite(series.to_numpy())]
-    if series.empty:
-        raise ValueError("equity contains no finite observation")
+    series = _clean_equity(equity)
     values = series.to_numpy()
-    if (values <= 0.0).any():
-        raise ValueError("equity must be strictly positive to express drawdown as a fraction")
 
     running_peak = np.maximum.accumulate(values)
     drawdown = values / running_peak - 1.0  # <= 0 everywhere

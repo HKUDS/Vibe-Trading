@@ -12,7 +12,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from src.config.accessor import get_env_config
-from src.tools.report_cells import optional_float as _to_float
+from src.utils.numeric import optional_float as _to_float
 
 _TUSHARE_TOKEN_PLACEHOLDERS = {"", "your-tushare-token"}
 

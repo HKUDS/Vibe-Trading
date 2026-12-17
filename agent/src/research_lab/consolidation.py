@@ -12,7 +12,8 @@ from src.paper.fees import decimal, money
 from src.paper.fx import _rates
 from src.paper.ledger import Ledger
 from src.paper.prices import normalize
-from src.research_lab.execution import digest, source_run
+from src.research_lab.execution import source_run
+from src.utils.file_hash import file_sha256
 from src.research_lab.provenance import _file, evidence_json
 
 
@@ -188,5 +189,5 @@ def consolidate(trial, pin, others, reporting):
         local_pnl=float(money(pnl)),
         fx_pnl=float(money(fx)),
         account_pins=[a[3] for a in accounts],
-        sha256=digest(path),
+        sha256=file_sha256(path),
     )

@@ -43,15 +43,6 @@ def get_runtime_subdir(name: str) -> Path:
     return p
 
 
-def validate_resolved_url(url: str, *, allow_loopback: bool = False) -> tuple[bool, str]:
-    """Validate a URL then resolve and check its IP addresses.
-
-    Thin wrapper around :func:`validate_url_target` for callers that want
-    the same behavior under a legacy name.
-    """
-    return validate_url_target(url, allow_loopback=allow_loopback)
-
-
 def is_path_within(path: str | Path, root: str | Path) -> bool:
     """Check whether *path* resides within *root* directory."""
     try:
@@ -227,3 +218,15 @@ def _is_private(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     is called — that allowance is evaluated before this function runs.
     """
     return not addr.is_global or addr.is_multicast
+
+
+# Replace unsafe characters with "_", keep Chinese and common safe punctuation.
+_SAFE_NAME_RE = re.compile(r"[^\w.\-()\[\]（）【】\u4e00-\u9fff]+", re.UNICODE)
+
+
+def _sanitize_filename(name: str) -> str:
+    """Sanitize filename to avoid traversal and problematic chars."""
+    name = (name or "").strip()
+    name = Path(name).name
+    name = _SAFE_NAME_RE.sub("_", name).strip("._ ")
+    return name

@@ -592,7 +592,7 @@ def compute_evidence_for_run(
         coverage_days = coverage_days_from_ranges(date_ranges)
         quality = classify_quality(trades_in_regime, coverage_days)
         warnings = build_warnings(
-            trades_in_regime, coverage_days, breakeven, quality, cost_sensitive
+            trades_in_regime, coverage_days, breakeven, cost_sensitive
         )
         if breakeven_caveat is not None:
             warnings = (*warnings, breakeven_caveat)

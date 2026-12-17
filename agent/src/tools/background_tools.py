@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from src.tools.tool_errors import status_error
 from src.agent.tools import BaseTool
 from src.data_gateway.guidance import SHELL_DATA_GUIDANCE
 from src.tools._shell_safety import broad_python_kill_error
@@ -469,10 +470,7 @@ class BackgroundManager:
         """
         safety_error = broad_python_kill_error(command)
         if safety_error:
-            return json.dumps(
-                {"status": "error", "error": safety_error},
-                ensure_ascii=False,
-            )
+            return status_error(safety_error)
 
         if self._sandbox is not None and self._sandbox.enabled:
             try:

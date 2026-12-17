@@ -6,11 +6,11 @@ keyed on tool field names, never on natural language.
 
 from __future__ import annotations
 
+from src.utils.file_hash import file_sha256
 from src.product.tool_results import ARCHIVE_MANIFEST
 
 import contextlib
 import csv
-import hashlib
 import json
 import math
 import re
@@ -260,7 +260,7 @@ def _artifact_ref(path: Path, root: Path) -> str:
 def _file_sha256(path: Path) -> str | None:
     """Hex SHA-256 of a file's bytes, or None when it cannot be read."""
     try:
-        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        return file_sha256(Path(path))
     except OSError:
         return None
 

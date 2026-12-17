@@ -10,7 +10,8 @@ from typing import Any
 from src.portfolio.compatibility import partial_valuation_basis
 from src.portfolio.fx import DISPLAY_RATE_CURRENCIES
 from src.portfolio.imports import aware_time
-from src.portfolio.normalization import _number, listing_symbol
+from src.portfolio.normalization import listing_symbol
+from src.portfolio.wire import wire_number
 
 _ZERO = Decimal(0)
 
@@ -67,7 +68,7 @@ def checked_lot(row, rates):
         price = _decimal(row["market_price"])
         units = _decimal(row["quantity"])
         if (row["priced"] is not True or price <= 0
-                or _decimal(row["market_value_usd"]) != _decimal(_number(units * price / rate))):
+                or _decimal(row["market_value_usd"]) != _decimal(wire_number(units * price / rate))):
             raise ValueError
         return units, price, rate
     except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
@@ -217,7 +218,7 @@ def checked_display_rate(snapshot):
         rate = reporting_rate(snapshot, snapshot.get("display_currency", "USD"))
         totals = snapshot["totals"]
         if (_decimal(snapshot["fx"]["rates"]["USD"]) != 1
-                or _decimal(totals["display"]) != _decimal(_number(_decimal(totals["usd"]) * rate))):
+                or _decimal(totals["display"]) != _decimal(wire_number(_decimal(totals["usd"]) * rate))):
             raise ValueError
         return rate
     except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
@@ -468,7 +469,7 @@ def reporting_rate(snapshot, currency):
             if snapshot.get("display_currency") == currency:
                 fields.append("display")
             if fields:
-                expected = _decimal(_number(_decimal(totals["usd"]) * rate))
+                expected = _decimal(wire_number(_decimal(totals["usd"]) * rate))
                 if any(_decimal(totals[field]) != expected for field in fields):
                     raise ValueError
         return rate

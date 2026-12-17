@@ -141,17 +141,6 @@ class RunStatus(str, Enum):
     cancelled = "cancelled"
 
 
-class WorkerStatus(str, Enum):
-    """Terminal status a worker returns."""
-
-    completed = "completed"
-    failed = "failed"
-    timeout = "timeout"
-    token_limit = "token_limit"
-    incomplete = "incomplete"
-    cancelled = "cancelled"
-
-
 class SwarmAgentSpec(BaseModel):
     """Role definition for a single agent in a Swarm."""
 
@@ -326,19 +315,3 @@ class SwarmRun(BaseModel):
     # The session that started the run, so a project save can cite it (#2518).
     session_id: str | None = None
     kind: str | None = None
-
-
-class WorkerResult(BaseModel):
-    """Return value after worker execution completes."""
-
-    status: WorkerStatus
-    summary: str
-    artifact_paths: list[str] = Field(default_factory=list)
-    iterations: int = 0
-    error: str | None = None
-    input_tokens: int = 0
-    output_tokens: int = 0
-    cache_read_tokens: int = 0
-    cache_creation_tokens: int = 0
-    token_source: str | None = None
-    content_filter_warnings: list[str] = Field(default_factory=list)

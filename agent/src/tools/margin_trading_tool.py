@@ -14,15 +14,16 @@ reuse). No credentials are required; the endpoint is read-only public data.
 
 from __future__ import annotations
 
-import json
 import logging
 from typing import Any
 
 from backtest.loaders import eastmoney_client
+from src.tools.tool_errors import tool_error as _err
 from src.agent.tools import BaseTool
 from src.data_gateway.reads import public_data_read
+from src.utils.json_values import dump_market_result
 from src.tools import tushare_fallbacks
-from src.tools.report_cells import optional_float as _to_float
+from src.utils.numeric import optional_float as _to_float
 
 logger = logging.getLogger(__name__)
 
@@ -112,11 +113,6 @@ def _normalize_row(raw: dict[str, Any]) -> dict[str, Any]:
     return row
 
 
-def _err(message: str) -> str:
-    """Serialize a failure envelope."""
-    return json.dumps({"ok": False, "error": message}, ensure_ascii=False)
-
-
 class MarginTradingTool(BaseTool):
     """Fetch daily A-share margin-financing / short-selling balances."""
 
@@ -197,7 +193,7 @@ class MarginTradingTool(BaseTool):
                     f"Eastmoney margin request failed: {exc}; "
                     f"tushare fallback failed: {fallback_exc}"
                 )
-            return json.dumps(
+            return dump_market_result(
                 {
                     "ok": True,
                     "market": "a_share",
@@ -205,7 +201,6 @@ class MarginTradingTool(BaseTool):
                     "warnings": [f"eastmoney failed ({exc}); used tushare fallback"],
                     "data": fallback_data,
                 },
-                ensure_ascii=False,
             )
 
         rejection = eastmoney_client.datacenter_rejection(payload)
@@ -225,7 +220,7 @@ class MarginTradingTool(BaseTool):
                     f"No margin-trading data returned for {code}: {eastmoney_said}. "
                     f"Tushare fallback failed: {fallback_exc}"
                 )
-            return json.dumps(
+            return dump_market_result(
                 {
                     "ok": True,
                     "market": "a_share",
@@ -233,18 +228,16 @@ class MarginTradingTool(BaseTool):
                     "warnings": [f"{eastmoney_said}; used tushare fallback"],
                     "data": fallback_data,
                 },
-                ensure_ascii=False,
             )
 
         rows = [_normalize_row(item) for item in data if isinstance(item, dict)]
         rows = rows[:days]
 
-        return json.dumps(
+        return dump_market_result(
             {
                 "ok": True,
                 "market": "a_share",
                 "source": "eastmoney",
                 "data": {"code": code, "rows": rows},
             },
-            ensure_ascii=False,
         )

@@ -3,7 +3,7 @@ import type {
   OptionsStrategyCompareRequest,
   OptionsStrategyCompareResponse,
 } from "./options";
-import { assertFiniteNumbers, csvText } from "./exportUtils";
+import { assertFiniteNumbers, renderCsvRow } from "./exportUtils";
 
 export const OPTIONS_STRATEGY_COMPARISON_FORMAT = "vibe-options-strategy-comparison-v1";
 
@@ -112,13 +112,6 @@ function validateComparison(
   return pair;
 }
 
-function renderRow(row: CsvRow): string {
-  return CSV_COLUMNS.map((column) => {
-    const value = row[column];
-    return typeof value === "number" ? String(value) : csvText(value ?? "");
-  }).join(",");
-}
-
 export function buildOptionsStrategyComparisonJson(
   request: OptionsStrategyCompareRequest,
   result: OptionsStrategyCompareResponse,
@@ -189,6 +182,6 @@ export function buildOptionsStrategyComparisonCsv(
 
   return `${String.fromCharCode(0xfeff)}${[
     CSV_COLUMNS.join(","),
-    ...rows.map(renderRow),
+    ...rows.map((row) => renderCsvRow(CSV_COLUMNS, row)),
   ].join("\n")}\n`;
 }

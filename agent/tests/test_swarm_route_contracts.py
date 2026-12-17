@@ -12,6 +12,7 @@ import src.api.desk_run_routes as desk_run_routes
 from src.run_store.models import RunStatus, SwarmEvent, SwarmRun, SwarmTask, TaskStatus
 from src.run_store.store import SwarmStore
 from src.run_store.task_store import TaskStore
+from src.config.accessor import reset_env_config
 
 
 @pytest.fixture
@@ -19,7 +20,8 @@ def swarm_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SwarmStore:
     """Route the process-wide swarm endpoint at an isolated on-disk store."""
     store = SwarmStore(base_dir=tmp_path / "runs")
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
-    monkeypatch.setattr(api_server, "_API_KEY", "")
+    monkeypatch.delenv("VIBE_TRADING_API_KEY", raising=False)
+    reset_env_config()
     monkeypatch.setattr(desk_run_routes, "_get_run_store", lambda: store)
     return store
 

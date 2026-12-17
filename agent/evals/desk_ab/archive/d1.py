@@ -16,6 +16,9 @@ from ..run_arms import ArmResult, UnsettledUsage
 from ..snapshot import _json, _read, _write
 
 REVISION = "46d1e0808"
+# Archived tools import backtest loaders. Without them the editable installation
+# supplies today's loaders alongside the archived src package.
+ARCHIVE_PATHS = ("agent/src", "agent/evals", "agent/backtest")
 # The worker imports both src and evals from the archived worktree. Its meter
 # writes locally; the parent has already reserved D1's full maximum.
 _ARCHIVE_INIT = """
@@ -207,7 +210,7 @@ def plan_d1(worktree, cases, maximum):
     if worktree is not None:
         return read_plan(verify_d1_worktree(worktree))
     packed = subprocess.run(
-        ["git", "--no-lazy-fetch", "archive", REVISION, "agent/src", "agent/evals"],
+        ["git", "--no-lazy-fetch", "archive", REVISION, *ARCHIVE_PATHS],
         cwd=Path(__file__).resolve().parents[4], capture_output=True, check=False,
     )
     if packed.returncode:

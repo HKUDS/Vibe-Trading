@@ -18,10 +18,9 @@ modulo the cross-sectional z-score wrapper used for long-short ranking.
 """
 from __future__ import annotations
 
-import numpy as np
 import pandas as pd
 
-from src.factors.base import safe_div
+from src.factors.base import safe_div, zscore
 
 __alpha_meta__ = {
     'id': 'academic_carhart_mom',
@@ -44,15 +43,6 @@ __alpha_meta__ = {
 }
 
 
-def _cross_sectional_zscore(df: pd.DataFrame) -> pd.DataFrame:
-    """Per-row z-score: (x - row_mean) / row_std; zero/NaN std rows -> NaN."""
-    mean = df.mean(axis=1, skipna=True)
-    std = df.std(axis=1, ddof=1, skipna=True)
-    centered = df.sub(mean, axis=0)
-    result = centered.div(std.where(std > 0), axis=0)
-    return result.replace([np.inf, -np.inf], np.nan)
-
-
 def compute(panel: dict[str, pd.DataFrame]) -> pd.DataFrame:
     """Return skip-month (12m-1m) return z-score (Carhart UMD).
 
@@ -67,4 +57,4 @@ def compute(panel: dict[str, pd.DataFrame]) -> pd.DataFrame:
     """
     close = panel['close']
     skip_month_return = safe_div(close.shift(21) - close.shift(252), close.shift(252))
-    return _cross_sectional_zscore(skip_month_return)
+    return zscore(skip_month_return)

@@ -360,16 +360,8 @@ def run_bench(
                 f"needs at least {MIN_OBSERVATIONS} to mean anything"
             )
 
-    if costs is not None:
-        from src.factors.cost_replay import CostScenario, replay_leader
-
-        try:
-            universe_meta["cost_replay"] = replay_leader(
-                reg, rows_by_ir, panel, universe, CostScenario.model_validate(costs)
-            )
-        except (KeyError, RuntimeError, ValueError) as exc:
-            entry.update(status="error", error=f"Cost replay failed: {exc}")
-            return entry
+    if not bench_core.attach_cost_replay(entry, universe_meta, reg, rows_by_ir, panel, universe, costs):
+        return entry
 
     entry.update(
         {

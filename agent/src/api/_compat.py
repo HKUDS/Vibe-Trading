@@ -1,6 +1,6 @@
 """Shared monkeypatch compatibility layer for extracted API modules.
 
-Tests monkeypatch ``api_server._API_KEY`` (and similar).  Route modules
+Tests monkeypatch ``api_server._default_gateway_ips`` (and similar).  Route modules
 resolve dependencies via ``sys.modules["api_server"]``, so the patched
 value lives on the *host* module, not on the extracted module.
 """

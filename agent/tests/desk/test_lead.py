@@ -19,7 +19,7 @@ from .scripted_wire import ScriptedWire
 from src.agent.runtime import AgentRuntime
 from src.agent.tools import BaseTool, ToolRegistry
 from src.api import state
-from src.config.accessor import get_env_config
+from src.config.accessor import get_env_config, reset_env_config
 from src.desk import lead, playbook
 from src.desk.contracts import DEFAULT_BUDGET_PROFILE, Allocation
 from src.desk.definitions import load_definition_document
@@ -1924,8 +1924,9 @@ def test_desk_sse_drains_finished_event_before_publishing_done(sandbox, monkeypa
 
     monkeypatch.setattr(SwarmStore, "_atomic_write", write)
     monkeypatch.setattr(desk_run_routes, "_get_run_store", lambda: sandbox)
-    monkeypatch.setattr(api_server, "_API_KEY", "")
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
+    monkeypatch.delenv("VIBE_TRADING_API_KEY", raising=False)
+    reset_env_config()
     _provider(monkeypatch, lambda *_: _answer("Report body."))
     run_id = lead.start_desk_run(_playbook(), as_of=None, budget=lead.RunBudget())
 

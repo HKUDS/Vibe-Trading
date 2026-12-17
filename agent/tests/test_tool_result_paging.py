@@ -89,6 +89,18 @@ class TestFitRecords:
         assert payload["paging"]["next_offset"] is None
         assert len(payload["rows"]) == 2
 
+    def test_nonfinite_observations_keep_page_position_and_count_toward_size(self):
+        records = [{"v": float("inf")}, {"v": 0, "label": "x" * 100}]
+        whole = fit_records(records, 0, self._build)
+        page = json.loads(whole)
+        assert page["rows"] == [{"v": None}, records[1]]
+        assert page["complete"] is False
+        assert page["paging"]["complete"] is True
+        first = fit_records(records, 0, self._build, limit=len(whole) - 1)
+        assert len(first) < len(whole)
+        assert json.loads(first)["paging"]["next_offset"] == 1
+        assert json.loads(fit_records(records, 1, self._build))["rows"] == records[1:]
+
     def test_a_large_set_pages_and_reports_the_total(self):
         records = [{"i": i, "pad": "y" * 400} for i in range(100)]
 

@@ -1,3 +1,4 @@
+import { downloadBlob } from "@/lib/download";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CandlestickChart, Download, Loader2 } from "lucide-react";
@@ -138,14 +139,7 @@ export function OptionsLab() {
       const json = format === "json";
       const content = json ? buildOptionsAnalysisJson(resultRequest, result) : buildOptionsScenarioCsv(result, resultRequest);
       const blob = new Blob([content], { type: json ? "application/json;charset=utf-8" : "text/csv;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = json ? "options-analysis.json" : "options-scenarios.csv";
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(url);
+      downloadBlob(blob, json ? "options-analysis.json" : "options-scenarios.csv");
     } catch (e) {
       setError(e instanceof Error ? e.message : t("options.errorGeneric"));
     }

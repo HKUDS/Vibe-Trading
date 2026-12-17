@@ -134,6 +134,31 @@ def _validate_row_for_write(row: EvidenceRow) -> None:
             )
 
 
+def _row_values(row: EvidenceRow) -> tuple:
+    """Bind one evidence row in the column order of _INSERT_SQL."""
+    return (
+        row.strategy_id,
+        row.regime,
+        row.trades_in_regime,
+        row.position_size,
+        row.return_in_regime,
+        row.benchmark_in_regime,
+        row.excess_in_regime,
+        row.sharpe_in_regime,
+        row.max_drawdown_in_regime,
+        json.dumps(list(row.date_ranges), ensure_ascii=False),
+        row.breakeven_fee_bps,
+        1 if row.cost_sensitive else 0,
+        row.evidence_quality,
+        json.dumps(list(row.warnings), ensure_ascii=False),
+        row.last_verified,
+        row.evidence_stage,
+        row.provenance,
+        row.regime_definition,
+        row.definition_sha256,
+    )
+
+
 class EvidenceStore:
     """Persistent store of (strategy, regime) evidence rows.
 
@@ -222,30 +247,7 @@ class EvidenceStore:
         with self._connect() as conn:
             for row in rows:
                 _validate_row_for_write(row)
-                conn.execute(
-                    _INSERT_SQL,
-                    (
-                        row.strategy_id,
-                        row.regime,
-                        row.trades_in_regime,
-                        row.position_size,
-                        row.return_in_regime,
-                        row.benchmark_in_regime,
-                        row.excess_in_regime,
-                        row.sharpe_in_regime,
-                        row.max_drawdown_in_regime,
-                        json.dumps(list(row.date_ranges), ensure_ascii=False),
-                        row.breakeven_fee_bps,
-                        1 if row.cost_sensitive else 0,
-                        row.evidence_quality,
-                        json.dumps(list(row.warnings), ensure_ascii=False),
-                        row.last_verified,
-                        row.evidence_stage,
-                        row.provenance,
-                        row.regime_definition,
-                        row.definition_sha256,
-                    ),
-                )
+                conn.execute(_INSERT_SQL, _row_values(row))
                 count += 1
         return count
 
@@ -286,30 +288,7 @@ class EvidenceStore:
                 conn.executemany(f"DELETE FROM {self.TABLE} WHERE strategy_id = ?",
                                  [(sid,) for sid in strategy_ids])
             for row in materialized:
-                conn.execute(
-                    _INSERT_SQL,
-                    (
-                        row.strategy_id,
-                        row.regime,
-                        row.trades_in_regime,
-                        row.position_size,
-                        row.return_in_regime,
-                        row.benchmark_in_regime,
-                        row.excess_in_regime,
-                        row.sharpe_in_regime,
-                        row.max_drawdown_in_regime,
-                        json.dumps(list(row.date_ranges), ensure_ascii=False),
-                        row.breakeven_fee_bps,
-                        1 if row.cost_sensitive else 0,
-                        row.evidence_quality,
-                        json.dumps(list(row.warnings), ensure_ascii=False),
-                        row.last_verified,
-                        row.evidence_stage,
-                        row.provenance,
-                        row.regime_definition,
-                        row.definition_sha256,
-                    ),
-                )
+                conn.execute(_INSERT_SQL, _row_values(row))
                 count += 1
         return count
 

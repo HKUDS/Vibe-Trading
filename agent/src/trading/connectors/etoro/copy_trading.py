@@ -10,6 +10,8 @@ from typing import Any
 
 from src.trading.order_terms import write_profile_error
 from src.trading.connectors.etoro.client import (
+    _base_payload,
+    _error,
     COPY_TRADING_PAPER_UNSUPPORTED,
     EtoroAPIError,
     EtoroConfig,
@@ -20,18 +22,6 @@ from src.trading.connectors.etoro.client import (
 # ``COPY_TRADING_PAPER_UNSUPPORTED`` is defined beside ``copy_root``, which is
 # what structurally enforces it; service.py still imports it from here.
 _REFERENCE_ID_RE = re.compile(r"^[A-Za-z0-9._~-]{1,35}$")
-
-
-def _base(cfg: EtoroConfig) -> dict[str, Any]:
-    return {
-        "profile": cfg.profile,
-        "environment": cfg.environment,
-        "paper_guard": "path_separated_key_bound",
-    }
-
-
-def _error(cfg: EtoroConfig, message: str, **extra: Any) -> dict[str, Any]:
-    return {"status": "error", "error": message, **_base(cfg), **extra}
 
 
 def _reject_copy_on_paper(cfg: EtoroConfig) -> dict[str, Any] | None:
@@ -74,7 +64,7 @@ def copy_precheck(
     except EtoroAPIError as exc:
         return _error(cfg, str(exc), request_id=req_id)
 
-    return {"status": "ok", **_base(cfg), "request_id": req_id, "result": payload}
+    return {"status": "ok", **_base_payload(cfg), "request_id": req_id, "result": payload}
 
 
 def copy_start_or_adjust(
@@ -149,7 +139,7 @@ def copy_poll(
                     completed=state in ("completed", "failed", "succeeded"))
     if state in ("unknown", "failed"):
         return _error(cfg, "Check the copy operation in eToro before retrying.", **metadata)
-    return {"status": "ok", **_base(cfg), **metadata, "result": payload}
+    return {"status": "ok", **_base_payload(cfg), **metadata, "result": payload}
 
 
 def copy_close(
@@ -244,7 +234,7 @@ def _copy_receipt(cfg, payload, request_id, **expected):
                 tokens.add(token)
     if len(tokens) != 1:
         return unknown
-    return {"status": "ok", **_base(cfg), "request_id": request_id, "token": tokens.pop(),
+    return {"status": "ok", **_base_payload(cfg), "request_id": request_id, "token": tokens.pop(),
             "execution_confirmed": False, **expected}
 
 

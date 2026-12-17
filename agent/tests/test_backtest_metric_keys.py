@@ -78,7 +78,7 @@ def test_daily_engine_matrix_covers_all_concrete_market_engines():
 @pytest.mark.parametrize(("engine_name", "codes", "overrides", "extras"), _CASES)
 def test_daily_engine_outputs_respect_the_metric_contract(engine_name, codes, overrides, extras, tmp_path):
     config = _config(codes, **overrides)
-    engine = _select_market_engine(config["source"], config, codes)
+    engine = _select_market_engine(config, codes)
     assert type(engine).__name__ == engine_name
     output = engine.run_backtest(config, _AutoLoader(_frames(codes)), _LongSignal(), tmp_path)
     assert DAILY_METRIC_DEFAULTS.keys() | extras <= output.keys() <= METRIC_KEY_CONDITIONS.keys()
@@ -101,7 +101,7 @@ def test_strict_perpetual_contract_includes_metrics_written_during_artifact_emis
                                 '"maintenance_rate":0.004,"cumulative_maintenance_amount":0}]',
         "maintenance_bracket_version": "fixture-v1", "volume": 1_000_000,
     }, index=dates)
-    engine = _select_market_engine(config["source"], config, [code])
+    engine = _select_market_engine(config, [code])
     output = engine.run_backtest(config, _AutoLoader({code: bars}), _LongSignal(), tmp_path)
     assert output.keys() <= METRIC_KEY_CONDITIONS.keys()
     assert set(pd.read_csv(tmp_path / "artifacts" / "metrics.csv")) <= METRIC_KEY_CONDITIONS.keys()
@@ -129,7 +129,7 @@ def test_options_engine_outputs_respect_the_metric_contract(margin_enabled, tmp_
 def test_undeclared_engine_output_fails_before_a_run_card_is_published(tmp_path, monkeypatch):
     codes = ["AAPL.US"]
     config = _config(codes)
-    engine = _select_market_engine(config["source"], config, codes)
+    engine = _select_market_engine(config, codes)
     monkeypatch.setattr(engine, "_engine_diagnostics", lambda: {"new_undeclared_metric": 99})
     with pytest.raises(ValueError, match="Undeclared backtest metrics: new_undeclared_metric"):
         engine.run_backtest(config, _AutoLoader(_frames(codes)), _LongSignal(), tmp_path)

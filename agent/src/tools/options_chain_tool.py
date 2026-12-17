@@ -5,11 +5,13 @@ No live-execution capability is exposed by this tool.
 """
 
 from __future__ import annotations
+
 import json
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Optional
 
+from src.tools.tool_errors import tool_error as _error
 from src.agent.tools import BaseTool
 
 _MAX_CONTRACTS_PER_SIDE = 60
@@ -150,8 +152,3 @@ def _coerce_expiration(value: Any) -> Optional[int]:
         return result if result > 0 else None
     except (TypeError, ValueError, OverflowError):
         return None
-
-
-def _error(message: str) -> str:
-    """Render a validation failure without starting gateway workers."""
-    return json.dumps({"ok": False, "error": message}, ensure_ascii=False)

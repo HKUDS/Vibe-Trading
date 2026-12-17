@@ -4,12 +4,6 @@ from __future__ import annotations
 from cli.commands import common
 from cli.commands import connectors
 
-def _authorize_timeout_seconds() -> float:
-    """Resolve the OAuth authorize handshake deadline in seconds."""
-    raw = common.get_env_config().agent_tuning.vibe_live_authorize_timeout_s
-    return float(raw) if raw and raw > 0 else float(_LIVE_AUTHORIZE_INIT_TIMEOUT_SECONDS)
-
-
 def _live_api_base() -> str:
     """Return the base URL of the running API server for runner-control calls."""
     return common.get_env_config().api.vibe_trading_api_url.rstrip("/")
@@ -138,27 +132,9 @@ def cmd_live_authorize(broker: str) -> int:
         "once the broker redirects back.[/dim]"
     )
     try:
-        from src.tools.mcp import build_mcp_tool_wrappers
+        from src.tools.mcp import authorization_config, build_mcp_tool_wrappers
 
-        # Raise both timeouts so lazy OAuth discovery can finish a multi-minute sign-in.
-        authorize_timeout = _authorize_timeout_seconds()
-        if hasattr(server_config, "model_copy"):
-            updates: dict[str, float] = {}
-            configured_init_timeout = getattr(server_config, "init_timeout", None)
-            if (
-                configured_init_timeout is None
-                or float(configured_init_timeout) < authorize_timeout
-            ):
-                updates["init_timeout"] = authorize_timeout
-            configured_tool_timeout = getattr(server_config, "tool_timeout", None)
-            if (
-                configured_tool_timeout is None
-                or float(configured_tool_timeout) < authorize_timeout
-            ):
-                updates["tool_timeout"] = authorize_timeout
-            if updates:
-                server_config = server_config.model_copy(update=updates)
-
+        server_config = authorization_config(server_config)
         # A retry would start a new callback server and orphan the user’s OAuth sign-in (#259).
         tools = build_mcp_tool_wrappers(
             key, server_config, max_list_tools_attempts=1
@@ -510,5 +486,3 @@ def _live_profile_connector(
     return common.EXIT_SUCCESS, profile.connector
 
 _DEFAULT_LIVE_BROKER = "robinhood"
-_LIVE_AUTHORIZE_INIT_TIMEOUT_SECONDS = 300.0
-_LIVE_AUTHORIZE_TIMEOUT_ENV = "VIBE_LIVE_AUTHORIZE_TIMEOUT_SECONDS"

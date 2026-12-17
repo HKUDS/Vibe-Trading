@@ -29,7 +29,7 @@ from src.paper.prices import Instrument
 from src.paper.settle import _process
 from src.paper.strategy import Strategy, evaluate_strategy, read_binding
 from src.research_lab.consolidation import _account
-from src.research_lab.execution import digest
+from src.utils.file_hash import file_sha256
 from src.research_lab.provenance import evidence_json, _file
 
 
@@ -599,5 +599,5 @@ def shared_replay(trial, runs, reporting, *, ledger=None, through=None, fetch_fx
         conversions=conversions,
         total_return=float(nav / initial - 1),
         account_pins=[pin for _, pin in runs],
-        sha256=digest(path),
+        sha256=file_sha256(path),
     )

@@ -1,7 +1,8 @@
+import "@/tests/isolateAnalysisState";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { AlphaZoo } from "../AlphaZoo";
-import { clearAnalysisState } from "@/hooks/useAnalysisState";
+
 const mock = vi.hoisted(() => ({ job: vi.fn(), submit: vi.fn(), list: vi.fn(), detail: vi.fn(), readiness: vi.fn(), setFormError: vi.fn() }));
 vi.mock("@/hooks/useAlphaJob", () => ({ useAlphaJob: mock.job }));
 vi.mock("@/hooks/useChartLifecycle", () => ({ useChartLifecycle: vi.fn() }));
@@ -10,7 +11,6 @@ const READINESS = { universes: { csi300: { ready: false, reason: "tushare_token_
 const SINGLE_ASSET = "BTC-USDT (Crypto) is one asset; cross-sectional IC needs a stock universe. Choose one of the stock universes.";
 const COMPARE_DRAFT = "alpha-compare:alpha101_001, alpha101_002";
 beforeEach(() => {
-  for (const key of ["alpha-bench:alpha101:alpha101_001", "alpha-bench:alpha101:", "alpha-browse", COMPARE_DRAFT]) clearAnalysisState(key);
   vi.clearAllMocks();
   mock.readiness.mockResolvedValue(READINESS);
   mock.list.mockResolvedValue({ status: "ok", alphas: [], total: 0, returned: 0, truncated: false });

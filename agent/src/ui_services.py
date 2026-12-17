@@ -14,6 +14,7 @@ from __future__ import annotations
 from src.tools.path_utils import FileRoots
 
 from src.config.accessor import get_env_config
+from src.utils.numeric import optional_float
 
 import csv
 import json
@@ -338,8 +339,8 @@ def build_trade_markers(
                 "timestamp": timestamp,
                 "code": row.get("code"),
                 "side": side,
-                "price": _safe_float(row.get("price")),
-                "qty": _safe_float(row.get("qty")),
+                "price": optional_float(row.get("price")),
+                "qty": optional_float(row.get("qty")),
                 "reason": row.get("reason"),
                 "text": f"{side} {row.get('code') or ''}".strip(),
             }
@@ -604,23 +605,6 @@ def build_run_analysis(
         "trade_markers": build_trade_markers(trades, selected_symbols or None, price_rows),
         "run_logs": [] if stored_only else collect_run_logs(run_dir),
     }
-
-
-def _safe_float(value: Any) -> Optional[float]:
-    """Convert values to floats without raising.
-
-    Args:
-        value: Value to convert.
-
-    Returns:
-        A float or ``None`` when conversion fails.
-    """
-    try:
-        if value is None or value == "":
-            return None
-        return float(value)
-    except (TypeError, ValueError):
-        return None
 
 
 def _compute_fetch_start_date(run_dir: Path, start_date: str) -> str:

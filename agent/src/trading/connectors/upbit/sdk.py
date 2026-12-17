@@ -13,7 +13,7 @@ simulated locally against a live ticker price and never reaches Upbit.
 
 from __future__ import annotations
 
-from src.trading.connectors._shared import save_private_config
+from src.trading.connectors._shared import save_private_config, build_connector_config, override_payload
 import hashlib
 import json
 import re
@@ -30,6 +30,7 @@ import requests
 
 from src.config.paths import get_runtime_root
 from src.trading.crypto_reads import valid_bars, valid_price, valid_spot_quote, valid_ticker_time
+from src.utils.json_values import finite_float
 
 CONFIG_FILENAME = "upbit.json"
 
@@ -113,13 +114,7 @@ class UpbitConfig:
         profile: str | None = None,
     ) -> "UpbitConfig":
         """Return a copy with CLI/tool overrides applied."""
-        payload = asdict(self)
-        if access_key is not None:
-            payload["access_key"] = access_key
-        if secret_key is not None:
-            payload["secret_key"] = secret_key
-        if profile is not None:
-            payload["profile"] = profile
+        payload = override_payload(self, access_key=access_key, secret_key=secret_key, profile=profile)
         return UpbitConfig.from_mapping(payload)
 
     @property
@@ -139,17 +134,9 @@ def build_config(
     overrides: Mapping[str, Any] | None = None,
 ) -> "UpbitConfig":
     """Resolve config: saved file ← profile defaults ← CLI overrides."""
-    base = asdict(load_config())
-    for key, value in dict(profile_config or {}).items():
-        if value is not None:
-            base[key] = value
-    cfg = UpbitConfig.from_mapping(base)
-    clean = {
-        k: v
-        for k, v in dict(overrides or {}).items()
-        if k in _OVERRIDE_KEYS and v not in (None, "")
-    }
-    return cfg.with_overrides(**clean) if clean else cfg
+    return build_connector_config(
+        load_config(), UpbitConfig.from_mapping, _OVERRIDE_KEYS, profile_config, overrides
+    )
 
 
 def config_path() -> Path:
@@ -599,21 +586,23 @@ def place_order(
     has_notional = notional is not None
     if has_qty == has_notional:
         return {"status": "error", "error": "provide exactly one of quantity or notional"}
-    if has_qty and float(quantity) <= 0:  # type: ignore[arg-type]
-        return {"status": "error", "error": "quantity must be positive"}
-    if has_notional and float(notional) <= 0:  # type: ignore[arg-type]
-        return {"status": "error", "error": "notional must be positive"}
-
-    if type_token == "limit" and limit_price is None:
-        return {"status": "error", "error": "limit order requires limit_price"}
+    qty = finite_float(quantity) if has_qty else None
+    spend = finite_float(notional) if has_notional else None
+    if has_qty and (isinstance(quantity, bool) or qty is None or qty <= 0):
+        return {"status": "error", "error": "quantity must be a finite positive number"}
+    if has_notional and (isinstance(notional, bool) or spend is None or spend <= 0):
+        return {"status": "error", "error": "notional must be a finite positive number"}
+    limit = finite_float(limit_price) if type_token == "limit" else None
+    if type_token == "limit" and (isinstance(limit_price, bool) or limit is None or limit <= 0):
+        return {"status": "error", "error": "limit order requires a finite positive limit_price"}
 
     # Paper-only: simulate locally against a live quote (Upbit has no
     # sandbox). Every order looks up the current price and refuses when none
     # is available -- a simulated fill with no price is not a fill; any
     # position or P&L built on it would be invented.
     quote = get_quote(market, config=cfg)
-    last = _as_float(quote.get("quote", {}).get("last")) if quote.get("status") == "ok" else None
-    if not last:
+    last = finite_float(quote.get("quote", {}).get("last")) if quote.get("status") == "ok" else None
+    if last is None or last <= 0:
         return {
             "status": "error",
             "error": f"could not resolve a live quote for {market!r}; Upbit may not recognize this market",
@@ -621,7 +610,6 @@ def place_order(
         }
 
     if type_token == "limit":
-        limit = float(limit_price)  # type: ignore[arg-type]
         if side_token == "buy":
             if limit < last:
                 return {
@@ -647,7 +635,9 @@ def place_order(
     else:
         fill_price = last
 
-    filled_qty = float(notional) / fill_price if has_notional else float(quantity)  # type: ignore[arg-type]
+    filled_qty = spend / fill_price if has_notional else qty
+    if not valid_price(filled_qty):
+        return {"status": "error", "error": "order size cannot be represented as a finite positive quantity"}
 
     return {
         "status": "ok",
@@ -659,7 +649,7 @@ def place_order(
         "paper_guard": "simulated_locally",
         "order_type": type_token,
         "quantity": filled_qty,
-        "limit_price": float(limit_price) if type_token == "limit" else None,  # type: ignore[arg-type]
+        "limit_price": limit,
         "fill_price": fill_price,
         "order_status": "simulated_fill",
     }
@@ -814,13 +804,6 @@ def _public_config(cfg: UpbitConfig) -> dict[str, Any]:
 def _normalize_market(symbol: str | None) -> str:
     """Normalize a market code: uppercase, ``/`` → ``-`` (Upbit uses ``QUOTE-BASE``)."""
     return str(symbol or "").strip().upper().replace("/", "-")
-
-
-def _as_float(value: Any) -> float:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return 0.0
 
 
 def _order_to_dict(item: dict[str, Any]) -> dict[str, Any]:

@@ -224,15 +224,6 @@ def _manifest_signature(manifests: list[Path]) -> _ManifestSignature:
     return tuple(signature)
 
 
-def clear_plugin_cache() -> None:
-    """Drop every cached discovery result.
-
-    Discovery is normally invalidated by manifest timestamps; call this when a
-    caller replaces manifest content without changing its size or timestamp.
-    """
-    _CACHE.clear()
-
-
 def discover_plugins(
     root: Path | None = None,
 ) -> tuple[list[LocalConnectorPlugin], list[dict[str, str]]]:

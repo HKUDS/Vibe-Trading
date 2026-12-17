@@ -164,6 +164,24 @@ _EARNINGS_TARGET_RE = re.compile(
 )
 
 
+def _match_label(prompt: str, choices: list[tuple[str, list[str]]], default: str) -> str:
+    """Return the first label whose ordered patterns match the prompt.
+
+    Args:
+        prompt: User's natural language prompt.
+        choices: Labels and their case-insensitive regex patterns, in priority order.
+        default: Label returned when none of the patterns match.
+
+    Returns:
+        First matching label or the supplied default.
+    """
+    for label, patterns in choices:
+        for pattern in patterns:
+            if re.search(pattern, prompt, re.IGNORECASE):
+                return label
+    return default
+
+
 def _extract_market(prompt: str) -> str:
     """Extract target market label from prompt.
 
@@ -173,11 +191,7 @@ def _extract_market(prompt: str) -> str:
     Returns:
         Market label for template variables, default A-shares.
     """
-    for market, patterns in _MARKET_PATTERNS:
-        for pat in patterns:
-            if re.search(pat, prompt, re.IGNORECASE):
-                return market
-    return "A-shares"
+    return _match_label(prompt, _MARKET_PATTERNS, 'A-shares')
 
 
 def _extract_risk_tolerance(prompt: str) -> str:
@@ -189,11 +203,7 @@ def _extract_risk_tolerance(prompt: str) -> str:
     Returns:
         conservative | moderate | aggressive.
     """
-    for level, patterns in _RISK_PATTERNS:
-        for pat in patterns:
-            if re.search(pat, prompt, re.IGNORECASE):
-                return level
-    return "moderate"
+    return _match_label(prompt, _RISK_PATTERNS, 'moderate')
 
 
 def _risk_to_etf_profile(risk: str) -> str:
@@ -210,11 +220,7 @@ def _extract_strategy_type(prompt: str) -> str:
     Returns:
         Strategy type label used by the convertible bond preset.
     """
-    for strategy_type, patterns in _STRATEGY_TYPE_PATTERNS:
-        for pat in patterns:
-            if re.search(pat, prompt, re.IGNORECASE):
-                return strategy_type
-    return "rotation"
+    return _match_label(prompt, _STRATEGY_TYPE_PATTERNS, 'rotation')
 
 
 def _extract_target_variable(prompt: str) -> str:
@@ -226,11 +232,7 @@ def _extract_target_variable(prompt: str) -> str:
     Returns:
         Prediction target label for ml_quant_lab.
     """
-    for target_variable, patterns in _TARGET_VARIABLE_PATTERNS:
-        for pat in patterns:
-            if re.search(pat, prompt, re.IGNORECASE):
-                return target_variable
-    return "return"
+    return _match_label(prompt, _TARGET_VARIABLE_PATTERNS, 'return')
 
 
 def _extract_review_period(prompt: str) -> str:
@@ -242,11 +244,7 @@ def _extract_review_period(prompt: str) -> str:
     Returns:
         Review cadence label for portfolio_review_board.
     """
-    for review_period, patterns in _REVIEW_PERIOD_PATTERNS:
-        for pat in patterns:
-            if re.search(pat, prompt, re.IGNORECASE):
-                return review_period
-    return "quarterly"
+    return _match_label(prompt, _REVIEW_PERIOD_PATTERNS, 'quarterly')
 
 
 def _extract_sector(prompt: str) -> str:
@@ -268,11 +266,7 @@ def _extract_sector(prompt: str) -> str:
         if re.search(pat, prompt, re.IGNORECASE):
             return ""
 
-    for sector, patterns in _SECTOR_PATTERNS:
-        for pat in patterns:
-            if re.search(pat, prompt, re.IGNORECASE):
-                return sector
-    return ""
+    return _match_label(prompt, _SECTOR_PATTERNS, '')
 
 
 def _extract_commodity(prompt: str) -> str:
@@ -284,11 +278,7 @@ def _extract_commodity(prompt: str) -> str:
     Returns:
         Commodity label for commodity_research_team, default gold.
     """
-    for commodity, patterns in _COMMODITY_PATTERNS:
-        for pat in patterns:
-            if re.search(pat, prompt, re.IGNORECASE):
-                return commodity
-    return "gold"
+    return _match_label(prompt, _COMMODITY_PATTERNS, 'gold')
 
 
 def _explicit_horizon(prompt: str) -> str | None:
@@ -343,11 +333,7 @@ def _extract_factor_type(prompt: str) -> str:
     Returns:
         Factor type label for factor_research_committee, default value.
     """
-    for factor_type, patterns in _FACTOR_TYPE_PATTERNS:
-        for pat in patterns:
-            if re.search(pat, prompt, re.IGNORECASE):
-                return factor_type
-    return "value"
+    return _match_label(prompt, _FACTOR_TYPE_PATTERNS, 'value')
 
 
 def _extract_event_type(prompt: str) -> str:
@@ -359,11 +345,7 @@ def _extract_event_type(prompt: str) -> str:
     Returns:
         Event type label for event_driven_task_force, default all types.
     """
-    for event_type, patterns in _EVENT_TYPE_PATTERNS:
-        for pat in patterns:
-            if re.search(pat, prompt, re.IGNORECASE):
-                return event_type
-    return "all types"
+    return _match_label(prompt, _EVENT_TYPE_PATTERNS, 'all types')
 
 
 def _extract_view(prompt: str) -> str:
@@ -375,11 +357,7 @@ def _extract_view(prompt: str) -> str:
     Returns:
         View label for derivatives_strategy_desk, default neutral.
     """
-    for view, patterns in _VIEW_PATTERNS:
-        for pat in patterns:
-            if re.search(pat, prompt, re.IGNORECASE):
-                return view
-    return "neutral"
+    return _match_label(prompt, _VIEW_PATTERNS, 'neutral')
 
 
 def _extract_crypto_target(prompt: str) -> str:
@@ -411,11 +389,7 @@ def _extract_timeframe(prompt: str) -> str:
     explicit = _explicit_horizon(prompt)
     if explicit:
         return explicit
-    for timeframe, patterns in _TIMEFRAME_PATTERNS:
-        for pat in patterns:
-            if re.search(pat, prompt, re.IGNORECASE):
-                return timeframe
-    return "medium-term 1-3 months"
+    return _match_label(prompt, _TIMEFRAME_PATTERNS, 'medium-term 1-3 months')
 
 
 def _extract_fund_type(prompt: str) -> str:
@@ -427,11 +401,7 @@ def _extract_fund_type(prompt: str) -> str:
     Returns:
         Fund type label for fund_selection_panel, default equity.
     """
-    for fund_type, patterns in _FUND_TYPE_PATTERNS:
-        for pat in patterns:
-            if re.search(pat, prompt, re.IGNORECASE):
-                return fund_type
-    return "equity"
+    return _match_label(prompt, _FUND_TYPE_PATTERNS, 'equity')
 
 
 def _extract_macro_horizon(prompt: str) -> str:
@@ -443,11 +413,7 @@ def _extract_macro_horizon(prompt: str) -> str:
     Returns:
         Cadence label for macro_strategy_forum, default quarterly.
     """
-    for horizon, patterns in _MACRO_HORIZON_PATTERNS:
-        for pat in patterns:
-            if re.search(pat, prompt, re.IGNORECASE):
-                return horizon
-    return "quarterly"
+    return _match_label(prompt, _MACRO_HORIZON_PATTERNS, 'quarterly')
 
 
 def _snippet(prompt: str, max_len: int = 240) -> str:

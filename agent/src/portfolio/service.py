@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from src.portfolio.wire import wire_number
 from src.data_gateway.reads import managed_reader
 
 import csv
@@ -38,6 +39,7 @@ from src.portfolio.compatibility import (
 )
 from src.portfolio.fx import DISPLAY_RATE_CURRENCIES, REFERENCE_SOURCE, FxQuote, Rates, build_rates, from_usd, reference_current
 from src.portfolio.normalization import (
+    _decimal,
     account_balance_details,
     listing_symbol,
     unresolved_ticker,
@@ -207,20 +209,6 @@ def _authorization_required(payload: dict[str, Any]) -> bool:
     return any(marker in message for marker in _AUTH_REQUIRED_MARKERS)
 
 
-def _decimal(value: Any, default: Decimal = Decimal("0")) -> Decimal:
-    try:
-        if value is None or value == "":
-            return default
-        result = Decimal(str(value))
-        return result if result.is_finite() else default
-    except (InvalidOperation, ValueError, TypeError):
-        return default
-
-
-def _number(value: Decimal) -> float:
-    return float(value.quantize(Decimal("0.00000001")))
-
-
 def _display_view(snapshot: dict[str, Any], currency: str) -> dict[str, Any]:
     """Convert the read view only, leaving the captured observation unchanged."""
     if snapshot.get("display_currency") == currency:
@@ -231,7 +219,7 @@ def _display_view(snapshot: dict[str, Any], currency: str) -> dict[str, Any]:
         return snapshot  # A missing or contradictory rate requires an explicit refresh.
 
     def convert(usd):
-        return _number(_decimal(usd) * rate) if usd is not None else None
+        return wire_number(_decimal(usd) * rate) if usd is not None else None
 
     return {
         **snapshot,
@@ -311,7 +299,7 @@ def _longbridge_prices(batch: Any) -> dict[str, float]:
         if not symbol or _unfinished_read(row):
             continue
         try:
-            price = _number(_decimal(row.get("last")))
+            price = wire_number(_decimal(row.get("last")))
         except InvalidOperation:
             continue
         if price > 0:
@@ -712,16 +700,16 @@ class PortfolioService:
                     "import_metadata": result.get("import_metadata"),
                     "status": "ok",
                     "last_success_at": refreshed_at,
-                    "total_usd": _number(account_total),
-                    "total_cny": _number(from_usd(account_total, "CNY", rates)),
-                    "total_display": _number(
+                    "total_usd": wire_number(account_total),
+                    "total_cny": wire_number(from_usd(account_total, "CNY", rates)),
+                    "total_display": wire_number(
                         from_usd(account_total, display_currency, rates)
                     ),
-                    "priced_value_usd": _number(priced_total),
-                    "cash_usd": None if margin or broker == "toss" else _number(cash_total),
+                    "priced_value_usd": wire_number(priced_total),
+                    "cash_usd": None if margin or broker == "toss" else wire_number(cash_total),
                     "reported_cash": cash_units,
                     "balance_details": balance_details,
-                    "unpriced_or_other_usd": _number(unpriced_or_other),
+                    "unpriced_or_other_usd": wire_number(unpriced_or_other),
                     "position_count": len(broker_positions),
                     "priced_position_count": priced_count,
                     "unpriced_position_count": len(broker_positions) - priced_count,
@@ -760,16 +748,16 @@ class PortfolioService:
             "complete": complete,
             "display_currency": display_currency,
             "totals": {
-                "usd": _number(total_usd),
-                "cny": _number(from_usd(total_usd, "CNY", rates)),
-                "display": _number(from_usd(total_usd, display_currency, rates)),
+                "usd": wire_number(total_usd),
+                "cny": wire_number(from_usd(total_usd, "CNY", rates)),
+                "display": wire_number(from_usd(total_usd, display_currency, rates)),
             },
             "valuation": {
-                "priced_usd": _number(priced_usd),
-                "cash_usd": _number(cash_usd) if cash_known else None,
-                "identified_cash_usd": _number(cash_usd),
-                "unpriced_or_other_usd": _number(unpriced_usd),
-                "identified_coverage": (_number(identified_usd / total_usd) if total_usd > 0 else 0.0),
+                "priced_usd": wire_number(priced_usd),
+                "cash_usd": wire_number(cash_usd) if cash_known else None,
+                "identified_cash_usd": wire_number(cash_usd),
+                "unpriced_or_other_usd": wire_number(unpriced_usd),
+                "identified_coverage": (wire_number(identified_usd / total_usd) if total_usd > 0 else 0.0),
             },
             "fx": {
                 # Rates are valuation inputs. Only round the resulting monetary amounts.
@@ -1319,19 +1307,10 @@ class PortfolioService:
             RuntimeError: If the source is unknown, does not use OAuth, or its
                 MCP server is not configured.
         """
-        from src.config.accessor import get_env_config
-        from src.tools.mcp import MCPServerAdapter
+        from src.tools.mcp import MCPServerAdapter, authorization_config
 
         source, profile, server = self.reconnect_target(source_id)
-        authorize_timeout = float(get_env_config().agent_tuning.vibe_live_authorize_timeout_s or 300)
-        if hasattr(server, "model_copy"):
-            updates = {}
-            if float(server.init_timeout or 0) < authorize_timeout:
-                updates["init_timeout"] = authorize_timeout
-            if float(server.tool_timeout or 0) < authorize_timeout:
-                updates["tool_timeout"] = authorize_timeout
-            if updates:
-                server = server.model_copy(update=updates)
+        server = authorization_config(server)
         callback_port = server.auth.callback_port if server.auth is not None else None
         if callback_port is not None:
             _ensure_callback_port_available(callback_port)
@@ -1582,7 +1561,7 @@ class PortfolioService:
                     **({"nav_as_of": row["nav_as_of"]} if "nav_as_of" in row else {}),
                     **({"spot_times": times} if (times := spot_times.get(row["canonical_id"])) else {}),
                     "market_value_usd": None if incomplete else row["market_value_usd"],
-                    "weight": None if incomplete else (_number(market_value / total) if total > 0 else 0.0),
+                    "weight": None if incomplete else (wire_number(market_value / total) if total > 0 else 0.0),
                     "unrealized_pnl_usd": None if incomplete else row["unrealized_pnl_usd"],
                 }
             )
@@ -1707,7 +1686,7 @@ class PortfolioService:
             return {"symbols": [], "weights": {}}
         return {
             "symbols": [symbol for symbol, _ in ranked],
-            "weights": {symbol: _number(value / total) for symbol, value in ranked},
+            "weights": {symbol: wire_number(value / total) for symbol, value in ranked},
         }
 
     @staticmethod
@@ -1783,7 +1762,7 @@ class PortfolioService:
             item["duplicate_across_brokers"] = len(item["brokers"]) > 1
             for key in ("market_value_usd", "market_value_cny", "unrealized_pnl_usd"):
                 if item[key] is not None:
-                    item[key] = _number(item[key])
+                    item[key] = wire_number(item[key])
             result.append(item)
         return sorted(result, key=lambda row: _decimal(row["market_value_usd"]), reverse=True)
 
@@ -2106,7 +2085,7 @@ class PortfolioService:
                     if broker == "binance" and (quote.get("status") != "ok" or quote.get("symbol") != quote_symbol):
                         raise RuntimeError("Check the Binance spot ticker and refresh.")
                     price = _quote_price(quote)
-                    normalized["market_price"] = _number(price) if price else None
+                    normalized["market_price"] = wire_number(price) if price else None
                     normalized["price_currency"] = normalized["currency"]
                     quote_view = quote.get("quote") or {}
                     if broker in {"binance", "upbit"} and price and quote_view.get("time") is not None:

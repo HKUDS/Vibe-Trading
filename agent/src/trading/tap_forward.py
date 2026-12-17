@@ -24,6 +24,7 @@ Stdlib only — no new dependencies.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import time
@@ -130,7 +131,9 @@ def forward(
     if not (base and key):
         return _result(False, error="TAP not configured")
 
-    timeout = timeout if timeout is not None else _env_timeout()
+    timeout = _env_timeout() if timeout is None else _finite_timeout(timeout)
+    if timeout is None:
+        return _result(False, error="TAP approval timeout must be finite")
     headers = {
         "X-TAP-Key": key,
         "X-TAP-Target": target_url,
@@ -231,10 +234,17 @@ def _result(ok: bool, *, decision: str | None = None, status: int | None = None,
 
 def _env_timeout() -> float:
     raw = os.environ.get("TAP_APPROVAL_TIMEOUT", "")  # noqa: env-gate — bootstrap-order independent, see module docstring
+    value = _finite_timeout(raw)
+    return float(_DEFAULT_APPROVAL_TIMEOUT) if value is None else value
+
+
+def _finite_timeout(value: Any) -> float | None:
+    """Parse a finite approval duration, retaining zero for immediate expiry."""
     try:
-        return float(raw) if raw else float(_DEFAULT_APPROVAL_TIMEOUT)
-    except ValueError:
-        return float(_DEFAULT_APPROVAL_TIMEOUT)
+        seconds = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return seconds if math.isfinite(seconds) else None
 
 
 def _err(payload: Any) -> str | None:

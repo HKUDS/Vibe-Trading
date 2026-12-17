@@ -368,11 +368,8 @@ class ContextBuilder:
         self.skills_loader = skills_loader or SkillsLoader()
         self._persistent_memory = persistent_memory
 
-    def build_system_prompt(self, user_message: str = "") -> str:
+    def build_system_prompt(self) -> str:
         """Build the stable prompt from skill summaries, static instructions and the memory snapshot.
-
-        Args:
-            user_message: User message (kept for API compatibility).
 
         Returns:
             System prompt text with available-tool guidance and user instructions.
@@ -472,7 +469,7 @@ class ContextBuilder:
             OpenAI-format message list with a system prompt, history, and the enriched user message.
         """
         messages: list[ModelMessage] = [
-            {"role": "system", "content": self.build_system_prompt(user_message)},
+            {"role": "system", "content": self.build_system_prompt()},
         ]
         if history:
             for message in history:

@@ -62,14 +62,14 @@ def _run(weights: list[float], run_dir: Path) -> GlobalEquityEngine:
         "slippage": 0.0,
         "position_adjustment": "rebalance",
     }
-    engine = _create_market_engine("auto", config, [CODE])
+    engine = _create_market_engine(config, [CODE])
     assert isinstance(engine, GlobalEquityEngine), type(engine)
     engine.run_backtest(config, _FakeLoader(), _WeightSignal(weights), run_dir)
     return engine
 
 
 def test_uk_routes_to_global_equity_engine() -> None:
-    engine = _create_market_engine("auto", {"initial_cash": 100_000}, [CODE])
+    engine = _create_market_engine({"source": "auto", "initial_cash": 100_000}, [CODE])
     assert isinstance(engine, GlobalEquityEngine)
     assert engine.market == "uk"
 
@@ -107,7 +107,7 @@ def test_uk_sdrt_charged_on_buys_only() -> None:
     selects. Sells pay nothing; buys (including covering a short) pay 0.5%
     of consideration rounded to the nearest penny (FA86/S99(13)).
     """
-    engine = _create_market_engine("auto", {"initial_cash": 100_000}, [CODE])
+    engine = _create_market_engine({"source": "auto", "initial_cash": 100_000}, [CODE])
     assert isinstance(engine, GlobalEquityEngine)
     assert engine.market == "uk"
     assert engine.calc_commission(1000.0, 1.10, 1, is_open=True) == 5.5

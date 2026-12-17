@@ -1,3 +1,4 @@
+import { downloadBlob } from "@/lib/download";
 import i18n from '@/i18n';
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -74,12 +75,7 @@ type ChartLoadProgress = { done: number; total: number };
 
 function downloadCsv(filename: string, csvContent: string) {
   const blob = new Blob(["\uFEFF" + csvContent], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
+  downloadBlob(blob, filename);
 }
 
 function escapeCsvField(value: unknown): string {

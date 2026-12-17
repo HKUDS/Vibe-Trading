@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+from src.tools.tool_errors import status_error
 from src.agent.tools import BaseTool
 
 
@@ -119,7 +120,7 @@ class ResearchLabTool(BaseTool):
                 encoded = json.dumps(result, ensure_ascii=False, allow_nan=False)
             return encoded
         except (ValueError, OSError, KeyError) as exc:
-            return json.dumps({"status": "error", "error": redact_text(str(exc))}, ensure_ascii=False)
+            return status_error(redact_text(str(exc)))
 
 
 def _account_rows(payload):

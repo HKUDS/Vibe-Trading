@@ -2,17 +2,14 @@
 
 from __future__ import annotations
 
+
 import json
 from typing import Any
 
+from src.tools.tool_errors import status_error, status_error as _error
 from src.agent.tools import BaseTool, FileBoundTool
 from src.tools.path_utils import _resolve_write_path
 from src.tools.redaction import redact_internal_paths
-
-
-def _error(message: str) -> str:
-    """Build the error envelope returned for a refused edit."""
-    return json.dumps({"status": "error", "error": message}, ensure_ascii=False)
 
 
 def _match_positions(content: str, old_text: str) -> int:
@@ -98,22 +95,10 @@ class EditFileTool(FileBoundTool, BaseTool):
         try:
             resolved = _resolve_write_path(file_path, run_dir, self.roots)
         except ValueError as exc:
-            return json.dumps(
-                {
-                    "status": "error",
-                    "error": str(exc),
-                },
-                ensure_ascii=False,
-            )
+            return status_error(str(exc))
 
         if not resolved.exists():
-            return json.dumps(
-                {
-                    "status": "error",
-                    "error": f"File not found: {file_path}",
-                },
-                ensure_ascii=False,
-            )
+            return status_error(f"File not found: {file_path}")
 
         try:
             # newline="" keeps every line ending as it is on disk: universal
@@ -149,10 +134,4 @@ class EditFileTool(FileBoundTool, BaseTool):
                 ensure_ascii=False,
             )
         except Exception as exc:
-            return json.dumps(
-                {
-                    "status": "error",
-                    "error": redact_internal_paths(str(exc)),
-                },
-                ensure_ascii=False,
-            )
+            return status_error(redact_internal_paths(str(exc)))

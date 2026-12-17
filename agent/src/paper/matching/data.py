@@ -130,11 +130,6 @@ _PRICE_COLUMNS: tuple[str, ...] = ("open", "high", "low", "close")
 _CN_A_MARKET = "cn_a"
 _CLICKHOUSE_LOADER_NAME = "clickhouse"
 
-#: The only loader with a measured ``stk_mins`` leg.  The a_share daily chain
-#: head (tencent) is wrapped as ``TencentRawLoader``, which refuses every
-#: interval but ``1D`` — sharing that instance would make every 5m step a
-#: permanent data-not-ready.  The 5m leg therefore resolves its own loader.
-_FIVE_MINUTE_LOADER_NAME = "tushare"
 
 # Sentinel distinguishing "not injected" from an explicit None.
 _AUTO = object()

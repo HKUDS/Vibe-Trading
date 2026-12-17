@@ -27,7 +27,6 @@ structurally refused (paper profile only).
 
 from __future__ import annotations
 
-from src.trading.connectors._shared import save_private_config
 import json
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -39,6 +38,10 @@ from src.config.paths import get_runtime_root
 from src.trading.local_orders import LocalOrders
 from src.trading.connectors.zerodha.directory import search_instruments as search_instruments
 from src.trading.connectors._book_reads import day_fills, numeric, order_state
+from src.trading.connectors._shared import (
+    build_connector_config,
+    save_private_config,
+)
 
 CONFIG_FILENAME = "zerodha.json"
 
@@ -69,15 +72,6 @@ class ZerodhaDependencyError(RuntimeError):
 
 class ZerodhaConfigError(RuntimeError):
     """Raised when config is missing or invalid."""
-
-
-class ZerodhaExchange:
-    NSE = "NSE"
-    BSE = "BSE"
-    NFO = "NFO"  # NSE F&O
-    BFO = "BFO"  # BSE F&O
-    CDS = "CDS"  # Currency
-    MCX = "MCX"  # Commodity
 
 
 @dataclass(frozen=True)
@@ -172,16 +166,9 @@ def build_config(
     profile_config: Mapping[str, Any] | None = None,
     overrides: Mapping[str, Any] | None = None,
 ) -> "ZerodhaConfig":
-    base = asdict(load_config())
-    for key, value in dict(profile_config or {}).items():
-        if value is not None:
-            base[key] = value
-    cfg = ZerodhaConfig.from_mapping(base)
-    clean = {
-        k: v for k, v in dict(overrides or {}).items()
-        if k in _OVERRIDE_KEYS and v not in (None, "")
-    }
-    return cfg.with_overrides(**clean) if clean else cfg
+    return build_connector_config(
+        load_config(), ZerodhaConfig.from_mapping, _OVERRIDE_KEYS, profile_config, overrides
+    )
 
 
 def _require_kite():

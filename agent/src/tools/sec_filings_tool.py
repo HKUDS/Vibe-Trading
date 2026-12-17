@@ -21,9 +21,11 @@ an error envelope.
 
 from __future__ import annotations
 
+
 import json
 import re
 from datetime import datetime
+from functools import partial
 from typing import Any, Dict, List, Optional
 
 from backtest.loaders import sec_frames
@@ -33,15 +35,18 @@ from backtest.loaders.sec_edgar_client import (
     get_primary_document,
     get_submissions,
 )
+from src.tools._result_paging import clamp_limit
+from src.tools.tool_errors import tool_error as _error
 from src.agent.tools import BaseTool
 from src.data_gateway.reads import public_data_read
 from src.tools._result_paging import fit_records
 from src.tools._sec_filing_text import extract_excerpts, item_number
-from src.tools.report_cells import optional_float as _to_number
+from src.utils.numeric import optional_float as _to_number
 
 # Hard caps so a long filing history or metric series cannot bloat the payload.
 _MAX_LIMIT = 40
 _DEFAULT_LIMIT = 20
+_clamp_limit = partial(clamp_limit, default=_DEFAULT_LIMIT, maximum=_MAX_LIMIT)
 SEC_RECENT_INDEX_LIMITATION = (
     f"SEC acquisition reads at most {_MAX_LIMIT} recent submissions matching each form. "
     "Pagination stays inside that window and cannot reach older SEC submissions index files."
@@ -274,15 +279,6 @@ class SecFilingsTool(BaseTool):
         return fit_records(filings, offset, _build, max_records=limit)
 
 
-def _clamp_limit(value: Any) -> int:
-    """Coerce a requested count into the supported ``1.._MAX_LIMIT`` range."""
-    try:
-        n = int(value)
-    except (TypeError, ValueError, OverflowError):
-        return _DEFAULT_LIMIT
-    return max(1, min(n, _MAX_LIMIT))
-
-
 def _parse_filings(
     submissions: Any,
     form_filter: Optional[str],
@@ -413,7 +409,7 @@ def _parse_metric(facts: Any, metric_name: str, limit: int) -> Dict[str, Any]:
     if not isinstance(units, dict) or not units:
         return base
 
-    unit_key, rows = _pick_unit(units)
+    unit_key, rows = sec_frames.pick_unit(units)
     base["unit"] = unit_key
 
     points = [p for p in (_normalize_point(r) for r in rows) if p is not None]
@@ -433,23 +429,6 @@ def _parse_metric(facts: Any, metric_name: str, limit: int) -> Dict[str, Any]:
     )
     base["points"] = points[-limit:] if limit > 0 else points
     return base
-
-
-def _pick_unit(units: Dict[str, Any]) -> tuple[str, List[Any]]:
-    """Choose the unit bucket with the most reported rows.
-
-    Args:
-        units: The ``units`` mapping of a us-gaap concept.
-
-    Returns:
-        ``(unit_key, rows)`` for the richest unit; ``rows`` is ``[]`` when none.
-    """
-    best_key = ""
-    best_rows: List[Any] = []
-    for key, rows in units.items():
-        if isinstance(rows, list) and len(rows) >= len(best_rows):
-            best_key, best_rows = str(key), rows
-    return best_key, best_rows
 
 
 def _normalize_point(row: Any) -> Optional[Dict[str, Any]]:
@@ -498,8 +477,3 @@ def _at(seq: Any, idx: int) -> Optional[str]:
         return None
     text = str(value).strip()
     return text or None
-
-
-def _error(message: str) -> str:
-    """Render a failure envelope as a JSON string."""
-    return json.dumps({"ok": False, "error": message}, ensure_ascii=False)

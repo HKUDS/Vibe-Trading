@@ -12,6 +12,8 @@ from rich.markdown import Markdown
 from rich.table import Table
 from rich.text import Text
 
+from src.utils.markdown_tables import split_pipe_row
+
 from cli.theme import Theme
 
 _PIPE_SEPARATOR = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$")
@@ -152,8 +154,8 @@ def _is_pipe_row(line: str) -> bool:
 def _parse_table(lines: list[str]) -> Table | None:
     if len(lines) < 2:
         return None
-    headers = _split_row(lines[0])
-    rows = [_split_row(line) for line in lines[2:] if _is_pipe_row(line)]
+    headers = split_pipe_row(lines[0])
+    rows = [split_pipe_row(line) for line in lines[2:] if _is_pipe_row(line)]
     if not headers or not rows:
         return None
 
@@ -173,17 +175,6 @@ def _parse_table(lines: list[str]) -> Table | None:
             cells.append("")
         table.add_row(*[_clean_inline_markdown(cell) for cell in cells])
     return table
-
-
-def _split_row(line: str) -> list[str]:
-    # Peel only the row's bounding pipes; str.strip("|") would also drop empty
-    # leading/trailing cells (||Name| → Name, |a|b|| → a|b).
-    parts = line.strip().split("|")
-    if parts and parts[0] == "":
-        parts = parts[1:]
-    if parts and parts[-1] == "":
-        parts = parts[:-1]
-    return [cell.strip() for cell in parts]
 
 
 def _clean_inline_markdown(text: str) -> str:

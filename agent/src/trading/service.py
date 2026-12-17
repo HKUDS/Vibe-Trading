@@ -8,6 +8,7 @@ from typing import Any
 
 from src.trading.order_terms import order_terms_error
 from src.data_gateway.reads import managed_reader
+from src.trading.connectors._shared import _optional_text as _clean
 from src.trading.profiles import BUILTIN_PROFILES, list_profiles, profile_by_id
 from src.trading.types import TradingProfile
 
@@ -1898,13 +1899,6 @@ def _unsupported(profile: TradingProfile, capability: str) -> dict[str, Any]:
         "error": f"profile '{profile.id}' does not support {capability} through the generic trading tool yet",
         "capabilities": list(profile.capabilities),
     }
-
-
-def _clean(value: Any) -> str | None:
-    if value is None:
-        return None
-    text = str(value).strip()
-    return text or None
 
 
 def _int_or_none(value: Any) -> int | None:

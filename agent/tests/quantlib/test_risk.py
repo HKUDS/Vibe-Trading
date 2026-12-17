@@ -590,3 +590,19 @@ def test_drawdown_distribution_analysis_multiple_episodes():
     assert episodes[1]["max_depth"] == pytest.approx(0.10)
     assert episodes[2]["recovered"] is False
     assert episodes[2]["max_depth"] == pytest.approx(0.10)
+
+
+def test_max_drawdown_keeps_observation_dates_when_cleaning_nonfinite_values():
+    equity = pd.Series(
+        [100.0, np.nan, 90.0, np.inf, 80.0, -np.inf, 110.0],
+        index=pd.date_range("2026-01-01", periods=7),
+    )
+    original = equity.copy()
+
+    actual = max_drawdown_analysis(equity)
+
+    assert actual == max_drawdown_analysis(equity.iloc[[0, 2, 4, 6]])
+    assert actual["peak_date"] == pd.Timestamp("2026-01-01")
+    assert actual["trough_date"] == pd.Timestamp("2026-01-05")
+    assert actual["recovery_date"] == pd.Timestamp("2026-01-07")
+    pd.testing.assert_series_equal(equity, original)

@@ -13,6 +13,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Lock
 
+from src.utils.file_hash import file_sha256
 from src.tools.redaction import RESULT_SINK, redact_payload, redact_text
 
 from .contracts import ArtifactRef, EvidenceKind, EvidenceProjection, EvidenceRecord, Snapshot
@@ -474,7 +475,7 @@ class FileEvidenceLedger:
                 return False
             for filename, digest in manifest["outputs"].items():
                 output = (path.parent / filename).resolve()
-                if not output.is_relative_to(path.parent) or sha256(output.read_bytes()).hexdigest() != digest:
+                if not output.is_relative_to(path.parent) or file_sha256(output) != digest:
                     return False
             if not record.parent_evidence_ids:
                 return record.source == "quantlib_call"

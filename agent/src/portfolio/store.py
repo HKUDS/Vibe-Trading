@@ -20,7 +20,7 @@ from src.portfolio.compatibility import PORTFOLIO_VALUATION_VERSION, current_acc
 from src.portfolio.cash import historical_cash
 from src.portfolio.fx import DISPLAY_RATE_CURRENCIES, REFERENCE_SOURCE, reference_current
 from src.portfolio.imports import aware_time
-from src.portfolio.normalization import _number
+from src.portfolio.wire import wire_number
 
 
 def _login_key(binding, login):
@@ -184,7 +184,7 @@ def _reconciled_capture(payload, accounts):
                 total += Decimal(str(account["total_usd"]))
             if ("valuation" in payload or "priced_position_count" in account) and not position_receipt_matches(account, rows):
                 return False
-        return not lots and total.is_finite() and Decimal(str(_number(total))) == Decimal(str(payload["totals"]["usd"]))
+        return not lots and total.is_finite() and Decimal(str(wire_number(total))) == Decimal(str(payload["totals"]["usd"]))
     except (ArithmeticError, AttributeError, KeyError, TypeError, ValueError):
         return False
 

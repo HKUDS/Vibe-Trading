@@ -255,7 +255,7 @@ def _prompt(monkeypatch, minute: int = 0, launch_dir=None) -> str:
         ctx, "datetime", _Frozen(datetime(2026, 11, 1, 12, minute, tzinfo=timezone.utc))
     )
     builder = ContextBuilder(ToolRegistry(policy=ToolPolicy.from_config(get_env_config())), WorkspaceMemory(), instruction_launch_dir=launch_dir)
-    return builder.build_system_prompt("hi")
+    return builder.build_system_prompt()
 
 
 def test_prompt_is_byte_identical_across_builds_with_an_unchanged_file(tmp_path, monkeypatch):

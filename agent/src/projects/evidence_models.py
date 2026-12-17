@@ -498,7 +498,6 @@ def build_warnings(
     trades_in_regime: int,
     coverage_days: int,
     breakeven: float | None,
-    quality: str,
     cost_sensitive: bool,
 ) -> tuple[str, ...]:
     """Stable, machine-readable warning strings for an evidence row.
@@ -511,7 +510,6 @@ def build_warnings(
         trades_in_regime: Closed round trips counted in the regime.
         coverage_days: Span of the regime's date ranges in days.
         breakeven: Breakeven fee in basis points, or ``None`` when unknown.
-        quality: The row's quality label; not read by the current checks.
         cost_sensitive: Whether the row's breakeven is below the cost-sensitivity threshold.
 
     Returns:

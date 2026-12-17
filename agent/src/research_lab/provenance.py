@@ -62,7 +62,8 @@ def _replay_inputs(source, request, roots):
     from evals.harness.runner import load_case
     from evals.harness.suite import selected_cases
     from src.config.accessor import get_env_config
-    from src.research_lab.execution import digest, source_run
+    from src.research_lab.execution import source_run
+    from src.utils.file_hash import file_sha256
     from src.tools.path_utils import FileRoots
 
     trace = request.get("trace_dir")
@@ -74,7 +75,7 @@ def _replay_inputs(source, request, roots):
     inputs = {key: value for key, value in vars(bundle).items() if key not in {"run_dir", "trace_dir", "present"}}
     inputs["present"] = sorted(bundle.present)
     contracts = selected_cases(source, request.get("case_ids"))
-    inputs["contracts"] = [digest(path) for path in contracts]
+    inputs["contracts"] = [file_sha256(path) for path in contracts]
     measurements = {}
     unreadable = bool(bundle.errors)
     for path in contracts:
@@ -92,7 +93,7 @@ def _replay_inputs(source, request, roots):
                 if not file.is_file() or file.stat().st_size > JSON_LIMIT_BYTES:
                     unreadable = True
                 else:
-                    measurements[relative] = digest(file)
+                    measurements[relative] = file_sha256(file)
     inputs["measurements"] = measurements
     fingerprint = sha256()
     for chunk in json.JSONEncoder(sort_keys=True, separators=(",", ":")).iterencode(inputs):

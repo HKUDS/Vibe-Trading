@@ -24,10 +24,11 @@ capped to ``limit`` in the vendor's returned order.
 
 from __future__ import annotations
 
-import json
+
 import logging
 from typing import Any
 
+from src.tools.tool_errors import tool_error as _error
 from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
 from src.config.accessor import get_env_config
@@ -40,10 +41,6 @@ logger = logging.getLogger(__name__)
 
 _DEFAULT_LIMIT = 50
 _MAX_LIMIT = 200
-
-
-def _error(message: str) -> str:
-    return json.dumps({"ok": False, "error": message}, ensure_ascii=False)
 
 
 def _envelope(vendor_tool: str, query: str, payload: dict[str, Any], limit: int) -> str:

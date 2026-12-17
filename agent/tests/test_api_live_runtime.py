@@ -370,6 +370,19 @@ class _StubScheduler:
         return self._task is not None and not self._task.done()
 
 
+def _scheduler_runner(broker, scheduler, run_loop):
+    """Stub startup only, exercising the real scheduler shutdown path."""
+    from src.live.runtime.runner import LiveRunner
+
+    class Runner(LiveRunner):
+        def __init__(self):
+            self.broker = broker
+            self._scheduler = scheduler
+            self.run_loop = run_loop
+
+    return Runner()
+
+
 def _install_runner(monkeypatch, broker: str = "robinhood", *, start: bool = True):
     """Stub the runner factory; return the ``_StubScheduler`` the runner starts."""
     monkeypatch.setattr(
@@ -377,16 +390,11 @@ def _install_runner(monkeypatch, broker: str = "robinhood", *, start: bool = Tru
     )
     scheduler = _StubScheduler()
 
-    class _StubRunner:
-        def __init__(self) -> None:
-            self.broker = broker
-            self._scheduler = scheduler
+    def run_loop():
+        if start:
+            scheduler.start()
 
-        def run_loop(self, jobs=None) -> None:  # sync, non-blocking, returns None
-            if start:
-                self._scheduler.start()
-
-    monkeypatch.setattr(api_server, "_runner_factory", lambda b: _StubRunner())
+    monkeypatch.setattr(api_server, "_runner_factory", lambda b: _scheduler_runner(b, scheduler, run_loop))
     return scheduler
 
 
@@ -541,17 +549,11 @@ def test_drive_runner_awaits_an_async_run_loop_and_stops_the_scheduler(tmp_path,
     _live_env(tmp_path, monkeypatch)
     scheduler = _StubScheduler()
 
-    class _AsyncRunner:
-        broker = "robinhood"
+    async def run_loop():
+        await asyncio.sleep(0)
+        scheduler.start()
 
-        def __init__(self) -> None:
-            self._scheduler = scheduler
-
-        async def run_loop(self, jobs=None) -> None:
-            await asyncio.sleep(0)
-            self._scheduler.start()
-
-    runner = _AsyncRunner()
+    runner = _scheduler_runner("robinhood", scheduler, run_loop)
 
     async def scenario() -> None:
         task = asyncio.ensure_future(api_server._drive_runner(runner))
@@ -688,9 +690,7 @@ def test_stop_during_async_start_still_cleans_up_its_scheduler(tmp_path, monkeyp
             started.set()
             await asyncio.Event().wait()
 
-        monkeypatch.setattr(api_server, "_runner_factory", lambda broker: SimpleNamespace(
-            broker=broker, _scheduler=scheduler, run_loop=run_loop,
-        ))
+        monkeypatch.setattr(api_server, "_runner_factory", lambda broker: _scheduler_runner(broker, scheduler, run_loop))
         async with _live_client() as client:
             await client.post("/live/runner/start", json={"broker": "robinhood"})
             await asyncio.wait_for(started.wait(), 1)
@@ -722,9 +722,7 @@ def test_api_stop_terminates_the_real_scheduler_task(tmp_path, monkeypatch) -> N
 
         scheduler = Scheduler(on_fire)
         scheduler.add_job(Job("lifecycle-check", 0, "interval:10"))
-        monkeypatch.setattr(api_server, "_runner_factory", lambda broker: SimpleNamespace(
-            broker=broker, _scheduler=scheduler, run_loop=scheduler.start,
-        ))
+        monkeypatch.setattr(api_server, "_runner_factory", lambda broker: _scheduler_runner(broker, scheduler, scheduler.start))
         async with _live_client() as client:
             await client.post("/live/runner/start", json={"broker": "robinhood"})
             await asyncio.wait_for(fired.wait(), 1)

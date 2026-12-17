@@ -74,6 +74,7 @@ Domain decisions worth being explicit about (also covered in the tests):
 
 from __future__ import annotations
 
+
 import json
 import logging
 import math
@@ -81,6 +82,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from backtest.loaders.ccxt_loader import _CCXT_TIMEOUT_MS, _ccxt_proxy_config
+from src.tools.tool_errors import tool_error as _error
 from src.tools._arguments import coerce_int as _coerce_int
 from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
@@ -144,11 +146,6 @@ def _fetch_raw_book(exchange_id: str, ccxt_symbol: str, limit: int) -> dict[str,
         config["proxies"] = proxies
     exchange = exchange_cls(config)
     return exchange.fetch_order_book(ccxt_symbol, limit)
-
-
-def _error(message: str) -> str:
-    """Build the failure envelope as a JSON string."""
-    return json.dumps({"ok": False, "error": message}, ensure_ascii=False)
 
 
 def _parse_symbol(raw: Any) -> tuple[str, str] | None:

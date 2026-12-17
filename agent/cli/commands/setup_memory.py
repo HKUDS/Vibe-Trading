@@ -395,7 +395,7 @@ def _resolve_node_and_npm() -> tuple[common.Optional[str], common.Optional[str]]
     return node, npm
 
 
-def _build_frontend_cmd(frontend_dir: common.Path) -> list[list[str]]:
+def _build_frontend_cmd() -> list[list[str]]:
     """Return the ordered list of subprocess invocations needed to build the frontend."""
     is_win = _is_windows()
     if is_win:
@@ -482,10 +482,10 @@ def cmd_setup(frontend_dir: common.Path) -> int:
     if _is_windows():
         steps = [
             [npm_path, *step[1:]] if step and step[0] == "npm" else step
-            for step in _build_frontend_cmd(frontend_dir)
+            for step in _build_frontend_cmd()
         ]
     else:
-        steps = _build_frontend_cmd(frontend_dir)
+        steps = _build_frontend_cmd()
     for step in steps:
         description = " ".join(step[:3])  # e.g. "npm install --no-audit"
         if not _run_step(description, step, frontend_dir):

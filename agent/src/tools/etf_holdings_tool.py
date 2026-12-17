@@ -85,6 +85,7 @@ ones, not a second stack. No optional package is required.
 
 from __future__ import annotations
 
+
 import csv
 import io
 import json
@@ -99,9 +100,10 @@ from defusedxml import ElementTree as DefusedET
 from backtest.loaders import sec_edgar_client
 from backtest.loaders._http import resolve_min_interval, throttled_get
 from backtest.loaders.eastmoney_client import get_json, resolve_secid
+from src.tools.tool_errors import tool_error as _error
 from src.agent.tools import BaseTool
 from src.data_gateway.reads import public_data_read
-from src.tools._result_paging import fit_records
+from src.tools._result_paging import clamp_limit, fit_records
 from src.tools.report_cells import reported_float as _to_float
 
 logger = logging.getLogger(__name__)
@@ -215,18 +217,6 @@ _NOTE_LAG = (
     "ETF holdings are disclosed with a lag. 'as_of' is the report period the "
     "holdings belong to, NOT today's portfolio."
 )
-
-
-def _error(message: str) -> str:
-    """Build the failure envelope as a JSON string.
-
-    Args:
-        message: Human-readable error description.
-
-    Returns:
-        A ``{"ok": false, "error": ...}`` JSON string.
-    """
-    return json.dumps({"ok": False, "error": message}, ensure_ascii=False)
 
 
 # ── Symbol / market classification ───────────────────────────────────────────
@@ -1798,14 +1788,14 @@ class EtfHoldingsTool(BaseTool):
             query = kwargs.get("query")
             if not isinstance(query, str) or not query.strip():
                 return _error("'query' is required and must be a non-empty string for mode='lookup'")
-            limit = _clamp(kwargs.get("limit", _DEFAULT_LOOKUP), _DEFAULT_LOOKUP, _MAX_LOOKUP)
+            limit = clamp_limit(kwargs.get("limit", _DEFAULT_LOOKUP), default=_DEFAULT_LOOKUP, maximum=_MAX_LOOKUP)
             resolved = market if market != "auto" else _classify_query_market(query)
             return _lookup_cn(query, limit, offset) if resolved == "CN" else _lookup_us(query, limit, offset)
 
         symbol = kwargs.get("symbol")
         if not isinstance(symbol, str) or not symbol.strip():
             return _error("'symbol' is required and must be a non-empty string for mode='holdings'")
-        top_n = _clamp(kwargs.get("top_n", _DEFAULT_TOP_N), _DEFAULT_TOP_N, _MAX_TOP_N)
+        top_n = clamp_limit(kwargs.get("top_n", _DEFAULT_TOP_N), default=_DEFAULT_TOP_N, maximum=_MAX_TOP_N)
         resolved = market if market != "auto" else _classify_market(symbol)
         if resolved == "CN":
             year = kwargs.get("year")
@@ -1816,12 +1806,3 @@ class EtfHoldingsTool(BaseTool):
                 return _error(f"disclosure must be one of {list(_DISCLOSURES)}")
             return _holdings_cn(symbol, top_n, offset, year, disclosure)
         return _holdings_us(symbol, top_n, offset)
-
-
-def _clamp(value: Any, default: int, maximum: int) -> int:
-    """Coerce a requested count into ``1..maximum``, falling back to ``default``."""
-    try:
-        n = int(value)
-    except (TypeError, ValueError, OverflowError):
-        return default
-    return max(1, min(n, maximum))

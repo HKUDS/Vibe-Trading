@@ -1,10 +1,9 @@
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import i18n from "@/i18n";
 import type { MonteCarloEquityPaths } from "@/lib/api";
 import { getChartTheme } from "@/lib/chart-theme";
 import { abbreviateNum } from "@/lib/formatters";
-import { echarts } from "@/lib/echarts";
-import { useThemeDark } from "@/lib/theme-store";
+import { useChartLifecycle } from "@/hooks/useChartLifecycle";
 
 interface Props {
   paths: MonteCarloEquityPaths;
@@ -19,12 +18,9 @@ interface Props {
  */
 export function MonteCarloPathsChart({ paths, height = 260 }: Props) {
   const ref = useRef<HTMLDivElement>(null);
-  const dark = useThemeDark();
 
-  useEffect(() => {
-    if (!ref.current || paths.steps.length === 0) return;
+  useChartLifecycle(ref, () => {
     const t = getChartTheme();
-    const chart = echarts.init(ref.current);
 
     const actualLabel = i18n.t("validation.actualLabel");
     const medianLabel = i18n.t("validation.medianLabel");
@@ -74,7 +70,7 @@ export function MonteCarloPathsChart({ paths, height = 260 }: Props) {
       emphasis: { disabled: true },
     }));
 
-    chart.setOption({
+    return {
       backgroundColor: "transparent",
       tooltip: {
         trigger: "axis",
@@ -124,15 +120,8 @@ export function MonteCarloPathsChart({ paths, height = 260 }: Props) {
           lineStyle: { color: t.warningColor, width: 2.5 },
         },
       ],
-    });
-
-    const ro = new ResizeObserver(() => chart.resize());
-    ro.observe(ref.current!);
-    return () => {
-      ro.disconnect();
-      chart.dispose();
     };
-  }, [paths, dark]);
+  }, [paths], false);
 
   if (paths.steps.length === 0) return null;
   return <div ref={ref} style={{ height }} />;

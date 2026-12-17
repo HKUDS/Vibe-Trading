@@ -3,13 +3,6 @@ import { useCallback, useSyncExternalStore, type Dispatch, type SetStateAction }
 const drafts = new Map<string, unknown>();
 const listeners = new Map<string, Set<() => void>>();
 
-/** Forget a draft when explicitly starting over. */
-export function clearAnalysisState(key: string): void {
-  const storageKey = `vibe-analysis-v1:${key}`;
-  drafts.delete(storageKey);
-  try { sessionStorage.removeItem(storageKey); } catch { /* blocked storage */ }
-}
-
 /** Tab-local drafts remain available while a background analysis finishes. */
 export function useAnalysisState<T extends object>(key: string, initial: T): [T, Dispatch<SetStateAction<T>>] {
   const storageKey = `vibe-analysis-v1:${key}`;

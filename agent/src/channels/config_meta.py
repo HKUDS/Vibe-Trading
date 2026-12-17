@@ -382,7 +382,7 @@ FIELD_HINTS: dict[str, list[FieldHint]] = {
 }
 
 
-def _infer_type(key: str, value: Any, *, secret: bool) -> str:
+def _infer_type(value: Any, *, secret: bool) -> str:
     """Infer a widget type; secret keys always become ``password``."""
     if secret:
         return "password"
@@ -419,7 +419,7 @@ def _derive_hints(name: str) -> list[FieldHint]:
         hints.append(
             {
                 "key": key,
-                "type": _infer_type(key, value, secret=secret),
+                "type": _infer_type(value, secret=secret),
                 "secret": secret,
                 "required": False,
                 "help_key": None,

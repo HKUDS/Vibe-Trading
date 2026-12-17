@@ -16,6 +16,7 @@ import re
 from typing import Any
 
 from src.trading.connectors.etoro.client import (
+    _base_payload,
     EtoroAPIError,
     EtoroConfig,
     MARKET_DATA_INSTRUMENTS_PATH,
@@ -48,20 +49,6 @@ _SUPPLEMENTAL_TYPE_ALIASES: dict[str, int] = {
 }
 
 _type_catalog_cache: tuple[dict[int, str], dict[str, int]] | None = None
-
-
-def _base_payload(cfg: EtoroConfig) -> dict[str, Any]:
-    return {
-        "profile": cfg.profile,
-        "environment": cfg.environment,
-        "paper_guard": "path_separated_key_bound",
-    }
-
-
-def reset_instrument_type_cache() -> None:
-    """Clear the cached instrument-type catalog (for unit tests)."""
-    global _type_catalog_cache
-    _type_catalog_cache = None
 
 
 def get_instrument_types(config: EtoroConfig | None = None) -> dict[str, Any]:
@@ -213,7 +200,7 @@ def search_instruments(
         lookup_mode = "symbol" if _looks_like_ticker(token) else "discover"
 
     if lookup_mode == "symbol":
-        rows = _search_by_symbol(cfg, token, limit=clean_limit)
+        rows = _search_by_symbol(cfg, token)
         if not rows and clean_mode == "auto":
             type_id = _instrument_type_id_from_query(token, cfg)
             if type_id is not None:
@@ -304,25 +291,21 @@ def resolve_instrument_id(symbol: str, cfg: EtoroConfig) -> int:
         return instrument_id
 
     canonical = _canonical_ticker(token)
-    candidates: list[tuple[int, int]] = []  # (priority, instrument_id)
 
-    for lookup in _lookup_variants(token, canonical):
-        for item in _search_by_symbol(cfg, lookup, limit=25):
-            instrument_id = _instrument_id(item)
-            if instrument_id is None:
-                continue
-            priority = _match_priority(item, lookup, canonical, token)
-            if priority > 0:
-                candidates.append((priority, instrument_id))
-
-    if not candidates:
-        for item in _search_by_text(cfg, canonical, limit=25):
+    def matches(rows: list[dict[str, Any]]) -> list[tuple[int, int]]:
+        candidates = []
+        for item in rows:
             instrument_id = _instrument_id(item)
             if instrument_id is None:
                 continue
             priority = _match_priority(item, canonical, canonical, token)
             if priority > 0:
                 candidates.append((priority, instrument_id))
+        return candidates
+
+    candidates = matches(_search_by_symbol(cfg, canonical))
+    if not candidates:
+        candidates = matches(_search_by_text(cfg, canonical, limit=25))
 
     if not candidates:
         raise EtoroAPIError(f"instrument not found for symbol {token!r}")
@@ -365,18 +348,7 @@ def _looks_like_ticker(token: str) -> bool:
     return bool(_TICKER_RE.fullmatch(token.strip()))
 
 
-def _lookup_variants(token: str, canonical: str) -> list[str]:
-    upper = token.strip().upper()
-    if upper != canonical:
-        return [canonical]
-    variants = [canonical]
-    raw = token.strip()
-    if raw and raw.upper() != canonical:
-        variants.append(raw.upper())
-    return variants
-
-
-def _search_by_symbol(cfg: EtoroConfig, symbol: str, *, limit: int) -> list[dict[str, Any]]:
+def _search_by_symbol(cfg: EtoroConfig, symbol: str) -> list[dict[str, Any]]:
     payload = make_client(cfg).request(
         "GET",
         MARKET_DATA_SEARCH_PATH,

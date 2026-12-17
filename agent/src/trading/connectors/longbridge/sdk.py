@@ -17,7 +17,6 @@ environment.
 
 from __future__ import annotations
 
-from src.trading.connectors._shared import save_private_config
 import json
 import math
 from datetime import datetime, timezone
@@ -30,6 +29,7 @@ from typing import Any, Mapping
 from src.config.paths import get_runtime_root
 from src.trading.local_orders import LocalOrders
 from src.trading.connectors._book_reads import numeric
+from src.trading.connectors._shared import _as_iter, _first, _obj_get, save_private_config
 from src.trading.connectors.longbridge.credentials import (
     LongbridgeCredentialError,
     resolve_longbridge_credentials,
@@ -734,30 +734,6 @@ def _public_config(cfg: LongbridgeConfig) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Defensive field extraction
 # ---------------------------------------------------------------------------
-
-
-def _as_iter(value: Any) -> list[Any]:
-    if value is None:
-        return []
-    if isinstance(value, (list, tuple)):
-        return list(value)
-    return [value]
-
-
-def _obj_get(obj: Any, name: str, default: Any = None) -> Any:
-    if obj is None:
-        return default
-    if isinstance(obj, Mapping):
-        return obj.get(name, default)
-    return getattr(obj, name, default)
-
-
-def _first(obj: Any, names: tuple[str, ...], default: Any = None) -> Any:
-    for name in names:
-        value = _obj_get(obj, name, None)
-        if value is not None:
-            return value
-    return default
 
 
 def _float_or_none(value: Any) -> float | None:

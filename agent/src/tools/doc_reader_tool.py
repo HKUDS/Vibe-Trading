@@ -15,6 +15,7 @@ truncated, text. PDF/Excel add format-specific metadata (pages, sheets, ...).
 
 from __future__ import annotations
 
+from src.tools.tool_errors import status_error
 from src.tools.path_utils import FileRoots
 
 import json
@@ -52,6 +53,10 @@ _cached_ocr_engine = None
 _cached_ocr_checked = False
 
 
+def _err(msg: str) -> str:
+    return status_error(msg)
+
+
 def _get_ocr():
     """Return the configured OCR engine (cached), or None."""
     global _cached_ocr_engine, _cached_ocr_checked
@@ -74,9 +79,6 @@ def _ocr_image_array(img) -> str:
 
 
 # ---------------- shared helpers ----------------
-
-def _err(msg: str) -> str:
-    return json.dumps({"status": "error", "error": msg}, ensure_ascii=False)
 
 
 def _truncate(text: str) -> tuple[str, bool]:

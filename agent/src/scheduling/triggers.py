@@ -191,6 +191,53 @@ def validate_timezone(tz: Optional[str]) -> None:
         raise ValueError(f"timezone {tz!r} is not a recognized IANA timezone key") from exc
 
 
+def validate_schedule_timezone(schedule: str, tz: str | None) -> None:
+    """Validate an authored cadence, resolving timezones only for cron.
+
+    Args:
+        schedule: Interval milliseconds or a five-field cron expression.
+        tz: IANA timezone key, or None for UTC.
+
+    Raises:
+        ValueError: The schedule or timezone is invalid.
+    """
+    validate_schedule(schedule)
+    if is_interval_schedule(schedule):
+        validate_timezone_shape(tz)
+    else:
+        validate_timezone(tz)
+
+
+def first_run_at(
+    schedule: str,
+    now_ms: int,
+    tz: str | None,
+    *,
+    next_run_at: int | None = None,
+) -> int:
+    """Validate a new job and choose its initial trigger time.
+
+    Args:
+        schedule: Interval milliseconds or a five-field cron expression.
+        now_ms: Creation time in epoch milliseconds.
+        tz: IANA timezone key, or None for the immediate UTC default.
+        next_run_at: Explicit first trigger time, when supplied.
+
+    Returns:
+        The explicit time, the next zoned cron occurrence, or now_ms for
+        intervals and timezone-less cron jobs.
+
+    Raises:
+        ValueError: The cadence is invalid or has no next occurrence.
+    """
+    validate_schedule_timezone(schedule, tz)
+    if next_run_at is not None:
+        return next_run_at
+    if tz is not None and not is_interval_schedule(schedule):
+        return next_due(schedule, now_ms, tz)
+    return now_ms
+
+
 # ---------------------------------------------------------------------------
 # Next-run math (moved from src/scheduled_research/executor.py)
 # ---------------------------------------------------------------------------
@@ -276,15 +323,6 @@ def day_matches(dt: date, doms: set[int] | None, months: set[int] | None, dows: 
     return day_of_month_matches and day_of_week_matches
 
 
-# Legacy private spellings from ``src/scheduled_research/executor.py``, kept as
-# aliases so every existing import path (and every monkeypatch-free test that
-# references them) keeps working unchanged.
-_CRON_SEARCH_LIMIT_DAYS = CRON_SEARCH_LIMIT_DAYS
-_next_cron_due = next_cron_due
-_local_wall_time_to_epoch_ms = local_wall_time_to_epoch_ms
-_day_matches = day_matches
-
-
 # ---------------------------------------------------------------------------
 # once / interval:<ms> trigger kind (live-runtime dialect, NEW — not wired)
 # ---------------------------------------------------------------------------
@@ -362,6 +400,7 @@ __all__ = [
     "DEFAULT_TRIGGER_INTERVAL_MS",
     "ONCE_SPEC",
     "day_matches",
+    "first_run_at",
     "is_interval_schedule",
     "local_wall_time_to_epoch_ms",
     "next_cron_due",
@@ -370,11 +409,7 @@ __all__ = [
     "parse_cron_field",
     "trigger_interval_ms",
     "validate_schedule",
+    "validate_schedule_timezone",
     "validate_timezone",
     "validate_timezone_shape",
-    # legacy private aliases
-    "_CRON_SEARCH_LIMIT_DAYS",
-    "_day_matches",
-    "_local_wall_time_to_epoch_ms",
-    "_next_cron_due",
 ]

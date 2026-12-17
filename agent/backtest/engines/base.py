@@ -48,7 +48,7 @@ from backtest.metrics import (
     calc_metrics,
     entry_returns,
     period_returns,
-    _market_bars_per_year,
+    _bars_for_instruments,
 )
 from backtest.models import EquitySnapshot, FillRecord, Position, TradeRecord
 from backtest.rebalance_mask import (
@@ -627,6 +627,37 @@ def _maybe_enrich_events(
 # ─── Base Engine ───
 
 
+def _historical_close(
+    state: BaseEngine, symbol: str, bar: pd.Series, fields: tuple[str, ...] = ("pre_close",),
+) -> Optional[float]:
+    """Read a declared previous close or the prior panel row, never today's close."""
+    for field in fields:
+        if field in bar.index:
+            raw = bar[field]
+            if pd.notna(raw) and float(raw) > 0:
+                return float(raw)
+
+    close_arr = getattr(state, "_close_arr", None)
+    col = getattr(state, "_code_to_col", {}).get(symbol)
+    row = getattr(state, "_bar_idx", 0) - 1
+    if close_arr is not None and col is not None and row >= 0:
+        value = close_arr[row, col]
+        if pd.notna(value) and float(value) > 0:
+            return float(value)
+    return None
+
+
+def _tick_size(price: float, bands: tuple[tuple[float, float], ...]) -> float:
+    """Select the unit at the last inclusive lower bound, defaulting to the finest tick."""
+    tick = bands[0][1]
+    for lower, unit in bands:
+        if price >= lower:
+            tick = unit
+        else:
+            break
+    return tick
+
+
 class BaseEngine(ABC):
     """Abstract base for all market engines.
 
@@ -836,19 +867,9 @@ class BaseEngine(ABC):
             The base price, or None when no historical close is reachable
             (first bar of a run, or a composite sub-engine).
         """
-        for field in self.base_price_fields:
-            if field in bar.index:
-                raw = bar[field]
-                if pd.notna(raw) and float(raw) > 0:
-                    return float(raw)
-
-        close_arr = getattr(self, "_close_arr", None)
-        col = getattr(self, "_code_to_col", {}).get(symbol)
-        row = getattr(self, "_bar_idx", 0) - 1
-        if close_arr is not None and col is not None and row >= 0:
-            value = close_arr[row, col]
-            if pd.notna(value) and float(value) > 0:
-                return float(value)
+        candidate = _historical_close(self, symbol, bar, self.base_price_fields)
+        if candidate is not None:
+            return candidate
 
         # Last resort: reconstruct the prior close from tushare's pct_chg, which
         # is in percentage points. Both inputs sit on the current bar, but their
@@ -1266,12 +1287,8 @@ class BaseEngine(ABC):
 
         # 6. Metrics
         realized_turnover = calc_fill_turnover_series(self.fill_records, equity_series)
-        from backtest.engines._market_hooks import _detect_market
 
-        trading_days = config.get("_run_card_trading_days")
-        if not trading_days:
-            markets = {_detect_market(code) for code in basket_codes}
-            trading_days = _market_bars_per_year("1D", next(iter(markets))) if len(markets) == 1 else 365
+        trading_days = config.get("_run_card_trading_days") or _bars_for_instruments("1D", basket_codes) or 365
         m = calc_metrics(
             equity_series,
             self.trades,
@@ -1310,11 +1327,11 @@ class BaseEngine(ABC):
 
         # Portfolio Studio: per-rebalance weight-drift notes from the target
         # positions. Optimizer-agnostic, so they land for the baseline too.
+        from backtest.validation import write_report_json
         from backtest.rebalance_notes import (
             compute_rebalance_notes,
             compute_rebalance_execution_evidence,
             render_rebalance_notes_markdown,
-            write_rebalance_notes,
         )
         rebalance_notes = compute_rebalance_notes(target_pos)
         # The requested count above cannot be read as executions (#1275): under
@@ -1324,7 +1341,7 @@ class BaseEngine(ABC):
         rebalance_notes["summary"].update(
             compute_rebalance_execution_evidence(self.fill_records, equity_series)
         )
-        write_rebalance_notes(run_dir / "artifacts" / "rebalance_notes.json", rebalance_notes)
+        write_report_json(run_dir / "artifacts" / "rebalance_notes.json", rebalance_notes)
         (run_dir / "artifacts" / "rebalance_notes.md").write_text(
             render_rebalance_notes_markdown(rebalance_notes), encoding="utf-8"
         )
@@ -1367,7 +1384,6 @@ class BaseEngine(ABC):
             average_invested_weights,
             compute_risk_xray,
             render_risk_xray_markdown,
-            write_risk_xray,
         )
         xray_warning = None
         try:
@@ -1378,7 +1394,7 @@ class BaseEngine(ABC):
         except ValueError as exc:
             xray_warning = f"Risk x-ray unavailable: {exc}"
         else:
-            write_risk_xray(run_dir / "artifacts" / "risk_xray.json", risk_xray)
+            write_report_json(run_dir / "artifacts" / "risk_xray.json", risk_xray)
             (run_dir / "artifacts" / "risk_xray.md").write_text(
                 render_risk_xray_markdown(risk_xray), encoding="utf-8"
             )
@@ -1390,7 +1406,7 @@ class BaseEngine(ABC):
 
         # 7. Validation (optional — triggered by config["validation"])
         if config.get("validation"):
-            from backtest.validation import run_validation, write_validation_json
+            from backtest.validation import run_validation
             v_results = run_validation(
                 config, equity_series, self.trades, self.initial_capital, bars_per_year,
             )
@@ -1400,7 +1416,7 @@ class BaseEngine(ABC):
             # invalid bare NaN/Infinity token (matching the standalone
             # `python -m backtest.validation` path and run_card). The writer
             # also creates the artifacts dir, which step 8 otherwise creates.
-            write_validation_json(run_dir / "artifacts" / "validation.json", v_results)
+            write_report_json(run_dir / "artifacts" / "validation.json", v_results)
 
         # 8. Artifacts
         self._write_artifacts(

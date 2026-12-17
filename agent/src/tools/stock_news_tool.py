@@ -24,13 +24,17 @@ raises out of :meth:`StockNewsTool.execute`.
 
 from __future__ import annotations
 
+
 import json
 import logging
 from datetime import datetime, timezone
+from functools import partial
 from typing import Any
 
 from backtest.loaders import eastmoney_client, yahoo_client
 
+from src.tools._result_paging import clamp_limit
+from src.tools.tool_errors import tool_error
 from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
 
@@ -51,27 +55,9 @@ _GLOBAL_QUERY = "财经"
 # Bounds so a noisy upstream can never return an unbounded payload.
 _DEFAULT_LIMIT = 20
 _MAX_LIMIT = 50
+_clamp_limit = partial(clamp_limit, default=_DEFAULT_LIMIT, maximum=_MAX_LIMIT)
 # Per-article body trim so the envelope stays compact for the LLM.
 _SNIPPET_CHARS = 280
-
-
-def _clamp_limit(raw: Any) -> int:
-    """Coerce a caller-supplied ``limit`` into the supported ``1.._MAX_LIMIT`` range.
-
-    Args:
-        raw: The raw ``limit`` value from the tool arguments (any type).
-
-    Returns:
-        An integer in ``[1, _MAX_LIMIT]``, falling back to ``_DEFAULT_LIMIT``
-        when ``raw`` is missing or non-numeric.
-    """
-    try:
-        value = int(raw)
-    except (TypeError, ValueError, OverflowError):
-        return _DEFAULT_LIMIT
-    if value < 1:
-        return 1
-    return min(value, _MAX_LIMIT)
 
 
 def _suffix_of(code: str) -> str:
@@ -437,14 +423,4 @@ class StockNewsTool(BaseTool):
             ensure_ascii=False,
         )
 
-    @staticmethod
-    def _error(message: str) -> str:
-        """Render a failure envelope as a JSON string.
-
-        Args:
-            message: Human-readable error text.
-
-        Returns:
-            ``{"ok": false, "error": message}`` as a JSON string.
-        """
-        return json.dumps({"ok": False, "error": message}, ensure_ascii=False)
+    _error = staticmethod(tool_error)

@@ -17,13 +17,16 @@ market list can never blow up the LLM context.
 
 from __future__ import annotations
 
-import json
+
 import logging
 from typing import Any
 
 from backtest.loaders.eastmoney_client import get_json
+from src.tools.tool_errors import tool_error as _error
 from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
+from src.utils.json_values import dump_market_result
+from src.utils.numeric import optional_float
 
 logger = logging.getLogger(__name__)
 
@@ -69,39 +72,6 @@ _MAX_TOP_N = 100
 _DEFAULT_TOP_N = 30
 
 
-def _error(message: str) -> str:
-    """Build the failure envelope as a JSON string.
-
-    Args:
-        message: Human-readable error description.
-
-    Returns:
-        A ``{"ok": false, "error": ...}`` JSON string.
-    """
-    return json.dumps({"ok": False, "error": message}, ensure_ascii=False)
-
-
-def _num(value: Any) -> float | None:
-    """Coerce one Eastmoney numeric cell to ``float``.
-
-    Eastmoney sends ``"-"`` (or sometimes ``-`` as an int sentinel) for cells
-    with no value (e.g. a halted name's turnover rate). Those become ``None``
-    rather than a misleading zero.
-
-    Args:
-        value: Raw cell value from the row dict.
-
-    Returns:
-        The value as a float, or ``None`` when it is a sentinel / unparseable.
-    """
-    if value is None or value == "-":
-        return None
-    try:
-        return float(value)
-    except (ValueError, TypeError):
-        return None
-
-
 def _shape_row(raw: Any) -> dict[str, Any] | None:
     """Shape one clist row dict into a normalized screener record.
 
@@ -121,12 +91,12 @@ def _shape_row(raw: Any) -> dict[str, Any] | None:
     return {
         "code": str(code),
         "name": str(raw.get("f14", "")),
-        "price": _num(raw.get("f2")),
-        "change_pct": _num(raw.get("f3")),
-        "change": _num(raw.get("f4")),
-        "volume": _num(raw.get("f5")),
-        "amount": _num(raw.get("f6")),
-        "turnover_rate": _num(raw.get("f8")),
+        "price": optional_float(raw.get("f2")),
+        "change_pct": optional_float(raw.get("f3")),
+        "change": optional_float(raw.get("f4")),
+        "volume": optional_float(raw.get("f5")),
+        "amount": optional_float(raw.get("f6")),
+        "turnover_rate": optional_float(raw.get("f8")),
     }
 
 
@@ -175,7 +145,7 @@ def _screen_market(market: str, *, sort_by: str, top_n: int) -> list[dict[str, A
     rows: list[dict[str, Any]] = []
     dropped = 0
     for raw in diff:
-        if isinstance(raw, dict) and raw.get("f13") is not None and _num(raw.get("f13")) not in _MARKET_IDS[market]:
+        if isinstance(raw, dict) and raw.get("f13") is not None and optional_float(raw.get("f13")) not in _MARKET_IDS[market]:
             dropped += 1
             continue
         shaped = _shape_row(raw)
@@ -277,4 +247,4 @@ class MarketScreenerTool(BaseTool):
                 "rows": rows,
             },
         }
-        return json.dumps(envelope, ensure_ascii=False)
+        return dump_market_result(envelope)

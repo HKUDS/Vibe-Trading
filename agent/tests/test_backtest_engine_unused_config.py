@@ -18,7 +18,7 @@ def test_crypto_unused_commission_is_visible_in_real_run_card(tmp_path: Path) ->
         "initial_cash": 1000,
         "commission_rate": 0.001,
     }
-    engine = _create_market_engine("okx", config, config["codes"])
+    engine = _create_market_engine(config, config["codes"])
     assert isinstance(engine, CryptoEngine)
     # This key does not configure crypto: the genuine fee remains the default.
     assert engine.taker_rate == 0.0005
@@ -50,7 +50,7 @@ def test_active_crypto_and_shared_settings_are_not_reported_unused() -> None:
         "constraints": [],
         "model_training_cutoff": "2023-12-31",
     }
-    engine = _create_market_engine("okx", config, config["codes"])
+    engine = _create_market_engine(config, config["codes"])
     assert engine.taker_rate == 0.001
     assert engine.maker_rate == 0.002
     assert not config.get("_run_card_unrecognized_config_warning")
@@ -58,14 +58,14 @@ def test_active_crypto_and_shared_settings_are_not_reported_unused() -> None:
 
 def test_equity_commission_is_read_by_the_selected_engine() -> None:
     config = {"codes": ["000001.SZ"], "commission_rate": 0.001}
-    engine = _create_market_engine("tushare", config, config["codes"])
+    engine = _create_market_engine(config, config["codes"])
     assert engine.commission_rate == 0.001
     assert not config.get("_run_card_unrecognized_config_warning")
 
 
 def test_composite_includes_config_read_by_its_actual_subengines() -> None:
     config = {"codes": ["AAPL", "BTC-USDT"], "slippage_us": 0.001, "maker_rate": 0.002}
-    engine = _create_market_engine("auto", config, config["codes"])
+    engine = _create_market_engine(config, config["codes"])
     assert engine._rule_engines["crypto"].maker_rate == 0.002
     assert engine._rule_engines["us_equity"].slippage_us == 0.001
     assert not config.get("_run_card_unrecognized_config_warning")

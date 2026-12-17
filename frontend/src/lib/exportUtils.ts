@@ -12,7 +12,17 @@ export function assertFiniteNumbers(value: unknown, path = "export"): void {
   }
 }
 
-export function csvText(value: string): string {
+function csvText(value: string): string {
   const safe = /^\s*[=+\-@]/.test(value) ? `'${value}` : value;
   return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
+
+export function renderCsvRow<Column extends string>(
+  columns: readonly Column[],
+  row: Partial<Record<Column, string | number>>,
+): string {
+  return columns.map((column) => {
+    const value = row[column];
+    return typeof value === "number" ? String(value) : csvText(value ?? "");
+  }).join(",");
 }

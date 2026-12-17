@@ -15,6 +15,7 @@ import json
 import logging
 from typing import Any
 
+from src.tools.tool_errors import status_error
 from src.agent.tools import BaseTool
 
 logger = logging.getLogger(__name__)
@@ -40,7 +41,7 @@ _META_FIELDS_EXPOSED = (
 
 
 def _err(msg: str) -> str:
-    return json.dumps({"status": "error", "error": msg}, ensure_ascii=False)
+    return status_error(msg)
 
 
 def _ok(result: Any) -> str:

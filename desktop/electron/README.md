@@ -23,7 +23,7 @@ remaining signed Windows validation.
 - Captures backend output in Electron's per-user log directory.
 - Reports startup failures and exposes retry and log-folder actions.
 - Requests authenticated graceful shutdown before asking the watchdog to
-  terminate the owned Windows process tree as a fallback.
+  terminate the owned backend process tree as a fallback.
 - Exposes a strict update-handoff shutdown call that succeeds only after the
   owned backend PID, watchdog PID, and loopback listener are all gone. A failed
   handoff retains those identifiers for retry, and a TCP probe keeps a
@@ -67,6 +67,11 @@ executes its legacy self-extractor.
 The installer command builds the isolated Python backend before Electron
 packaging. It produces an unsigned local review installer and does not publish
 or auto-update anything.
+
+On macOS and Linux, run `npm run test:backend-watchdog` to check that
+disconnecting the parent or requesting shutdown terminates the backend and
+its descendants while an unrelated process stays alive. This test uses Node
+and does not launch the Electron UI.
 
 The Windows lifecycle suite used by CI can be run from the same directory:
 

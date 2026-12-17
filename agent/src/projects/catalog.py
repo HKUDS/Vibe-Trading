@@ -21,6 +21,7 @@ import math
 from datetime import date
 from typing import Any
 
+from src.utils.json_values import finite_json
 from src.projects.evidence_store import EvidenceStore
 from src.projects.evidence_models import (
     BORDERLINE_BREAKEVEN_BPS,
@@ -86,21 +87,6 @@ def _is_idea(strategy_id: str) -> bool:
 def _error(message: str) -> dict[str, Any]:
     """Standard error envelope shared with the other agent tool modules."""
     return {"status": "error", "error": message}
-
-
-def _json_safe(value: Any) -> Any:
-    """Deep-copy *value* replacing non-finite floats with ``None``.
-
-    Guarantees every returned envelope serializes under strict JSON (no
-    NaN/Infinity tokens) without silently shifting finite numbers.
-    """
-    if isinstance(value, dict):
-        return {key: _json_safe(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_json_safe(item) for item in value]
-    if isinstance(value, float) and not math.isfinite(value):
-        return None
-    return value
 
 
 def _is_int(value: Any) -> bool:
@@ -432,7 +418,7 @@ class StrategyCatalog:
                 "source": source,
                 "items": [dataclasses.asdict(summary) for summary in page],
             }
-            return _json_safe(envelope)
+            return finite_json(envelope, stringify_keys=False)
         except Exception:  # noqa: BLE001 — never raise from the public facade
             logger.exception("list_strategies failed")
             return _error("list_strategies failed internally; see logs")
@@ -669,7 +655,7 @@ class StrategyCatalog:
                     "over a recent window and run project_write action "
                     "refresh_evidence to reinstate stale evidence."
                 )
-            return _json_safe(envelope)
+            return finite_json(envelope, stringify_keys=False)
         except Exception:  # noqa: BLE001 — never raise from the public facade
             logger.exception("query_strategies failed")
             return _error("query_strategies failed internally; see logs")
@@ -779,7 +765,7 @@ class StrategyCatalog:
                     "Evidence rows are written by `project_write` action "
                     "`refresh_evidence` over reproducible run artifacts."
                 )
-            return _json_safe(envelope)
+            return finite_json(envelope, stringify_keys=False)
         except Exception:  # noqa: BLE001 — never raise from the public facade
             logger.exception("get_strategy_evidence failed")
             return _error("get_strategy_evidence failed internally; see logs")

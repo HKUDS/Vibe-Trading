@@ -23,11 +23,15 @@ DataFrame which we convert with ``to_dict("records")`` before field mapping.
 
 from __future__ import annotations
 
-from src.trading.connectors._shared import save_private_config
+from src.trading.connectors._shared import (
+    save_private_config,
+    build_connector_config,
+    override_payload,
+    tcp_port_open,
+)
 import json
 import math
 import re
-import socket
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -145,19 +149,14 @@ class FutuConfig:
         acc_id: int | None = None,
     ) -> "FutuConfig":
         """Return a copy with CLI/tool overrides applied."""
-        payload = asdict(self)
-        if host is not None:
-            payload["host"] = host
-        if port is not None:
-            payload["port"] = port
-        if profile is not None:
-            payload["profile"] = profile
-        if security_firm is not None:
-            payload["security_firm"] = security_firm
-        if filter_trdmarket is not None:
-            payload["filter_trdmarket"] = filter_trdmarket
-        if acc_id is not None:
-            payload["acc_id"] = acc_id
+        payload = override_payload(self,
+            host=host,
+            port=port,
+            profile=profile,
+            security_firm=security_firm,
+            filter_trdmarket=filter_trdmarket,
+            acc_id=acc_id,
+        )
         return FutuConfig.from_mapping(payload)
 
     @property
@@ -189,13 +188,9 @@ def build_config(profile_config: Mapping[str, Any] | None = None, overrides: Map
     Returns:
         A normalized :class:`FutuConfig`.
     """
-    base = asdict(load_config())
-    for key, value in dict(profile_config or {}).items():
-        if value is not None:
-            base[key] = value
-    cfg = FutuConfig.from_mapping(base)
-    clean = {k: v for k, v in dict(overrides or {}).items() if k in _OVERRIDE_KEYS and v not in (None, "")}
-    return cfg.with_overrides(**clean) if clean else cfg
+    return build_connector_config(
+        load_config(), FutuConfig.from_mapping, _OVERRIDE_KEYS, profile_config, overrides
+    )
 
 
 def config_path() -> Path:
@@ -1075,15 +1070,6 @@ def _require_futu() -> ModuleType:
     except ModuleNotFoundError as exc:
         raise FutuDependencyError("futu-api is not installed; run `pip install futu-api`.") from exc
     return futu
-
-
-def tcp_port_open(host: str, port: int, timeout: float = 0.5) -> bool:
-    """Return whether a TCP socket accepts connections."""
-    try:
-        with socket.create_connection((host, int(port)), timeout=timeout):
-            return True
-    except OSError:
-        return False
 
 
 def _assert_gateway(cfg: FutuConfig) -> None:

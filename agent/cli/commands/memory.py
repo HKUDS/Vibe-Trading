@@ -4,15 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from rich.console import Console
 from rich.text import Text
 
 from cli.theme import get_console
 
 
-def _resolve_console() -> Console:
-    """Return the shared CLI console."""
-    return get_console()
 
 
 def cmd_memory(ctx: Any = None, *args: str) -> int:  # noqa: ARG001
@@ -26,7 +22,7 @@ def cmd_memory(ctx: Any = None, *args: str) -> int:  # noqa: ARG001
     Returns:
         Exit status of the selected memory command, or one if dispatch raises an exception.
     """
-    console = _resolve_console()
+    console = get_console()
 
     if not args:
         try:

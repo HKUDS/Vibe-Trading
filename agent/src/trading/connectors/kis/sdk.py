@@ -21,7 +21,7 @@ https://apiportal.koreainvestment.com before relying on this in production.
 
 from __future__ import annotations
 
-from src.trading.connectors._shared import save_private_config
+from src.trading.connectors._shared import save_private_config, build_connector_config, override_payload
 from hashlib import sha256
 import json
 import math
@@ -165,17 +165,13 @@ class KISConfig:
         profile: str | None = None,
     ) -> "KISConfig":
         """Return a copy with CLI/tool overrides applied."""
-        payload = asdict(self)
-        if app_key is not None:
-            payload["app_key"] = app_key
-        if app_secret is not None:
-            payload["app_secret"] = app_secret
-        if account_no is not None:
-            payload["account_no"] = account_no
-        if account_product_code is not None:
-            payload["account_product_code"] = account_product_code
-        if profile is not None:
-            payload["profile"] = profile
+        payload = override_payload(self,
+            app_key=app_key,
+            app_secret=app_secret,
+            account_no=account_no,
+            account_product_code=account_product_code,
+            profile=profile,
+        )
         return KISConfig.from_mapping(payload)
 
     @property
@@ -202,17 +198,9 @@ def build_config(
     overrides: Mapping[str, Any] | None = None,
 ) -> "KISConfig":
     """Resolve config: saved file ← profile defaults ← CLI overrides."""
-    base = asdict(load_config())
-    for key, value in dict(profile_config or {}).items():
-        if value is not None:
-            base[key] = value
-    cfg = KISConfig.from_mapping(base)
-    clean = {
-        k: v
-        for k, v in dict(overrides or {}).items()
-        if k in _OVERRIDE_KEYS and v not in (None, "")
-    }
-    return cfg.with_overrides(**clean) if clean else cfg
+    return build_connector_config(
+        load_config(), KISConfig.from_mapping, _OVERRIDE_KEYS, profile_config, overrides
+    )
 
 
 def config_path() -> Path:

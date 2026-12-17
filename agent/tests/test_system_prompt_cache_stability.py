@@ -59,15 +59,15 @@ class TestSystemPromptCacheStability:
 
         try:
             ctx.datetime = _FrozenDatetime  # type: ignore[assignment]
-            p1 = _builder(m1).build_system_prompt("hello")
-            p2 = _builder(m2).build_system_prompt("hello")
+            p1 = _builder(m1).build_system_prompt()
+            p2 = _builder(m2).build_system_prompt()
         finally:
             ctx.datetime = orig
 
         assert p1 == p2
 
     def test_state_section_removed_from_system_template(self) -> None:
-        assert "## State" not in _builder(WorkspaceMemory()).build_system_prompt("x")
+        assert "## State" not in _builder(WorkspaceMemory()).build_system_prompt()
 
     def test_volatile_state_rides_first_user_message(self) -> None:
         m = WorkspaceMemory()

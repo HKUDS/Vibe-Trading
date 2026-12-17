@@ -349,11 +349,6 @@ def _consume_sse_ticket(ticket: str) -> bool:
 _security = HTTPBearer(auto_error=False)
 
 
-def _get_api_key() -> str:
-    from src.config.accessor import get_env_config
-    return get_env_config().api.api_auth_key
-
-
 def _configured_api_key() -> str:
     """Return the current API auth key, if configured.
 
@@ -361,11 +356,7 @@ def _configured_api_key() -> str:
     :func:`get_env_config` so both ``API_AUTH_KEY`` and the legacy
     alias produce the same key.
     """
-    return (
-        get_env_config().api.api_auth_key
-        or _host_attr("_API_KEY", _get_api_key())
-        or ""
-    )
+    return get_env_config().api.api_auth_key
 
 
 def _auth_credential_from_header_or_query(
@@ -654,16 +645,3 @@ async def require_settings_write_auth(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Settings writes require API_AUTH_KEY or a local loopback client",
         )
-
-
-_LEGACY_LAZY_NAMES = {
-    "_API_KEY": _get_api_key,
-    "_CORS_ORIGINS": _get_cors_origins,
-    "_EXTRA_LOOPBACK_HOSTS": _get_extra_loopback_hosts,
-}
-
-
-def __getattr__(name: str):
-    if name in _LEGACY_LAZY_NAMES:
-        return _LEGACY_LAZY_NAMES[name]()
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -84,11 +84,6 @@ def intraday_source_clock(source):
     return {"timezone": row["timezone"], "timestamp_basis": row["timestamp_basis"]}
 
 
-def intraday_source_names():
-    """Return every source with an ``intraday_sources`` row, daily-only ones included."""
-    return set(_POLICY["intraday_sources"])
-
-
 def schedule(market, start, end):
     """Build just the requested session range without global factory caching.
 

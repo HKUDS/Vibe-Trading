@@ -19,11 +19,10 @@ profile by mistake.
 
 from __future__ import annotations
 
-from src.trading.connectors._shared import save_private_config
 import json
 import math
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 from types import ModuleType
@@ -32,6 +31,13 @@ from typing import Any, Mapping
 from src.trading.order_terms import order_terms_error, write_profile_error
 from src.config.paths import get_runtime_root
 from src.trading.equity_orders import limit_commitment
+from src.trading.connectors._shared import (
+    build_connector_config,
+    override_payload,
+    _first,
+    _obj_get,
+    save_private_config,
+)
 
 CONFIG_FILENAME = "tiger.json"
 
@@ -110,15 +116,12 @@ class TigerConfig:
         profile: str | None = None,
     ) -> "TigerConfig":
         """Return a copy with CLI/tool overrides applied."""
-        payload = asdict(self)
-        if tiger_id is not None:
-            payload["tiger_id"] = tiger_id
-        if private_key_path is not None:
-            payload["private_key_path"] = private_key_path
-        if account is not None:
-            payload["account"] = account
-        if profile is not None:
-            payload["profile"] = profile
+        payload = override_payload(self,
+            tiger_id=tiger_id,
+            private_key_path=private_key_path,
+            account=account,
+            profile=profile,
+        )
         return TigerConfig.from_mapping(payload)
 
     @property
@@ -144,13 +147,9 @@ def build_config(profile_config: Mapping[str, Any] | None = None, overrides: Map
     Returns:
         A normalized :class:`TigerConfig`.
     """
-    base = asdict(load_config())
-    for key, value in dict(profile_config or {}).items():
-        if value is not None:
-            base[key] = value
-    cfg = TigerConfig.from_mapping(base)
-    clean = {k: v for k, v in dict(overrides or {}).items() if k in _OVERRIDE_KEYS and v not in (None, "")}
-    return cfg.with_overrides(**clean) if clean else cfg
+    return build_connector_config(
+        load_config(), TigerConfig.from_mapping, _OVERRIDE_KEYS, profile_config, overrides
+    )
 
 
 def config_path() -> Path:
@@ -716,20 +715,8 @@ def _read_book(cfg, method, **kwargs):
     return rows
 
 
-def _obj_get(obj: Any, name: str, default: Any = None) -> Any:
-    if obj is None:
-        return default
-    if isinstance(obj, Mapping):
-        return obj.get(name, default)
-    return getattr(obj, name, default)
 
 
-def _first(obj: Any, names: tuple[str, ...], default: Any = None) -> Any:
-    for name in names:
-        value = _obj_get(obj, name, None)
-        if value is not None:
-            return value
-    return default
 
 
 def _asset_to_dict(item: Any) -> dict[str, Any]:

@@ -49,6 +49,7 @@ from src.scheduled_research.models import JobStatus, ScheduledResearchJob
 from src.scheduled_research.proposals import ProposalError
 from src.scheduled_research.store import ScheduledResearchJobStore
 from src.scheduling.system_jobs import SYSTEM_JOB_ID_PREFIX, is_system_job_id
+from src.config.accessor import reset_env_config
 
 SYSTEM_ID = f"{SYSTEM_JOB_ID_PREFIX}thesis-review"
 SAMPLE_SLUG = "premarket-brief"
@@ -76,7 +77,8 @@ def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ScheduledResearchJ
 @pytest.fixture
 def client(store: ScheduledResearchJobStore, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
-    monkeypatch.setattr(api_server, "_API_KEY", "")
+    monkeypatch.delenv("VIBE_TRADING_API_KEY", raising=False)
+    reset_env_config()
     return TestClient(api_server.app, client=("127.0.0.1", 50000))
 
 

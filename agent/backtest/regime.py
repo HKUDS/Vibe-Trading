@@ -171,7 +171,7 @@ def compute_regime_timeline(
     """Fetch price data and compute the correlation-regime timeline.
 
     Args:
-        codes: List of asset codes, as for :func:`compute_correlation_matrix`.
+        codes: List of asset codes, as for :func:`compute_correlation_analysis`.
         days: Number of trailing timeline bars to return.
         corr_window: Rolling window (bars) for pairwise correlation.
         edge_threshold: |ρ| level at which a pair counts as an "edge".

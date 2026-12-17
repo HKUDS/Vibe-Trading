@@ -56,10 +56,6 @@ from src.tools.redaction import redact_internal_paths, redact_text
 from src.scheduling.triggers import (
     CRON_BOUNDS as CRON_BOUNDS,
     CRON_SEARCH_LIMIT_DAYS as CRON_SEARCH_LIMIT_DAYS,
-    _CRON_SEARCH_LIMIT_DAYS as _CRON_SEARCH_LIMIT_DAYS,
-    _day_matches as _day_matches,
-    _local_wall_time_to_epoch_ms as _local_wall_time_to_epoch_ms,
-    _next_cron_due as _next_cron_due,
     day_matches as day_matches,
     local_wall_time_to_epoch_ms as local_wall_time_to_epoch_ms,
     next_cron_due as next_cron_due,
@@ -71,7 +67,6 @@ from src.scheduling.triggers import (
 logger = logging.getLogger(__name__)
 
 DEFAULT_TICK_INTERVAL_MS = 60 * 1000
-SCHEDULER_ENABLED_ENV = "VIBE_TRADING_ENABLE_SCHEDULER"
 _MAX_PERSISTED_ERROR_CHARS = 1000
 
 #: A send that has not returned within this long is assumed to belong to a

@@ -3,7 +3,6 @@
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
 import gzip
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -14,6 +13,7 @@ import threading
 import time
 import uuid
 
+from src.utils.file_hash import file_sha256
 from src.config.accessor import get_env_value
 from src.utils.process import pid_is_running
 
@@ -549,7 +549,7 @@ class HistoryStore:
                             digest = db.execute(
                                 "SELECT digest FROM chunks WHERE job=? AND idx=?", (job, chunk["idx"])
                             ).fetchone()[0]
-                        if hashlib.sha256(path.read_bytes()).hexdigest() == digest:
+                        if file_sha256(path) == digest:
                             continue
                     with self.transaction() as db:
                         if path.exists():
@@ -619,7 +619,7 @@ class HistoryStore:
                         size = temporary.stat().st_size
                         if size > self.chunk_limit:
                             raise ValueError("Compressed chunk exceeds reserved limit")
-                        digest = hashlib.sha256(temporary.read_bytes()).hexdigest()
+                        digest = file_sha256(temporary)
                         with self.transaction() as db:
                             os.replace(temporary, path)
                             db.execute(
@@ -732,7 +732,7 @@ class HistoryStore:
                     skip -= chunk["rows"]
                     continue
                 path = self._path(job, chunk["idx"])
-                if not path.exists() or hashlib.sha256(path.read_bytes()).hexdigest() != chunk["digest"]:
+                if not path.exists() or file_sha256(path) != chunk["digest"]:
                     raise ValueError("Chunk integrity failed; resume to repair")
                 with gzip.open(path, "rt", encoding="utf-8") as handle:
                     for line in handle:

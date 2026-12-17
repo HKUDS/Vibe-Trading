@@ -2710,8 +2710,3 @@ def _records_at(
         for part in relative.split("/")
     ]
     return [record for group in groups for record in group] if all(groups) else []
-
-
-_NO_DECLARATION = Declaration(
-    index=0, value_text="", value=0.0, percent=False, role="observed", note="", ref=""
-)

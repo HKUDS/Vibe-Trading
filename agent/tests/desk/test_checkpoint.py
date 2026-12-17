@@ -4,6 +4,7 @@ import json
 from dataclasses import replace
 
 import pytest
+from src.config.accessor import reset_env_config
 
 from src.desk import lead
 from src.desk.checkpoint import retry_run
@@ -98,7 +99,9 @@ def test_resume_routes_and_session_scope(sandbox, monkeypatch):
     source = _partial(sandbox, monkeypatch)
     monkeypatch.setattr(store, "swarm_runs_root", lambda: sandbox.base_dir)
     monkeypatch.setattr(desk_run_routes, "_get_run_store", lambda: sandbox)
-    monkeypatch.setattr(api_server, "_API_KEY", "")
+    monkeypatch.delenv("API_AUTH_KEY", raising=False)
+    monkeypatch.delenv("VIBE_TRADING_API_KEY", raising=False)
+    reset_env_config()
     client = TestClient(api_server.app, client=("127.0.0.1", 50000))
     assert json.loads(desk_runs("resume", source, origin_session="other"))["status"] == "error"
     assert client.get(f"/api/desk/runs/{source}").json()["can_resume"]

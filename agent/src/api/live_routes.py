@@ -854,29 +854,6 @@ def _runner_scheduler_task(runner: Any) -> Optional["asyncio.Task[Any]"]:
     return task
 
 
-async def _stop_scheduler(runner: Any) -> None:
-    """Tear the runner's scheduler down, tolerating a sync or async ``stop``.
-
-    ``Scheduler.stop`` is a coroutine function, but the ``_Scheduler`` protocol
-    in ``runner.py`` types ``stop`` as returning ``Any``, so injected doubles may
-    be plain callables. Teardown is best-effort: a scheduler that refuses to
-    stop must not turn into an unhandled error inside the driver task.
-    """
-    stop = getattr(getattr(runner, "_scheduler", None), "stop", None)
-    if stop is None:
-        return
-    try:
-        result = stop()
-        if inspect.isawaitable(result):
-            await result
-    except Exception:  # noqa: BLE001 - teardown is best-effort by contract
-        logger.warning(
-            "live scheduler teardown failed for %s",
-            getattr(runner, "broker", "?"),
-            exc_info=True,
-        )
-
-
 async def _drive_runner(runner: Any) -> None:
     """Run a runner's ``run_loop`` and stay alive for as long as its scheduler.
 
@@ -906,7 +883,10 @@ async def _drive_runner(runner: Any) -> None:
         # Starting an async runner may itself be cancelled after it spawned its
         # scheduler. Cleanup must cover startup as well as the steady-state wait.
         if scheduler_task is not None or getattr(getattr(runner, "_scheduler", None), "_task", None) is not None:
-            await _stop_scheduler(runner)
+            try:
+                await runner.stop_loop()
+            except Exception:  # Teardown is best-effort, including during startup cancellation.
+                logger.warning("live scheduler teardown failed for %s", getattr(runner, "broker", "?"), exc_info=True)
             from src.live.runtime.liveness import heartbeat_path
 
             try:

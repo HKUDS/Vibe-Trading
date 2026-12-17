@@ -21,7 +21,6 @@ authoritative discriminator.
 
 from __future__ import annotations
 
-from src.trading.connectors._shared import save_private_config
 import hashlib
 import json
 import math
@@ -38,6 +37,7 @@ from src.trading.order_terms import order_terms_error, write_profile_error
 from src.config.paths import get_runtime_root
 from src.trading import tap_forward
 from src.trading.equity_orders import alpaca_commitment
+from src.trading.connectors._shared import build_connector_config, override_payload, _obj_get, save_private_config
 
 CONFIG_FILENAME = "alpaca.json"
 
@@ -119,15 +119,7 @@ class AlpacaConfig:
         feed: str | None = None,
     ) -> "AlpacaConfig":
         """Return a copy with CLI/tool overrides applied."""
-        payload = asdict(self)
-        if api_key is not None:
-            payload["api_key"] = api_key
-        if secret_key is not None:
-            payload["secret_key"] = secret_key
-        if profile is not None:
-            payload["profile"] = profile
-        if feed is not None:
-            payload["feed"] = feed
+        payload = override_payload(self, api_key=api_key, secret_key=secret_key, profile=profile, feed=feed)
         return type(self).from_mapping(payload)
 
     @property
@@ -165,13 +157,9 @@ _OVERRIDE_KEYS = ("api_key", "secret_key", "profile", "feed")
 
 def build_config(profile_config: Mapping[str, Any] | None = None, overrides: Mapping[str, Any] | None = None) -> "AlpacaConfig":
     """Resolve config: saved file ← profile defaults ← CLI overrides."""
-    base = asdict(load_config())
-    for key, value in dict(profile_config or {}).items():
-        if value is not None:
-            base[key] = value
-    cfg = AlpacaConfig.from_mapping(base)
-    clean = {k: v for k, v in dict(overrides or {}).items() if k in _OVERRIDE_KEYS and v not in (None, "")}
-    return cfg.with_overrides(**clean) if clean else cfg
+    return build_connector_config(
+        load_config(), AlpacaConfig.from_mapping, _OVERRIDE_KEYS, profile_config, overrides
+    )
 
 
 def config_path() -> Path:
@@ -1103,12 +1091,6 @@ def _valid_price(value: Any, *, zero: bool = False) -> bool:
     return math.isfinite(price) and (price >= 0 if zero else price > 0)
 
 
-def _obj_get(obj: Any, name: str, default: Any = None) -> Any:
-    if obj is None:
-        return default
-    if isinstance(obj, Mapping):
-        return obj.get(name, default)
-    return getattr(obj, name, default)
 
 
 def _position_to_dict(item: Any) -> dict[str, Any]:

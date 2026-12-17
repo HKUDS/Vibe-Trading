@@ -25,7 +25,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from src.factors.base import ts_cov, ts_std
+from src.factors.base import ts_cov, ts_std, zscore
 
 __alpha_meta__ = {
     'id': 'academic_bab',
@@ -47,15 +47,6 @@ __alpha_meta__ = {
         'original long-short construction.'
     ),
 }
-
-
-def _cross_sectional_zscore(df: pd.DataFrame) -> pd.DataFrame:
-    """Per-row z-score: (x - row_mean) / row_std; zero/NaN std rows -> NaN."""
-    mean = df.mean(axis=1, skipna=True)
-    std = df.std(axis=1, ddof=1, skipna=True)
-    centered = df.sub(mean, axis=0)
-    result = centered.div(std.where(std > 0), axis=0)
-    return result.replace([np.inf, -np.inf], np.nan)
 
 
 def compute(panel: dict[str, pd.DataFrame]) -> pd.DataFrame:
@@ -80,4 +71,4 @@ def compute(panel: dict[str, pd.DataFrame]) -> pd.DataFrame:
     beta = cov.div(market_var.where(market_var > 0))
     beta = beta.replace([np.inf, -np.inf], np.nan)
 
-    return _cross_sectional_zscore(-beta)
+    return zscore(-beta)

@@ -113,9 +113,11 @@ therefore security-significant.
 - Electron starts a small watchdog before the Python backend. The watchdog
   verifies that the Electron main PID is alive before spawning Python.
 - The watchdog retains an IPC channel to Electron and also polls the exact
-  parent PID. An IPC disconnect or dead parent PID triggers Windows
-  `taskkill /T /F` against the Python process tree without relying on an
-  Electron JavaScript shutdown callback.
+  parent PID. On IPC disconnect or parent death, Windows uses `taskkill /T /F`.
+  On macOS and Linux the backend runs in its own process group. The watchdog
+  uses process ancestry to include workers that started new sessions. A worker
+  that leaves the group and loses its parent before discovery may survive.
+  The watchdog never selects processes by executable name.
 - Normal shutdown first calls the authenticated backend shutdown route. If the
   backend remains alive, Electron asks the watchdog to terminate it and finally
   retains process-tree termination as a bounded fallback.

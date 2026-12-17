@@ -9,12 +9,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from backtest.validation import write_report_json
 from backtest.risk_xray import (
     _drawdown,
     average_invested_weights,
     compute_risk_xray,
     render_risk_xray_markdown,
-    write_risk_xray,
 )
 from src.tools.portfolio_risk_tool import PortfolioRiskXrayTool
 
@@ -319,7 +319,7 @@ def test_write_risk_xray_strict_json_and_markdown(tmp_path):
     report = compute_risk_xray(closes, {"AAA": 0.6, "BBB": 0.4})
 
     out = tmp_path / "risk_xray.json"
-    safe = write_risk_xray(out, report)
+    safe = write_report_json(out, report)
     on_disk = json.loads(out.read_text(encoding="utf-8"))
     assert on_disk == safe
     _assert_strict_json(on_disk)

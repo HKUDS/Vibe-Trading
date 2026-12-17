@@ -20,7 +20,7 @@ from src.trading.connections import (
     readonly_profile_catalog,
 )
 from src.trading.credentials import CredentialStore
-from src.trading.local_plugins import clear_plugin_cache, discover_plugins
+from src.trading.local_plugins import discover_plugins
 from src.trading.plugin_scaffold import scaffold_connector
 from src.trading.profiles import profile_by_id
 from src.trading.types import TradingProfile
@@ -209,11 +209,9 @@ def test_connection_modules_import_without_keyring_installed() -> None:
 
 
 @pytest.fixture(autouse=True)
-def _isolated_plugin_cache():
+def _isolated_plugin_cache(monkeypatch: pytest.MonkeyPatch):
     """Keep cached discovery results from leaking between tests."""
-    clear_plugin_cache()
-    yield
-    clear_plugin_cache()
+    monkeypatch.setattr(local_plugins, "_CACHE", {})
 
 
 def _count_manifest_parses(monkeypatch: pytest.MonkeyPatch) -> list[int]:

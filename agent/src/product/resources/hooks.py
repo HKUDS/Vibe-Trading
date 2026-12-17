@@ -5,6 +5,7 @@ from __future__ import annotations
 import fnmatch
 import json
 import logging
+import math
 import os
 import re
 import subprocess
@@ -16,6 +17,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from src.config.accessor import get_env_value
+from src.config.limits import MAX_WAIT_SECONDS
 from src.config.paths import get_runtime_root
 
 logger = logging.getLogger(__name__)
@@ -122,8 +124,11 @@ class HookManager:
                 "VIBE_TRADING_HOOK_TIMEOUT_SECONDS", str(DEFAULT_HOOK_TIMEOUT_SECONDS)
             )
         try:
-            self.timeout_seconds = max(0.01, float(configured_timeout))
-        except (TypeError, ValueError):
+            seconds = float(configured_timeout)
+            if not math.isfinite(seconds) or seconds > MAX_WAIT_SECONDS:
+                raise ValueError("Hook timeout exceeds the supported wait range")
+            self.timeout_seconds = max(0.01, seconds)
+        except (TypeError, ValueError, OverflowError):
             logger.warning("Ignoring invalid hook timeout %r", configured_timeout)
             self.timeout_seconds = DEFAULT_HOOK_TIMEOUT_SECONDS
         self.audit = audit

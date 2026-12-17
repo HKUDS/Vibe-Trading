@@ -21,7 +21,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from src.factors.base import delta, ts_mean
+from src.factors.base import delta, ts_mean, zscore
 
 __alpha_meta__ = {
     'id': 'academic_cma',
@@ -44,15 +44,6 @@ __alpha_meta__ = {
 }
 
 
-def _cross_sectional_zscore(df: pd.DataFrame) -> pd.DataFrame:
-    """Per-row z-score: (x - row_mean) / row_std; zero/NaN std rows -> NaN."""
-    mean = df.mean(axis=1, skipna=True)
-    std = df.std(axis=1, ddof=1, skipna=True)
-    centered = df.sub(mean, axis=0)
-    result = centered.div(std.where(std > 0), axis=0)
-    return result.replace([np.inf, -np.inf], np.nan)
-
-
 def compute(panel: dict[str, pd.DataFrame]) -> pd.DataFrame:
     """Return inverse 60-day log-volume change z-score per stock.
 
@@ -64,4 +55,4 @@ def compute(panel: dict[str, pd.DataFrame]) -> pd.DataFrame:
     volume = panel['volume']
     log_avg_vol = np.log(ts_mean(volume, 60) + 1.0)
     growth = delta(log_avg_vol, 60)
-    return _cross_sectional_zscore(-growth)
+    return zscore(-growth)

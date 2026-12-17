@@ -13,6 +13,7 @@ from slack_sdk.socket_mode.websockets import SocketModeClient
 from slack_sdk.web.async_client import AsyncWebClient
 from slackify_markdown import slackify_markdown
 
+from src.utils.markdown_tables import split_pipe_row
 from src.channels import slack_probe
 from src.channels.bus.events import OutboundMessage
 from src.channels.bus.queue import MessageBus
@@ -752,31 +753,17 @@ class SlackChannel(BaseChannel):
             text = text.replace(f"\x00CB{i}\x00", block)
         return text
 
-    @staticmethod
-    def _split_md_row(line: str) -> list[str]:
-        """Split a markdown table row, keeping empty leading/trailing cells.
-
-        ``str.strip("|")`` would also drop empty edge cells (``||Name|`` → ``Name``,
-        ``|a|b||`` → ``a|b``), so only peel the row's bounding pipes.
-        """
-        parts = line.strip().split("|")
-        if parts and parts[0] == "":
-            parts = parts[1:]
-        if parts and parts[-1] == "":
-            parts = parts[:-1]
-        return [c.strip() for c in parts]
-
     @classmethod
     def _convert_table(cls, match: re.Match) -> str:
         """Convert a Markdown table to a Slack-readable list."""
         lines = [ln.strip() for ln in match.group(0).strip().splitlines() if ln.strip()]
         if len(lines) < 2:
             return match.group(0)
-        headers = cls._split_md_row(lines[0])
+        headers = split_pipe_row(lines[0])
         start = 2 if re.fullmatch(r"[|\s:\-]+", lines[1]) else 1
         rows: list[str] = []
         for line in lines[start:]:
-            cells = cls._split_md_row(line)
+            cells = split_pipe_row(line)
             cells = (cells + [""] * len(headers))[: len(headers)]
             parts = [f"**{headers[i]}**: {cells[i]}" for i in range(len(headers)) if cells[i]]
             if parts:

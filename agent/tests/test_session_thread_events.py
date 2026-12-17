@@ -8,7 +8,7 @@ the transient in-memory buffer has rotated.
 from __future__ import annotations
 
 from src.product.tool_policy import ToolPolicy
-from src.config.accessor import get_env_config
+from src.config.accessor import get_env_config, reset_env_config
 
 
 import asyncio
@@ -597,10 +597,8 @@ def test_thread_endpoint_pages_display_items_by_seq(tmp_path: Path, monkeypatch)
 
 @pytest.fixture
 def api_key(monkeypatch: pytest.MonkeyPatch):
-    from src.config.accessor import reset_env_config
 
     monkeypatch.setenv("API_AUTH_KEY", "secret")
-    monkeypatch.setattr(api_server, "_API_KEY", "secret")
     reset_env_config()
     yield
     reset_env_config()

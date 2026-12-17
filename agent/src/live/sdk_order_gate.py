@@ -49,6 +49,14 @@ from src.live.enforcement import (
     OrderIntent,
     check_mandate,
 )
+from src.live.gate_result import (
+    LIVE_ACTION_RESULT_KEY,
+    _DECISION_ALLOW,
+    _DECISION_DENY,
+    _DECISION_PAUSE,
+    _breach_decision,
+    _refusal_payload,
+)
 from src.live.halt import halt_flag_set, trip_halt
 from src.live.mandate.model import MANDATE_SCHEMA_VERSION, Mandate, consent_current
 from src.trading.verification import alpaca_account_digest
@@ -57,12 +65,7 @@ from src.live.mandate.store import load_mandate, mandate_absent
 
 logger = logging.getLogger(__name__)
 
-LIVE_ACTION_RESULT_KEY = "live_action"
 _REMOTE_TOOL = "place_order"
-
-_DECISION_ALLOW = "allow"
-_DECISION_DENY = "deny"
-_DECISION_PAUSE = "pause_for_reauth"
 
 
 def execute_live_order(
@@ -403,7 +406,7 @@ def execute_live_action(
                 gate_decision={"allowed": False, "decision": _DECISION_DENY, "checked_limits": checked},
                 error=reason,
             )
-            return _refusal(broker, decision=_DECISION_DENY, reason=reason, reauth=False, record=record)
+            return _refusal_payload(broker, decision=_DECISION_DENY, reason=reason, reauth=False, record=record)
         return _execute_and_audit_live_action(
             broker=broker,
             session_id=session_id,
@@ -1585,7 +1588,7 @@ def _exact_decimal(value) -> Decimal | None:
 def _recovery_refusal(
     broker, reason, record=None, *, reason_code="pending_action_unresolved", recovery_pending=True
 ) -> dict[str, Any]:
-    result = _refusal(broker, decision=_DECISION_DENY, reason=reason, reauth=False, record=record)
+    result = _refusal_payload(broker, decision=_DECISION_DENY, reason=reason, reauth=False, record=record)
     result.update(reason_code=reason_code, recovery_pending=recovery_pending)
     return result
 
@@ -1605,7 +1608,7 @@ def _deny(broker, session_id, reason, checked, mandate, *, intent, reauth=False,
                        **({"reason_code": reason_code} if reason_code else {})},
         error=reason,
     )
-    result = _refusal(broker, decision=_DECISION_DENY, reason=reason, reauth=reauth, record=record)
+    result = _refusal_payload(broker, decision=_DECISION_DENY, reason=reason, reauth=reauth, record=record)
     if reason_code:
         result["reason_code"] = reason_code
     return result
@@ -1623,17 +1626,10 @@ def _deny_breach(broker, session_id, breach, mandate, intent, reauth) -> dict[st
         intent=intent,
         broker_request=None,
         broker_response=None,
-        gate_decision={
-            "allowed": False,
-            "decision": decision,
-            "limit": breach.limit,
-            "kind": breach.kind,
-            "limit_value": breach.limit_value,
-            "attempted_value": breach.attempted_value,
-        },
+        gate_decision=_breach_decision(breach, decision),
         error=breach.detail or f"order breaches {breach.limit}",
     )
-    return _refusal(
+    return _refusal_payload(
         broker,
         decision=decision,
         reason=breach.detail or f"order breaches {breach.limit}",
@@ -1641,36 +1637,6 @@ def _deny_breach(broker, session_id, breach, mandate, intent, reauth) -> dict[st
         breach=breach,
         record=record,
     )
-
-
-def _refusal(broker, *, decision, reason, reauth, breach=None, record=None) -> dict[str, Any]:
-    payload: dict[str, Any] = {
-        "status": "blocked",
-        "decision": decision,
-        "reason": reason,
-        "broker": broker,
-        "requires_reauthorization": reauth,
-    }
-    if record is not None:
-        payload[LIVE_ACTION_RESULT_KEY] = record
-    if breach is not None:
-        payload["breach"] = {
-            "broker": breach.broker,
-            "limit": breach.limit,
-            "limit_value": breach.limit_value,
-            "attempted_value": breach.attempted_value,
-            "overage": breach.overage,
-            "kind": breach.kind,
-            "detail": breach.detail,
-            "proposed_action": {
-                "symbol": breach.proposed_action.symbol,
-                "side": breach.proposed_action.side,
-                "notional_usd": breach.proposed_action.notional_usd,
-                "quantity": breach.proposed_action.quantity,
-                "instrument_type": breach.proposed_action.instrument_type.value,
-            },
-        }
-    return payload
 
 
 # --------------------------------------------------------------------------- #

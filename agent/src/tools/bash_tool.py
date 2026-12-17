@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -12,6 +11,8 @@ from pathlib import Path
 from stat import S_ISREG
 from typing import Any
 
+from src.utils.file_hash import file_sha256
+from src.tools.tool_errors import status_error
 from src.agent.tools import BaseTool
 from src.data_gateway.guidance import SHELL_DATA_GUIDANCE
 from src.tools._shell_safety import broad_python_kill_error
@@ -89,7 +90,7 @@ def _changed_files(
             continue
         try:
             # The hash is what lets a consumer bind a file to the command that wrote it.
-            digest = hashlib.sha256(Path(str(cwd), relative).read_bytes()).hexdigest()
+            digest = file_sha256(Path(str(cwd), relative))
         except OSError:
             continue
         changed.append({"path": relative, "bytes": stat[1], "sha256": digest})
@@ -195,10 +196,7 @@ class BashTool(BaseTool):
         """Run the command, optionally leaving snapshots to the node's workspace wrapper."""
         safety_error = broad_python_kill_error(command)
         if safety_error:
-            return json.dumps(
-                {"status": "error", "error": safety_error},
-                ensure_ascii=False,
-            )
+            return status_error(safety_error)
         # cmd.exe has no heredocs; return a clear message instead of the
         # cryptic "<< was unexpected at this time." stderr. Only multi-line
         # commands with a heredoc delimiter are flagged, so a single-line
@@ -269,10 +267,7 @@ class BashTool(BaseTool):
                     profile.unlink()
                 except OSError:
                     pass
-            return json.dumps({
-                "status": "error",
-                "error": f"Could not start command: {exc}",
-            }, ensure_ascii=False)
+            return status_error(f"Could not start command: {exc}")
 
         try:
             stdout, stderr = proc.communicate(timeout=_DEFAULT_TIMEOUT)

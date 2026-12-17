@@ -775,6 +775,9 @@ def test_gate_blocks_oversized_order(monkeypatch) -> None:
     )
     assert out["status"] == "blocked"
     assert out["decision"] in ("pause_for_reauth", "deny")
+    assert "remote_tool" not in out
+    assert "remote_tool" not in out["breach"]
+    assert "created_at" not in out["breach"]
     assert conn.placed == []  # breach → never placed
 
 

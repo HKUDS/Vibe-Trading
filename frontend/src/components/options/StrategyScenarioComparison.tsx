@@ -1,3 +1,4 @@
+import { downloadBlob } from "@/lib/download";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type {
@@ -127,14 +128,7 @@ function ComparisonPairs({ request, payoff }: Props) {
         ? buildOptionsStrategyComparisonJson(compareRequest, result, context)
         : buildOptionsStrategyComparisonCsv(compareRequest, result, context);
       const blob = new Blob([content], { type: json ? "application/json;charset=utf-8" : "text/csv;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `options-strategy-comparison.${format}`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(url);
+      downloadBlob(blob, `options-strategy-comparison.${format}`);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : t("options.errorGeneric"));
     }

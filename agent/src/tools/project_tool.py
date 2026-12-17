@@ -9,12 +9,14 @@ these classes only parse arguments and shape the replies.
 
 from __future__ import annotations
 
+
 import json
 from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from src.tools.tool_errors import status_error as _error
 from src.agent.tools import BaseTool, FileBoundTool
 from src.tools.path_utils import FileRoots, safe_run_dir
 
@@ -33,10 +35,6 @@ _MAX_PATH_CHARS = 500
 
 def _ok(**payload: Any) -> str:
     return json.dumps({"status": "ok", **payload}, ensure_ascii=False, default=str)
-
-
-def _error(message: str, **extra: Any) -> str:
-    return json.dumps({"status": "error", "error": message, **extra}, ensure_ascii=False)
 
 
 def _text(kwargs: dict[str, Any], name: str) -> str | None:

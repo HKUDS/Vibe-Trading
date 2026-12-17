@@ -29,7 +29,6 @@ from backtest.loaders.yahoo_loader import DataLoader as YahooLoader
 from src.data_gateway.calendars import (
     exchange_timezone,
     intraday_source_clock,
-    intraday_source_names,
 )
 
 SHANGHAI = "Asia/Shanghai"
@@ -58,7 +57,8 @@ def _a_share_session(day: str, minutes: int) -> tuple[pd.DatetimeIndex, pd.Datet
 
 def test_every_registered_loader_declares_its_intraday_clock():
     registry._ensure_registered()
-    assert set(registry.LOADER_REGISTRY) == intraday_source_names()
+    policy = Path(__file__).resolve().parents[1] / "src/data_gateway/calendars.json"
+    assert set(registry.LOADER_REGISTRY) == set(json.loads(policy.read_text(encoding="utf-8"))["intraday_sources"])
 
 
 def test_every_intraday_loader_labels_through_the_shared_helper():

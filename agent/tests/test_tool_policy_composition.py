@@ -10,7 +10,7 @@ from src.product.tool_policy import ToolPolicy
 from src.providers.chat import ChatLLM
 from src.session.runtime_lock import HTTP_SERVER_OWNER, release_sessions_dir
 from src.session.service import SessionService
-from src.tools import build_filtered_registry, build_registry
+from src.tools import build_swarm_registry, build_registry
 from src.tools.spawn_agent_tool import child_registry
 
 
@@ -19,7 +19,7 @@ from src.tools.spawn_agent_tool import child_registry
     [
         (ToolRegistry, ()),
         (build_registry, ()),
-        (build_filtered_registry, ([],)),
+        (build_swarm_registry, ([],)),
         (SessionService, (None, None, None)),
         (ChatLLM, ()),
     ],

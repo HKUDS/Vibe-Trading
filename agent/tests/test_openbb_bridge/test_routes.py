@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 from fastapi.testclient import TestClient
+from src.config.accessor import reset_env_config
 
 pytest.importorskip("openbb_ai")
 
@@ -33,7 +34,8 @@ def _query_body() -> dict:
 def clear_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
     """Start every bridge test from dev-mode (keyless loopback) auth."""
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
-    monkeypatch.setattr(api_server, "_API_KEY", "")
+    monkeypatch.delenv("VIBE_TRADING_API_KEY", raising=False)
+    reset_env_config()
 
 
 @pytest.fixture
@@ -109,7 +111,7 @@ def test_query_rejects_missing_or_wrong_bearer_when_key_configured(
     monkeypatch: pytest.MonkeyPatch, fake_adapter: None
 ):
     monkeypatch.setenv("API_AUTH_KEY", "secret")
-    monkeypatch.setattr(api_server, "_API_KEY", "secret")
+    reset_env_config()
 
     for client in (_local_client(), _remote_client()):
         assert client.post("/v1/query", json=_query_body()).status_code == 401
@@ -125,7 +127,7 @@ def test_query_accepts_valid_bearer_when_key_configured(
     monkeypatch: pytest.MonkeyPatch, fake_adapter: None
 ):
     monkeypatch.setenv("API_AUTH_KEY", "secret")
-    monkeypatch.setattr(api_server, "_API_KEY", "secret")
+    reset_env_config()
 
     response = _remote_client().post(
         "/v1/query",

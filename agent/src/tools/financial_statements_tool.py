@@ -24,7 +24,7 @@ or a transient HTTP error is reported inside the envelope.
 
 from __future__ import annotations
 
-import json
+
 import logging
 from datetime import date, timedelta
 from typing import Any
@@ -32,10 +32,12 @@ from typing import Any
 from backtest.loaders import sec_frames, yahoo_client
 from backtest.loaders.eastmoney_client import datacenter_rejection, get_json, resolve_secid
 from backtest.loaders.sec_edgar_client import cik_for, get_company_facts
+from src.tools.tool_errors import tool_error as _error
 from src.agent.tools import BaseTool
 from src.data_gateway.reads import public_data_read
 from src.tools._result_paging import fit_records
-from src.tools.report_cells import optional_float as _to_number
+from src.utils.numeric import optional_float as _to_number
+from src.utils.json_values import dump_market_result
 
 logger = logging.getLogger(__name__)
 
@@ -112,18 +114,6 @@ _VALID_PERIODS = ("annual", "quarter")
 # Defensive caps so a payload can never blow up the LLM context.
 _MAX_PERIODS = 40
 _MAX_FIELDS_PER_PERIOD = 200
-
-
-def _error(message: str) -> str:
-    """Build the failure envelope as a JSON string.
-
-    Args:
-        message: Human-readable error description.
-
-    Returns:
-        A ``{"ok": false, "error": ...}`` JSON string.
-    """
-    return json.dumps({"ok": False, "error": message}, ensure_ascii=False)
 
 
 def _truncate_period(record: dict[str, Any]) -> dict[str, Any]:
@@ -460,16 +450,6 @@ def _fetch_cvm_statement(code: str, *, statement: str, period: str) -> dict[str,
             "basis": "latest stored CVM revisions"}
 
 
-def _pick_sec_unit(units: dict[str, Any]) -> tuple[str, list[Any]]:
-    """Pick the SEC XBRL unit bucket with the most reported rows."""
-    best_key = ""
-    best_rows: list[Any] = []
-    for key, rows in units.items():
-        if isinstance(rows, list) and len(rows) >= len(best_rows):
-            best_key, best_rows = str(key), rows
-    return best_key, best_rows
-
-
 def _sec_instant_matches(row: dict[str, Any], period: str) -> bool:
     """Return whether an instant (balance-sheet) fact belongs in the cadence.
 
@@ -731,7 +711,7 @@ def _fetch_sec_statement(code: str, *, statement: str, period: str) -> dict[str,
         units = concept.get("units") if isinstance(concept, dict) else None
         if not isinstance(units, dict):
             continue
-        unit_key, rows = _pick_sec_unit(units)
+        unit_key, rows = sec_frames.pick_unit(units)
         for row in rows:
             if not isinstance(row, dict):
                 continue
@@ -913,7 +893,7 @@ class FinancialStatementsTool(BaseTool):
         # iff its result carries an ``error``. Surface that as a top-level
         # ``ok: false`` so a nested failure is never masked by ``ok: true``.
         if "error" in result:
-            return json.dumps(
+            return dump_market_result(
                 {
                     "ok": False,
                     "market": market,
@@ -923,7 +903,6 @@ class FinancialStatementsTool(BaseTool):
                     "data": {code: result},
                     "error": result["error"],
                 },
-                ensure_ascii=False,
             )
 
         try:

@@ -22,14 +22,6 @@ LIVE_BROKER_URL_HOST_SUFFIX_TO_KEY: dict[str, str] = {
     "scalable.capital": "scalable",
 }
 
-# Live-broker URL host suffixes. Detecting a live broker by config key alone is
-# bypassable: a Robinhood agentic URL placed under any other key (e.g. ``rh``)
-# would otherwise dodge BOTH the wildcard rejection AND the classification gate,
-# exposing ``place_order`` ungated. So a server whose ``url`` host matches one
-# of these suffixes is treated as a live broker regardless of its config key.
-# The name-key path (``LIVE_BROKER_SERVER_KEYS``) stays as a fallback for stdio
-# / non-URL live channels and for keys that intentionally name a known broker.
-LIVE_BROKER_URL_HOST_SUFFIXES: tuple[str, ...] = tuple(LIVE_BROKER_URL_HOST_SUFFIX_TO_KEY)
 
 # IBKR's official MCP endpoint does not publish stable tool names until after
 # OAuth. To support a first-run read-only probe, we allow a wildcard only when

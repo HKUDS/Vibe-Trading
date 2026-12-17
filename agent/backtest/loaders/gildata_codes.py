@@ -181,9 +181,3 @@ def resolve_vendor_code(
     disk[want_ref] = record
     _save_cache(disk)
     return vendor_code
-
-
-def reset_code_cache() -> None:
-    """Clear the in-process memo (tests; the disk cache stays untouched)."""
-    with _cache_lock:
-        _cache_memo.clear()

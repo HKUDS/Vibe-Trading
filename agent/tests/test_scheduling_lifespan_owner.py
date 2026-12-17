@@ -19,7 +19,7 @@ Pins the scheduler-unification ownership invariant end to end:
   prompt during recovery. Production still has one lifespan owner.
 
 Harness note: the app-assembly pattern (isolated store singleton via
-``monkeypatch``, loopback ``TestClient``, ``_API_KEY`` cleared) mirrors
+``monkeypatch``, loopback ``TestClient``, ``API_AUTH_KEY`` cleared) mirrors
 ``test_scheduled_routes.py``; the lifespan tests additionally neutralize
 ``run_preflight`` / ``migrate_legacy_state`` so only the scheduler wiring
 under test does real work.
@@ -38,12 +38,12 @@ from fastapi.testclient import TestClient
 
 import api_server
 from src.api import scheduled_routes
-from src.config.accessor import reset_env_config
 from src.scheduled_research.executor import ScheduledResearchExecutor
 from src.scheduled_research.models import JobStatus, ScheduledResearchJob
 from src.scheduled_research.service import scheduler_status
 from src.scheduled_research.store import ScheduledResearchJobStore
 from src.scheduling import system_jobs
+from src.config.accessor import reset_env_config
 
 _SCHEDULER_ENV = "VIBE_TRADING_ENABLE_SCHEDULER"
 _BR_JOB_ID = "system:br-data-sync"
@@ -87,7 +87,8 @@ def env_flags(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
 def client(store: ScheduledResearchJobStore, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     """Plain TestClient (no lifespan) with loopback auth, as in the battery."""
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
-    monkeypatch.setattr(api_server, "_API_KEY", "")
+    monkeypatch.delenv("VIBE_TRADING_API_KEY", raising=False)
+    reset_env_config()
     return TestClient(api_server.app, client=("127.0.0.1", 50000))
 
 
@@ -344,7 +345,8 @@ def test_flag_on_lifespan_seeds_system_jobs_before_first_tick(
     monkeypatch.setattr("src.preflight.run_preflight", lambda *_a, **_k: None)
     monkeypatch.setattr("src.config.migrate.migrate_legacy_state", lambda *_a, **_k: None)
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
-    monkeypatch.setattr(api_server, "_API_KEY", "")
+    monkeypatch.delenv("VIBE_TRADING_API_KEY", raising=False)
+    reset_env_config()
 
     observations: list[bool] = []
     dispatches: list[str] = []

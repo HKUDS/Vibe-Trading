@@ -111,6 +111,35 @@ class TestExecuteSuccess:
             out = json.loads(tool.execute(query="银行股", limit=1))
         assert out["data"]["count"] == 1
 
+    @pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+    def test_nonfinite_metrics_are_strict_and_healthy_zero_is_refetched(
+        self, monkeypatch: pytest.MonkeyPatch, bad: float
+    ) -> None:
+        monkeypatch.setenv(_KEY_ENV, "secret-token")
+        payload = _robot_payload()
+        row = _extract_rows(payload)[0]
+        row.update({"pe": bad, "derived": {"values": [bad]}})
+        tool = IWenCaiSearchTool()
+
+        def reject_nonfinite(value: str) -> None:
+            pytest.fail(f"iWenCai emitted a non-JSON number {value}")
+
+        with patch.object(iwencai_tool, "throttled_get_json", return_value=payload) as http:
+            first = json.loads(tool.execute(query="银行股"), parse_constant=reject_nonfinite)
+            assert first["ok"] is True
+            assert first["complete"] is False
+            assert first["data"]["results"][0]["pe"] is None
+            assert first["data"]["results"][0]["derived"] == {"values": [None]}
+
+            row.update({"pe": 0.0, "derived": {"values": [0.0]}})
+            second = json.loads(tool.execute(query="银行股"), parse_constant=reject_nonfinite)
+
+        assert http.call_count == 2
+        assert second["ok"] is True
+        assert "complete" not in second
+        assert second["data"]["results"][0]["pe"] == 0.0
+        assert second["data"]["results"][0]["derived"] == {"values": [0.0]}
+
 
 class TestExecuteError:
     def test_missing_key_returns_error_envelope(self, monkeypatch: pytest.MonkeyPatch) -> None:
