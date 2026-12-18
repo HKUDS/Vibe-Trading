@@ -10,22 +10,26 @@ For general project setup (`pip install -e ".[dev]"`, dev servers,
 `pytest --ignore=agent/tests/e2e_backtest`), see the README. For bug reports
 and feature requests, use the GitHub issue templates.
 
-## Pull requests during the cleanup
+## Pull requests and feedback
 
-Thank you to everyone who has contributed to Vibe-Trading. The project is now
-going through a cleanup, and while it lasts I
-([@warren618](https://github.com/warren618)) write every change myself and do
-not accept new pull requests. Pull requests that are already open stay open,
-and I will go through them.
+Thank you to everyone who helped improve Vibe-Trading. I
+([@warren618](https://github.com/warren618)) welcome external pull requests
+again. I prioritize bug fixes, repairs to existing data sources, compatibility
+fixes and measured performance improvements.
 
-[Issues](https://github.com/HKUDS/Vibe-Trading/issues) remain open to everyone:
-bug reports with a reproduction, evidence, root-cause analysis, proposed fixes
-and feature requests are all welcome. Generating code has become easy;
-understanding a problem, verifying the fix and maintaining it is the real work,
-and a good issue is the most useful help. When I fix an issue, the commit
-credits its author as co-author.
+For a fix, open a focused PR with reproduction steps and a regression test.
+For a performance change, include before and after measurements on the same
+workload. Link any related issue.
 
-This is temporary, and I will revisit it when the cleanup is finished.
+For a new feature, including a new market, connector, factor or data source,
+[open an issue](https://github.com/HKUDS/Vibe-Trading/issues/new/choose)
+first. Describe the use case and proposed scope. Wait for me to confirm the
+direction and mark the issue `accepted` before starting implementation.
+Keep the PR within that agreed scope.
+
+[Issues](https://github.com/HKUDS/Vibe-Trading/issues) are open for feedback
+on v0.1.21. Include your installed version, platform, what you expected and
+what happened. Remove credentials and account details from examples and logs.
 
 Pull requests and pushes that change only root README files and documentation
 images under `assets/` run the README link and repository safety checks. The

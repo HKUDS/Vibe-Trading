@@ -1,4 +1,4 @@
-import { initSite } from "/site.js?v=20261202";
+import { initSite } from "/site.js?v=20261219";
 
 // Home page install tabs; a no-op on pages without them.
 function initInstallTabs() {
