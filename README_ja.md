@@ -74,30 +74,19 @@
 </p>
 
 ## 📰 ニュース
-- **2026-12-19** 🔎 **ペーパー取引の振り返りと IBKR の約定訂正を確認**
-  - **[プロジェクトレビュー](guides/research.md#check-paper-evidence-and-performance)** — 保存した2回のレビューを比較すると、その間にペーパー口座で新たに確定した取引日数が分かります。どちらの版にも保存時の根拠資料が残ります。
-  - **[IBKR](guides/portfolio-and-brokers.md#trading-connectors-fastest-path)** — `--include-executions` を付けると、部分約定ごとに個別の ID が表示されます。訂正があった場合は最新版と訂正前の ID を確認できます。
-  - **実取引の承認** — 同じ提案に対して同時に2件の承認が届いても、有効になるのは1件だけです。
+- **2026-12-19** 🔎 **ペーパー口座の振り返りと IBKR の約定訂正** — [プロジェクトレビュー](guides/research.md#check-paper-evidence-and-performance)で2つの版を選ぶと、その間に新たに確定した取引日数が分かります。過去の記録に変更があれば差分を示し、保存時の証拠は両方の版に残ります。[IBKR](guides/portfolio-and-brokers.md#trading-connectors-fastest-path) の照会に `--include-executions` を付けると、3回に分けて約定した注文には3つの ID が表示されます。訂正時には最新版と訂正前の ID を確認できます。実取引の同じ提案を同時に2回承認しても、有効になるのは1回だけです。
 
-- **2026-12-18** 📈 **Alpha Zoo V2 と Backtest V2 — ファクター順位から約定明細まで**
-  - **[Alpha Zoo V2](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio)** — ファクターを2つ選んで「戦略を作成」をクリック。例えば米国株6銘柄を毎週採点し、上位2銘柄を保有します。結果画面でスコアから目標保有量、約定までを追えます。
-  - **[Backtest V2](guides/research-lab.md#use-the-paper-ledger-for-a-python-stock-strategy)** — 日足の現金口座では前営業日の終値で決めた注文を次の寄り付きで執行します。注文量を過去20営業日の平均出来高の5%に制限し、約定率、手数料、スリッページを確認できます。手数料表は Paper と共通です。
-  - **[Research Lab](guides/research-lab.md#train-select-freeze-test)** — ウォークフォワード検証でサンプル外の収益率を確認し、保存した戦略で新しい Paper 口座を開けます。
-  - **[分足リプレイ](guides/research-lab.md#us-and-hong-kong-minute-replays-with-shared-usd-funding)** — 米国株と香港株を共通の米ドル残高で売買するシミュレーションに対応。個人情報を除いた証券会社の明細と、数量、価格、手数料を[約定ごとに照合](guides/research-lab.md#compare-a-redacted-broker-statement)できます。
-  - **QuantLib** — テクニカル指標ツールとサンプル戦略で、RSI とボリンジャーバンドの計算関数を共通化しました。
+- **2026-12-18** 📈 **Alpha Zoo V2 と Backtest V2 で順位から約定まで追跡** — [Alpha Zoo](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio) で2つのファクターを選び、米国株6銘柄を毎週採点して上位2銘柄を保有します。[日足バックテスト](guides/research-lab.md#use-the-paper-ledger-for-a-python-stock-strategy)では終値のシグナルで翌営業日の寄り付きに発注します。1注文の上限を過去20営業日の平均出来高の5%に設定し、目標保有量と約定数量、手数料、スリッページを比較できます。[Research Lab](guides/research-lab.md#train-select-freeze-test) でサンプル外の収益率を確認し、同じ戦略でペーパー取引を始められます。
 
-- **2026-12-17** 📊 **保有比率の変動通知、スリッページの検証、証券会社の相場データ取得確認**
-  - **[ポートフォリオ](guides/portfolio-and-brokers.md#research-a-change-in-portfolio-weight)** — AAPL の保有比率の変動幅を3ポイントに設定。スナップショット間で10%から13%に上がると、調査用の受信箱で変化を確認し、[口座間で比較](guides/portfolio-and-brokers.md#compare-independently-funded-accounts)できます。
-  - **[Research Lab](guides/research-lab.md#reusable-inputs-and-execution-costs)** — 保存した相場データでスリッページを5ベーシスポイント増やして再計算。純収益率と最大ドローダウンを比較し、レポートをプロジェクトに紐付けられます。
-  - **[証券会社の接続確認](guides/portfolio-and-brokers.md#inspect-a-broker-profile)** — `vibe-trading connector list --evidence` でプロファイルごとに成功した相場データの取得状況を確認できます。発注権限は付与されません。
+- **2026-12-17** 📊 **保有比率の通知とスリッページの検証** — AAPL の[通知幅](guides/portfolio-and-brokers.md#research-a-change-in-portfolio-weight)を3ポイントに設定すると、保有比率が10%から13%に上がったときに調査用受信箱から[口座別の保有状況](guides/portfolio-and-brokers.md#compare-independently-funded-accounts)を比較できます。[Research Lab](guides/research-lab.md#reusable-inputs-and-execution-costs) で同じ価格データにスリッページを5ベーシスポイント上乗せし、純収益率と最大ドローダウンの変化を確認できます。`vibe-trading connector list --evidence` では発注権限を付与せずに[証券会社ごとのデータ取得実績](guides/portfolio-and-brokers.md#inspect-a-broker-profile)を確認できます。
+
+<details>
+<summary>過去のニュース</summary>
 
 - **2026-12-16** 🔔 **ブラウザを閉じても結果を受信し、確認した版のレポートを出力**
   - **[通知](guides/cli-and-api.md#task-notifications)** — サーバーの稼働中は Telegram、Discord、メールで結果や失敗の通知を受け取り、元のタスクに戻れます。
   - **[レポート](guides/cli-and-api.md#reports-and-exports)** — 銘柄と日付で絞り込み、選んだ版のバックテスト CSV や Agent の PDF を出力。保有銘柄、評価額の履歴、レポートは口座別に表示します。過去のスナップショットは `vibe-trading portfolio recover` で出所を確認して復元できます。
   - **[初期設定](guides/cli-and-api.md#web-ui-settings)** — 最初にモデルを選び、必要に応じてデータソース、証券会社、通知を設定します。
-
-<details>
-<summary>過去のニュース</summary>
 
 - **2026-12-15** 🔄 **バックテスト中に追加質問、ドローダウンをきっかけに調査**
   - **[Web チャットと `vibe-trading duplex`](guides/cli-and-api.md#keep-chatting-during-a-task)** — 対応するバックテストやデータ取得は5秒後、またはそれより早く追加入力があった時点でバックグラウンドに移ります。[タスク受信箱](guides/cli-and-api.md#research-task-inbox)で進捗を確認できます。[常時稼働サーバー](guides/cli-and-api.md#run-on-a-server-while-the-client-is-offline)では切断後も処理が続きます。

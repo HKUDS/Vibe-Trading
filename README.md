@@ -81,30 +81,19 @@
 </p>
 
 ## 📰 News
-- **2026-12-19** 🔎 **Review Paper results and check corrected IBKR fills**
-  - **[Project reviews](guides/research.md#check-paper-evidence-and-performance)** — Compare two saved reviews to see how many trading days your Paper account confirmed between them. Both versions keep their original evidence.
-  - **[IBKR](guides/portfolio-and-brokers.md#trading-connectors-fastest-path)** — With `--include-executions`, each partial fill keeps its own ID. For a corrected fill, you get the latest revision and the IDs it replaced.
-  - **Live trading** — If two confirmations arrive at once, only one can activate a mandate from the same proposal.
+- **2026-12-19** 🔎 **Paper reviews and IBKR fill corrections** — Compare two [project reviews](guides/research.md#check-paper-evidence-and-performance) to see how many trading sessions Paper confirmed between them. If earlier records changed, the comparison flags the difference and keeps both snapshots intact. Query [IBKR](guides/portfolio-and-brokers.md#trading-connectors-fastest-path) with `--include-executions` and an order filled in three parts shows three IDs. A correction lists the latest revision and the IDs it replaced. Two simultaneous confirmations of the same live trading proposal can activate only one mandate.
 
-- **2026-12-18** 📈 **Alpha Zoo V2 and Backtest V2 — from factor scores to filled orders**
-  - **[Alpha Zoo V2](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio)** — Pick two factors and click **Build a strategy**. Try ranking six US stocks every week and holding the top two. The run records factor scores, target positions and simulated fills.
-  - **[Backtest V2](guides/research-lab.md#use-the-paper-ledger-for-a-python-stock-strategy)** — In a daily cash backtest, signals from the close drive orders at the next open. Cap orders at 5% of the past 20 sessions’ average volume and inspect the fill ratio, fees and slippage. Backtest and Paper use the same fee schedule.
-  - **[Research Lab](guides/research-lab.md#train-select-freeze-test)** — Run walk-forward tests, inspect out-of-sample returns, then start a fresh Paper account with the saved strategy.
-  - **[Execution replay](guides/research-lab.md#us-and-hong-kong-minute-replays-with-shared-usd-funding)** — Simulate US and Hong Kong stocks minute by minute with one USD balance. [Check fills](guides/research-lab.md#compare-a-redacted-broker-statement) against a redacted broker statement by quantity, price and fee.
-  - **QuantLib** — The technical indicator tool and the example strategy now call the same RSI and Bollinger Bands functions.
+- **2026-12-18** 📈 **Alpha Zoo V2 and Backtest V2, from rankings to fills** — Pick two factors in [Alpha Zoo](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio), rank six US stocks each week and hold the top two. In a [daily backtest](guides/research-lab.md#use-the-paper-ledger-for-a-python-stock-strategy), signals from the close drive orders at the next open. Cap each order at 5% of average daily volume over the past 20 sessions, then compare target positions with simulated fills, fees and slippage. Check out-of-sample returns in [Research Lab](guides/research-lab.md#train-select-freeze-test) before starting a Paper account with the same strategy.
 
-- **2026-12-17** 📊 **Portfolio weight alerts, slippage tests and broker data checks**
-  - **[Portfolio](guides/portfolio-and-brokers.md#research-a-change-in-portfolio-weight)** — Set an alert for a change of three percentage points in AAPL’s portfolio weight. When its weight moves from 10% to 13% between snapshots, review the change in the research inbox and [compare accounts](guides/portfolio-and-brokers.md#compare-independently-funded-accounts).
-  - **[Research Lab](guides/research-lab.md#reusable-inputs-and-execution-costs)** — Replay the same saved prices with 5 extra basis points of slippage. Compare net returns and maximum drawdown, then attach the report to your project.
-  - **[Broker checks](guides/portfolio-and-brokers.md#inspect-a-broker-profile)** — Run `vibe-trading connector list --evidence` to see which market data requests succeeded for each profile. These checks grant no order permissions.
+- **2026-12-17** 📊 **Portfolio weight alerts and slippage tests** — Set a [three-percentage-point alert](guides/portfolio-and-brokers.md#research-a-change-in-portfolio-weight) for AAPL. If its weight rises from 10% to 13% between snapshots, open the alert in your research inbox and [compare accounts](guides/portfolio-and-brokers.md#compare-independently-funded-accounts). Replay the same prices in [Research Lab](guides/research-lab.md#reusable-inputs-and-execution-costs) with five extra basis points of slippage to see how net return and maximum drawdown change. Run `vibe-trading connector list --evidence` to [check which broker data requests succeeded](guides/portfolio-and-brokers.md#inspect-a-broker-profile) without granting order permissions.
+
+<details>
+<summary>Earlier news</summary>
 
 - **2026-12-16** 🔔 **Get results after closing the browser and export the exact report you reviewed**
   - **[Notifications](guides/cli-and-api.md#task-notifications)** — With the server running, send results and failures to Telegram, Discord or email. Follow the notification back to the task.
   - **[Reports](guides/cli-and-api.md#reports-and-exports)** — Filter by ticker and date, then export the selected backtest CSV or Agent PDF. Switching broker accounts keeps holdings, history and reports separate. Verify older snapshots with `vibe-trading portfolio recover`.
   - **[Guided setup](guides/cli-and-api.md#web-ui-settings)** — Choose a model first, then configure data sources, brokers and notifications as needed.
-
-<details>
-<summary>Earlier news</summary>
 
 - **2026-12-15** 🔄 **Keep chatting during a backtest and trigger research on a drawdown**
   - **[Web chat and `vibe-trading duplex`](guides/cli-and-api.md#keep-chatting-during-a-task)** — Eligible backtests and data requests move to the background after five seconds or sooner on new input. Track them in the [task inbox](guides/cli-and-api.md#research-task-inbox). An [always-on server](guides/cli-and-api.md#run-on-a-server-while-the-client-is-offline) keeps working when you disconnect.

@@ -74,30 +74,19 @@
 </p>
 
 ## 📰 Berita
-- **2026-12-19** 🔎 **Bandingkan hasil simulasi dan periksa koreksi eksekusi IBKR**
-  - **[Tinjauan proyek](guides/research.md#check-paper-evidence-and-performance)** — Bandingkan dua tinjauan tersimpan untuk melihat jumlah hari perdagangan yang dikonfirmasi akun simulasi di antara kedua tinjauan. Tiap versi menyimpan bukti aslinya.
-  - **[IBKR](guides/portfolio-and-brokers.md#trading-connectors-fastest-path)** — Dengan `--include-executions`, setiap eksekusi parsial memiliki ID tersendiri. Jika ada koreksi, Anda bisa melihat revisi terbaru beserta ID yang digantikan.
-  - **Perdagangan riil** — Jika dua konfirmasi untuk usulan yang sama tiba bersamaan, hanya satu yang dapat mengaktifkan mandat.
+- **2026-12-19** 🔎 **Tinjauan akun simulasi dan koreksi eksekusi IBKR** — Bandingkan dua [tinjauan proyek](guides/research.md#check-paper-evidence-and-performance) untuk melihat jumlah sesi perdagangan yang dikonfirmasi di antara keduanya. Perubahan riwayat ditandai dan setiap versi menyimpan bukti aslinya. Saat Anda memeriksa [IBKR](guides/portfolio-and-brokers.md#trading-connectors-fastest-path) dengan `--include-executions`, pesanan yang terpenuhi dalam tiga tahap memiliki tiga ID. Koreksi menampilkan revisi terbaru beserta ID yang digantikan. Dua konfirmasi bersamaan untuk usulan perdagangan riil yang sama hanya mengaktifkan satu mandat.
 
-- **2026-12-18** 📈 **Alpha Zoo V2 dan Backtest V2 — dari skor faktor hingga rincian eksekusi**
-  - **[Alpha Zoo V2](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio)** — Pilih dua faktor dan klik **Buat strategi**. Misalnya, beri peringkat enam saham AS tiap minggu dan pegang dua saham teratas. Telusuri skor, target posisi, dan simulasi eksekusi tiap saham di hasil backtest.
-  - **[Backtest V2](guides/research-lab.md#use-the-paper-ledger-for-a-python-stock-strategy)** — Backtest tunai harian memakai sinyal penutupan pada pembukaan sesi berikutnya. Batasi tiap pesanan hingga 5% dari rata-rata volume 20 sesi terakhir, lalu periksa persentase yang tereksekusi, biaya, dan slippage. Paper memakai tarif yang sama.
-  - **[Research Lab](guides/research-lab.md#train-select-freeze-test)** — Periksa imbal hasil di luar sampel lewat validasi walk-forward, lalu buka akun Paper baru dengan strategi yang disimpan.
-  - **[Simulasi per menit](guides/research-lab.md#us-and-hong-kong-minute-replays-with-shared-usd-funding)** — Gunakan satu saldo USD untuk saham AS dan Hong Kong. [Cocokkan setiap eksekusi](guides/research-lab.md#compare-a-redacted-broker-statement) dengan laporan broker yang telah dianonimkan berdasarkan kuantitas, harga, dan biaya.
-  - **QuantLib** — Alat indikator teknis dan contoh strategi kini memakai fungsi yang sama untuk menghitung RSI dan Bollinger Bands.
+- **2026-12-18** 📈 **Alpha Zoo V2 dan Backtest V2, dari peringkat hingga eksekusi** — Pilih dua faktor di [Alpha Zoo](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio) untuk menentukan peringkat enam saham AS setiap minggu dan miliki dua saham teratas. [Simulasi harian](guides/research-lab.md#use-the-paper-ledger-for-a-python-stock-strategy) memakai sinyal penutupan untuk mengirim pesanan pada pembukaan berikutnya. Batasi tiap pesanan hingga 5% dari rata-rata volume harian selama 20 sesi terakhir, lalu bandingkan target posisi dengan hasil eksekusi, biaya dan slippage. Periksa imbal hasil di luar sampel di [Research Lab](guides/research-lab.md#train-select-freeze-test) sebelum membuka akun simulasi dengan strategi yang sama.
 
-- **2026-12-17** 📊 **Peringatan perubahan bobot portofolio, uji slippage, dan pemeriksaan data broker**
-  - **[Portofolio](guides/portfolio-and-brokers.md#research-a-change-in-portfolio-weight)** — Atur peringatan untuk perubahan bobot AAPL sebesar tiga poin persentase. Saat bobot naik dari 10% menjadi 13% antara dua catatan portofolio, periksa perubahannya di kotak masuk riset dan [bandingkan akun](guides/portfolio-and-brokers.md#compare-independently-funded-accounts).
-  - **[Research Lab](guides/research-lab.md#reusable-inputs-and-execution-costs)** — Ulangi backtest dengan harga yang sama dan tambahan slippage 5 basis poin. Bandingkan imbal hasil bersih dan penurunan maksimum, lalu tautkan laporan ke proyek.
-  - **[Pemeriksaan broker](guides/portfolio-and-brokers.md#inspect-a-broker-profile)** — Jalankan `vibe-trading connector list --evidence` untuk melihat permintaan data pasar yang berhasil di tiap profil. Pemeriksaan ini tidak memberi izin untuk mengirim pesanan.
+- **2026-12-17** 📊 **Peringatan bobot portofolio dan uji slippage** — Atur [peringatan tiga poin persentase](guides/portfolio-and-brokers.md#research-a-change-in-portfolio-weight) untuk AAPL. Jika bobotnya naik dari 10% ke 13%, buka pemberitahuan di kotak masuk riset dan [bandingkan akun](guides/portfolio-and-brokers.md#compare-independently-funded-accounts). Di [Research Lab](guides/research-lab.md#reusable-inputs-and-execution-costs), gunakan harga yang sama dan tambah slippage lima basis poin untuk membandingkan imbal hasil bersih dan penurunan maksimum. Jalankan `vibe-trading connector list --evidence` untuk [memeriksa data yang berhasil diambil dari tiap broker](guides/portfolio-and-brokers.md#inspect-a-broker-profile) tanpa memberi izin transaksi.
+
+<details>
+<summary>Berita sebelumnya</summary>
 
 - **2026-12-16** 🔔 **Terima hasil setelah menutup peramban dan ekspor versi laporan yang sudah ditinjau**
   - **[Notifikasi](guides/cli-and-api.md#task-notifications)** — Selama server aktif, terima hasil dan peringatan kegagalan melalui Telegram, Discord, atau email. Buka kembali tugas asal dari notifikasi.
   - **[Laporan](guides/cli-and-api.md#reports-and-exports)** — Filter berdasarkan simbol dan tanggal untuk mengekspor versi CSV backtest atau PDF Agent yang dipilih. Posisi, riwayat nilai, dan laporan disimpan terpisah per akun. Periksa dan pulihkan rekaman lama dengan `vibe-trading portfolio recover`.
   - **[Panduan penyiapan](guides/cli-and-api.md#web-ui-settings)** — Pilih model lebih dahulu, lalu atur sumber data, broker, dan notifikasi sesuai kebutuhan.
-
-<details>
-<summary>Berita sebelumnya</summary>
 
 - **2026-12-15** 🔄 **Lanjutkan percakapan saat backtest berjalan dan picu riset saat terjadi penurunan**
   - **[Obrolan web dan `vibe-trading duplex`](guides/cli-and-api.md#keep-chatting-during-a-task)** — Backtest dan permintaan data yang didukung beralih ke latar belakang setelah lima detik atau lebih cepat jika ada pesan baru. Pantau di [kotak masuk tugas](guides/cli-and-api.md#research-task-inbox). [Server yang selalu aktif](guides/cli-and-api.md#run-on-a-server-while-the-client-is-offline) tetap bekerja saat koneksi terputus.

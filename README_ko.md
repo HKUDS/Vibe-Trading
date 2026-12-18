@@ -74,30 +74,19 @@
 </p>
 
 ## 📰 뉴스
-- **2026-12-19** 🔎 **모의투자 검토 기록 비교와 IBKR 체결 정정 내역 확인**
-  - **[프로젝트 검토](guides/research.md#check-paper-evidence-and-performance)** — 저장된 두 검토 기록을 비교하면 그사이 모의투자 계좌에서 새로 확정된 거래일 수를 확인할 수 있습니다. 두 버전 모두 저장 당시의 근거 자료를 보존합니다.
-  - **[IBKR](guides/portfolio-and-brokers.md#trading-connectors-fastest-path)** — `--include-executions` 옵션을 사용하면 부분 체결마다 고유 ID가 표시됩니다. 정정된 체결은 최신 내역과 대체된 ID를 함께 보여 줍니다.
-  - **실거래 승인** — 같은 제안에 대한 승인 요청이 동시에 두 건 도착해도 한 건만 효력이 발생합니다.
+- **2026-12-19** 🔎 **모의투자 검토 기록과 IBKR 체결 정정 내역** — [프로젝트 검토](guides/research.md#check-paper-evidence-and-performance)에서 두 버전을 비교하면 그사이 새로 확정된 거래일 수가 표시됩니다. 이전 기록이 달라지면 변경 사항을 표시하고 각 버전의 원본 자료를 보존합니다. [IBKR](guides/portfolio-and-brokers.md#trading-connectors-fastest-path) 조회에 `--include-executions`를 붙이면 세 번에 걸쳐 체결된 주문에는 ID가 세 개 표시됩니다. 정정된 체결은 최신 내역과 이전 ID를 함께 보여 줍니다. 같은 실거래 제안을 동시에 두 번 승인해도 한 번만 적용됩니다.
 
-- **2026-12-18** 📈 **Alpha Zoo V2와 Backtest V2 — 팩터 순위부터 개별 체결 내역까지**
-  - **[Alpha Zoo V2](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio)** — 팩터 두 개를 선택하고 **전략 만들기**를 누르세요. 예를 들어 매주 미국 주식 6개에 점수를 매겨 상위 2개만 보유할 수 있습니다. 결과에서 팩터 점수와 목표 보유량, 모의 체결 내역을 확인하세요.
-  - **[Backtest V2](guides/research-lab.md#use-the-paper-ledger-for-a-python-stock-strategy)** — 현금 계좌 일봉 백테스트는 전 거래일 종가 신호로 다음 거래일 시가에 주문을 처리합니다. 주문 한도를 지난 20거래일 평균 거래량의 5%로 설정하고 체결률, 수수료, 슬리피지를 확인하세요. 수수료 기준은 Paper와 같습니다.
-  - **[Research Lab](guides/research-lab.md#train-select-freeze-test)** — 워크포워드 검증으로 표본 외 수익률을 확인하고 저장한 전략으로 새 Paper 계좌를 시작할 수 있습니다.
-  - **[분봉 재생](guides/research-lab.md#us-and-hong-kong-minute-replays-with-shared-usd-funding)** — 미국과 홍콩 주식을 하나의 달러 잔액으로 모의 거래합니다. 개인 정보를 제거한 증권사 명세서와 수량, 가격, 수수료를 [체결별로 대조](guides/research-lab.md#compare-a-redacted-broker-statement)할 수 있습니다.
-  - **QuantLib** — 기술적 지표 도구와 예제 전략이 RSI와 볼린저 밴드 계산에 같은 함수를 사용합니다.
+- **2026-12-18** 📈 **Alpha Zoo V2와 Backtest V2로 순위부터 체결까지 추적** — [Alpha Zoo](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio)에서 팩터 두 개로 미국 주식 6개를 매주 평가하고 상위 2개만 보유합니다. [일봉 백테스트](guides/research-lab.md#use-the-paper-ledger-for-a-python-stock-strategy)는 종가 신호로 다음 거래일 시가에 주문합니다. 주문 한도를 최근 20거래일 평균 거래량의 5%로 설정해 목표 보유량과 모의 체결량, 수수료, 슬리피지를 비교하세요. [Research Lab](guides/research-lab.md#train-select-freeze-test)에서 표본 외 수익률을 확인한 뒤 같은 전략으로 모의투자를 시작할 수 있습니다.
 
-- **2026-12-17** 📊 **보유 비중 변동 알림, 슬리피지 테스트, 증권사 시세 조회 확인**
-  - **[포트폴리오](guides/portfolio-and-brokers.md#research-a-change-in-portfolio-weight)** — AAPL의 비중 변동 알림을 3%포인트로 설정하세요. 두 스냅샷 사이에 비중이 10%에서 13%로 오르면 리서치 수신함에서 변동을 확인하고 [계좌별 보유 내역](guides/portfolio-and-brokers.md#compare-independently-funded-accounts)을 비교할 수 있습니다.
-  - **[Research Lab](guides/research-lab.md#reusable-inputs-and-execution-costs)** — 저장한 시세로 슬리피지를 5bp 높여 다시 실행하세요. 순수익률과 최대 낙폭을 비교하고 보고서를 프로젝트에 연결할 수 있습니다.
-  - **[증권사 연결 확인](guides/portfolio-and-brokers.md#inspect-a-broker-profile)** — `vibe-trading connector list --evidence`로 프로필별 시세 조회 성공 내역을 확인하세요. 주문 권한은 부여되지 않습니다.
+- **2026-12-17** 📊 **보유 비중 알림과 슬리피지 테스트** — AAPL의 [비중 변동 알림](guides/portfolio-and-brokers.md#research-a-change-in-portfolio-weight)을 3%포인트로 설정하면 비중이 10%에서 13%로 늘 때 연구 수신함에서 [계좌별 보유 내역](guides/portfolio-and-brokers.md#compare-independently-funded-accounts)을 비교할 수 있습니다. [Research Lab](guides/research-lab.md#reusable-inputs-and-execution-costs)에서 같은 가격 데이터에 슬리피지를 5bp 더해 순수익률과 최대 낙폭의 변화를 확인하세요. `vibe-trading connector list --evidence`로 주문 권한을 부여하지 않고 [증권사별 시세 조회 성공 내역](guides/portfolio-and-brokers.md#inspect-a-broker-profile)을 확인할 수 있습니다.
+
+<details>
+<summary>이전 뉴스</summary>
 
 - **2026-12-16** 🔔 **브라우저를 닫아도 결과를 받고 검토한 버전의 보고서 내보내기**
   - **[알림](guides/cli-and-api.md#task-notifications)** — 서버가 실행 중이면 Telegram, Discord, 이메일로 결과나 실패 알림을 받고 원래 작업으로 돌아갈 수 있습니다.
   - **[보고서](guides/cli-and-api.md#reports-and-exports)** — 종목과 날짜로 검색해 선택한 버전의 백테스트 CSV나 Agent PDF를 내보내세요. 보유 종목, 평가액 이력, 보고서는 계좌별로 구분됩니다. `vibe-trading portfolio recover`로 이전 스냅샷의 출처를 확인하고 복구할 수 있습니다.
   - **[초기 설정](guides/cli-and-api.md#web-ui-settings)** — 모델을 먼저 선택한 뒤 필요에 따라 데이터 소스, 증권사, 알림을 설정합니다.
-
-<details>
-<summary>이전 뉴스</summary>
 
 - **2026-12-15** 🔄 **백테스트 중 추가 질문을 하고 낙폭에 따라 리서치 시작하기**
   - **[웹 채팅과 `vibe-trading duplex`](guides/cli-and-api.md#keep-chatting-during-a-task)** — 지원되는 백테스트와 데이터 조회는 5초가 지나거나 그 전에 새 입력이 들어오면 백그라운드로 전환됩니다. [작업 수신함](guides/cli-and-api.md#research-task-inbox)에서 진행 상황을 확인하세요. [상시 실행 서버](guides/cli-and-api.md#run-on-a-server-while-the-client-is-offline)는 연결이 끊겨도 작업을 계속합니다.

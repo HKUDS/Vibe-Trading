@@ -74,30 +74,19 @@
 </p>
 
 ## 📰 新闻
-- **2026-12-19** 🔎 **对比模拟交易复盘，核对 IBKR 成交更正**
-  - **[项目复盘](guides/research.md#check-paper-evidence-and-performance)** — 对比两次已归档的复盘，查看模拟账户在此期间新增了多少个已确认的交易日。两个版本都保留归档时的证据。
-  - **[IBKR](guides/portfolio-and-brokers.md#trading-connectors-fastest-path)** — 使用 `--include-executions` 查询成交时，每笔部分成交都有独立编号。若券商更正了成交记录，结果会列出最新版本和被替换的编号。
-  - **实盘授权** — 同一份授权提案即使收到两次并发确认，也只有一次能生效。
+- **2026-12-19** 🔎 **模拟账户复盘与 IBKR 成交更正** — 对比同一模拟账户的两次[项目复盘](guides/research.md#check-paper-evidence-and-performance)，可以看到这段时间又确认了几个交易日。若历史记录有变，页面会提示变化，并保留两次归档的原始证据。查询 [IBKR 成交](guides/portfolio-and-brokers.md#trading-connectors-fastest-path)时加上 `--include-executions`。比如一笔订单分三次成交，每次都有独立编号。券商更正其中一笔时，结果会列出最新版本和被替换的编号。同一份实盘授权提案即使被同时确认两次，也只会生效一次。
 
-- **2026-12-18** 📈 **Alpha Zoo V2 与 Backtest V2 — 从因子排名到逐笔成交**
-  - **[Alpha Zoo V2](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio)** — 选两个因子，点击「生成策略」。例如，每周给 6 只美股打分，只持有前两名。回测结果会列出因子得分、目标仓位和模拟成交记录。
-  - **[Backtest V2](guides/research-lab.md#use-the-paper-ledger-for-a-python-stock-strategy)** — 日线现金回测在收盘后生成信号，下个交易日开盘时模拟成交。可将单笔委托上限设为过去 20 个交易日日均成交量的 5%，再查看成交比例、手续费和滑点。回测与 Paper 共用费率表。
-  - **[Research Lab](guides/research-lab.md#train-select-freeze-test)** — 通过滚动验证（Walk-forward）查看样本外收益，再用保存的策略新开 Paper 模拟账户，跟踪后续表现。
-  - **[分钟回放](guides/research-lab.md#us-and-hong-kong-minute-replays-with-shared-usd-funding)** — 美股和港股可共用一笔美元资金。提供脱敏券商回报后，可[逐笔核对](guides/research-lab.md#compare-a-redacted-broker-statement)成交数量、价格和费用。
-  - **QuantLib** — 技术指标工具和示例策略共用同一套 RSI 和布林带计算函数。
+- **2026-12-18** 📈 **Alpha Zoo V2 与 Backtest V2，从因子排名到逐笔成交** — 在 [Alpha Zoo](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio) 选两个因子，给 6 只美股打分，每周只持有排名前两位的股票。[日线回测](guides/research-lab.md#use-the-paper-ledger-for-a-python-stock-strategy)用收盘信号在下一交易日开盘下单。把单笔委托上限设为过去 20 个交易日日均成交量的 5%，再对照目标仓位和模拟成交量，查看成交比例、手续费和滑点。再到 [Research Lab](guides/research-lab.md#train-select-freeze-test) 检查样本外收益，用同一策略开一个模拟账户。
 
-- **2026-12-17** 📊 **持仓权重变动提醒、滑点压力测试与券商行情验证**
-  - **[投资组合](guides/portfolio-and-brokers.md#research-a-change-in-portfolio-weight)** — 给苹果（AAPL）设置 3 个百分点的权重变动提醒。两次快照之间，持仓权重从 10% 升到 13% 时，可在研究收件箱查看变化，并[对比不同账户](guides/portfolio-and-brokers.md#compare-independently-funded-accounts)的持仓。
-  - **[Research Lab](guides/research-lab.md#reusable-inputs-and-execution-costs)** — 用同一份历史行情把滑点调高 5 个基点，重跑回测，对比净收益和最大回撤，再把报告关联到研究项目。
-  - **[券商验证](guides/portfolio-and-brokers.md#inspect-a-broker-profile)** — 运行 `vibe-trading connector list --evidence`，查看各个券商连接已成功获取过哪些行情数据。验证不会授予下单权限。
+- **2026-12-17** 📊 **持仓权重提醒与滑点压力测试** — 把苹果（AAPL）的[权重提醒](guides/portfolio-and-brokers.md#research-a-change-in-portfolio-weight)设为 3 个百分点。持仓占比从 10% 升到 13% 时，打开研究收件箱里的提醒，即可[对比各账户持仓](guides/portfolio-and-brokers.md#compare-independently-funded-accounts)。想知道交易成本会吃掉多少收益，可以在 [Research Lab](guides/research-lab.md#reusable-inputs-and-execution-costs) 用原来的行情把滑点调高 5 个基点，重跑后比较净收益和最大回撤。运行 `vibe-trading connector list --evidence` 可查看[各券商实际返回过的行情](guides/portfolio-and-brokers.md#inspect-a-broker-profile)，不授予下单权限。
+
+<details>
+<summary>更早的新闻</summary>
 
 - **2026-12-16** 🔔 **关掉浏览器也能收到任务结果，按版本导出报告**
   - **[任务通知](guides/cli-and-api.md#task-notifications)** — 服务器在线时，可通过 Telegram、Discord 或邮件接收研究结果和失败提醒，点击通知回到原任务。
   - **[报告库](guides/cli-and-api.md#reports-and-exports)** — 按股票代码和日期筛选，导出选定版本的回测 CSV 或 Agent PDF。切换券商账户后，持仓、历史净值和报告按账户隔离。运行 `vibe-trading portfolio recover` 可逐份核对并恢复旧快照。
   - **[首次配置向导](guides/cli-and-api.md#web-ui-settings)** — 先选模型，再按需要配置数据源、券商和通知。
-
-<details>
-<summary>更早的新闻</summary>
 
 - **2026-12-15** 🔄 **回测运行时继续追问，回撤达到阈值时触发研究**
   - **[Web 对话与 `vibe-trading duplex`](guides/cli-and-api.md#keep-chatting-during-a-task)** — 支持异步执行的回测和数据查询默认 5 秒后转入后台，追加指令可提前触发。进度和结果可在[任务收件箱](guides/cli-and-api.md#research-task-inbox)查看。断开客户端后，[常在线服务器](guides/cli-and-api.md#run-on-a-server-while-the-client-is-offline)继续执行任务。

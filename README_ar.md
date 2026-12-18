@@ -74,30 +74,19 @@
 </p>
 
 ## 📰 الأخبار
-- **2026-12-19** 🔎 **قارن نتائج التداول التجريبي وراجع تصحيحات التنفيذ لدى IBKR**
-  - **[مراجعات المشروع](guides/research.md#check-paper-evidence-and-performance)** — قارن بين مراجعتين محفوظتين لمعرفة عدد أيام التداول التي أكّدها الحساب التجريبي بينهما. تحتفظ كل نسخة بالأدلة الأصلية.
-  - **[IBKR](guides/portfolio-and-brokers.md#trading-connectors-fastest-path)** — مع الخيار `--include-executions`، يحتفظ كل تنفيذ جزئي بمعرّف مستقل. عند تصحيح التنفيذ، تظهر أحدث نسخة والمعرّفات التي حلّت محلها.
-  - **التداول الفعلي** — إذا وصل تأكيدان للمقترح نفسه في الوقت ذاته، فلا يمكن تفعيل التفويض إلا مرة واحدة.
+- **2026-12-19** 🔎 **مراجعات الحساب التجريبي وتصحيحات التنفيذ لدى IBKR** — قارن بين [مراجعتين للمشروع](guides/research.md#check-paper-evidence-and-performance) لمعرفة عدد جلسات التداول التي تأكّدت بينهما. تظهر التغييرات في السجل السابق وتحتفظ كل نسخة بأدلتها الأصلية. عند الاستعلام عن [IBKR](guides/portfolio-and-brokers.md#trading-connectors-fastest-path) باستخدام `--include-executions`، يظهر للأمر المنفّذ على ثلاث دفعات ثلاثة معرّفات. ويعرض التصحيح أحدث نسخة والمعرّفات التي استبدلتها. إذا وصل تأكيدان متزامنان للمقترح نفسه في التداول الفعلي، فلا يسري التفويض إلا مرة واحدة.
 
-- **2026-12-18** 📈 **Alpha Zoo V2 وBacktest V2 — من ترتيب الأسهم إلى تفاصيل كل تنفيذ**
-  - **[Alpha Zoo V2](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio)** — اختر عاملين واضغط على **إنشاء استراتيجية**. جرّب ترتيب ستة أسهم أمريكية أسبوعيًا والاحتفاظ بأفضل سهمين. تتبّع درجة كل سهم وحجم المركز المستهدف والتنفيذ المحاكى في نتائج الاختبار.
-  - **[Backtest V2](guides/research-lab.md#use-the-paper-ledger-for-a-python-stock-strategy)** — في الاختبار اليومي للحساب النقدي، تُنفَّذ إشارات الإغلاق عند افتتاح الجلسة التالية. حدّد سقف كل أمر عند 5% من متوسط حجم التداول في آخر 20 جلسة، وراجع نسبة التنفيذ والعمولات والانزلاق السعري. يستخدم Paper جدول الرسوم نفسه.
-  - **[Research Lab](guides/research-lab.md#train-select-freeze-test)** — راجع العوائد خارج العينة عبر الاختبار المتدرّج، ثم افتح حساب Paper جديدًا بالاستراتيجية المحفوظة.
-  - **[المحاكاة بالدقيقة](guides/research-lab.md#us-and-hong-kong-minute-replays-with-shared-usd-funding)** — حاكِ تداول الأسهم الأمريكية وأسهم هونغ كونغ برصيد واحد بالدولار الأمريكي. [طابق كل تنفيذ](guides/research-lab.md#compare-a-redacted-broker-statement) مع كشف الوسيط بعد إخفاء البيانات الشخصية، وراجع الكمية والسعر والرسوم.
-  - **QuantLib** — تستخدم أداة المؤشرات الفنية والاستراتيجية النموذجية الدوال نفسها لحساب مؤشر القوة النسبية (RSI) ونطاقات بولينجر.
+- **2026-12-18** 📈 **من ترتيب الأسهم إلى التنفيذ مع Alpha Zoo V2 وBacktest V2** — اختر عاملين في [Alpha Zoo](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio) لترتيب ستة أسهم أمريكية أسبوعيًا والاحتفاظ بأفضل سهمين. يستخدم [الاختبار اليومي](guides/research-lab.md#use-the-paper-ledger-for-a-python-stock-strategy) إشارات الإغلاق لإرسال الأوامر عند الافتتاح التالي. حدّد سقف كل أمر عند 5% من متوسط حجم التداول اليومي لآخر 20 جلسة، ثم قارن المراكز المستهدفة بالكميات المنفذة والرسوم والانزلاق السعري. راجع العائد خارج العينة في [Research Lab](guides/research-lab.md#train-select-freeze-test) قبل فتح حساب تجريبي بالاستراتيجية نفسها.
 
-- **2026-12-17** 📊 **تنبيهات تغيّر أوزان المحفظة واختبار الانزلاق السعري والتحقق من بيانات الوسيط**
-  - **[المحفظة](guides/portfolio-and-brokers.md#research-a-change-in-portfolio-weight)** — اضبط تنبيهًا عند تغيّر وزن سهم AAPL بثلاث نقاط مئوية. إذا ارتفع وزنه من 10% إلى 13% بين لقطتين، راجع التغيّر في صندوق الأبحاث و[قارن الحسابات](guides/portfolio-and-brokers.md#compare-independently-funded-accounts).
-  - **[Research Lab](guides/research-lab.md#reusable-inputs-and-execution-costs)** — أعد الاختبار بالأسعار المحفوظة نفسها مع زيادة الانزلاق السعري خمس نقاط أساس. قارن صافي العائد وأقصى تراجع ثم اربط التقرير بالمشروع.
-  - **[التحقق من الوسيط](guides/portfolio-and-brokers.md#inspect-a-broker-profile)** — شغّل `vibe-trading connector list --evidence` لمعرفة طلبات بيانات السوق التي نجحت لكل ملف اتصال. لا يمنح هذا الفحص صلاحية إرسال الأوامر.
+- **2026-12-17** 📊 **تنبيهات أوزان المحفظة واختبار الانزلاق السعري** — اضبط [تنبيهًا بثلاث نقاط مئوية](guides/portfolio-and-brokers.md#research-a-change-in-portfolio-weight) لسهم AAPL. إذا ارتفع وزنه من 10% إلى 13%، افتح التنبيه في صندوق أبحاثك [لمقارنة الحسابات](guides/portfolio-and-brokers.md#compare-independently-funded-accounts). أعد الاختبار في [Research Lab](guides/research-lab.md#reusable-inputs-and-execution-costs) بالأسعار نفسها مع زيادة الانزلاق السعري خمس نقاط أساس، وقارن صافي العائد وأقصى تراجع. يتيح لك الأمر `vibe-trading connector list --evidence` [مراجعة بيانات كل وسيط التي نجح جلبها](guides/portfolio-and-brokers.md#inspect-a-broker-profile) من دون منح صلاحية إرسال الأوامر.
+
+<details>
+<summary>أخبار سابقة</summary>
 
 - **2026-12-16** 🔔 **استلام النتائج بعد إغلاق المتصفح وتصدير نسخة التقرير التي راجعتها**
   - **[الإشعارات](guides/cli-and-api.md#task-notifications)** — أثناء تشغيل الخادم، تصلك النتائج وتنبيهات الإخفاق عبر Telegram أو Discord أو البريد الإلكتروني. افتح المهمة الأصلية من الإشعار.
   - **[التقارير](guides/cli-and-api.md#reports-and-exports)** — صفِّ النتائج حسب الرمز والتاريخ ثم صدّر النسخة المختارة من الاختبار بصيغة CSV أو تقرير Agent بصيغة PDF. لكل حساب مراكزه وسجل قيمته وتقاريره. تحقّق من اللقطات القديمة واستعدها باستخدام `vibe-trading portfolio recover`.
   - **[الإعداد الموجّه](guides/cli-and-api.md#web-ui-settings)** — اختر النموذج أولًا ثم اضبط مصادر البيانات والوسطاء والإشعارات حسب الحاجة.
-
-<details>
-<summary>أخبار سابقة</summary>
 
 - **2026-12-15** 🔄 **تابع المحادثة أثناء الاختبار وابدأ بحثًا عند تراجع المحفظة**
   - **[محادثة الويب و`vibe-trading duplex`](guides/cli-and-api.md#keep-chatting-during-a-task)** — تنتقل الاختبارات وطلبات البيانات المدعومة إلى الخلفية بعد خمس ثوانٍ أو قبل ذلك عند إرسال رسالة جديدة. تابع التقدم في [صندوق المهام](guides/cli-and-api.md#research-task-inbox). يواصل [الخادم دائم التشغيل](guides/cli-and-api.md#run-on-a-server-while-the-client-is-offline) العمل بعد قطع الاتصال.

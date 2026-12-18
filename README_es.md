@@ -74,30 +74,19 @@
 </p>
 
 ## 📰 Noticias
-- **2026-12-19** 🔎 **Compara revisiones de la cuenta simulada y comprueba las correcciones de IBKR**
-  - **[Revisiones del proyecto](guides/research.md#check-paper-evidence-and-performance)** — Compara dos revisiones guardadas para ver cuántas sesiones confirmó la cuenta simulada entre ambas. Cada versión conserva la evidencia original.
-  - **[IBKR](guides/portfolio-and-brokers.md#trading-connectors-fastest-path)** — Con `--include-executions`, cada ejecución parcial conserva su propio identificador. Si IBKR la corrige, verás la última versión y los identificadores anteriores.
-  - **Operaciones reales** — Si llegan dos confirmaciones simultáneas de la misma propuesta, solo una puede activar el mandato.
+- **2026-12-19** 🔎 **Revisiones de la cuenta simulada y correcciones de IBKR** — Compara dos [revisiones del proyecto](guides/research.md#check-paper-evidence-and-performance) para ver cuántas sesiones se confirmaron entre ambas. Si cambió el historial, verás las diferencias y cada versión conservará sus datos originales. Al consultar [IBKR](guides/portfolio-and-brokers.md#trading-connectors-fastest-path) con `--include-executions`, una orden ejecutada en tres partes muestra tres identificadores. Cada corrección indica la última versión y los identificadores anteriores. Dos confirmaciones simultáneas de la misma propuesta de negociación real solo activan un mandato.
 
-- **2026-12-18** 📈 **Alpha Zoo V2 y Backtest V2 — de la puntuación de los factores a cada ejecución**
-  - **[Alpha Zoo V2](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio)** — Elige dos factores y pulsa **Crear estrategia**. Por ejemplo, puntúa seis acciones de EE. UU. cada semana y conserva las dos mejor clasificadas. Consulta la puntuación, la posición objetivo y las ejecuciones simuladas de cada acción.
-  - **[Backtest V2](guides/research-lab.md#use-the-paper-ledger-for-a-python-stock-strategy)** — En el backtest diario al contado, las señales del cierre se ejecutan en la siguiente apertura. Limita cada orden al 5 % del volumen medio de las últimas 20 sesiones y revisa el porcentaje ejecutado, las comisiones y el deslizamiento. Paper aplica las mismas tarifas.
-  - **[Research Lab](guides/research-lab.md#train-select-freeze-test)** — Examina los rendimientos fuera de muestra con la validación walk-forward y abre una nueva cuenta Paper con la estrategia guardada.
-  - **[Simulación por minutos](guides/research-lab.md#us-and-hong-kong-minute-replays-with-shared-usd-funding)** — Simula operaciones en EE. UU. y Hong Kong con un saldo común en dólares estadounidenses. [Coteja cada ejecución](guides/research-lab.md#compare-a-redacted-broker-statement) con un extracto anonimizado del bróker por cantidad, precio y comisión.
-  - **QuantLib** — La herramienta de indicadores técnicos y la estrategia de ejemplo usan las mismas funciones para calcular el RSI y las bandas de Bollinger.
+- **2026-12-18** 📈 **Alpha Zoo V2 y Backtest V2, de la clasificación a la ejecución** — Elige dos factores en [Alpha Zoo](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio), puntúa seis acciones estadounidenses cada semana y conserva las dos mejores. La [simulación diaria](guides/research-lab.md#use-the-paper-ledger-for-a-python-stock-strategy) usa las señales del cierre para enviar órdenes en la apertura siguiente. Limita cada orden al 5% del volumen medio diario de las últimas 20 sesiones y compara las posiciones objetivo con las ejecuciones, comisiones y deslizamiento. Comprueba el rendimiento fuera de muestra en [Research Lab](guides/research-lab.md#train-select-freeze-test) antes de abrir una cuenta simulada con la misma estrategia.
 
-- **2026-12-17** 📊 **Alertas de peso en cartera, pruebas de deslizamiento y verificación de datos del bróker**
-  - **[Cartera](guides/portfolio-and-brokers.md#research-a-change-in-portfolio-weight)** — Configura una alerta de tres puntos porcentuales para AAPL. Si su peso pasa del 10 % al 13 % entre dos instantáneas, revisa el cambio en la bandeja de investigación y [compara las cuentas](guides/portfolio-and-brokers.md#compare-independently-funded-accounts).
-  - **[Research Lab](guides/research-lab.md#reusable-inputs-and-execution-costs)** — Repite el backtest con los mismos precios y cinco puntos básicos más de deslizamiento. Compara la rentabilidad neta y la caída máxima y vincula el informe al proyecto.
-  - **[Comprobaciones del bróker](guides/portfolio-and-brokers.md#inspect-a-broker-profile)** — Con `vibe-trading connector list --evidence` puedes consultar qué solicitudes de datos de mercado funcionaron en cada perfil. Estas comprobaciones no conceden permiso para enviar órdenes.
+- **2026-12-17** 📊 **Alertas de peso en cartera y pruebas de deslizamiento** — Configura una [alerta de tres puntos porcentuales](guides/portfolio-and-brokers.md#research-a-change-in-portfolio-weight) para AAPL. Si su peso pasa del 10% al 13%, abre la alerta en la bandeja de investigación y [compara las cuentas](guides/portfolio-and-brokers.md#compare-independently-funded-accounts). Repite la prueba en [Research Lab](guides/research-lab.md#reusable-inputs-and-execution-costs) con los mismos precios y cinco puntos básicos más de deslizamiento para comparar el rendimiento neto y la caída máxima. Con `vibe-trading connector list --evidence` puedes [consultar qué datos devolvió cada bróker](guides/portfolio-and-brokers.md#inspect-a-broker-profile) sin conceder permisos para operar.
+
+<details>
+<summary>Noticias anteriores</summary>
 
 - **2026-12-16** 🔔 **Recibe resultados tras cerrar el navegador y exporta la versión del informe que revisaste**
   - **[Notificaciones](guides/cli-and-api.md#task-notifications)** — Con el servidor en marcha, recibe resultados y avisos de fallos por Telegram, Discord o correo y vuelve a la tarea desde el aviso.
   - **[Informes](guides/cli-and-api.md#reports-and-exports)** — Filtra por símbolo y fecha para exportar el CSV del backtest o el PDF del Agent que elijas. Las posiciones, el historial de valor y los informes se separan por cuenta. Verifica y recupera instantáneas antiguas con `vibe-trading portfolio recover`.
   - **[Configuración guiada](guides/cli-and-api.md#web-ui-settings)** — Elige primero el modelo y configura las fuentes de datos, los brókeres y las notificaciones que necesites.
-
-<details>
-<summary>Noticias anteriores</summary>
 
 - **2026-12-15** 🔄 **Sigue conversando durante un backtest e inicia una investigación ante una caída**
   - **[Chat web y `vibe-trading duplex`](guides/cli-and-api.md#keep-chatting-during-a-task)** — Las consultas de datos y los backtests compatibles pasan a segundo plano tras cinco segundos o antes si envías otro mensaje. Consulta el progreso en la [bandeja de tareas](guides/cli-and-api.md#research-task-inbox). Un [servidor siempre activo](guides/cli-and-api.md#run-on-a-server-while-the-client-is-offline) sigue trabajando cuando te desconectas.
