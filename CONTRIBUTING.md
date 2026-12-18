@@ -10,9 +10,9 @@ For general project setup (`pip install -e ".[dev]"`, dev servers,
 `pytest --ignore=agent/tests/e2e_backtest`), see the README. For bug reports
 and feature requests, use the GitHub issue templates.
 
-## Pull requests and feedback
+## The cleanup is complete
 
-Thank you to everyone who helped improve Vibe-Trading. I
+Thank you to everyone who helped during the cleanup. I
 ([@warren618](https://github.com/warren618)) welcome external pull requests
 again. I prioritize bug fixes, repairs to existing data sources, compatibility
 fixes and measured performance improvements.

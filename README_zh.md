@@ -75,15 +75,15 @@
 
 ## 📰 新闻
 - **2026-12-19** 🚀 **[v0.1.21](https://github.com/HKUDS/Vibe-Trading/releases/tag/v0.1.21) — 研究与交易引擎全面重构。** `pip install -U vibe-trading-ai==0.1.21`
-
-- **2026-12-19** 🔎 **模拟账户复盘与 IBKR 成交更正** — 对比同一模拟账户的两次[项目复盘](guides/research.md#check-paper-evidence-and-performance)，可以看到这段时间又确认了几个交易日。若历史记录有变，页面会提示变化，并保留两次归档的原始证据。查询 [IBKR 成交](guides/portfolio-and-brokers.md#trading-connectors-fastest-path)时加上 `--include-executions`。比如一笔订单分三次成交，每次都有独立编号。券商更正其中一笔时，结果会列出最新版本和被替换的编号。同一份实盘授权提案即使被同时确认两次，也只会生效一次。
+  - [清理期已结束，重新接受外部 PR。](CONTRIBUTING.md)
+  - **模拟账户复盘与 IBKR 成交更正** — 对比同一模拟账户的两次[项目复盘](guides/research.md#check-paper-evidence-and-performance)，可以看到这段时间又确认了几个交易日。若历史记录有变，页面会提示变化，并保留两次归档的原始证据。查询 [IBKR 成交](guides/portfolio-and-brokers.md#trading-connectors-fastest-path)时加上 `--include-executions`。比如一笔订单分三次成交，每次都有独立编号。券商更正其中一笔时，结果会列出最新版本和被替换的编号。同一份实盘授权提案即使被同时确认两次，也只会生效一次。
 
 - **2026-12-18** 📈 **Alpha Zoo V2 与 Backtest V2，从因子排名到逐笔成交** — 在 [Alpha Zoo](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio) 选两个因子，给 6 只美股打分，每周只持有排名前两位的股票。[日线回测](guides/research-lab.md#use-the-paper-ledger-for-a-python-stock-strategy)用收盘信号在下一交易日开盘下单。把单笔委托上限设为过去 20 个交易日日均成交量的 5%，再对照目标仓位和模拟成交量，查看成交比例、手续费和滑点。再到 [Research Lab](guides/research-lab.md#train-select-freeze-test) 检查样本外收益，用同一策略开一个模拟账户。
 
+- **2026-12-17** 📊 **持仓权重提醒与滑点压力测试** — 把苹果（AAPL）的[权重提醒](guides/portfolio-and-brokers.md#research-a-change-in-portfolio-weight)设为 3 个百分点。持仓占比从 10% 升到 13% 时，打开研究收件箱里的提醒，即可[对比各账户持仓](guides/portfolio-and-brokers.md#compare-independently-funded-accounts)。想知道交易成本会吃掉多少收益，可以在 [Research Lab](guides/research-lab.md#reusable-inputs-and-execution-costs) 用原来的行情把滑点调高 5 个基点，重跑后比较净收益和最大回撤。运行 `vibe-trading connector list --evidence` 可查看[各券商实际返回过的行情](guides/portfolio-and-brokers.md#inspect-a-broker-profile)，不授予下单权限。
+
 <details>
 <summary>更早的新闻</summary>
-
-- **2026-12-17** 📊 **持仓权重提醒与滑点压力测试** — 把苹果（AAPL）的[权重提醒](guides/portfolio-and-brokers.md#research-a-change-in-portfolio-weight)设为 3 个百分点。持仓占比从 10% 升到 13% 时，打开研究收件箱里的提醒，即可[对比各账户持仓](guides/portfolio-and-brokers.md#compare-independently-funded-accounts)。想知道交易成本会吃掉多少收益，可以在 [Research Lab](guides/research-lab.md#reusable-inputs-and-execution-costs) 用原来的行情把滑点调高 5 个基点，重跑后比较净收益和最大回撤。运行 `vibe-trading connector list --evidence` 可查看[各券商实际返回过的行情](guides/portfolio-and-brokers.md#inspect-a-broker-profile)，不授予下单权限。
 
 - **2026-12-16** 🔔 **关掉浏览器也能收到任务结果，按版本导出报告**
   - **[任务通知](guides/cli-and-api.md#task-notifications)** — 服务器在线时，可通过 Telegram、Discord 或邮件接收研究结果和失败提醒，点击通知回到原任务。
@@ -488,11 +488,12 @@ Vibe-Trading 是 **[HKUDS](https://github.com/HKUDS)** 智能体生态的一部�
 
 ## 🗺 路线图
 
-| 领域 | 已发布 | 计划中 |
-|---|---|---|
-| 模拟交易 | 跨会话保存每日现金、成交和净值。独立模拟可按五分钟回放 A 股交易日。 | 可选的按成交量占比撮合（[#2128](https://github.com/HKUDS/Vibe-Trading/pull/2128)，草稿）。 |
-| 研究 | 运行卡片记录回测指标与证据。研究项目跨会话保存想法、带版本的笔记（含结构化财务数据）及其依据的运行。 | 样本外留出、影子和实盘阶段的市场状态证据；目前只计算回测证据。 |
-| 期权实验室 | 支持多腿损益、希腊字母、现价 × IV 情景，并可在 `/options` 编辑 IV 网格、检查观测切片的模型价格一致性。 | 这些检查不做曲面校准，也不提供无套利认证。 |
+| v0.1.21 已发布 | 下一步 |
+|---|---|
+| 用 Desk 组建研究团队，回测期间可继续对话，完成后接收通知。 | 简化首次设置，让任务进度更清楚。 |
+| 将 Alpha Zoo 排名用于 Backtest V2，在模拟账户核对成交，持续跟踪影子账户。 | 结合用户反馈核对交易成本、基准对齐和组合比较。 |
+
+### 期权实验室
 
 观测切片诊断使用你输入的标的价格、连续复利无风险利率和股息率，重构欧式看涨期权模型价格，检查同一观测到期日内的垂直价差界限和蝶式凸性。结果明确列出覆盖不足和无法定价的切片，最多展示前 20 项问题，但不缩减实际检查数量，也不改变插值网格。只读 `quantlib_call` 的 `volatility.diagnose_iv_surface` 和 `POST /options/volatility-surface/diagnostics` 使用相同观测值及小数形式的利率。这是模型价格检查，不是可成交报价或交易建议。
 
@@ -516,13 +517,36 @@ Vibe-Trading 是 **[HKUDS](https://github.com/HKUDS)** 智能体生态的一部�
 
 ## 参与贡献
 
-可从[适合新手的 issue](https://github.com/HKUDS/Vibe-Trading/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)入手，大改动请先开 issue 讨论。[贡献指南](CONTRIBUTING.md)列出了本地配置和提交 PR 前的检查。
+**清理期已结束，重新接受外部 PR。** 优先处理 Bug 修复、数据源修复、兼容性和性能优化。新功能请先提 Issue，等 @warren618 确认方向并标记为 `accepted` 后再开发。
+
+[贡献指南](CONTRIBUTING.md) · [提交反馈](https://github.com/HKUDS/Vibe-Trading/issues/new/choose)
 
 ## 贡献者
 
 感谢所有为 Vibe-Trading 做出贡献的人！
 
-### v0.1.20 · 贡献者
+### v0.1.21 · 贡献者
+
+感谢以下贡献者提供问题报告、复现步骤和修复。
+
+- [@warren618](https://github.com/warren618) — [v0.1.21](https://github.com/HKUDS/Vibe-Trading/compare/v0.1.20...v0.1.21)
+- [@xxxGameLifexxx](https://github.com/xxxGameLifexxx) — ([#2529](https://github.com/HKUDS/Vibe-Trading/issues/2529), [#2539](https://github.com/HKUDS/Vibe-Trading/issues/2539), [#2551](https://github.com/HKUDS/Vibe-Trading/issues/2551), [#2560](https://github.com/HKUDS/Vibe-Trading/issues/2560))
+- [@he-yufeng](https://github.com/he-yufeng) — ([#2447](https://github.com/HKUDS/Vibe-Trading/issues/2447), [#2520](https://github.com/HKUDS/Vibe-Trading/issues/2520), [#2523](https://github.com/HKUDS/Vibe-Trading/issues/2523), [#2564](https://github.com/HKUDS/Vibe-Trading/issues/2564))
+- [@Shizoqua](https://github.com/Shizoqua) — ([#2489](https://github.com/HKUDS/Vibe-Trading/issues/2489), [#2491](https://github.com/HKUDS/Vibe-Trading/issues/2491), [#2493](https://github.com/HKUDS/Vibe-Trading/issues/2493))
+- [@zhiwuyazhe-fjr](https://github.com/zhiwuyazhe-fjr) — ([#2465](https://github.com/HKUDS/Vibe-Trading/issues/2465), [#2484](https://github.com/HKUDS/Vibe-Trading/issues/2484), [#2485](https://github.com/HKUDS/Vibe-Trading/issues/2485), [#2488](https://github.com/HKUDS/Vibe-Trading/issues/2488))
+- [@chaitanya0305](https://github.com/chaitanya0305) — ([#2514](https://github.com/HKUDS/Vibe-Trading/issues/2514), [#2515](https://github.com/HKUDS/Vibe-Trading/issues/2515), [#2516](https://github.com/HKUDS/Vibe-Trading/issues/2516))
+- [@alexwan02](https://github.com/alexwan02) — ([#2427](https://github.com/HKUDS/Vibe-Trading/issues/2427), [#2428](https://github.com/HKUDS/Vibe-Trading/issues/2428), [#2471](https://github.com/HKUDS/Vibe-Trading/issues/2471))
+- [@kevi726n-del](https://github.com/kevi726n-del) — ([#2428](https://github.com/HKUDS/Vibe-Trading/issues/2428))
+- [@78k4srcz95-bit](https://github.com/78k4srcz95-bit) — ([#2512](https://github.com/HKUDS/Vibe-Trading/issues/2512))
+- [@JimmyJiang086](https://github.com/JimmyJiang086) — ([#2178](https://github.com/HKUDS/Vibe-Trading/issues/2178))
+- [@BC8](https://github.com/BC8) — ([#2472](https://github.com/HKUDS/Vibe-Trading/issues/2472))
+- [@anh-nguyenn](https://github.com/anh-nguyenn) — ([#2502](https://github.com/HKUDS/Vibe-Trading/issues/2502))
+- [@huiihao](https://github.com/huiihao) — ([#2495](https://github.com/HKUDS/Vibe-Trading/issues/2495))
+- [@RubberDuck-OpenSourceTeam](https://github.com/RubberDuck-OpenSourceTeam) — ([#2483](https://github.com/HKUDS/Vibe-Trading/issues/2483))
+- [@ulf63](https://github.com/ulf63) — ([#2564](https://github.com/HKUDS/Vibe-Trading/issues/2564))
+
+<details>
+<summary>v0.1.20 · 贡献者</summary>
 
 - @he-yufeng — 49 PRs: Research Lab cost and walk-forward studies on a finished backtest's sealed inputs, with warm-up bars kept out of scoring, saved benchmark prices, full-precision replays, out-of-sample and per-fold CSV exports, batch replay status and recovered worker reports (#2260/#2298/#2335/#2342/#2365/#2371/#2374/#2377), frozen studies that replay their saved fundamentals and events (#2296), research revision comparison and export (#2168/#2170/#2189), an Options Lab implied-volatility grid with slice diagnostics (#2172/#2186/#2209) and strategies compared on one grid with exports (#2199/#2201/#2242/#2318/#2319/#2349/#2434), Risk X-Ray drawdown periods, per-holding volatility contributions and correctly dated drawdowns (#2207/#2204/#2415/#2429), return-distribution shape metrics (#2264), `paper_trade_reconcile` and replayed paper cancellation schedules (#2197/#2210), one provider catalog for Agent, CLI, Web, Swarm and Desktop (#2236), Claude CLI verbose JSON results (#2324), chat models that close their own async connections (#2255), the newest read result kept through compaction (#2452), Swarm layer deadlines and run-index cleanup (#2285/#2279), Tencent and Eastmoney series, US multi-class symbol search and `--session-chat` resume (#2268/#2266/#2270/#2249), backtest fixes for crypto funding settlements, signed-price benchmarks, filtered-out symbols, `allow_nonpositive_prices` at load time, Strategy Comparison drawdown ranking and an early `btc-usdt` refusal (#2322/#2292/#2301/#2294/#2280/#2258/#2314), factor attribution's first-bar benchmark return and time-ordered combination weights (#2432/#2418), and strategy-store updates read inside their write transaction (#2278)
 - @Shizoqua — 18 PRs: reads that run again after a write, with memory saves leaving cached reads alone (#2411/#2310), the final-answer retry for an empty last reply (#2423), compaction on Gemini's context-overflow error (#2360), cross-process `--swarm-cancel` (#2308), memory saves that can be retried, relevant auto-recalls counted as used and non-Latin memory search (#2413/#2409/#2424), truthful stop reports, full session message counts and partly failed PDF OCR flagged `degraded` (#2284/#2326/#2231), `weights_source` for weight mappings (#2368), sentiment words next to typographic quotes and dashes (#2362), and Feishu, Mochat, Napcat and same-named-attachment channel fixes (#2251/#2283/#2230/#2250/#2307)
@@ -558,6 +582,8 @@ Vibe-Trading 是 **[HKUDS](https://github.com/HKUDS)** 智能体生态的一部�
 - @anh-nguyenn — Sharpe and information ratio reported as 0.0 for a run with no return dispersion (#2288)
 - @Staniell — the MT5 backtest loader using the configured `symbol_suffix` (#2387)
 - @hnq-ai — wiki articles declaring the URL Cloudflare Pages serves (#2256)
+
+</details>
 
 <details>
 <summary>v0.1.19 周期贡献者</summary>
