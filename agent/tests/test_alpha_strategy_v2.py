@@ -976,3 +976,13 @@ def test_cash_slippage_and_action_settings_are_never_silently_ignored():
     assert cfg["cash_execution"]["slippage_bps"] == 12
     with pytest.raises(ValueError, match="conflicts"):
         prepare_python_cash(dict(cfg, slippage_us=0), source)
+
+
+def test_alpha_strategy_cli_reaches_spec_validation(capsys):
+    from argparse import Namespace
+    from src.factors.cli_handlers import dispatch
+
+    assert dispatch(Namespace(alpha_command="strategy", spec="{}")) == 1
+    receipt = json.loads(capsys.readouterr().out)
+    assert receipt["status"] == "error"
+    assert "alpha_ids" in receipt["error"]

@@ -1022,7 +1022,7 @@ def cmd_alpha_strategy(args: argparse.Namespace) -> int:
     from src.tools.backtest_tool import build_alpha_run
     from src.tools.path_utils import FileRoots
 
-    _load_cli_env()
+    dotenv.load_cli_env()
     try:
         with redirect_stdout(sys.stderr):
             result = build_alpha_run(json.loads(args.spec), roots=FileRoots.from_config(get_env_config().api))
@@ -1048,7 +1048,7 @@ _ALPHA_PARSER: argparse.ArgumentParser | None = None
 
 
 def add_subparser(subparsers: Any) -> argparse.ArgumentParser:
-    """Register ``alpha`` and its five sub-sub-commands on the given subparsers.
+    """Register ``alpha`` and its subcommands on the given subparsers.
 
     Args:
         subparsers: The object returned by ``ArgumentParser.add_subparsers(...)``.

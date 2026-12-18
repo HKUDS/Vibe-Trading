@@ -544,7 +544,7 @@ daily budget. Its default `volume_share` model shares available bar volume
 across orders in submission order and permits partial fills, each with its
 own commission. Explicit `all_or_none` requires a complete fill within one
 bar's remaining volume. `path_model` selects `bar_median` or `bar_close` for
-market orders; resting limits follow the price rules in the paper guide.
+market orders. Resting limits follow the price rules in the paper guide.
 Strategy mode requires a non-empty `UNIVERSE`. `session`,
 `path_model` and `fill_model` default to the daily behaviour, so every existing
 call is unchanged; `session` is a coherence selector only (`cn_a` requires
