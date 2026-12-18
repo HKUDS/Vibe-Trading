@@ -540,9 +540,12 @@ auction-window anomalies, and 15:00 is a continuous bar. The 5m leg uses Tushare
 `stk_mins`, separate from the daily chain, which serves daily bars only. It
 accepts one order symbol per step: the measured provider budget is 1
 call/minute, 1 call/hour and 2 calls/day, and a refused call still consumes the
-daily budget. It fills all-or-none at each bar's `path_model` reference
-(`bar_median` or `bar_close`) and requires a non-empty `UNIVERSE` in strategy
-mode. `session`,
+daily budget. Its default `volume_share` model shares available bar volume
+across orders in submission order and permits partial fills, each with its
+own commission. Explicit `all_or_none` requires a complete fill within one
+bar's remaining volume. `path_model` selects `bar_median` or `bar_close` for
+market orders; resting limits follow the price rules in the paper guide.
+Strategy mode requires a non-empty `UNIVERSE`. `session`,
 `path_model` and `fill_model` default to the daily behaviour, so every existing
 call is unchanged; `session` is a coherence selector only (`cn_a` requires
 `market="cn_a"`) and does not change the day boundary.
@@ -558,16 +561,17 @@ fills with its `N/48` coverage warning. Payload faults fail closed: off-grid
 labels (for example a 1m payload served as 5m) and all-NaN continuous bars are
 `PAPER_DATA_NOT_READY`, while a zero-volume session is a halt. A 5m step with no
 orders issues no `stk_mins` request and follows the 1d valuation contract: it
-needs the target daily bar and values from that day's closes. The persistent v1.2
-runner/account/store layer is a follow-up branch (`paper-trade-v12-persistence`)
-and is not wired to any CLI, API or MCP surface in this PR.
+needs the target daily bar and values from that day's closes. Saved five-minute
+accounts use the same CLI, API and Agent account surfaces as daily accounts,
+with daily signals and NAV.
 
 Execution uses raw prices (Tencent raw for A-shares/HK, raw-capable US providers;
 Tushare `stk_mins` for the A-share 5m leg). A-shares require a complete ClickHouse
 calendar. Unavailable data/calendar and
 unverified split-like events fail visibly without committing a saved ledger;
-price/volume ratios never authorize multiplying a position. Cash dividends and
-automatic corporate-action reconciliation are not implemented. See the
+price/volume ratios never authorize multiplying a position. Saved accounts
+book supported dated splits and gross dividends from observed terms. One-off
+simulations retain their fail-closed corporate-action checks. See the
 [paper-trading guide](../agent/src/paper/README.md) for CLI/API examples and model limits.
 
 Daily-engine backtests report engine-specific unused settings in the run-card
