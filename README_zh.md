@@ -74,16 +74,31 @@
 </p>
 
 ## 📰 新闻
-- **2026-12-18** 📈 **从 Alpha Zoo 选因子到模拟交易** — 在 [Alpha Zoo](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio) 选好因子，点击「生成策略」，设置手续费、滑点和成交量上限后运行回测。在 [Research Lab](guides/research-lab.md#train-select-freeze-test) 检验样本外表现，再用 Paper 跟踪策略。技术指标工具和示例策略现在共用 QuantLib 的 RSI 和布林带算法。
+- **2026-12-18** 📈 **Alpha Zoo V2 与 Backtest V2 — 从因子排名到逐笔成交**
+  - **[Alpha Zoo V2](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio)** — 选两个因子，点击「生成策略」。例如，每周给 6 只美股打分，只持有前两名。回测结果会列出因子得分、目标仓位和模拟成交记录。
+  - **[Backtest V2](guides/research-lab.md#use-the-paper-ledger-for-a-python-stock-strategy)** — 日线现金回测在收盘后生成信号，下个交易日开盘时模拟成交。可将单笔委托上限设为过去 20 个交易日日均成交量的 5%，再查看成交比例、手续费和滑点。回测与 Paper 共用费率表。
+  - **[Research Lab](guides/research-lab.md#train-select-freeze-test)** — 通过滚动验证（Walk-forward）查看样本外收益，再用保存的策略新开 Paper 模拟账户，跟踪后续表现。
+  - **[分钟回放](guides/research-lab.md#us-and-hong-kong-minute-replays-with-shared-usd-funding)** — 美股和港股可共用一笔美元资金。提供脱敏券商回报后，可[逐笔核对](guides/research-lab.md#compare-a-redacted-broker-statement)成交数量、价格和费用。
+  - **QuantLib** — 技术指标工具和示例策略共用同一套 RSI 和布林带计算函数。
 
-- **2026-12-17** 📊 **多账户持仓分析、研究复盘与券商验证** — [对比不同账户](guides/portfolio-and-brokers.md#compare-independently-funded-accounts)，让 Agent 分析某只股票的持仓权重为什么变了。在 [Research Lab](guides/research-lab.md) 调整交易成本重新回测，把报告保存到对应课题，再用模拟账户跟踪策略。[券商验证](guides/portfolio-and-brokers.md#inspect-a-broker-profile)会列出哪些公开数据请求已通过，验证本身不会授予实盘交易权限。
+- **2026-12-17** 📊 **持仓权重变动提醒、滑点压力测试与券商行情验证**
+  - **[投资组合](guides/portfolio-and-brokers.md#research-a-change-in-portfolio-weight)** — 给苹果（AAPL）设置 3 个百分点的权重变动提醒。两次快照之间，持仓权重从 10% 升到 13% 时，可在研究收件箱查看变化，并[对比不同账户](guides/portfolio-and-brokers.md#compare-independently-funded-accounts)的持仓。
+  - **[Research Lab](guides/research-lab.md#reusable-inputs-and-execution-costs)** — 用同一份历史行情把滑点调高 5 个基点，重跑回测，对比净收益和最大回撤，再把报告关联到研究项目。
+  - **[券商验证](guides/portfolio-and-brokers.md#inspect-a-broker-profile)** — 运行 `vibe-trading connector list --evidence`，查看各个券商连接已成功获取过哪些行情数据。验证不会授予下单权限。
 
-- **2026-12-16** 🔔 **后台通知、报告导出与投资组合历史** — 只要服务器在线，关掉浏览器也能通过 Telegram、Discord 或邮件收到[研究结果和失败提醒](guides/cli-and-api.md#task-notifications)，从通知记录可回到原任务。[报告库](guides/cli-and-api.md#reports-and-exports)支持筛选 Agent、Desk、回测和持仓报告，按选定版本导出，源数据变动后需刷新再下载。切换券商账户后，持仓、净值曲线和报告只显示与当前账户匹配的数据。旧版快照保留在本地，可用 `vibe-trading portfolio recover` 逐份核对来源后恢复。[首次配置向导](guides/cli-and-api.md#web-ui-settings)从模型开始，按需设置数据源、券商连接和通知。
+- **2026-12-16** 🔔 **关掉浏览器也能收到任务结果，按版本导出报告**
+  - **[任务通知](guides/cli-and-api.md#task-notifications)** — 服务器在线时，可通过 Telegram、Discord 或邮件接收研究结果和失败提醒，点击通知回到原任务。
+  - **[报告库](guides/cli-and-api.md#reports-and-exports)** — 按股票代码和日期筛选，导出选定版本的回测 CSV 或 Agent PDF。切换券商账户后，持仓、历史净值和报告按账户隔离。运行 `vibe-trading portfolio recover` 可逐份核对并恢复旧快照。
+  - **[首次配置向导](guides/cli-and-api.md#web-ui-settings)** — 先选模型，再按需要配置数据源、券商和通知。
 
 <details>
 <summary>更早的新闻</summary>
 
-- **2026-12-15** 🔄 **双工 Agent 架构与事件驱动投研** — 在 [Web 对话或 `vibe-trading duplex`](guides/cli-and-api.md#keep-chatting-during-a-task) 中可随时追加指令。支持异步执行的行情查询、财报检索和回测默认 5 秒后转入后台，新指令可提前触发，结果回到原会话。[任务收件箱](guides/cli-and-api.md#research-task-inbox)汇集待确认事项、进度和报告，提交到[常在线服务器](guides/cli-and-api.md#run-on-a-server-while-the-client-is-offline)的任务在客户端离线后继续运行。[区间收益率、最大回撤或外部事件](guides/cli-and-api.md#ask-a-question-when-an-event-arrives)可触发研究，默认需确认，也可开启自动执行。服务在线时，[自动化调度](guides/cli-and-api.md#scheduled-research)默认每日结算新建模拟账户和影子账户，在 1、3、6 个月后复盘新投资观点。旧任务迁移后保持暂停，自动研究和摘要可能产生模型费用。[`alpha bench --costs`](guides/research.md#strategy--backtesting) 回放样本内信息比率最高的因子，对比扣除滑点、市场冲击和融券费前后的收益。5 分钟模拟交易中，同一标的的订单共用每根 K 线的成交量上限。`/desk` 取代 `/swarm`，保留历史报告，同一步骤的席位和重试共用预算。
+- **2026-12-15** 🔄 **回测运行时继续追问，回撤达到阈值时触发研究**
+  - **[Web 对话与 `vibe-trading duplex`](guides/cli-and-api.md#keep-chatting-during-a-task)** — 支持异步执行的回测和数据查询默认 5 秒后转入后台，追加指令可提前触发。进度和结果可在[任务收件箱](guides/cli-and-api.md#research-task-inbox)查看。断开客户端后，[常在线服务器](guides/cli-and-api.md#run-on-a-server-while-the-client-is-offline)继续执行任务。
+  - **[事件规则](guides/cli-and-api.md#ask-a-question-when-an-event-arrives)** — 区间收益率、最大回撤或外部事件都能触发研究，默认先确认。[自动化调度](guides/cli-and-api.md#scheduled-research)每日结算新建的模拟账户和影子账户，在 1、3、6 个月后复盘新观点。迁移的旧任务默认暂停。自动研究和摘要可能产生模型费用。
+  - **[因子成本](guides/research.md#strategy--backtesting)** — `alpha bench --costs` 选出样本内信息比率最高的因子，对比扣除滑点、市场冲击和融券费前后的收益。5 分钟模拟交易中，同一标的的订单共用每根 K 线的成交量上限。
+  - **Desk** — `/desk` 取代 `/swarm`，保留原有报告。同一步骤的所有席位和重试共用预算。
 
 - **2026-12-14** 🧩 **Desk 支持按需组队和独立复核** — 点击「让 Agent 组队」，或在画布上拖拽角色、锁定步骤并保存流程。研究途中，分析师可以临时邀请专家，用一次模型调用独立复算。Desk 按同一门槛核对基础与压力情景，投委会主席可只负责最终判断和成稿。中断后可复用已校验的成果继续研究。 [Desk 预览版指南](guides/research.md#desk-workflows)
 

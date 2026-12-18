@@ -74,16 +74,31 @@
 </p>
 
 ## 📰 ニュース
-- **2026-12-18** 📈 **Alpha Zoo からペーパートレードまで** — [Alpha Zoo](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio) でファクターを選び、「戦略を作成」をクリック。手数料、スリッページ、出来高の上限を設定してバックテストを実行できます。[Research Lab](guides/research-lab.md#train-select-freeze-test) でサンプル外の成績を検証し、Paper で戦略を追跡できます。テクニカル指標ツールとサンプル戦略は、RSI とボリンジャーバンドの計算に共通の QuantLib 関数を使います。
+- **2026-12-18** 📈 **Alpha Zoo V2 と Backtest V2 — ファクター順位から約定明細まで**
+  - **[Alpha Zoo V2](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio)** — ファクターを2つ選んで「戦略を作成」をクリック。例えば米国株6銘柄を毎週採点し、上位2銘柄を保有します。結果画面でスコアから目標保有量、約定までを追えます。
+  - **[Backtest V2](guides/research-lab.md#use-the-paper-ledger-for-a-python-stock-strategy)** — 日足の現金口座では前営業日の終値で決めた注文を次の寄り付きで執行します。注文量を過去20営業日の平均出来高の5%に制限し、約定率、手数料、スリッページを確認できます。手数料表は Paper と共通です。
+  - **[Research Lab](guides/research-lab.md#train-select-freeze-test)** — ウォークフォワード検証でサンプル外の収益率を確認し、保存した戦略で新しい Paper 口座を開けます。
+  - **[分足リプレイ](guides/research-lab.md#us-and-hong-kong-minute-replays-with-shared-usd-funding)** — 米国株と香港株を共通の米ドル残高で売買するシミュレーションに対応。個人情報を除いた証券会社の明細と、数量、価格、手数料を[約定ごとに照合](guides/research-lab.md#compare-a-redacted-broker-statement)できます。
+  - **QuantLib** — テクニカル指標ツールとサンプル戦略で、RSI とボリンジャーバンドの計算関数を共通化しました。
 
-- **2026-12-17** 📊 **口座比較、Research Lab、証券会社の接続確認** — [複数の口座を比較](guides/portfolio-and-brokers.md#compare-independently-funded-accounts)し、保有銘柄の比率が変わった理由をエージェントに調べてもらえます。[Research Lab](guides/research-lab.md) で取引コストを変えて再検証し、レポートをプロジェクトに保存して、ペーパートレードで戦略を追跡できます。[接続確認](guides/portfolio-and-brokers.md#inspect-a-broker-profile)では公開データの取得結果を表示します。実際の取引権限は付与されません。
+- **2026-12-17** 📊 **保有比率の変動通知、スリッページの検証、証券会社の相場データ取得確認**
+  - **[ポートフォリオ](guides/portfolio-and-brokers.md#research-a-change-in-portfolio-weight)** — AAPL の保有比率の変動幅を3ポイントに設定。スナップショット間で10%から13%に上がると、調査用の受信箱で変化を確認し、[口座間で比較](guides/portfolio-and-brokers.md#compare-independently-funded-accounts)できます。
+  - **[Research Lab](guides/research-lab.md#reusable-inputs-and-execution-costs)** — 保存した相場データでスリッページを5ベーシスポイント増やして再計算。純収益率と最大ドローダウンを比較し、レポートをプロジェクトに紐付けられます。
+  - **[証券会社の接続確認](guides/portfolio-and-brokers.md#inspect-a-broker-profile)** — `vibe-trading connector list --evidence` でプロファイルごとに成功した相場データの取得状況を確認できます。発注権限は付与されません。
 
-- **2026-12-16** 🔔 **バックグラウンド通知、レポート出力、口座別の運用履歴** — サーバーが稼働していれば、ブラウザを閉じても Telegram、Discord、メールで[調査結果や失敗の通知](guides/cli-and-api.md#task-notifications)を受け取り、通知履歴から元のタスクに戻れます。[レポート](guides/cli-and-api.md#reports-and-exports)は Agent、Desk、バックテスト、ポートフォリオで絞り込み、選んだ版を出力できます。元データが変わった場合は更新してからダウンロードしてください。証券口座を切り替えると、保有銘柄、資産推移、レポートには現在の口座に対応するデータだけが表示されます。ローカルに残る旧版のスナップショットは `vibe-trading portfolio recover` で取得元を確認し、1 件ずつ復元できます。[初期設定ガイド](guides/cli-and-api.md#web-ui-settings)ではモデルから始め、必要に応じてデータソース、証券会社との接続、通知を設定できます。
+- **2026-12-16** 🔔 **ブラウザを閉じても結果を受信し、確認した版のレポートを出力**
+  - **[通知](guides/cli-and-api.md#task-notifications)** — サーバーの稼働中は Telegram、Discord、メールで結果や失敗の通知を受け取り、元のタスクに戻れます。
+  - **[レポート](guides/cli-and-api.md#reports-and-exports)** — 銘柄と日付で絞り込み、選んだ版のバックテスト CSV や Agent の PDF を出力。保有銘柄、評価額の履歴、レポートは口座別に表示します。過去のスナップショットは `vibe-trading portfolio recover` で出所を確認して復元できます。
+  - **[初期設定](guides/cli-and-api.md#web-ui-settings)** — 最初にモデルを選び、必要に応じてデータソース、証券会社、通知を設定します。
 
 <details>
 <summary>過去のニュース</summary>
 
-- **2026-12-15** 🔄 **双方向エージェントアーキテクチャとイベント駆動型リサーチ** — [Web チャットと `vibe-trading duplex`](guides/cli-and-api.md#keep-chatting-during-a-task) で実行中も指示を追加できます。対応する相場・財務諸表の検索とバックテストは既定で 5 秒後、追加入力があればそれより早くバックグラウンドに移り、結果は元の会話に戻ります。[タスク受信箱](guides/cli-and-api.md#research-task-inbox)で承認待ちの項目、進捗、レポートを確認でき、[常時稼働サーバー](guides/cli-and-api.md#run-on-a-server-while-the-client-is-offline)では切断後も処理が続きます。[期間収益率、最大ドローダウン、外部イベント](guides/cli-and-api.md#ask-a-question-when-an-event-arrives)に応じた調査は既定で承認制で、自動実行も選べます。稼働中の[自動化機能](guides/cli-and-api.md#scheduled-research)は新規の模擬口座とシャドー口座を既定で毎日更新し、新しい投資仮説を 1、3、6 か月後に検証します。移行した定期調査は一時停止状態です。自動調査と要約にはモデル利用料がかかる場合があります。[`alpha bench --costs`](guides/research.md#strategy--backtesting) では標本内の情報レシオが最高のファクターの収益率をスリッページ、市場インパクト、貸株料の控除前後で比較できます。模擬注文は銘柄ごとに 5 分足の約定数量上限を共有します。`/swarm` に代わる `/desk` は過去のレポートを保持し、各ステップの予算を担当者と再試行で共有します。
+- **2026-12-15** 🔄 **バックテスト中に追加質問、ドローダウンをきっかけに調査**
+  - **[Web チャットと `vibe-trading duplex`](guides/cli-and-api.md#keep-chatting-during-a-task)** — 対応するバックテストやデータ取得は5秒後、またはそれより早く追加入力があった時点でバックグラウンドに移ります。[タスク受信箱](guides/cli-and-api.md#research-task-inbox)で進捗を確認できます。[常時稼働サーバー](guides/cli-and-api.md#run-on-a-server-while-the-client-is-offline)では切断後も処理が続きます。
+  - **[イベントルール](guides/cli-and-api.md#ask-a-question-when-an-event-arrives)** — 期間収益率、ドローダウン、外部イベントで調査を起動。初期設定では承認が必要です。[定期実行](guides/cli-and-api.md#scheduled-research)では新しい Paper・Shadow 口座を毎日精算し、新しい投資仮説を1、3、6か月後に再検討します。移行した旧タスクは一時停止状態です。自動調査や要約にはモデル利用料がかかる場合があります。
+  - **[ファクターのコスト](guides/research.md#strategy--backtesting)** — `alpha bench --costs` で標本内の情報比率が最も高いファクターの収益をスリッページ、市場インパクト、借株料の控除前後で比較。Paper の5分足では同じ銘柄の注文で出来高上限を共有します。
+  - **Desk** — `/swarm` を `/desk` に変更。過去のレポートは残り、各ステップの予算を全担当と再試行で共有します。
 
 - **2026-12-14** 🧩 **Desk でチーム編成と独立検証** — 「チームを編成」を選ぶか、キャンバスに役割をドラッグし、手順を固定して保存できます。調査中に専門家を招き、モデルの呼び出し 1 回で独立した再計算を依頼できます。Desk が基本シナリオとストレスシナリオを同じ基準で検証し、議長は最終判断と報告書の作成に専念できます。中断後は検証済みの結果から再開できます。 [Desk プレビュー版ガイド](guides/research.md#desk-workflows)
 
