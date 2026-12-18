@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
+from src.trading.connectors._shared import _obj_get
+from src.utils.numeric import optional_float
+
 
 _QUOTE_ASSETS = ("USDT", "USDC", "BUSD", "TUSD", "FDUSD", "BTC", "ETH", "BNB")
 
@@ -19,29 +22,6 @@ def normalize_symbol(symbol: str) -> str:
     return clean
 
 
-def as_iter(value: Any) -> list[Any]:
-    if value is None:
-        return []
-    if isinstance(value, (list, tuple)):
-        return list(value)
-    return [value]
-
-
-def obj_get(obj: Any, name: str, default: Any = None) -> Any:
-    if obj is None:
-        return default
-    if isinstance(obj, Mapping):
-        return obj.get(name, default)
-    return getattr(obj, name, default)
-
-
-def to_float(value: Any) -> float | None:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
-
-
 def nonzero_balances(balance: Any) -> list[dict[str, Any]]:
     """Extract non-zero per-asset balances from a ccxt balance response."""
     rows: list[dict[str, Any]] = []
@@ -51,14 +31,14 @@ def nonzero_balances(balance: Any) -> list[dict[str, Any]]:
     for asset, detail in balance.items():
         if asset in skip or not isinstance(detail, Mapping):
             continue
-        total = to_float(detail.get("total"))
+        total = optional_float(detail.get("total"))
         if not total:
             continue
         rows.append(
             {
                 "asset": asset,
-                "free": to_float(detail.get("free")),
-                "used": to_float(detail.get("used")),
+                "free": optional_float(detail.get("free")),
+                "used": optional_float(detail.get("used")),
                 "total": total,
             }
         )
@@ -67,16 +47,16 @@ def nonzero_balances(balance: Any) -> list[dict[str, Any]]:
 
 def order_to_dict(item: Any) -> dict[str, Any]:
     return {
-        "order_id": str(obj_get(item, "id", "")),
-        "symbol": obj_get(item, "symbol"),
-        "side": str(obj_get(item, "side", "")),
-        "order_type": str(obj_get(item, "type", "")),
-        "price": obj_get(item, "price"),
-        "quantity": obj_get(item, "amount"),
-        "filled": obj_get(item, "filled"),
-        "remaining": obj_get(item, "remaining"),
-        "status": str(obj_get(item, "status", "")),
-        "time": str(obj_get(item, "timestamp", "")),
+        "order_id": str(_obj_get(item, "id", "")),
+        "symbol": _obj_get(item, "symbol"),
+        "side": str(_obj_get(item, "side", "")),
+        "order_type": str(_obj_get(item, "type", "")),
+        "price": _obj_get(item, "price"),
+        "quantity": _obj_get(item, "amount"),
+        "filled": _obj_get(item, "filled"),
+        "remaining": _obj_get(item, "remaining"),
+        "status": str(_obj_get(item, "status", "")),
+        "time": str(_obj_get(item, "timestamp", "")),
     }
 
 
@@ -91,16 +71,16 @@ def trade_to_dict(item: Any, source: dict[str, Any]) -> dict[str, Any]:
         Normalized execution. Unknown fees stay null, distinct from explicit zero.
     """
     return {
-        "trade_id": str(obj_get(item, "id", "")),
+        "trade_id": str(_obj_get(item, "id", "")),
         "fee": str(source["commission"]) if "commission" in source else None,
         "fee_currency": source.get("commissionAsset"),
-        "order_id": str(obj_get(item, "order", "")),
-        "symbol": obj_get(item, "symbol"),
-        "side": str(obj_get(item, "side", "")),
-        "price": obj_get(item, "price"),
-        "quantity": obj_get(item, "amount"),
-        "cost": obj_get(item, "cost"),
-        "time": str(obj_get(item, "timestamp", "")),
+        "order_id": str(_obj_get(item, "order", "")),
+        "symbol": _obj_get(item, "symbol"),
+        "side": str(_obj_get(item, "side", "")),
+        "price": _obj_get(item, "price"),
+        "quantity": _obj_get(item, "amount"),
+        "cost": _obj_get(item, "cost"),
+        "time": str(_obj_get(item, "timestamp", "")),
     }
 
 

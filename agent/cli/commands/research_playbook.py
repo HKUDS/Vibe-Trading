@@ -139,23 +139,7 @@ def build_job_from_playbook(
             imported.
     """
     from src.scheduled_research.playbooks import build_job
-
-    if job_id:
-        # The CLI writes the store directly and bypasses every route, so the
-        # shared id rule the REST surfaces enforce has to be enforced here.
-        from src.scheduling.system_jobs import (
-            JOB_ID_RULE_MESSAGE,
-            is_safe_job_id,
-            is_system_job_id,
-        )
-
-        if is_system_job_id(job_id):
-            return None, (
-                f"job id {job_id!r} is reserved for protected system jobs; "
-                "the 'system:' prefix cannot be authored"
-            )
-        if not is_safe_job_id(job_id):
-            return None, JOB_ID_RULE_MESSAGE
+    from src.scheduled_research.service import _validate_job_id, check_review_project
 
     kwargs: Dict[str, Any] = {
         "variables": variables or {},
@@ -170,13 +154,7 @@ def build_job_from_playbook(
     if job_id:
         kwargs["job_id"] = job_id
     try:
-        if protect_pdf:
-            from src.scheduled_research.service import email_pdf_password_configured
-
-            if not email_pdf_password_configured():
-                raise ValueError("PDF protection requested but no PDF password is configured")
-        from src.scheduled_research.service import check_review_project
-
+        _validate_job_id(job_id or None)
         check_review_project(project_id)
         job = build_job(slug, **kwargs)
         job.project_id = project_id
@@ -207,7 +185,7 @@ def _scheduler_enabled() -> bool:
         return False
 
 
-def _schedule_note(job: Any) -> str:
+def _schedule_note() -> str:
     """Return the one-line caveat printed after a job is stored."""
     if _scheduler_enabled():
         return "The scheduler is enabled. Keep the API server running and verify execution in Automations."
@@ -406,7 +384,7 @@ def run(ctx: Any = None, *args: str) -> int:
         console.print(f"[bold red]{store_error}[/bold red]")
         return 0
     console.print(_job_summary(job, slug))
-    console.print(f"[dim]{_schedule_note(job)}[/dim]")
+    console.print(f"[dim]{_schedule_note()}[/dim]")
     return 0
 
 
@@ -586,7 +564,7 @@ def _cmd_create(args: argparse.Namespace) -> int:
         _print(f"[dim]{job.prompt}[/dim]")
         return 0
     _print(_job_summary(job, args.slug))
-    _print(f"[dim]{_schedule_note(job)}[/dim]")
+    _print(f"[dim]{_schedule_note()}[/dim]")
     return 0
 
 

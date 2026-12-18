@@ -201,22 +201,6 @@ def tw_is_etf(symbol: str) -> bool:
     return symbol.strip().startswith("0")
 
 
-def tw_tick_size(price: float, *, etf: bool = False) -> float:
-    """Return the tick applying at *price*.
-
-    Args:
-        price: Price in NT$. Prices at or below zero take the finest tick.
-        etf: Use the ETF table instead of the stock table.
-
-    Returns:
-        The tick in NT$.
-
-    Raises:
-        ValueError: When *price* is NaN or infinite.
-    """
-    return float(_tick_for(_to_decimal(price, "price"), etf))
-
-
 def tw_price_limits(ref: float, band: float = _DEFAULT_PRICE_LIMIT, *, etf: bool = False) -> tuple[float, float]:
     """Return the (upper, lower) limit prices for reference price *ref*.
 

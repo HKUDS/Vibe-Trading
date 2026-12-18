@@ -6,11 +6,7 @@ import json
 
 import pandas as pd
 
-from src.factors.data_availability import (
-    MarketContext,
-    build_availability_contract,
-    register_availability_adapter,
-)
+from src.factors.data_availability import build_availability_contract
 
 
 def _panel() -> dict:
@@ -92,30 +88,23 @@ def test_exact_field_timestamp_can_be_verified() -> None:
     assert _fields(build_availability_contract(panel, universe="sp500"))["fund:revenue"]["status"] == "verified"
 
 
-def test_future_market_can_register_an_adapter_without_runner_changes() -> None:
-    class _FutureAdapter:
-        name = "future_market"
+def test_unknown_universe_keeps_unknown_market_identity() -> None:
+    panel = _panel()
+    contract = build_availability_contract(panel, universe="unconfigured-market")
 
-        def context(self, universe, metadata):
-            del universe, metadata
-            return MarketContext("future", "XNEW", "USD", "UTC", "XNEW")
+    assert contract["adapter"] == "generic"
+    assert contract["asset_class"] == "unknown"
+    assert contract["venue"] == "unknown"
+    close = _fields(contract)["close"]
+    assert close["source"] is None
+    assert close["status"] == "unknown"
+    assert close["pit_safe"] is False
 
-        def field_policy(self, field, metadata):
-            del field, metadata
-            return {"kind": "bar", "availability_mode": "bar_close"}
-
-    register_availability_adapter("future-market", _FutureAdapter())
-    panel = {
-        "close": pd.DataFrame(
-            {"NEW1": [1.0]}, index=pd.DatetimeIndex(["2026-01-02"])
-        ),
-        "_meta": {"price_sources": ["new-feed"]},
-    }
-
-    contract = build_availability_contract(panel, universe="future-market")
-    assert contract["adapter"] == "future_market"
-    assert contract["asset_class"] == "future"
-    assert _fields(contract)["close"]["source"] == "new-feed"
+    panel["_meta"]["price_sources"] = ["new-feed"]
+    sourced = _fields(build_availability_contract(panel, universe="unconfigured-market"))["close"]
+    assert sourced["source"] == "new-feed"
+    assert sourced["status"] == "assumed"
+    assert sourced["pit_safe"] is False
 
 
 def test_nifty100_bench_reports_nse_market_identity() -> None:

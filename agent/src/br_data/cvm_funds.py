@@ -15,14 +15,14 @@ renames columns between layouts.
 
 from __future__ import annotations
 
-import csv
-import io
 import logging
 import sqlite3
 from datetime import date
 from typing import Iterable, Iterator, Optional
 
-from src.br_data._download import br_date, decode_text, digits, fetch_bytes, to_float, zip_members
+from src.br_data._download import (
+    br_date, cvm_rows, decode_text, digits, fetch_bytes, to_float, zip_members,
+)
 from src.br_data.store import is_done, mark_done
 
 logger = logging.getLogger(__name__)
@@ -48,13 +48,6 @@ _UPSERT_FUND = (
 )
 
 
-def _rows(text: str) -> Iterator[dict[str, str]]:
-    """Iterate a ``;``-separated CVM CSV with upper-cased header keys."""
-    reader = csv.DictReader(io.StringIO(text), delimiter=";")
-    for row in reader:
-        yield {str(k or "").strip().upper(): (v or "").strip() for k, v in row.items()}
-
-
 def _pick(row: dict[str, str], *names: str) -> str:
     for name in names:
         value = row.get(name.upper())
@@ -69,7 +62,7 @@ def _opt(value: str) -> Optional[str]:
 
 def parse_daily(text: str) -> Iterator[tuple]:
     """Yield ``cvm_fund_daily`` tuples from one informe-diário CSV."""
-    for row in _rows(text):
+    for row in cvm_rows(text):
         cnpj = digits(_pick(row, "CNPJ_FUNDO_CLASSE", "CNPJ_FUNDO"))
         trade_date = br_date(_pick(row, "DT_COMPTC"))
         if not cnpj or not trade_date:
@@ -103,7 +96,7 @@ def ingest_daily_zip(conn: sqlite3.Connection, payload: bytes) -> int:
 
 def parse_register(text: str) -> Iterator[tuple]:
     """Yield ``cvm_funds`` tuples from cad_fi.csv or registro_*.csv."""
-    for row in _rows(text):
+    for row in cvm_rows(text):
         cnpj = digits(_pick(row, "CNPJ_FUNDO", "CNPJ_CLASSE", "CNPJ_FUNDO_CLASSE"))
         if not cnpj:
             continue

@@ -392,6 +392,8 @@ def test_guard_blocks_over_notional_with_breach(live_runtime: Path) -> None:
     assert out["decision"] == "pause_for_reauth"
     assert out["requires_reauthorization"] is True
     assert out["breach"]["limit"] == "max_order_notional_usd"
+    assert out["remote_tool"] == out["breach"]["remote_tool"] == "place_equity_order"
+    assert out["breach"]["created_at"]
     assert adapter.order_calls == []  # never forwarded
 
 

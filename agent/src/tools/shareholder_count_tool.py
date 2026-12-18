@@ -14,13 +14,17 @@ other markets return an error envelope.
 
 from __future__ import annotations
 
-import json
+from functools import partial
 from typing import Any
 
 from backtest.loaders.eastmoney_client import datacenter_rejection, get_json, resolve_secid
+from src.tools._result_paging import clamp_limit
+from src.tools.report_cells import clean_date
+from src.tools.tool_errors import tool_error as _error
 from src.agent.tools import BaseTool
 from src.data_gateway.reads import public_data_read
-from src.tools.report_cells import optional_float as _to_number
+from src.utils.json_values import dump_market_result
+from src.utils.numeric import optional_float as _to_number
 
 # Eastmoney datacenter report endpoint + the two shareholder-number reports:
 # the per-period detail report (one row per disclosure, what max_periods pages
@@ -41,10 +45,10 @@ _LATEST_COLUMNS = (
 
 # Hard cap on returned periods so a long history cannot bloat the payload.
 _MAX_PERIODS = 24
+_clamp_periods = partial(clamp_limit, default=_MAX_PERIODS, maximum=_MAX_PERIODS)
 
 # A-share exchange suffixes this disclosure covers.
 _A_SHARE_SUFFIXES = ("SH", "SZ", "BJ")
-
 
 
 class ShareholderCountTool(BaseTool):
@@ -165,19 +169,9 @@ class ShareholderCountTool(BaseTool):
         data: dict[str, Any] = {"code": code, "periods": periods[:limit]}
         if warnings:
             data["warnings"] = warnings
-        return json.dumps(
+        return dump_market_result(
             {"ok": True, "market": "CN", "source": "eastmoney", "data": data},
-            ensure_ascii=False,
         )
-
-
-def _clamp_periods(value: Any) -> int:
-    """Coerce a requested period count into the supported ``1.._MAX_PERIODS`` range."""
-    try:
-        n = int(value)
-    except (TypeError, ValueError, OverflowError):
-        return _MAX_PERIODS
-    return max(1, min(n, _MAX_PERIODS))
 
 
 def _parse_periods(payload: Any) -> list[dict]:
@@ -233,7 +227,7 @@ def _normalize_row(row: Any) -> dict | None:
     """
     if not isinstance(row, dict):
         return None
-    end_date = _clean_date(row.get("END_DATE"))
+    end_date = clean_date(row.get("END_DATE"))
     holder_count = _to_number(row.get("HOLDER_NUM"))
     if end_date is None and holder_count is None:
         return None
@@ -245,7 +239,7 @@ def _normalize_row(row: Any) -> dict | None:
         "avg_hold_shares": _to_number(row.get("AVG_HOLD_NUM")),
         "avg_hold_amount": _to_number(row.get("AVG_MARKET_CAP")),
         "total_market_cap": _to_number(row.get("TOTAL_MARKET_CAP")),
-        "prev_period_end": _clean_date(row.get("PRE_END_DATE")),
+        "prev_period_end": clean_date(row.get("PRE_END_DATE")),
     }
 
 
@@ -283,15 +277,3 @@ def _fetch_latest_row(code: str) -> tuple[dict | None, str | None]:
         return None, f"rejected the request: {rejection}"
     periods = _parse_periods(payload)
     return (periods[0] if periods else None), None
-
-
-def _clean_date(value: Any) -> str | None:
-    """Trim a datacenter timestamp to its ``YYYY-MM-DD`` date, or ``None``."""
-    if not isinstance(value, str) or not value.strip():
-        return None
-    return value.strip().split(" ", 1)[0]
-
-
-def _error(message: str) -> str:
-    """Render a failure envelope as a JSON string."""
-    return json.dumps({"ok": False, "error": message}, ensure_ascii=False)

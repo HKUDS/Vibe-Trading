@@ -18,11 +18,10 @@ first and last row always kept, while ``metrics`` stays complete.
 
 from __future__ import annotations
 
-from src.utils.json_values import finite_json as _json_safe
+from src.utils.json_values import finite_float, finite_json as _json_safe
 import csv
 import json
 import logging
-import math
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -199,22 +198,6 @@ def _existing_file(path: Path) -> str | None:
     return str(path) if path.is_file() else None
 
 
-def _parse_float(cell: str | None) -> float | None:
-    """Parse one CSV cell into a finite float, else ``None``.
-
-    Covers blank cells, non-numeric text and the ``NaN``/``inf`` spellings
-    ``float()`` accepts, so a dirty equity row degrades to nulls instead of
-    poisoning the preview.
-    """
-    if cell is None:
-        return None
-    try:
-        value = float(cell)
-    except (TypeError, ValueError):
-        return None
-    return value if math.isfinite(value) else None
-
-
 def _execution_evidence(root: Path, preview: list[dict]) -> dict:
     """Report the evaluated bars and actual fills independently of closed trades."""
     evidence = {}
@@ -270,6 +253,6 @@ def _equity_preview(equity_path: Path) -> list[dict[str, Any]]:
                 continue
             point: dict[str, Any] = {"time": record.get("timestamp")}
             for field in _PREVIEW_NUMERIC_FIELDS:
-                point[field] = _parse_float(record.get(field))
+                point[field] = finite_float(record.get(field))
             rows.append(point)
     return rows

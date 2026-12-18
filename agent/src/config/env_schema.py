@@ -19,12 +19,15 @@ Usage::
 
 from __future__ import annotations
 
+import math
 import os
 import types
 
 from typing import Annotated, Any, Literal, Union, get_args, get_origin
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
+
+from src.config.limits import MAX_WAIT_SECONDS
 
 __all__ = [
     "EnvConfig",
@@ -141,6 +144,9 @@ class _EnvBase(BaseModel):
                         env_val = float(env_val)
                     except ValueError:
                         continue
+                if alias.endswith("TIMEOUT_SECONDS") and isinstance(env_val, (float, int)):
+                    if env_val > MAX_WAIT_SECONDS or (isinstance(env_val, float) and not math.isfinite(env_val)):
+                        continue
                 result[alias] = env_val
         return result
 
@@ -172,7 +178,7 @@ class LLMConfig(_EnvBase):
     # Use an explicit, configurable output budget so unknown proxy aliases do
     # not silently inherit the adapter's 4096-token fallback (including thinking).
     anthropic_max_tokens: int | None = Field(alias="ANTHROPIC_MAX_TOKENS", default=16384, gt=0)
-    timeout_seconds: int = Field(alias="TIMEOUT_SECONDS", default=120)
+    timeout_seconds: int = Field(alias="TIMEOUT_SECONDS", le=MAX_WAIT_SECONDS, default=120)
     max_retries: int = Field(alias="MAX_RETRIES", default=2)
     langchain_reasoning_effort: str = Field(alias="LANGCHAIN_REASONING_EFFORT", default="")
     langchain_use_responses_api: ResponsesApiBool | None = Field(
@@ -387,7 +393,7 @@ class APIConfig(_EnvBase):
         BeforeValidator(lambda value: value.strip().lower() if isinstance(value, str) else value),
     ] = Field(alias="VIBE_TRADING_SWARM_SHELL_SANDBOX", default="auto")
     vibe_trading_hook_timeout_seconds: float = Field(
-        alias="VIBE_TRADING_HOOK_TIMEOUT_SECONDS", default=10.0, gt=0,
+        alias="VIBE_TRADING_HOOK_TIMEOUT_SECONDS", allow_inf_nan=False, le=MAX_WAIT_SECONDS, default=10.0, gt=0,
     )
     vibe_trading_hooks_file: str = Field(
         alias="VIBE_TRADING_HOOKS_FILE", default="",
@@ -493,13 +499,13 @@ class AgentTuningConfig(_EnvBase):
         alias="VIBE_TRADING_BACKGROUND_WAKE", default=True,
     )
     vibe_trading_tool_timeout_seconds: float = Field(
-        alias="VIBE_TRADING_TOOL_TIMEOUT_SECONDS", default=1800.0,
+        alias="VIBE_TRADING_TOOL_TIMEOUT_SECONDS", allow_inf_nan=False, le=MAX_WAIT_SECONDS, default=1800.0,
     )
     vibe_trading_llm_timeout_seconds: float = Field(
-        alias="VIBE_TRADING_LLM_TIMEOUT_SECONDS", default=300.0,
+        alias="VIBE_TRADING_LLM_TIMEOUT_SECONDS", allow_inf_nan=False, le=MAX_WAIT_SECONDS, default=300.0,
     )
     vibe_trading_run_stall_timeout_seconds: float = Field(
-        alias="VIBE_TRADING_RUN_STALL_TIMEOUT_SECONDS", default=1800.0,
+        alias="VIBE_TRADING_RUN_STALL_TIMEOUT_SECONDS", allow_inf_nan=False, le=MAX_WAIT_SECONDS, default=1800.0,
     )
     # Pacing nudges are disabled until traces separate healthy and over-long
     # runs well enough to justify a default threshold.
@@ -559,7 +565,7 @@ class AgentTuningConfig(_EnvBase):
         alias="VIBE_TRADING_SEARCH_BING_FALLBACK", default=True,
     )
     vibe_live_authorize_timeout_s: int = Field(
-        alias="VIBE_LIVE_AUTHORIZE_TIMEOUT_SECONDS", default=300,
+        alias="VIBE_LIVE_AUTHORIZE_TIMEOUT_SECONDS", le=MAX_WAIT_SECONDS, default=300,
     )
 
     @model_validator(mode="after")

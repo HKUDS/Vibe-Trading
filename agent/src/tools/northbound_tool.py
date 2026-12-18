@@ -14,15 +14,18 @@ no order placement and reaches no live trading endpoint.
 
 from __future__ import annotations
 
-import json
 import logging
+from functools import partial
 from typing import Any
 
 from backtest.loaders.eastmoney_client import get_json
+from src.tools._result_paging import clamp_limit
+from src.tools.tool_errors import tool_error
 from src.agent.tools import BaseTool
 from src.data_gateway.reads import public_data_read
 from src.tools import tushare_fallbacks
-from src.tools.report_cells import optional_float as _coerce_float
+from src.utils.numeric import optional_float as _coerce_float
+from src.utils.json_values import dump_market_result
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +39,7 @@ _HISTORY_URL = "https://push2his.eastmoney.com/api/qt/kamt.kline/get"
 # at most a few years of daily points; we cap to keep the payload bounded.
 _DEFAULT_LOOKBACK_DAYS = 30
 _MAX_LOOKBACK_DAYS = 250
+_clamp_lookback = partial(clamp_limit, default=_DEFAULT_LOOKBACK_DAYS, maximum=_MAX_LOOKBACK_DAYS)
 
 # Realtime snapshot field selectors. Eastmoney's kamt realtime payload nests the
 # two channels under ``data`` with ``s2n`` (south-to-north net inflow) figures
@@ -163,26 +167,6 @@ def _is_dead_feed(
     return realtime_dead and history_dead
 
 
-def _clamp_lookback(value: Any) -> int:
-    """Clamp a requested lookback to ``[1, _MAX_LOOKBACK_DAYS]``.
-
-    Args:
-        value: Raw ``lookback_days`` argument (any type the caller supplied).
-
-    Returns:
-        A valid lookback day count, defaulting on unparseable input.
-    """
-    try:
-        days = int(value)
-    except (TypeError, ValueError, OverflowError):
-        return _DEFAULT_LOOKBACK_DAYS
-    if days < 1:
-        return 1
-    if days > _MAX_LOOKBACK_DAYS:
-        return _MAX_LOOKBACK_DAYS
-    return days
-
-
 class NorthboundFlowTool(BaseTool):
     """Fetch Northbound (Stock-Connect) net capital flow from Eastmoney."""
 
@@ -274,7 +258,7 @@ class NorthboundFlowTool(BaseTool):
                 "history": history,
             },
         }
-        return json.dumps(envelope, ensure_ascii=False)
+        return dump_market_result(envelope)
 
     def _tushare_fallback_envelope(self, lookback_days: int, reason: str) -> str:
         """Build the tushare-fallback envelope, or an honest error without it.
@@ -294,14 +278,8 @@ class NorthboundFlowTool(BaseTool):
                 lookback_days=lookback_days
             )
         except Exception as fallback_exc:  # noqa: BLE001 - both failures surface
-            return json.dumps(
-                {
-                    "ok": False,
-                    "error": f"{reason}; tushare fallback failed: {fallback_exc}",
-                },
-                ensure_ascii=False,
-            )
-        return json.dumps(
+            return tool_error(f"{reason}; tushare fallback failed: {fallback_exc}")
+        return dump_market_result(
             {
                 "ok": True,
                 "market": "China A",
@@ -309,5 +287,4 @@ class NorthboundFlowTool(BaseTool):
                 "warnings": [f"{reason}; used tushare fallback with latest daily data"],
                 "data": fallback_data,
             },
-            ensure_ascii=False,
         )

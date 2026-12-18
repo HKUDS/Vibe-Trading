@@ -1,6 +1,6 @@
+import "@/tests/isolateAnalysisState";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { api, ApiError, type AlphaBenchResult } from "@/lib/api";
-import { clearAnalysisState } from "../useAnalysisState";
 import { useAlphaJob } from "../useAlphaJob";
 
 vi.mock("@/lib/api", async (original) => ({ ...(await original<object>()), api: {
@@ -14,9 +14,8 @@ class Stream extends EventTarget {
 }
 const resultData: AlphaBenchResult = { alive: 1, dead: 0, reversed: 0, top5_by_ir: [], dead_examples: [], by_theme: {} };
 const body = { zoo: "alpha101", universe: "sp500", period: "2024-2025", alpha_id: "alpha101_001" };
-const key = "alpha-job:bench:test";
 beforeEach(() => {
-  clearAnalysisState(key); vi.clearAllMocks(); Stream.instances = [];
+  vi.clearAllMocks(); Stream.instances = [];
   vi.stubGlobal("EventSource", Stream);
   vi.mocked(api.getAlphaBenchJob).mockResolvedValue({ job_id: "job", status: "running", progress: { n_done: 0, n_total: 1 }, result: null, error: null });
   vi.mocked(api.alphaBenchStreamUrl).mockResolvedValue("/stream");

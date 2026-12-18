@@ -18,10 +18,9 @@ high (the long leg).
 """
 from __future__ import annotations
 
-import numpy as np
 import pandas as pd
 
-from src.factors.base import safe_div, ts_max
+from src.factors.base import safe_div, ts_max, zscore
 
 __alpha_meta__ = {
     'id': 'academic_high52w',
@@ -43,17 +42,8 @@ __alpha_meta__ = {
 }
 
 
-def _cross_sectional_zscore(df: pd.DataFrame) -> pd.DataFrame:
-    """Per-row z-score: (x - row_mean) / row_std; zero/NaN std rows -> NaN."""
-    mean = df.mean(axis=1, skipna=True)
-    std = df.std(axis=1, ddof=1, skipna=True)
-    centered = df.sub(mean, axis=0)
-    result = centered.div(std.where(std > 0), axis=0)
-    return result.replace([np.inf, -np.inf], np.nan)
-
-
 def compute(panel: dict[str, pd.DataFrame]) -> pd.DataFrame:
     """Return close-to-252d-high ratio cross-sectional z-score per stock."""
     close = panel['close']
     ratio = safe_div(close, ts_max(close, 252))
-    return _cross_sectional_zscore(ratio)
+    return zscore(ratio)

@@ -401,7 +401,7 @@
         </article>
         <article class="module-card">
           <h3>Review layer: Shadow Account</h3>
-          <p><code>agent/src/shadow_account/</code> pulls your habits out of your trade history as rules, backtests a “rule-based version of you”, and then works out where and why it differs from your real trades.</p>
+          <p><code>agent/src/personal/</code> learns entry rules from your trade journal and validates them on later historical periods. <code>agent/src/paper/</code> runs local simulations and forward shadow accounts, with comparisons against your actual trades.</p>
         </article>
       </div>
     </section>
@@ -679,12 +679,16 @@ vibe-trading connector check</code></pre>
 
     <section id="shadow">
       <h2>8. Shadow Account</h2>
-      <p>Shadow Account is a feature for reviewing yourself. Instead of finding a generic strategy online, it reads your trade history, pairs up buys and sells, finds the rules that keep recurring in your profitable trades, and then backtests a rule-based shadow strategy.</p>
+      <p>Shadow Account combines historical review with optional forward tracking. Import a complete trade journal, opening cash, external cash flows and the date through which the journal is complete. The personal-strategy workflow learns entry conditions from your recorded trades, states its exit and position-sizing assumptions, and reports whether the rules pass historical validation.</p>
 
-      <p>Trade-history parsing currently supports several common broker export formats and a generic CSV. It reports behavioural diagnostics such as holding period, win rate, profit/loss ratio, drawdown, the disposition effect (holding losing positions longer than winning ones), overtrading, chasing rallies and anchoring. Shadow Account then extracts up to five if-then rules, generates strategy code, runs backtests across markets, and finally renders an HTML/PDF report.</p>
+      <p>Trade Journal accepts several common broker export formats and a generic CSV. It reports behavioural diagnostics such as holding period, win rate, profit/loss ratio, drawdown, the disposition effect (holding losing positions longer than winning ones), overtrading, chasing rallies and anchoring. Use <code>paper_trade</code> to import, review or backtest a personal strategy, and <code>paper_account</code> to read saved strategy versions and their validation results. Historical review compares actual and simulated outcomes separately.</p>
+
+      <p>Forward tracking starts when you explicitly ask to create a shadow account. It runs in the local paper ledger. Read its settlement status and compare it with your updated journal on shared closing dates. Historical simulated returns stay separate from forward performance.</p>
+
+      <p>For a historical review, upload the file first and replace <code>UPLOADED_FILENAME</code> below with the filename printed by the upload command. The agent needs your opening cash, external flows and coverage date to import it.</p>
 
       <pre><code>vibe-trading --upload trades_export.csv
-vibe-trading run -p "Analyze my trading behavior, extract my shadow strategy, and compare it with my actual trades."</code></pre>
+vibe-trading run -p "Review my journal at uploads/UPLOADED_FILENAME. Ask me for opening cash, external flows and the coverage date, then compare actual and simulated results. Keep this to historical review."</code></pre>
 
       <p>If you want to add this path for a new broker, the best place to start is normalizing its official API or user-exported trade records into the project’s <code>TradeRecord</code> format, then reusing the existing Trade Journal and Shadow Account flow.</p>
     </section>

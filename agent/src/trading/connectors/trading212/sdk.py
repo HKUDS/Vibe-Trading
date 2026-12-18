@@ -14,7 +14,6 @@ offers a structural paper/demo safety boundary this connector can verify.
 
 from __future__ import annotations
 
-from src.trading.connectors._shared import save_private_config
 import json
 import re
 from dataclasses import asdict, dataclass
@@ -27,11 +26,18 @@ import requests
 
 from src.config.paths import get_runtime_root
 from src.trading.connectors._book_reads import numeric
+from src.trading.connectors._shared import (
+    build_connector_config,
+    override_payload,
+    READ_ONLY_GUARD as PAPER_GUARD,
+    _first,
+    read_only_refusal,
+    save_private_config,
+)
 
 CONFIG_FILENAME = "trading212.json"
 DEFAULT_BASE_URL = "https://live.trading212.com"
 DEMO_BASE_URL = "https://demo.trading212.com"
-PAPER_GUARD = "read_only_no_runtime_discriminator"
 
 PROFILE_ENVIRONMENTS = {
     "paper": "paper",
@@ -102,15 +108,12 @@ class Trading212Config:
         base_url: str | None = None,
     ) -> "Trading212Config":
         """Return a copy with CLI/tool overrides applied."""
-        payload = asdict(self)
-        if api_key is not None:
-            payload["api_key"] = api_key
-        if api_secret is not None:
-            payload["api_secret"] = api_secret
-        if profile is not None:
-            payload["profile"] = profile
-        if base_url is not None:
-            payload["base_url"] = base_url
+        payload = override_payload(self,
+            api_key=api_key,
+            api_secret=api_secret,
+            profile=profile,
+            base_url=base_url,
+        )
         return Trading212Config.from_mapping(payload)
 
     @property
@@ -127,13 +130,9 @@ def build_config(
     overrides: Mapping[str, Any] | None = None,
 ) -> Trading212Config:
     """Resolve config: saved file ← profile defaults ← CLI overrides."""
-    base = asdict(load_config())
-    for key, value in dict(profile_config or {}).items():
-        if value is not None:
-            base[key] = value
-    cfg = Trading212Config.from_mapping(base)
-    clean = {k: v for k, v in dict(overrides or {}).items() if k in _OVERRIDE_KEYS and v not in (None, "")}
-    return cfg.with_overrides(**clean) if clean else cfg
+    return build_connector_config(
+        load_config(), Trading212Config.from_mapping, _OVERRIDE_KEYS, profile_config, overrides
+    )
 
 
 def config_path() -> Path:
@@ -439,8 +438,8 @@ def place_order(
     cfg = config or load_config()
     # ---- HARD GUARD: no verified live safety boundary (must run first) ----
     if cfg.environment != "paper":
-        return _order_refused(cfg, _LIVE_ORDER_ERROR, symbol=symbol, side=side)
-    return _order_refused(
+        return read_only_refusal(cfg, _LIVE_ORDER_ERROR, symbol=symbol, side=side)
+    return read_only_refusal(
         cfg,
         _ORDER_DISABLED_ERROR,
         symbol=symbol,
@@ -463,8 +462,8 @@ def cancel_order(
     cfg = config or load_config()
     # ---- HARD GUARD: no verified live safety boundary (must run first) ----
     if cfg.environment != "paper":
-        return _order_refused(cfg, _LIVE_ORDER_ERROR, order_id=order_id, symbol=symbol)
-    return _order_refused(cfg, _ORDER_DISABLED_ERROR, order_id=order_id, symbol=symbol)
+        return read_only_refusal(cfg, _LIVE_ORDER_ERROR, order_id=order_id, symbol=symbol)
+    return read_only_refusal(cfg, _ORDER_DISABLED_ERROR, order_id=order_id, symbol=symbol)
 
 
 def _get(config: Trading212Config, path: str, *, params: Mapping[str, Any] | None = None) -> Any:
@@ -561,15 +560,6 @@ def _unsupported_market_data(config: Trading212Config, capability: str, *, symbo
     }
 
 
-def _order_refused(config: Trading212Config, message: str, **extra: Any) -> dict[str, Any]:
-    payload: dict[str, Any] = {
-        "status": "error",
-        "error": message,
-        "profile": config.profile,
-        "paper_guard": PAPER_GUARD,
-    }
-    payload.update({key: value for key, value in extra.items() if value is not None})
-    return payload
 
 
 def _metadata_rows(payload, key):
@@ -578,20 +568,8 @@ def _metadata_rows(payload, key):
     return payload
 
 
-def _obj_get(obj: Any, name: str, default: Any = None) -> Any:
-    if obj is None:
-        return default
-    if isinstance(obj, Mapping):
-        return obj.get(name, default)
-    return getattr(obj, name, default)
 
 
-def _first(obj: Any, names: tuple[str, ...], default: Any = None) -> Any:
-    for name in names:
-        value = _obj_get(obj, name, None)
-        if value is not None:
-            return value
-    return default
 
 
 def _currency(row):

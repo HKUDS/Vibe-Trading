@@ -111,19 +111,6 @@ def resolve_longbridge_credentials(
     )
 
 
-def require_longbridge_credentials(
-    runtime_root: Path | None = None,
-) -> LongbridgeCredentials:
-    """Return resolved credentials or raise a field-only diagnostic error."""
-    resolution = resolve_longbridge_credentials(runtime_root)
-    if resolution.credentials is not None:
-        return resolution.credentials
-    if resolution.conflict_fields:
-        raise LongbridgeCredentialError("credentials_conflict", resolution.conflict_fields)
-    code = "credentials_missing" if resolution.source is None else "credentials_partial"
-    raise LongbridgeCredentialError(code, resolution.missing_fields)
-
-
 def _environment_values() -> dict[str, str]:
     data = get_env_config().data
     return {

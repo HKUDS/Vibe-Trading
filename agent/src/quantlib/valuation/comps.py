@@ -153,16 +153,6 @@ _EV_MULTIPLES: frozenset[str] = frozenset({"ev_ebitda", "ev_ebit", "ev_sales"})
 #: carries an explicit warning saying so.
 MIN_ROBUST_COMPS: int = 3
 
-#: Names of the EV bridge's optional line items, in the order they appear in
-#: the formula. A caller who does not supply one of these is NOT asserting it
-#: is zero -- see `EVBridgeResult.omitted_components`.
-_EV_BRIDGE_OPTIONAL_FIELDS: tuple[str, ...] = (
-    "minority_interest",
-    "preferred_stock",
-    "investments_in_associates",
-)
-
-
 @dataclass(frozen=True)
 class FlowMetricPeriods:
     """Raw fiscal-period figures for one flow metric (EBITDA, EBIT, Sales, ...).

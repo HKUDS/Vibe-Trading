@@ -10,9 +10,9 @@ from src.config.accessor import reset_env_config
 from src.trading.connectors.longbridge.credentials import (
     LongbridgeCredentialError,
     LongbridgeCredentials,
-    require_longbridge_credentials,
     resolve_longbridge_credentials,
 )
+from src.trading.connectors.longbridge.sdk import _credential_error
 
 _CREDENTIAL_FIELDS = ("app_key", "app_secret", "access_token")
 _ENV_NAMES = {
@@ -52,7 +52,7 @@ def test_complete_environment_is_selected(monkeypatch, tmp_path):
     assert resolution.source == "environment"
     assert resolution.missing_fields == ()
     assert resolution.conflict_fields == ()
-    assert require_longbridge_credentials(tmp_path) == LongbridgeCredentials(**values)
+    assert _credential_error(resolution) is None
 
 
 def test_complete_runtime_file_is_fallback(monkeypatch, tmp_path):
@@ -113,10 +113,10 @@ def test_different_complete_sources_fail_closed(monkeypatch, tmp_path):
     assert resolution.source is None
     assert resolution.missing_fields == ()
     assert resolution.conflict_fields == _CREDENTIAL_FIELDS
-    with pytest.raises(LongbridgeCredentialError) as exc_info:
-        require_longbridge_credentials(tmp_path)
-    assert exc_info.value.code == "credentials_conflict"
-    assert exc_info.value.fields == _CREDENTIAL_FIELDS
+    error = _credential_error(resolution)
+    assert type(error) is LongbridgeCredentialError
+    assert error.code == "credentials_conflict"
+    assert error.fields == _CREDENTIAL_FIELDS
 
 
 def test_partial_environment_is_not_mixed_with_file(monkeypatch, tmp_path):
@@ -136,19 +136,20 @@ def test_partial_environment_is_not_mixed_with_file(monkeypatch, tmp_path):
     assert resolution.source == "environment"
     assert resolution.missing_fields == ("app_secret", "access_token")
     assert resolution.conflict_fields == ()
-    with pytest.raises(LongbridgeCredentialError) as exc_info:
-        require_longbridge_credentials(tmp_path)
-    assert exc_info.value.code == "credentials_partial"
-    assert exc_info.value.fields == ("app_secret", "access_token")
+    error = _credential_error(resolution)
+    assert type(error) is LongbridgeCredentialError
+    assert error.code == "credentials_partial"
+    assert error.fields == ("app_secret", "access_token")
 
 
 def test_diagnostics_never_contain_secret_values(monkeypatch, tmp_path):
     _clear_environment(monkeypatch)
 
-    with pytest.raises(LongbridgeCredentialError) as missing_exc:
-        require_longbridge_credentials(tmp_path)
-    assert missing_exc.value.code == "credentials_missing"
-    assert missing_exc.value.fields == _CREDENTIAL_FIELDS
+    missing = resolve_longbridge_credentials(tmp_path)
+    missing_error = _credential_error(missing)
+    assert type(missing_error) is LongbridgeCredentialError
+    assert missing_error.code == "credentials_missing"
+    assert missing_error.fields == _CREDENTIAL_FIELDS
 
     environment_values = {
         "app_key": "diagnostic-environment-key",
@@ -164,33 +165,29 @@ def test_diagnostics_never_contain_secret_values(monkeypatch, tmp_path):
     _write_runtime_file(tmp_path, file_values)
 
     resolution = resolve_longbridge_credentials(tmp_path)
-    with pytest.raises(LongbridgeCredentialError) as conflict_exc:
-        require_longbridge_credentials(tmp_path)
+    conflict_error = _credential_error(resolution)
+    assert type(conflict_error) is LongbridgeCredentialError
+    assert conflict_error.code == "credentials_conflict"
+    assert conflict_error.fields == _CREDENTIAL_FIELDS
 
-    diagnostics = (repr(resolution), str(conflict_exc.value), repr(conflict_exc.value))
+    diagnostics = (repr(resolution), str(conflict_error), repr(conflict_error))
     for secret_value in (*environment_values.values(), *file_values.values()):
         assert all(secret_value not in diagnostic for diagnostic in diagnostics)
 
 
 def _assert_invalid_runtime_file_is_redaction_safe(tmp_path, secret_value: str) -> None:
-    for operation in (
-        lambda: resolve_longbridge_credentials(tmp_path),
-        lambda: require_longbridge_credentials(tmp_path),
-    ):
-        try:
-            result = operation()
-        except Exception as exc:  # The contract requires this specific safe exception.
-            assert type(exc) is LongbridgeCredentialError
-            assert exc.code == "credentials_partial"
-            assert exc.fields == _CREDENTIAL_FIELDS
-            assert secret_value not in str(exc)
-            assert secret_value not in repr(exc)
-        else:
-            assert result.credentials is None
-            assert result.source == "runtime_file"
-            assert result.missing_fields == _CREDENTIAL_FIELDS
-            assert result.conflict_fields == ()
-            assert secret_value not in repr(result)
+    result = resolve_longbridge_credentials(tmp_path)
+    assert result.credentials is None
+    assert result.source == "runtime_file"
+    assert result.missing_fields == _CREDENTIAL_FIELDS
+    assert result.conflict_fields == ()
+    assert secret_value not in repr(result)
+    error = _credential_error(result)
+    assert type(error) is LongbridgeCredentialError
+    assert error.code == "credentials_partial"
+    assert error.fields == _CREDENTIAL_FIELDS
+    assert secret_value not in str(error)
+    assert secret_value not in repr(error)
 
 
 def test_malformed_runtime_file_uses_safe_structured_error(monkeypatch, tmp_path):
@@ -232,10 +229,10 @@ def test_partial_runtime_file_with_empty_environment(monkeypatch, tmp_path):
     assert resolution.source == "runtime_file"
     assert resolution.missing_fields == ("app_secret", "access_token")
     assert resolution.conflict_fields == ()
-    with pytest.raises(LongbridgeCredentialError) as exc_info:
-        require_longbridge_credentials(tmp_path)
-    assert exc_info.value.code == "credentials_partial"
-    assert exc_info.value.fields == ("app_secret", "access_token")
+    error = _credential_error(resolution)
+    assert type(error) is LongbridgeCredentialError
+    assert error.code == "credentials_partial"
+    assert error.fields == ("app_secret", "access_token")
 
 
 @pytest.mark.parametrize(
@@ -258,7 +255,7 @@ def test_valid_zero_runtime_source_is_missing(monkeypatch, tmp_path, runtime_val
     assert resolution.source is None
     assert resolution.missing_fields == _CREDENTIAL_FIELDS
     assert resolution.conflict_fields == ()
-    with pytest.raises(LongbridgeCredentialError) as exc_info:
-        require_longbridge_credentials(tmp_path)
-    assert exc_info.value.code == "credentials_missing"
-    assert exc_info.value.fields == _CREDENTIAL_FIELDS
+    error = _credential_error(resolution)
+    assert type(error) is LongbridgeCredentialError
+    assert error.code == "credentials_missing"
+    assert error.fields == _CREDENTIAL_FIELDS

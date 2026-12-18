@@ -527,11 +527,8 @@ def _metric_row_key(cell: str) -> str | None:
     return key if key in METRIC_KEY_CONDITIONS else None
 
 
-def _backtest_figures(text: str, *, report: bool = False, receipt_keys: frozenset[str] = frozenset()):
-    """Locate backtest figures using the engine contract for all runs.
-
-    The older Markdown call signature still supplies receipt_keys.
-    """
+def _backtest_figures(text: str):
+    """Locate final-report backtest figures using the engine contract."""
     backtest_section = False
     table_fields = ()
     offset = 0
@@ -539,8 +536,7 @@ def _backtest_figures(text: str, *, report: bool = False, receipt_keys: frozense
         line_start = offset
         offset += len(line) + 1
         if line.lstrip().startswith("#"):
-            backtest_section = bool(_BACKTEST_EXPLICIT.search(line) if report else
-                                    _BACKTEST_CLAIM.search(line) or _DRAWDOWN_ALIAS.search(line))
+            backtest_section = bool(_BACKTEST_EXPLICIT.search(line))
             table_fields = ()
             continue
         is_table = "|" in line
@@ -555,7 +551,7 @@ def _backtest_figures(text: str, *, report: bool = False, receipt_keys: frozense
             if any(header) or any(char.isalpha() for char in line):
                 table_fields = header if any(header) else ()
             continue
-        if report and not (backtest_section or explicit or is_table and (table_fields or row_field)):
+        if not (backtest_section or explicit or is_table and (table_fields or row_field)):
             if not is_table and line.strip():
                 table_fields = ()
             continue
@@ -578,7 +574,7 @@ def _backtest_figures(text: str, *, report: bool = False, receipt_keys: frozense
             for figure in _displayed_figures(cell):
                 local_labels = labels
                 local_explicit = explicit
-                if report and not is_table:
+                if not is_table:
                     before, after = _window(cell, figure)
                     local_labels = [
                         (location, field) for location, field in labels
@@ -590,7 +586,7 @@ def _backtest_figures(text: str, *, report: bool = False, receipt_keys: frozense
                     local_labels[0][1] if len(local_labels) == 1 else
                     table_fields[column] if is_table and column < len(table_fields) else previous_field
                 ))
-                if not report or local_explicit or field is not None and (backtest_section or is_table):
+                if local_explicit or field is not None and (backtest_section or is_table):
                     yield line_start + figure.start, line_start + figure.end, field, figure
             line_start += len(cell) + 1
             if is_table:

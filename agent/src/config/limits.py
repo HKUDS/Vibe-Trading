@@ -1,4 +1,4 @@
-"""Shared runtime limits for tool results.
+"""Shared runtime limits for tool results and blocking waits.
 
 The cap on a tool result used to live in :mod:`src.agent.runtime` and was copied as
 a bare literal into :mod:`src.run_store.node`, so the two could drift. It lives
@@ -10,7 +10,12 @@ dependency on the others.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from threading import TIMEOUT_MAX
 from typing import Any
+
+# subprocess can use poll(2), whose timeout is a signed 32-bit millisecond
+# count. Stay within both that bound and the platform's threading limit.
+MAX_WAIT_SECONDS = min(int(TIMEOUT_MAX), (2**31 - 1) // 1000)
 
 #: Maximum characters of a single tool result handed back to the model.
 TOOL_RESULT_LIMIT = 10_000

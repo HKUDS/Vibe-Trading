@@ -25,3 +25,17 @@ def test_parse_md_table_keeps_leading_empty_header_with_row_labels() -> None:
         {"c0": "row1", "c1": "a", "c2": "1"},
         {"c0": "row2", "c1": "b", "c2": "2"},
     ]
+
+
+def test_backslash_parity_preserves_cells() -> None:
+    table = "|Name|Note|\n|---|---|\n" + r"""|A\|B|keep me|
+|A\\|second|
+|A\\\|B|third|
+"""
+    parsed = FeishuChannel._parse_md_table(table)
+    assert parsed is not None
+    assert parsed["rows"] == [
+        {"c0": "A|B", "c1": "keep me"},
+        {"c0": "A\\", "c1": "second"},
+        {"c0": "A\\|B", "c1": "third"},
+    ]

@@ -20,11 +20,10 @@ _TICKERS_PAYLOAD = {
 
 
 @pytest.fixture(autouse=True)
-def _clear_cache():
+def _clear_cache(monkeypatch):
     """Reset the memoized ticker map before and after every test."""
-    sec._reset_ticker_cache_for_tests()
-    yield
-    sec._reset_ticker_cache_for_tests()
+    with sec._TICKER_CACHE_LOCK:
+        monkeypatch.setattr(sec, "_TICKER_CACHE", None)
 
 
 class TestCikFor:

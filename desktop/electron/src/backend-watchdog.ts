@@ -1,4 +1,5 @@
-import { ChildProcess, spawn } from "node:child_process";
+import { isProcessAlive } from "./process-alive";
+import { ChildProcess, execFile, spawn } from "node:child_process";
 
 type WatchdogCommand = {
   type: "terminate-backend";
@@ -30,6 +31,7 @@ for (const key of [
 
 const backend = spawn(executable, backendArguments, {
   cwd: backendCwd,
+  detached: process.platform !== "win32",
   windowsHide: true,
   env: backendEnvironment,
   stdio: ["ignore", "pipe", "pipe"],
@@ -64,7 +66,10 @@ backend.once("exit", (code, signal) => {
   backendExited = true;
   clearInterval(parentMonitor);
   sendToParent({ type: "backend-exited", code, signal });
-  if (!terminating) process.exit(code ?? 1);
+  if (!terminating) {
+    if (process.platform === "win32") process.exit(code ?? 1);
+    else void terminateBackend("backend-exited", code ?? 1);
+  }
 });
 
 process.on("disconnect", () => {
@@ -85,19 +90,19 @@ process.on("SIGINT", () => {
   void terminateBackend("watchdog-sigint");
 });
 
-async function terminateBackend(reason: string): Promise<void> {
+async function terminateBackend(reason: string, exitCode = 0): Promise<void> {
   if (terminating) return;
   terminating = true;
   clearInterval(parentMonitor);
   sendToParent({ type: "watchdog-terminating", reason });
 
-  if (!backendExited && backend.exitCode === null && backend.pid) {
+  if (backend.pid && (process.platform !== "win32" || (!backendExited && backend.exitCode === null))) {
     await terminateProcessTree(backend);
   }
   if (!backendExited) {
     await Promise.race([waitForExit(backend), delay(5_000)]);
   }
-  process.exit(0);
+  process.exit(exitCode);
 }
 
 async function terminateProcessTree(child: ChildProcess): Promise<void> {
@@ -113,7 +118,103 @@ async function terminateProcessTree(child: ChildProcess): Promise<void> {
     });
     return;
   }
-  child.kill("SIGKILL");
+  // The backend owns its process group. Freeze it before inspecting PPIDs so
+  // ordinary workers cannot fork while detached workers are being discovered.
+  const rootPid = child.pid;
+  if (rootPid <= 1) return;
+  const frozen = new Map<number, ProcessIdentity>();
+  let groupStopped = !backendExited && child.exitCode === null && signalPid(-rootPid, "SIGSTOP");
+  try {
+    let snapshot = await processSnapshot();
+    // Any process now occupying an exited backend's PID is unrelated. Its new
+    // process group may have the same number, so leave the entire group alone.
+    if (backendExited && snapshot.has(rootPid)) {
+      groupStopped = false;
+      return;
+    }
+    if (snapshot.get(rootPid) && snapshot.get(rootPid)?.group !== rootPid) {
+      groupStopped = false;
+      return;
+    }
+    const deadline = Date.now() + 2_000;
+    while (true) {
+      const descendants = new Set<number>([rootPid]);
+      let expanded = true;
+      while (expanded) {
+        expanded = false;
+        for (const row of snapshot.values()) {
+          const previous = frozen.get(row.pid);
+          if (row.pid <= 1 || (previous && previous.started !== row.started)) continue;
+          if ((row.group === rootPid || descendants.has(row.parent)) && !descendants.has(row.pid)) {
+            descendants.add(row.pid);
+            expanded = true;
+          }
+        }
+      }
+      let discovered = false;
+      for (const pid of descendants) {
+        const row = snapshot.get(pid);
+        if (!row || frozen.has(pid)) continue;
+        if (signalPid(pid, "SIGSTOP")) {
+          frozen.set(pid, row);
+          discovered = true;
+        }
+      }
+      if (!discovered || Date.now() >= deadline) break;
+      snapshot = await processSnapshot();
+    }
+  } catch (error) {
+    console.error("Could not inspect the desktop backend process tree", error);
+  } finally {
+    // Check birth times before sending another signal to each captured PID.
+    const current = await processSnapshot().catch(() => undefined);
+    for (const row of [...frozen.values()].reverse()) {
+      if (current?.get(row.pid)?.started === row.started) {
+        if (!signalPid(row.pid, "SIGKILL")) signalPid(row.pid, "SIGCONT");
+      } else if (!current) {
+        // A failed second snapshot must not leave a captured worker suspended.
+        signalPid(row.pid, "SIGCONT");
+      }
+    }
+    // Also clean the private group when ps fails. A stopped group cannot create
+    // a new unrelated owner, and this fallback never targets a shared group.
+    const rootIdentity = frozen.get(rootPid);
+    const currentRoot = current?.get(rootPid);
+    if (currentRoot && rootIdentity && currentRoot.started !== rootIdentity.started) groupStopped = false;
+    if (groupStopped) signalPid(-rootPid, "SIGKILL");
+    else if (!backendExited && child.exitCode === null) child.kill("SIGKILL");
+  }
+}
+
+type ProcessIdentity = { pid: number; parent: number; group: number; started: string };
+
+function processSnapshot(): Promise<Map<number, ProcessIdentity>> {
+  return new Promise((resolve, reject) => {
+    execFile("ps", ["-axo", "pid=,ppid=,pgid=,lstart="], {
+      timeout: 1_000, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, LC_ALL: "C" },
+    }, (error, output) => {
+      if (error) return reject(error);
+      const rows = new Map<number, ProcessIdentity>();
+      for (const line of output.split("\n")) {
+        const match = line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(.+)$/u);
+        if (match) {
+          const [, pid, parent, group, started] = match;
+          rows.set(Number(pid), { pid: Number(pid), parent: Number(parent), group: Number(group), started });
+        }
+      }
+      resolve(rows);
+    });
+  });
+}
+
+function signalPid(pid: number, signal: NodeJS.Signals): boolean {
+  try {
+    process.kill(pid, signal);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code !== "ESRCH") console.error(error);
+    return false;
+  }
 }
 
 function sendToParent(message: unknown): void {
@@ -122,18 +223,6 @@ function sendToParent(message: unknown): void {
     process.send?.(message);
   } catch {
     // The Electron main process can disappear between the connected check and send.
-  }
-}
-
-function isProcessAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException)?.code;
-    if (code === "EPERM") return true;
-    if (code === "ESRCH") return false;
-    return false;
   }
 }
 

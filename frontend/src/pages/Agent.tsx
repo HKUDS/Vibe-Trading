@@ -1,3 +1,4 @@
+import { downloadBlob } from "@/lib/download";
 import { useTranslation } from 'react-i18next';
 import i18n from "@/i18n";
 import { useEffect, useRef, useState, useMemo, useCallback } from "react";
@@ -64,6 +65,7 @@ import {
   type ComposerAttachment,
   type ComposerHandle,
 } from "@/components/chat/Composer";
+import { criterionCovered } from "@/lib/goal-criteria";
 import { GoalPanel } from "@/components/chat/GoalPanel";
 import {
   LiveActionChip,
@@ -209,20 +211,8 @@ function withProjectLines(items: LiveItem[], lines: Array<{ timestamp: number; e
     : items;
 }
 
-function isCriterionStatusMet(status: string): boolean {
-  return !["", "pending", "open", "unsatisfied"].includes(status.toLowerCase());
-}
-
 function isTerminalGoalStatus(status: string): boolean {
   return ["complete", "cancelled", "blocked", "superseded", "usage_limited"].includes(status);
-}
-
-function criterionEvidenceCount(snapshot: GoalSnapshot, criterionId: string): number {
-  return snapshot.evidence.filter((item) => item.criterion_id === criterionId).length;
-}
-
-function criterionCovered(snapshot: GoalSnapshot, criterion: GoalSnapshot["criteria"][number]): boolean {
-  return isCriterionStatusMet(criterion.status) || criterionEvidenceCount(snapshot, criterion.criterion_id) > 0;
 }
 
 function goalKickoffPrompt(objective: string): string {
@@ -1612,12 +1602,7 @@ export function Agent() {
       }
     }
     const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `chat_${new Date().toISOString().slice(0, 10)}.md`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadBlob(blob, `chat_${new Date().toISOString().slice(0, 10)}.md`);
   }, [messages, deskRuns, t]);
 
   const groups = useMemo(() => groupMessages(messages), [messages]);

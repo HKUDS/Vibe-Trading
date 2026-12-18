@@ -148,7 +148,9 @@ def test_auto_benchmark_from_yfinance_lines_up_with_yahoo_strategy_bars(provider
     )
 
     assert result is not None
-    assert result.total_return_over(strategy.index) == pytest.approx(0.07)
+    equity = result.normalized_equity_over(strategy.index)
+    assert equity is not None
+    assert equity.iloc[-1] - 1 == pytest.approx(0.07)
 
 
 def test_auto_fallback_fills_both_symbols_at_one_open(providers, monkeypatch, tmp_path: Path):

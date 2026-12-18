@@ -9,18 +9,15 @@ from datetime import datetime
 from typing import Any, Mapping
 
 from src.channels.targets import resolve_delivery_target
-from src.scheduled_research.executor import next_due, scheduler_enabled_from_env
+from src.scheduled_research.executor import scheduler_enabled_from_env
 from src.scheduled_research.models import (
     JobStatus,
     ScheduledResearchJob,
-    is_interval_schedule,
-    validate_schedule,
-    validate_timezone,
-    validate_timezone_shape,
 )
 from src.scheduled_research.playbooks import get_playbook
 from src.scheduled_research.store import default_store as default_store
 from src.scheduling.system_jobs import JOB_ID_RULE_MESSAGE, is_safe_job_id, is_system_job_id
+from src.scheduling.triggers import first_run_at
 
 
 def public_job(job: ScheduledResearchJob) -> dict[str, Any]:
@@ -159,6 +156,18 @@ def check_review_project(project_id: str | None) -> None:
         raise ValueError("Review project unavailable. Select an existing project and request a new proposal.")
 
 
+def _validate_job_id(job_id: str | None) -> None:
+    """Reject reserved or unaddressable user-supplied job IDs."""
+    if job_id is not None:
+        if is_system_job_id(job_id):
+            raise ValueError(
+                f"job id {job_id!r} is reserved for protected system jobs; "
+                "the 'system:' prefix cannot be authored"
+            )
+        if not is_safe_job_id(job_id):
+            raise ValueError(JOB_ID_RULE_MESSAGE)
+
+
 def build_job_from_draft(
     draft: Mapping[str, Any],
     *,
@@ -168,14 +177,7 @@ def build_job_from_draft(
     """Validate the public draft and build a persisted-model job."""
     now = int(time.time() * 1000) if now_ms is None else now_ms
     draft_id = str(draft.get("id") or "") or None
-    if draft_id is not None:
-        if is_system_job_id(draft_id):
-            raise ValueError(
-                f"job id {draft_id!r} is reserved for protected system jobs; "
-                "the 'system:' prefix cannot be authored"
-            )
-        if not is_safe_job_id(draft_id):
-            raise ValueError(JOB_ID_RULE_MESSAGE)
+    _validate_job_id(draft_id)
     title = str(draft.get("title") or "").strip()
     if not title:
         raise ValueError("title is required")
@@ -219,14 +221,7 @@ def build_job_from_draft(
 
 def _prompt_job(job_id, title, prompt, expression, timezone, now, *, next_run_at=None, config=None):
     """Validate cadence and choose the first trigger for both authoring surfaces."""
-    validate_schedule(expression)
-    interval = is_interval_schedule(expression)
-    if interval:
-        validate_timezone_shape(timezone)
-    else:
-        validate_timezone(timezone)
-    if next_run_at is None:
-        next_run_at = next_due(expression, now, timezone) if timezone is not None and not interval else now
+    next_run_at = first_run_at(expression, now, timezone, next_run_at=next_run_at)
     return ScheduledResearchJob(
         id=job_id, title=title, prompt=prompt, schedule=expression, timezone=timezone,
         next_run_at=next_run_at, created_at=now, status=JobStatus.PENDING, config=config or {},

@@ -907,9 +907,10 @@ def test_reconnect_rejects_an_occupied_oauth_callback_port(monkeypatch, tmp_path
         listener.bind(("127.0.0.1", 0))
         listener.listen()
         callback_port = listener.getsockname()[1]
-        server = SimpleNamespace(
-            auth=SimpleNamespace(callback_port=callback_port),
-        )
+        from src.config.schema import MCPServerConfig
+
+        server = MCPServerConfig(type="sse", url="https://example.invalid",
+                                 auth={"type": "oauth", "callback_port": callback_port})
         monkeypatch.setattr(
             "src.config.loader.load_agent_config",
             lambda: SimpleNamespace(mcp_servers={"ibkr": server}),
@@ -921,7 +922,9 @@ def test_reconnect_rejects_an_occupied_oauth_callback_port(monkeypatch, tmp_path
 
 def test_reconnect_contains_callback_server_system_exit(monkeypatch, tmp_path):
     monkeypatch.setattr(portfolio_service, "profile_by_id", lambda *_: _oauth_profile())
-    server = SimpleNamespace(auth=SimpleNamespace(callback_port=None))
+    from src.config.schema import MCPServerConfig
+
+    server = MCPServerConfig(type="sse", url="https://example.invalid", auth={"type": "oauth"})
     monkeypatch.setattr(
         "src.config.loader.load_agent_config",
         lambda: SimpleNamespace(mcp_servers={"ibkr": server}),

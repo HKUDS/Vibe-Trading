@@ -624,8 +624,8 @@ describe("Runtime page", () => {
     async function renderedOrder(brokers: LiveBrokerStatus[], globalHalted = false): Promise<string[]> {
       apiMock.getLiveStatus.mockResolvedValue(makeStatus({ global_halted: globalHalted, brokers }));
       render(<Runtime />);
-      await screen.findByText("Live / Paper Runtime Status");
-      return screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent ?? "");
+      const headings = await screen.findAllByRole("heading", { level: 2 });
+      return headings.map((heading) => heading.textContent ?? "");
     }
 
     it("lists connected, then failed, then ready, then unconfigured SDK connectors", async () => {

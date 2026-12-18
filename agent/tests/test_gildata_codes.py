@@ -7,6 +7,7 @@ import json
 
 import pytest
 
+from tests.gildata_cache import clear_code_memo
 from backtest.loaders import gildata_codes as gc
 
 
@@ -31,9 +32,9 @@ def _transport(refs):
 def _isolated_cache(tmp_path, monkeypatch):
     """Point the disk cache at a temp file and clear the memo per test."""
     monkeypatch.setattr(gc, "_cache_path", lambda: tmp_path / "codes.json")
-    gc.reset_code_cache()
+    clear_code_memo()
     yield
-    gc.reset_code_cache()
+    clear_code_memo()
 
 
 class TestResolve:
@@ -82,7 +83,7 @@ class TestCache:
         # DIFFERENT code (1001) if it were consulted — proving the disk hit.
         transport, _ = _transport(["00700.HK"])
         assert gc.resolve_vendor_code("hk_equity", "00700.HK", transport) == "1000"
-        gc.reset_code_cache()
+        clear_code_memo()
         fresh_transport, fresh_calls = _transport(["09999.HK", "00700.HK"])
         code = gc.resolve_vendor_code("hk_equity", "00700.HK", fresh_transport)
         assert code == "1000"

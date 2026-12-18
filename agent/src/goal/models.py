@@ -118,36 +118,16 @@ class EvidenceInput:
     contradicts_claim_ids: list[str] = field(default_factory=list)
 
 
-@dataclass(frozen=True)
-class EvidenceRecord:
+@dataclass(frozen=True, kw_only=True)
+class EvidenceRecord(EvidenceInput):
     """Persisted evidence row linked to a goal criterion or claim."""
 
     evidence_id: str
     goal_id: str
     session_id: str
-    text: str
-    criterion_id: str | None = None
-    claim_id: str | None = None
-    evidence_type: str = "evidence"
-    tool_call_id: str | None = None
-    run_id: str | None = None
-    source_provider: str | None = None
-    source_type: str | None = None
-    source_uri: str | None = None
-    symbol_universe: list[str] = field(default_factory=list)
-    benchmark: list[str] = field(default_factory=list)
-    timeframe: str | None = None
-    method: str | None = None
-    assumptions: dict[str, Any] = field(default_factory=dict)
-    artifact_path: str | None = None
-    artifact_hash: str | None = None
     retrieved_at: str = ""
-    data_as_of: str | None = None
     freshness_status: str = "unknown"
     verification_status: str = "unverified"
-    confidence: str | None = None
-    caveat: str | None = None
-    contradicts_claim_ids: list[str] = field(default_factory=list)
     created_at: str = ""
 
 

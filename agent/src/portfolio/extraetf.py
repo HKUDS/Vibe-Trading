@@ -149,7 +149,6 @@ ExportKind = Literal["holdings", "transactions"]
 #: length- nor ASCII-preserving — it turns ``ß`` into ``SS`` — so using it as the
 #: predicate invents twelve-character ISINs out of eleven-character inputs.
 _ISIN_PATTERN = re.compile(r"^[A-Za-z]{2}[A-Za-z0-9]{9}[0-9]$")
-_WIRE_QUANTUM = Decimal("0.00000001")
 _CRYPTO_PAIR_PATTERN = re.compile(r"^[A-Z0-9]{2,12}_to_[A-Z0-9]{2,12}$", re.IGNORECASE)
 _CURRENCY_PATTERN = re.compile(r"^[A-Z]{3}$")
 _DATE_PATTERN = re.compile(r"^([0-9]{2})\.([0-9]{2})\.([0-9]{4})$")
@@ -558,7 +557,7 @@ def _parse_holding(
     if not _CURRENCY_PATTERN.fullmatch(currency):
         raise ExtraEtfFormatError(f"row {number}: Währung is not a three-letter currency code: {row['Währung']!r}")
     portfolio_id = _required(row, "Portfolio ID", number)
-    quantity = _parse_decimal(row["Anzahl"], field="Anzahl", row_number=number)
+    quantity = _optional_number(row["Anzahl"], field="Anzahl", row_number=number)
     if quantity is None:
         raise ExtraEtfFormatError(f"row {number}: Anzahl is empty")
     return {
@@ -583,7 +582,7 @@ def _parse_holding(
         "market": None,
         "currency": currency,
         "price_currency": currency,
-        "quantity": _number(quantity),
+        "quantity": quantity,
         "cost_price": _optional_number(row["Kaufpreis"], field="Kaufpreis", row_number=number),
         "market_price": _optional_number(row["Aktueller Kurs"], field="Aktueller Kurs", row_number=number),
         "source_market_value": _optional_number(row["Aktueller Wert"], field="Aktueller Wert", row_number=number),
@@ -657,7 +656,7 @@ def _parse_movement(header: tuple[str, ...], cells: list[str], number: int) -> d
             f"row {number}: {identifier!r} is neither an ISIN nor a crypto symbol, so the movement "
             f"cannot be attributed to an instrument"
         )
-    quantity = _parse_decimal(row["Anzahl"], field="Anzahl", row_number=number)
+    quantity = _optional_number(row["Anzahl"], field="Anzahl", row_number=number)
     if quantity is None:
         raise ExtraEtfFormatError(f"row {number}: Anzahl is empty")
     return {
@@ -671,7 +670,7 @@ def _parse_movement(header: tuple[str, ...], cells: list[str], number: int) -> d
         "instrument_type": _required(row, "Typ", number),
         "movement": movement,
         "movement_kind": movement_kind,
-        "quantity": _number(quantity),
+        "quantity": quantity,
         "price": _optional_number(row["Preis"], field="Preis", row_number=number),
         "fees": _optional_number(row["Gebühren"], field="Gebühren", row_number=number),
         "taxes": _optional_number(row["Steuern"], field="Steuern", row_number=number),
@@ -772,25 +771,6 @@ def _required(row: dict[str, str], column: str, number: int) -> str:
 
 
 def _optional_number(raw: str, *, field: str, row_number: int) -> float | None:
-    """Parse an optional German-formatted number.
-
-    Args:
-        raw: The raw field text.
-        field: The column name, for error messages.
-        row_number: The row's line number, for error messages.
-
-    Returns:
-        The value, or ``None`` when the field is blank. A blank price is an
-        absent observation rather than a zero, and is never guessed at.
-
-    Raises:
-        ExtraEtfFormatError: If the field is present but unreadable.
-    """
-    value = _parse_decimal(raw, field=field, row_number=row_number)
-    return None if value is None else _number(value)
-
-
-def _parse_decimal(raw: str, *, field: str, row_number: int) -> Decimal | None:
     """Parse a German-formatted number, refusing anything ambiguous.
 
     A comma is the decimal separator and a period may only be a thousands
@@ -848,7 +828,7 @@ def _parse_decimal(raw: str, *, field: str, row_number: int) -> Decimal | None:
         # Probe the wire format's precision here, while the row is still known.
         # Handing an unrepresentable magnitude to the formatter would surface as
         # a bare decimal.InvalidOperation, which is not the documented error.
-        quantized = value.quantize(_WIRE_QUANTUM)
+        quantized = value.quantize(Decimal("0.00000001"))
     except InvalidOperation as exc:
         raise ExtraEtfFormatError(
             f"row {row_number}: {field} carries more precision than a position can represent: {raw!r}"
@@ -861,14 +841,15 @@ def _parse_decimal(raw: str, *, field: str, row_number: int) -> Decimal | None:
         raise ExtraEtfFormatError(
             f"row {row_number}: {field} carries more precision than a position can represent: {raw!r}"
         )
-    if Decimal(repr(float(value))) != value:
+    number = float(quantized)
+    if Decimal(repr(number)) != value:
         # ``float`` holds about seventeen significant digits, so a value with
         # more integer digits than that still changes magnitude on the way to
         # the wire format even though it quantized cleanly.
         raise ExtraEtfFormatError(
             f"row {row_number}: {field} carries more precision than a position can represent: {raw!r}"
         )
-    return value
+    return number
 
 
 def _describe_identifier(raw: str) -> tuple[str, str, bool | None]:
@@ -928,18 +909,3 @@ def isin_checksum_ok(value: str) -> bool:
                 digit -= 9
         total += digit
     return total % 10 == 0
-
-
-def _number(value: Decimal) -> float:
-    """Return a wire-ready float, quantized as the connector path does.
-
-    Args:
-        value: A value already probed by :func:`_parse_decimal`, which proves the
-            value survives this quantization unchanged, so this cannot round or
-            raise.
-
-    Returns:
-        The value as a float, quantized to eight decimal places to match
-        :func:`src.portfolio.normalization.normalize_position`.
-    """
-    return float(value.quantize(_WIRE_QUANTUM))

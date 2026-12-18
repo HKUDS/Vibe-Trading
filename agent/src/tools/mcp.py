@@ -70,6 +70,26 @@ _MCP_SPECS_CACHE: dict[tuple[str, ...], list["MCPRemoteToolSpec"]] = {}
 _MCP_SPECS_LOCK = threading.Lock()
 
 
+def authorization_config(server: MCPServerConfig) -> MCPServerConfig:
+    """Allow time for interactive OAuth without shortening existing limits.
+
+    Args:
+        server: Saved broker server configuration.
+
+    Returns:
+        A configuration with both handshake deadlines raised if needed.
+    """
+    from src.config.accessor import get_env_config
+
+    seconds = get_env_config().agent_tuning.vibe_live_authorize_timeout_s
+    minimum = float(seconds) if seconds > 0 else 300.0
+    updates = {
+        key: minimum for key in ("init_timeout", "tool_timeout")
+        if float(getattr(server, key) or 0) < minimum
+    }
+    return server.model_copy(update=updates) if updates else server
+
+
 def _fingerprint(text: str) -> str:
     """One-way fingerprint for a cache-key component that may carry secrets."""
     return hashlib.sha256(text.encode("utf-8")).hexdigest()

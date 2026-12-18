@@ -1,18 +1,17 @@
 """Field-level data availability contracts for alpha benchmarks.
 
-The benchmark already exposes universe and run metadata. This module adds a
-small, extensible description of when each input can be known. It deliberately
-does not replace ``RunManifest`` or ``run_card.json``; callers attach the
+The benchmark already exposes universe and run metadata. This module describes
+when each input can be known. It does not replace ``RunManifest`` or ``run_card.json``; callers attach the
 returned contract to their existing ``meta`` payload.
 
-Adapters provide market identity and field semantics. A future market can
-register an adapter without changing the bench runner or the wire schema.
+Built-in policies provide market identity and field semantics for the supported
+benchmark universes. Unrecognized universes retain explicit unknown identity.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Iterable, Mapping, Protocol
+from typing import Any, Iterable, Mapping
 
 
 AVAILABILITY_SCHEMA = "alpha-bench.data-availability/v1"
@@ -29,18 +28,6 @@ class MarketContext:
     currency: str
     timezone: str
     calendar: str
-
-
-class AvailabilityAdapter(Protocol):
-    """Extension point for a market-specific availability policy."""
-
-    name: str
-
-    def context(self, universe: str, metadata: Mapping[str, Any]) -> MarketContext:
-        """Return market identity for a panel and its loader metadata."""
-
-    def field_policy(self, field: str, metadata: Mapping[str, Any]) -> Mapping[str, Any]:
-        """Return semantics such as ``kind`` and ``availability_mode``."""
 
 
 @dataclass(frozen=True)
@@ -67,7 +54,7 @@ class _BuiltinAdapter:
         return {"kind": "unknown", "availability_mode": "unknown"}
 
 
-_ADAPTERS: dict[str, AvailabilityAdapter] = {
+_ADAPTERS: dict[str, _BuiltinAdapter] = {
     "csi300": _BuiltinAdapter(
         "cn_equity",
         MarketContext("equity", "XSHG+XSHE", "CNY", "Asia/Shanghai", "SSE/SZSE"),
@@ -89,21 +76,6 @@ _GENERIC_ADAPTER = _BuiltinAdapter(
     "generic",
     MarketContext("unknown", "unknown", "unknown", "UTC", "unknown"),
 )
-
-
-def register_availability_adapter(universe: str, adapter: AvailabilityAdapter) -> None:
-    """Register or replace the adapter used for one universe key.
-
-    Adapters are process-local and intentionally do not alter the benchmark
-    registry. Applications that add a new market can register one at startup,
-    while the persisted contract remains schema-compatible.
-    """
-    key = str(universe).strip().lower()
-    if not key:
-        raise ValueError("universe must be a non-empty string")
-    if not getattr(adapter, "name", None):
-        raise ValueError("availability adapter must expose a non-empty name")
-    _ADAPTERS[key] = adapter
 
 
 def _metadata(panel: Mapping[str, Any]) -> dict[str, Any]:

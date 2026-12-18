@@ -17,8 +17,7 @@ from typing import Any, Callable, Mapping
 
 import pandas as pd
 
-from backtest.metrics import _market_bars_per_year
-from backtest.engines._market_hooks import _detect_market
+from backtest.metrics import _bars_for_instruments
 from backtest.risk_xray import MIN_HISTORY_DAYS, compute_risk_xray
 from src.agent.tools import BaseTool
 from src.market_data import fetch_market_data
@@ -156,9 +155,7 @@ class PortfolioRiskXrayTool(BaseTool):
         )
         closes, observed = self._price_panel(raw, symbols)
         unresolved = raw.get("_unresolved") if isinstance(raw, Mapping) else None
-        periods_per_year = self._periods_per_year(
-            interval, list(closes.columns)
-        )
+        periods_per_year = _bars_for_instruments(interval, closes.columns)
         report = compute_risk_xray(
             closes, weights, periods_per_year=periods_per_year, observed=observed
         )
@@ -208,12 +205,6 @@ class PortfolioRiskXrayTool(BaseTool):
         if not weights:
             raise ValueError("weights must include at least one nonzero position")
         return weights, excluded
-
-    @staticmethod
-    def _periods_per_year(interval: str, symbols: list[str]) -> int | None:
-        """Use the same market calendar as backtests, or elapsed time for mixed sessions."""
-        counts = {_market_bars_per_year(interval, _detect_market(symbol)) for symbol in symbols}
-        return counts.pop() if len(counts) == 1 else None
 
     @staticmethod
     def _parse_dates(

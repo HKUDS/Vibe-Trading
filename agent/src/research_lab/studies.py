@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from src.research_lab.provenance import evidence_json
+from src.utils.file_hash import file_sha256
 from src.tools.path_utils import FileRoots
 
 from src.config.accessor import get_env_config
@@ -16,7 +17,7 @@ import numpy as np
 import pandas as pd
 
 from backtest.metrics import period_returns
-from src.research_lab.execution import constructor_defaults, digest, freeze_run, source_run, trial
+from src.research_lab.execution import constructor_defaults, freeze_run, source_run, trial
 from src.research_lab.models import CostRequest, WalkForwardRequest
 
 Progress = Callable[[dict], None]
@@ -38,7 +39,7 @@ def cost_sensitivity(request: CostRequest, root: Path, progress: Progress) -> di
     """
     source = source_run(request.run_dir, roots=FileRoots.from_config(get_env_config().api))
     config, manifest, _, source_hash = freeze_run(source, root, source_card_sha256=request.source_card_sha256)
-    input_hash = digest(manifest)
+    input_hash = file_sha256(manifest)
     if not config.get("cash_execution") and (
         request.reporting or any(s.initial_cash is not None for s in request.scenarios)
     ):
@@ -79,7 +80,7 @@ def cost_sensitivity(request: CostRequest, root: Path, progress: Progress) -> di
                 files = ["account.csv", "execution.jsonl", "target_positions.csv"]
                 if "alpha_portfolio" in config:
                     files.extend(["scores.csv", "factor_weights.csv"])
-                changed = [f for f in files if digest(root / "trials" / name / "artifacts" / f)
+                changed = [f for f in files if file_sha256(root / "trials" / name / "artifacts" / f)
                            != baseline.get("artifacts/" + f)]
                 row["replay"] = {"identical": not changed, "changed": changed, "checked": files}
         if request.reporting:
@@ -146,7 +147,7 @@ def walk_forward(request: WalkForwardRequest, root: Path, progress: Progress) ->
     config, manifest, calendar, code_hash = freeze_run(
         source, root, use_evaluation_calendar=True, source_card_sha256=request.source_card_sha256
     )
-    input_hash = digest(manifest)
+    input_hash = file_sha256(manifest)
     if config.get("engine", "daily") != "daily":
         raise ValueError("walk-forward parameter selection currently requires a daily/bar execution engine")
     limit = len(calendar) - request.holdout_bars
@@ -231,7 +232,7 @@ def walk_forward(request: WalkForwardRequest, root: Path, progress: Progress) ->
         }
         selection_path = root / f"selection-{'holdout' if holdout else number}.json"
         selection_path.write_text(json.dumps(selection, sort_keys=True, indent=2), encoding="utf-8")
-        selection_hash = digest(selection_path)
+        selection_hash = file_sha256(selection_path)
         progress(
             {
                 "phase": "holdout" if holdout else "testing",
@@ -245,7 +246,7 @@ def walk_forward(request: WalkForwardRequest, root: Path, progress: Progress) ->
             f"{'holdout' if holdout else 'fold'}-{number}-test",
             "test", boundary, end, chosen["parameters"],
         )
-        if digest(selection_path) != selection_hash or digest(manifest.parent / "signal_engine.py") != code_hash:
+        if file_sha256(selection_path) != selection_hash or file_sha256(manifest.parent / "signal_engine.py") != code_hash:
             raise ValueError("selected parameters or strategy changed during the frozen test")
         returns = period_returns(measured["equity"]["equity"], float(config.get("initial_cash", 1_000_000)))
         if returns.isna().any() or not np.isfinite(returns).all():
@@ -280,7 +281,7 @@ def walk_forward(request: WalkForwardRequest, root: Path, progress: Progress) ->
         "folds": folds,
         "oos_total_return": float((1 + combined).prod() - 1),
         "oos_bars": len(combined),
-        "oos_equity_sha256": digest(root / "oos_equity.csv"),
+        "oos_equity_sha256": file_sha256(root / "oos_equity.csv"),
         "holdout": holdout_result,
         "unused_validation_bars": limit - (boundaries[-1] + request.test_bars),
         "position_policy": ("flat_at_each_fold_marked_at_close_without_liquidation"

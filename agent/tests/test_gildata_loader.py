@@ -10,6 +10,7 @@ from unittest.mock import patch
 import pandas as pd
 import pytest
 
+from tests.gildata_cache import clear_code_memo
 from backtest.loaders import gildata_loader as gl
 from tests.loader_contract import assert_loader_contract
 from backtest.loaders.gildata_loader import (
@@ -334,8 +335,7 @@ class TestHkFetch:
 
     def test_fetch_hk_symbol(self, monkeypatch):
         monkeypatch.setenv("GILDATA_TOKEN", "secret")
-        from backtest.loaders.gildata_codes import reset_code_cache
-        reset_code_cache()
+        clear_code_memo()
 
         def _side(url, **kwargs):
             body = kwargs["json_body"]["params"]
@@ -361,12 +361,11 @@ class TestHkFetch:
         assert df["close"].iloc[0] == pytest.approx(378.2)
         # befadj/aftadj closes never leak into any served column.
         assert df["close"].max() < 400.0
-        reset_code_cache()
+        clear_code_memo()
 
     def test_unresolved_recall_omits_symbol(self, monkeypatch):
         monkeypatch.setenv("GILDATA_TOKEN", "secret")
-        from backtest.loaders.gildata_codes import reset_code_cache
-        reset_code_cache()
+        clear_code_memo()
 
         def _side(url, **kwargs):
             # Recall answers candidates that do not include 00700.HK.
@@ -377,7 +376,7 @@ class TestHkFetch:
         assert out == {}
         # Exactly one wire call: the recall — never the quote tool.
         assert mock_post.call_count == 1
-        reset_code_cache()
+        clear_code_memo()
 
 
 class TestIndexFetch:
@@ -385,8 +384,7 @@ class TestIndexFetch:
 
     def test_fetch_cn_index(self, monkeypatch):
         monkeypatch.setenv("GILDATA_TOKEN", "secret")
-        from backtest.loaders.gildata_codes import reset_code_cache
-        reset_code_cache()
+        clear_code_memo()
 
         def _side(url, **kwargs):
             body = kwargs["json_body"]["params"]
@@ -408,7 +406,7 @@ class TestIndexFetch:
         # to shares like the A-share tool.
         assert df["volume"].iloc[0] == pytest.approx(1_161_807.26 * 10_000)
         assert df["close"].iloc[0] == pytest.approx(3386.35)
-        reset_code_cache()
+        clear_code_memo()
 
     def test_index_detection_exchange_specific(self):
         # 000001.SZ is Ping An Bank (an A-share), 000001.SH is the SSE index.

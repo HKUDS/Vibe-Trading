@@ -11,7 +11,6 @@ reads only; order methods refuse them before any SDK call.
 
 from __future__ import annotations
 
-from src.trading.connectors._shared import save_private_config
 import json
 import math
 import re
@@ -23,6 +22,11 @@ from typing import Any, Mapping
 
 from src.config.paths import get_runtime_root
 from src.trading.local_orders import LocalOrders
+from src.trading.connectors._shared import (
+    build_connector_config,
+    override_payload,
+    save_private_config,
+)
 
 CONFIG_FILENAME = "dhan.json"
 
@@ -54,25 +58,6 @@ class DhanDependencyError(RuntimeError):
 
 class DhanConfigError(RuntimeError):
     """Raised when the connector configuration is missing or invalid."""
-
-
-# ---------------------------------------------------------------------------
-# NSE instrument constants for F&O
-# ---------------------------------------------------------------------------
-
-#: NSE exchange segment codes used by Dhan API.
-class DhanSegment:
-    NSE_EQ = "NSE_EQ"
-    NSE_FNO = "NSE_FNO"
-    BSE_EQ = "BSE_EQ"
-    BSE_FNO = "BSE_FNO"
-    MCX_COMM = "MCX_COMM"
-    CUR = "CUR"
-
-
-#: Common NIFTY/BANKNIFTY security IDs (Dhan uses numeric security IDs).
-NIFTY_SECURITY_ID = "13"      # NIFTY 50 index
-BANKNIFTY_SECURITY_ID = "25"  # BANK NIFTY index
 
 
 @dataclass(frozen=True)
@@ -118,13 +103,7 @@ class DhanConfig:
         profile: str | None = None,
     ) -> "DhanConfig":
         """Return a copy with CLI/tool overrides applied."""
-        payload = asdict(self)
-        if client_id is not None:
-            payload["client_id"] = client_id
-        if access_token is not None:
-            payload["access_token"] = access_token
-        if profile is not None:
-            payload["profile"] = profile
+        payload = override_payload(self, client_id=client_id, access_token=access_token, profile=profile)
         return DhanConfig.from_mapping(payload)
 
     @property
@@ -144,17 +123,9 @@ def build_config(
     overrides: Mapping[str, Any] | None = None,
 ) -> "DhanConfig":
     """Resolve config: saved file ← profile defaults ← CLI overrides."""
-    base = asdict(load_config())
-    for key, value in dict(profile_config or {}).items():
-        if value is not None:
-            base[key] = value
-    cfg = DhanConfig.from_mapping(base)
-    clean = {
-        k: v
-        for k, v in dict(overrides or {}).items()
-        if k in _OVERRIDE_KEYS and v not in (None, "")
-    }
-    return cfg.with_overrides(**clean) if clean else cfg
+    return build_connector_config(
+        load_config(), DhanConfig.from_mapping, _OVERRIDE_KEYS, profile_config, overrides
+    )
 
 
 def config_path() -> Path:

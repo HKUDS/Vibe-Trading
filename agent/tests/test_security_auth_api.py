@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.config.accessor import get_env_config
+from src.config.accessor import get_env_config, reset_env_config
 from src.product.tool_policy import ToolPolicy
 from fastapi.testclient import TestClient
 
@@ -32,12 +32,11 @@ def clear_api_key(monkeypatch: pytest.MonkeyPatch):
     case that sets ``API_AUTH_KEY`` / ``VIBE_TRADING_TRUST_DOCKER_LOOPBACK``
     cannot leak a stale config into the next one.
     """
-    from src.config.accessor import reset_env_config
 
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
     monkeypatch.delenv("VIBE_TRADING_TRUST_DOCKER_LOOPBACK", raising=False)
     monkeypatch.delenv("VIBE_TRADING_ENABLE_SHELL_TOOLS", raising=False)
-    monkeypatch.setattr(api_server, "_API_KEY", "")
+    monkeypatch.delenv("VIBE_TRADING_API_KEY", raising=False)
     reset_env_config()
     yield
     reset_env_config()
@@ -88,7 +87,6 @@ def test_remote_capability_inventory_requires_api_key_when_key_unset() -> None:
 def test_docker_gateway_dev_write_allowed_only_with_compose_trust_flag(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from src.config.accessor import reset_env_config
 
     request = SimpleNamespace(client=SimpleNamespace(host="172.18.0.1"))
     monkeypatch.setattr(
@@ -109,7 +107,6 @@ def test_default_docker_gateway_browser_flow_remains_zero_config(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The compose gateway trust reaches a sensitive route without a key."""
-    from src.config.accessor import reset_env_config
 
     monkeypatch.setenv("VIBE_TRADING_TRUST_DOCKER_LOOPBACK", "1")
     monkeypatch.setattr(
@@ -142,7 +139,7 @@ def test_configured_api_key_required_for_sensitive_reads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("API_AUTH_KEY", "secret")
-    monkeypatch.setattr(api_server, "_API_KEY", "secret")
+    reset_env_config()
     client = _remote_client()
 
     for path in [
@@ -162,7 +159,7 @@ def test_configured_api_key_accepts_bearer_for_sensitive_reads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("API_AUTH_KEY", "secret")
-    monkeypatch.setattr(api_server, "_API_KEY", "secret")
+    reset_env_config()
 
     client = _remote_client()
     for path in ("/runs", "/skills", "/api/desk/presets", "/openapi.json"):
@@ -175,7 +172,7 @@ def test_loopback_requires_auth_when_api_key_configured(
 ) -> None:
     """GHSA-7wgj: a configured key gates EVERY peer, loopback included."""
     monkeypatch.setenv("API_AUTH_KEY", "secret")
-    monkeypatch.setattr(api_server, "_API_KEY", "secret")
+    reset_env_config()
 
     local = _local_client()
     remote = _remote_client()
@@ -211,10 +208,8 @@ def test_keyed_deployment_disables_viewers_but_allows_bearer_schema(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A configured key never creates a browser docs bootstrap deadlock."""
-    from src.config.accessor import reset_env_config
 
     monkeypatch.setenv("API_AUTH_KEY", "secret")
-    monkeypatch.setattr(api_server, "_API_KEY", "secret")
     reset_env_config()
     bearer = {"Authorization": "Bearer secret"}
 
@@ -243,7 +238,7 @@ def test_dns_rebound_loopback_cannot_write_llm_settings_without_bearer(
 ) -> None:
     """Configured API keys must gate credential-routing settings writes."""
     monkeypatch.setenv("API_AUTH_KEY", "secret")
-    monkeypatch.setattr(api_server, "_API_KEY", "secret")
+    reset_env_config()
     env_path = tmp_path / ".env"
     env_path.write_text(
         "\n".join(
@@ -280,7 +275,7 @@ def test_authorized_client_can_write_llm_settings_when_api_key_configured(
     tmp_path,
 ) -> None:
     monkeypatch.setenv("API_AUTH_KEY", "secret")
-    monkeypatch.setattr(api_server, "_API_KEY", "secret")
+    reset_env_config()
     env_path = tmp_path / ".env"
     env_path.write_text("", encoding="utf-8")
     monkeypatch.setattr(api_server, "ENV_PATH", env_path)
@@ -431,7 +426,7 @@ def test_loopback_rejects_rebound_host_before_auth_bypass(
 ) -> None:
     """A loopback peer is not enough when Host is attacker-controlled."""
     monkeypatch.setenv("API_AUTH_KEY", "secret")
-    monkeypatch.setattr(api_server, "_API_KEY", "secret")
+    reset_env_config()
 
     response = _local_client().get(
         "/runs",
@@ -447,7 +442,7 @@ def test_remote_untrusted_host_still_uses_bearer_auth(
 ) -> None:
     """The Host gate only narrows loopback trust; remote clients still use API_AUTH_KEY."""
     monkeypatch.setenv("API_AUTH_KEY", "secret")
-    monkeypatch.setattr(api_server, "_API_KEY", "secret")
+    reset_env_config()
 
     response = _remote_client().get(
         "/runs",
@@ -462,7 +457,7 @@ def test_rebound_host_cannot_start_live_runner(
 ) -> None:
     """DNS-rebound loopback JSON requests must not reach live-runner control."""
     monkeypatch.setenv("API_AUTH_KEY", "secret")
-    monkeypatch.setattr(api_server, "_API_KEY", "secret")
+    reset_env_config()
     mandate = SimpleNamespace(expired=False, limits=SimpleNamespace(allowed_symbols=["AAPL"]))
     monkeypatch.setattr(api_server, "_active_mandate_state", lambda broker: mandate)
 
@@ -541,7 +536,7 @@ def test_configured_api_key_required_for_session_event_stream(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("API_AUTH_KEY", "secret")
-    monkeypatch.setattr(api_server, "_API_KEY", "secret")
+    reset_env_config()
 
     response = _remote_client().get("/sessions/missing/events")
 
@@ -553,7 +548,7 @@ def test_session_event_stream_rejects_long_lived_api_key_query(
 ) -> None:
     """VT-003: the long-lived key is no longer accepted in the SSE query string."""
     monkeypatch.setenv("API_AUTH_KEY", "secret")
-    monkeypatch.setattr(api_server, "_API_KEY", "secret")
+    reset_env_config()
 
     response = _remote_client().get("/sessions/missing/events?api_key=secret")
 
@@ -565,7 +560,7 @@ def test_session_event_stream_accepts_single_use_ticket_for_browser_eventsource(
 ) -> None:
     """VT-003: a header-minted single-use ticket authenticates the EventSource."""
     monkeypatch.setenv("API_AUTH_KEY", "secret")
-    monkeypatch.setattr(api_server, "_API_KEY", "secret")
+    reset_env_config()
 
     ticket = api_server._mint_sse_ticket()
     response = _remote_client().get(f"/sessions/missing/events?ticket={ticket}")
@@ -604,7 +599,7 @@ def test_dns_rebound_swarm_run_does_not_enable_shell_tools_by_default(
 
     monkeypatch.setattr("src.api.desk_routes.launch_from_payload", unexpected_launch)
     monkeypatch.setenv("API_AUTH_KEY", "secret")
-    monkeypatch.setattr(api_server, "_API_KEY", "secret")
+    reset_env_config()
 
     response = _local_client().post(
         "/api/desk/runs",
@@ -638,7 +633,7 @@ def test_dns_rebound_session_message_does_not_enable_shell_tools_by_default(
 
     monkeypatch.setattr(api_server, "_get_session_service", lambda: FakeSessionService())
     monkeypatch.setenv("API_AUTH_KEY", "secret")
-    monkeypatch.setattr(api_server, "_API_KEY", "secret")
+    reset_env_config()
 
     response = _local_client().post(
         "/sessions/abcdef012345/messages",
@@ -684,7 +679,7 @@ def test_loopback_shutdown_requires_bearer_when_api_key_configured(
     """Loopback alone must not authorize the browser-reachable shutdown action."""
     called: list[bool] = []
     monkeypatch.setenv("API_AUTH_KEY", "secret")
-    monkeypatch.setattr(api_server, "_API_KEY", "secret")
+    reset_env_config()
     monkeypatch.setattr(api_server, "_terminate_current_process", lambda: called.append(True))
 
     response = _local_client().post("/system/shutdown")
@@ -699,7 +694,7 @@ def test_loopback_shutdown_rejects_cross_site_browser_request(
     """CORS is not enough; unsafe cross-site browser POSTs must be rejected."""
     called: list[bool] = []
     monkeypatch.setenv("API_AUTH_KEY", "secret")
-    monkeypatch.setattr(api_server, "_API_KEY", "secret")
+    reset_env_config()
     monkeypatch.setattr(api_server, "_terminate_current_process", lambda: called.append(True))
 
     response = _local_client().post(
@@ -716,7 +711,7 @@ def test_loopback_shutdown_accepts_valid_bearer(
 ) -> None:
     called: list[bool] = []
     monkeypatch.setenv("API_AUTH_KEY", "secret")
-    monkeypatch.setattr(api_server, "_API_KEY", "secret")
+    reset_env_config()
     monkeypatch.setattr(api_server, "_terminate_current_process", lambda: called.append(True))
 
     response = _local_client().post(

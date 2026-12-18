@@ -33,7 +33,7 @@ class _Signal:
 
 def _metrics(config, frames, destination):
     codes = config["codes"]
-    engine = _create_market_engine(config["source"], config, codes)
+    engine = _create_market_engine(config, codes)
     signal = _Signal(config["signal_parameters"]["model"])
     result = engine.run_backtest(config, _AutoLoader(frames), signal, destination, emit_metrics=False)
     metrics = {

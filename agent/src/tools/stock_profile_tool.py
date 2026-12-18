@@ -9,13 +9,15 @@ into compact rows, and wraps the result in the project envelope.
 
 from __future__ import annotations
 
-import json
+
 import logging
 from typing import Any, Dict, List, Optional
 
 from backtest.loaders.yahoo_client import get_quote_summary
+from src.tools.tool_errors import tool_error
 from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
+from src.utils.json_values import dump_market_result
 
 logger = logging.getLogger(__name__)
 
@@ -378,17 +380,13 @@ class StockProfileTool(BaseTool):
             financial_module if isinstance(financial_module, dict) else {},
         )
 
-        return json.dumps(
+        return dump_market_result(
             {
                 "ok": True,
                 "market": _market_for(ticker),
                 "source": "yahoo",
                 "data": {"ticker": ticker, "listing": listing, "sections": shaped},
             },
-            ensure_ascii=False,
         )
 
-    @staticmethod
-    def _error(message: str) -> str:
-        """Render a failure envelope as a JSON string."""
-        return json.dumps({"ok": False, "error": message}, ensure_ascii=False)
+    _error = staticmethod(tool_error)

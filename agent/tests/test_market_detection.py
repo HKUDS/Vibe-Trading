@@ -303,7 +303,7 @@ class TestTaiwanEquityDetection:
         from backtest.runner import _create_market_engine
 
         assert _detect_source(code) == "yahoo"
-        assert isinstance(_create_market_engine("auto", {}, [code]), TaiwanEquityEngine)
+        assert isinstance(_create_market_engine({"source": "auto"}, [code]), TaiwanEquityEngine)
 
     def test_twse_and_tpex_share_one_market_and_one_engine(self) -> None:
         from backtest.engines.taiwan_equity import TaiwanEquityEngine
@@ -311,7 +311,7 @@ class TestTaiwanEquityDetection:
 
         codes = ["2330.TW", "6488.TWO"]
         assert _group_codes_by_market(codes) == {"taiwan_equity": codes}
-        assert isinstance(_create_market_engine("auto", {}, codes), TaiwanEquityEngine)
+        assert isinstance(_create_market_engine({"source": "auto"}, codes), TaiwanEquityEngine)
 
 
 class TestTaiwanMarketDataPath:
@@ -626,7 +626,6 @@ class TestBareThreeDigitZceFutures:
         from backtest.runner import _select_market_engine
 
         engine = _select_market_engine(
-            "tushare",
             {"codes": ["CF501"], "initial_capital": 1_000_000},
             ["CF501"],
         )
@@ -682,7 +681,7 @@ def test_yfinance_a_shares_use_china_rules(monkeypatch):
         ).model_dump()
         loaded = fetch_data_map(config, roots=FileRoots.from_config(get_env_config().api))
         assert len(loaded.data_map[code]) == 2
-        assert isinstance(_create_market_engine(loaded.source, config, loaded.codes), ChinaAEngine)
+        assert isinstance(_create_market_engine(config, loaded.codes), ChinaAEngine)
 
 
 def test_composite_requires_matching_rules():

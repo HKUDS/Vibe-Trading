@@ -1,9 +1,8 @@
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import i18n from "@/i18n";
 import type { ValidationData } from "@/lib/api";
 import { getChartTheme } from "@/lib/chart-theme";
-import { echarts } from "@/lib/echarts";
-import { useThemeDark } from "@/lib/theme-store";
+import { useChartLifecycle } from "@/hooks/useChartLifecycle";
 
 type WalkForwardWindow = NonNullable<ValidationData["walk_forward"]>["windows"][number];
 
@@ -15,17 +14,14 @@ interface Props {
 /** Per-window OOS returns as sign-colored bars with the Sharpe line overlaid. */
 export function WalkForwardChart({ windows, height = 200 }: Props) {
   const ref = useRef<HTMLDivElement>(null);
-  const dark = useThemeDark();
 
-  useEffect(() => {
-    if (!ref.current || windows.length === 0) return;
+  useChartLifecycle(ref, () => {
     const t = getChartTheme();
-    const chart = echarts.init(ref.current);
 
     const returnName = i18n.t("validation.return");
     const sharpeName = i18n.t("reports.sharpe");
 
-    chart.setOption({
+    return {
       backgroundColor: "transparent",
       tooltip: {
         trigger: "axis",
@@ -92,15 +88,8 @@ export function WalkForwardChart({ windows, height = 200 }: Props) {
           itemStyle: { color: t.infoColor },
         },
       ],
-    });
-
-    const ro = new ResizeObserver(() => chart.resize());
-    ro.observe(ref.current!);
-    return () => {
-      ro.disconnect();
-      chart.dispose();
     };
-  }, [windows, dark]);
+  }, [windows], false);
 
   if (windows.length === 0) return null;
   return <div ref={ref} style={{ height }} />;

@@ -141,6 +141,7 @@ def test_approved_write_polls_until_forwarded(tap_env, monkeypatch) -> None:
     # The poll went to the CONFIGURED base, derived from the txn_id.
     poll_calls = [c for c in calls if c[0] == "GET"]
     assert all(url == f"{_BASE}/agent/approvals/txn-1" for _, url, _ in poll_calls)
+    assert sum(method == "POST" for method, _, _ in calls) == 1
 
 
 def test_forwarded_with_upstream_error_is_not_ok(tap_env, monkeypatch) -> None:
@@ -166,13 +167,44 @@ def test_terminal_refusals_fail_closed(tap_env, monkeypatch, decision) -> None:
 
 def test_no_decision_within_timeout_fails_closed(tap_env, monkeypatch) -> None:
     # timeout=0 → the poll loop never runs; the deadline path must fail closed.
-    _install_urlopen(
+    calls = _install_urlopen(
         monkeypatch, lambda req: _FakeResponse(202, json.dumps({"txn_id": "txn-1"}))
     )
     result = tf.forward("https://api.example/v2/orders", "POST", "{}", _CRED, timeout=0)
 
     assert result["ok"] is False
     assert result["decision"] == "timeout"
+    assert [method for method, _, _ in calls] == ["POST"]
+
+
+@pytest.mark.parametrize("raw", ["nan", "inf", "-inf", "1e400", "invalid", ""])
+def test_invalid_environment_timeout_uses_the_default_bound(tap_env, monkeypatch, raw) -> None:
+    monkeypatch.setenv("TAP_APPROVAL_TIMEOUT", raw)
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(tf.time, "time", lambda: clock["now"])
+    monkeypatch.setattr(tf.time, "sleep", lambda _: clock.update(now=clock["now"] + tf._DEFAULT_APPROVAL_TIMEOUT))
+    calls = _write_then_poll(monkeypatch, [json.dumps({"status": "pending"})])
+
+    result = tf.forward("https://api.example/v2/orders", "POST", "{}", _CRED)
+
+    assert result["ok"] is False
+    assert result["decision"] == "timeout"
+    assert result["error"] == f"no approval decision within {tf._DEFAULT_APPROVAL_TIMEOUT}s"
+    assert [method for method, _, _ in calls] == ["POST", "GET"]
+
+
+@pytest.mark.parametrize("timeout", [float("nan"), float("inf"), float("-inf"), 10 ** 400])
+def test_nonfinite_explicit_timeout_fails_before_submission(tap_env, monkeypatch, timeout) -> None:
+    def handler(req):
+        raise AssertionError("invalid timeout must not submit a broker request")
+
+    calls = _install_urlopen(monkeypatch, handler)
+
+    result = tf.forward("https://api.example/v2/orders", "POST", "{}", _CRED, timeout=timeout)
+
+    assert result["ok"] is False
+    assert result["error"] == "TAP approval timeout must be finite"
+    assert calls == []
 
 
 # --------------------------------------------------------------------------- #

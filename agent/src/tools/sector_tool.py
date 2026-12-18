@@ -19,14 +19,17 @@ and bans bursting clients). Membership covers A-shares (``.SH`` / ``.SZ`` /
 
 from __future__ import annotations
 
-import json
+
 import logging
 from typing import Any
 
 from backtest.engines._market_hooks import _detect_market
 from backtest.loaders.eastmoney_client import get_json, resolve_secid
+from src.tools.tool_errors import tool_error as _error
 from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
+from src.utils.json_values import dump_market_result
+from src.utils.numeric import optional_float
 
 logger = logging.getLogger(__name__)
 
@@ -54,37 +57,6 @@ _DEFAULT_RANKING = 30
 _VALID_MODES = ("membership", "ranking")
 
 
-def _error(message: str) -> str:
-    """Build the failure envelope as a JSON string.
-
-    Args:
-        message: Human-readable error description.
-
-    Returns:
-        A ``{"ok": false, "error": ...}`` JSON string.
-    """
-    return json.dumps({"ok": False, "error": message}, ensure_ascii=False)
-
-
-def _as_float(value: Any) -> float | None:
-    """Coerce an Eastmoney numeric cell to ``float``, or ``None`` if unusable.
-
-    Eastmoney emits ``"-"`` for missing numerics; those map to ``None``.
-
-    Args:
-        value: Raw cell value from a push2 row.
-
-    Returns:
-        The float value, or ``None`` when the cell is missing / non-numeric.
-    """
-    if value is None or value == "-" or value == "":
-        return None
-    try:
-        return float(value)
-    except (ValueError, TypeError):
-        return None
-
-
 def _parse_membership_row(row: Any) -> dict[str, Any] | None:
     """Parse one ``slist`` diff row into a labelled board-membership dict.
 
@@ -104,8 +76,8 @@ def _parse_membership_row(row: Any) -> dict[str, Any] | None:
     return {
         "board_code": str(board_code),
         "board_name": str(board_name),
-        "change_pct": _as_float(row.get("f3")),
-        "price": _as_float(row.get("f2")),
+        "change_pct": optional_float(row.get("f3")),
+        "price": optional_float(row.get("f2")),
     }
 
 
@@ -129,10 +101,10 @@ def _parse_ranking_row(row: Any) -> dict[str, Any] | None:
     return {
         "board_code": str(board_code),
         "board_name": str(board_name),
-        "change_pct": _as_float(row.get("f3")),
-        "index": _as_float(row.get("f2")),
-        "up_count": _as_float(row.get("f104")),
-        "down_count": _as_float(row.get("f105")),
+        "change_pct": optional_float(row.get("f3")),
+        "index": optional_float(row.get("f2")),
+        "up_count": optional_float(row.get("f104")),
+        "down_count": optional_float(row.get("f105")),
         "leader": str(leader) if leader and leader != "-" else None,
     }
 
@@ -201,7 +173,7 @@ def _fetch_membership(code: str) -> str:
         "mode": "membership",
         "data": {"code": code, "secid": secid, "boards": boards},
     }
-    return json.dumps(envelope, ensure_ascii=False)
+    return dump_market_result(envelope)
 
 
 def resolve_industry_board(code: str) -> str | None:
@@ -296,7 +268,7 @@ def _fetch_ranking(limit: int) -> str:
         "mode": "ranking",
         "data": {"boards": boards},
     }
-    return json.dumps(envelope, ensure_ascii=False)
+    return dump_market_result(envelope)
 
 
 class SectorInfoTool(BaseTool):

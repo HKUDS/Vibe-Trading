@@ -29,6 +29,7 @@ from src.memory.store import (
     write_atomic,
 )
 from src.product.resources.frontmatter import parse_frontmatter
+from src.utils.numeric import optional_float
 
 
 #: (symbol, start, end) -> ([(bar date, close), ...] ascending, source name)
@@ -96,13 +97,6 @@ def add_months(day: date, months: int) -> date:
     month = day.month - 1 + months
     year, month = day.year + month // 12, month % 12 + 1
     return date(year, month, min(day.day, calendar.monthrange(year, month)[1]))
-
-
-def _float(value: object) -> Optional[float]:
-    try:
-        return float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        return None
 
 
 @dataclass(frozen=True)
@@ -206,11 +200,11 @@ def _read(path: Path) -> Optional[Thesis]:
         path=path,
         symbol=str(meta.get("symbol") or path.stem),
         opened_at=opened,
-        entry_price=_float(meta.get("entry_price")),
+        entry_price=optional_float(meta.get("entry_price")),
         entry_as_of=str(meta.get("entry_as_of", "")),
         entry_source=str(meta.get("entry_source", "")),
         benchmark=str(meta.get("benchmark", "") or ""),
-        benchmark_price=_float(meta.get("benchmark_price")),
+        benchmark_price=optional_float(meta.get("benchmark_price")),
         status=str(meta.get("status", "open")),
         source="agent" if meta.get("source") == "agent" else "user",
         reason=sections.get("Reason", ""),

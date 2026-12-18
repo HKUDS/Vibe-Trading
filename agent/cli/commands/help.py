@@ -4,18 +4,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from rich.console import Console
 from rich.table import Table
 from rich.text import Text
+
+from cli.theme import get_console
 
 from .slash_router import SLASH_COMMANDS
 
 
-def _resolve_console() -> Console:
-    """Return the shared CLI console."""
-    from cli.theme import get_console
-
-    return get_console()
 
 
 _SHORTCUTS: tuple[tuple[str, str], ...] = (
@@ -39,7 +35,7 @@ def run(ctx: Any = None, *args: str) -> int:  # noqa: ARG001 — ctx unused here
     Returns:
         Zero after printing the help screen.
     """
-    console = _resolve_console()
+    console = get_console()
 
     commands_table = Table.grid(padding=(0, 2))
     commands_table.add_column(style="bold #d97706", no_wrap=True)

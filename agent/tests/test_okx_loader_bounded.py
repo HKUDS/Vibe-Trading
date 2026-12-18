@@ -156,9 +156,10 @@ def test_fetch_candles_returns_none_when_both_endpoints_fail(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_invalid_timeout_env_values_fall_back_on_reload(monkeypatch, caplog):
+@pytest.mark.parametrize("raw_budget", ["nope", "nan", "inf", "-inf", "1e400", "0", "-1"])
+def test_invalid_timeout_env_values_fall_back_on_reload(monkeypatch, caplog, raw_budget):
     monkeypatch.setenv("OKX_TIMEOUT_S", "abc")
-    monkeypatch.setenv("OKX_FETCH_BUDGET_S", "nope")
+    monkeypatch.setenv("OKX_FETCH_BUDGET_S", raw_budget)
     try:
         with caplog.at_level("WARNING", logger="backtest.loaders.base"):
             module = importlib.reload(okx)

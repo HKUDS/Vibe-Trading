@@ -14,7 +14,7 @@ from typing import Optional
 
 from fastapi import HTTPException
 
-from src.scheduling.system_jobs import JOB_ID_RULE_MESSAGE, is_safe_job_id, is_system_job_id
+from src.scheduling.system_jobs import JOB_ID_RULE_MESSAGE, is_system_job_id
 
 
 def ensure_authorable_job_id(job_id: Optional[str]) -> None:
@@ -29,8 +29,12 @@ def ensure_authorable_job_id(job_id: Optional[str]) -> None:
     Raises:
         HTTPException: 422 when *job_id* is present and not authorable.
     """
-    if job_id is not None and not is_safe_job_id(job_id):
-        raise HTTPException(status_code=422, detail=JOB_ID_RULE_MESSAGE)
+    from src.scheduled_research.service import _validate_job_id
+
+    try:
+        _validate_job_id(job_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=JOB_ID_RULE_MESSAGE) from exc
 
 
 def guard_system_job_mutation(job_id: str, source_type: str) -> None:

@@ -44,11 +44,10 @@ from src.scheduled_research.models import (
     JobStatus,
     ScheduledResearchJob,
     validate_schedule,
-    validate_timezone,
     validate_timezone_shape,
 )
+from src.scheduling.triggers import first_run_at
 
-_PLAYBOOK_DIR_ENV = "VIBE_TRADING_PLAYBOOK_DIR"
 _BUNDLED_DIR = Path(__file__).resolve().parent / "playbooks"
 
 # Opening ---, the YAML block, closing ---, then the body. Deliberately stricter
@@ -187,35 +186,14 @@ class ResearchPlaybook:
                 window.
         """
         resolved_schedule = (schedule if schedule is not None else self.suggested_schedule).strip()
-        validate_schedule(resolved_schedule)
         tz = self.suggested_timezone if timezone is _KEEP else timezone
-        validate_timezone(tz)
-
         now = int(time.time() * 1000) if now_ms is None else now_ms
-        if next_run_at is None:
-            next_run_at = now
-            if tz is not None and not resolved_schedule.isdigit():
-                # Imported here, not at module scope: the executor pulls in the
-                # env config and the tool-redaction module (~0.5s), which a CLI
-                # that only lists the catalogue should not pay for.
-                from src.scheduled_research.executor import next_due
-
-                next_run_at = next_due(resolved_schedule, now, tz)
+        next_run_at = first_run_at(resolved_schedule, now, tz, next_run_at=next_run_at)
 
         job_config: Dict[str, Any] = dict(config or {})
         job_config.setdefault("playbook", self.slug)
 
-        from src.channels.targets import resolve_delivery_target
-
-        target = resolve_delivery_target(delivery_target_ref) if delivery_target_ref else None
-        if delivery_format not in (None, "html", "pdf"):
-            raise ValueError("delivery_format must be 'html', 'pdf', or null")
-        if delivery_format is not None and (target is None or target.channel != "email"):
-            raise ValueError("delivery_format is supported only for email delivery")
-        if protect_pdf and (delivery_format != "pdf" or target is None or target.channel != "email"):
-            raise ValueError("protect_pdf requires PDF email delivery")
-
-        return ScheduledResearchJob(
+        job = ScheduledResearchJob(
             id=job_id or f"playbook-{self.slug}-{uuid.uuid4().hex[:8]}",
             prompt=self.render(variables),
             schedule=resolved_schedule,
@@ -227,13 +205,17 @@ class ResearchPlaybook:
             title=self.name,
             source_type="playbook",
             playbook_slug=self.slug,
-            delivery_channel=target.channel if target else None,
-            delivery_target=target.target if target else None,
-            delivery_target_ref=target.ref if target else None,
-            delivery_target_label=target.label if target else None,
-            delivery_format=delivery_format,
-            protect_pdf=protect_pdf,
         )
+        if delivery_target_ref or delivery_format is not None or protect_pdf:
+            from src.scheduled_research.service import _configure_job
+
+            _configure_job(job, None, {
+                "mode": "configured" if delivery_target_ref else "in_app",
+                "target_ref": delivery_target_ref,
+                "format": delivery_format,
+                "protect_pdf": protect_pdf,
+            })
+        return job
 
     def to_dict(self, include_body: bool = False) -> Dict[str, Any]:
         """Return a JSON-serializable catalogue record.
@@ -328,8 +310,8 @@ def load_playbook_file(path: Path) -> ResearchPlaybook:
     tz = meta.get("suggested_timezone")
     tz = str(tz).strip() or None if tz is not None else None
     # Shape only, not resolution: a bundled zone key that this host's tz
-    # database lacks must not make the whole catalogue unlistable. to_job()
-    # resolves it, the same place POST /scheduled-runs does.
+    # database lacks must not make the whole catalogue unlistable. Cron jobs
+    # resolve it when authored; intervals do not use the timezone.
     validate_timezone_shape(tz)
 
     raw_variables = meta.get("variables") or {}

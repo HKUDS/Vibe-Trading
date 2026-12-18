@@ -110,3 +110,12 @@ def test_real_alpha_through_bench_api_and_tool_report(monkeypatch, tmp_path, cap
     output = capsys.readouterr().out  # CLI prints the bench banner before its JSON.
     result = json.loads(output[output.index("{"):])
     assert result["strict"] and result["meta"]["cost_replay"] == replay
+
+    for runner, extra in (
+        (bench_runner.run_bench, {}),
+        (bench_runner_strict.run_bench_strict, {"random_control": True}),
+    ):
+        failed = runner("alpha101", **args, **extra, costs={**COSTS, "borrow_rate": -1})
+        assert failed["status"] == "error"
+        assert failed["error"].startswith("Cost replay failed:")
+        assert "cost_replay" not in failed.get("meta", {})

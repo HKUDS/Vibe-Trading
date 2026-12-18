@@ -21,6 +21,7 @@ import json
 import uuid
 from typing import Any
 
+from src.tools.tool_errors import status_error
 from src.agent.tools import BaseTool
 from src.tools._arguments import boolean_argument
 from src.live.mandate.commit import _is_real_number, _normalize_leverage, _normalize_limits, save_proposal
@@ -113,13 +114,10 @@ class ProposeMandateProfilesTool(BaseTool):
         """
         broker = str(kwargs.get("broker") or "").strip().lower()
         if not broker:
-            return json.dumps({"status": "error", "error": "broker is required"}, ensure_ascii=False)
+            return status_error("broker is required")
         ceilings = kwargs.get("ceilings")
         if not isinstance(ceilings, dict):
-            return json.dumps(
-                {"status": "error", "error": "ceilings (object) is required"},
-                ensure_ascii=False,
-            )
+            return status_error("ceilings (object) is required")
 
         intent = str(kwargs.get("intent") or "").strip()
         session_id = kwargs.get("session_id")
@@ -141,10 +139,7 @@ class ProposeMandateProfilesTool(BaseTool):
                 ceilings = {**ceilings, "instruments": ["crypto"]}
             profiles = self._synthesize_profiles(ceilings, reauth_for, flatten_on_halt)
         except (TypeError, ValueError) as exc:
-            return json.dumps(
-                {"status": "error", "error": f"invalid ceilings: {exc}"},
-                ensure_ascii=False,
-            )
+            return status_error(f"invalid ceilings: {exc}")
 
         proposal_id = f"mp_{uuid.uuid4().hex}"
         payload: dict[str, Any] = {
@@ -174,10 +169,7 @@ class ProposeMandateProfilesTool(BaseTool):
         try:
             save_proposal(payload)
         except ValueError as exc:
-            return json.dumps(
-                {"status": "error", "error": f"could not persist proposal: {exc}"},
-                ensure_ascii=False,
-            )
+            return status_error(f"could not persist proposal: {exc}")
 
         return json.dumps(payload, ensure_ascii=False)
 

@@ -15,15 +15,18 @@ rate-limits by source IP; this tool never opens its own HTTP session.
 
 from __future__ import annotations
 
-import json
 import logging
 from datetime import date, datetime, timedelta
+from functools import partial
 from typing import Any
 
 from backtest.loaders.eastmoney_client import datacenter_rejection, get_json, resolve_secid
+from src.tools._result_paging import clamp_limit
+from src.tools.tool_errors import tool_error
 from src.agent.tools import BaseTool
 from src.data_gateway.reads import public_data_read
-from src.tools.report_cells import optional_float as _to_float
+from src.utils.json_values import dump_market_result
+from src.utils.numeric import optional_float as _to_float
 from src.tools.trade_journal_parsers import _qualify_a_share
 
 logger = logging.getLogger(__name__)
@@ -44,6 +47,7 @@ _FIELDS = (
 _MAX_RECORDS = 200
 _MAX_DAYS = 365
 _DEFAULT_DAYS = 30
+_clamp_days = partial(clamp_limit, default=_DEFAULT_DAYS, maximum=_MAX_DAYS)
 
 
 def _resolve_code(symbol: str) -> str | None:
@@ -72,26 +76,6 @@ def _resolve_code(symbol: str) -> str | None:
         return None
     code = secid.split(".", 1)[1].strip().upper()
     return code or None
-
-
-def _clamp_days(days: Any) -> int:
-    """Coerce the ``days`` argument into the supported ``[1, _MAX_DAYS]`` range.
-
-    Args:
-        days: Caller-supplied lookback window; may be missing or malformed.
-
-    Returns:
-        A bounded integer day count, defaulting to ``_DEFAULT_DAYS``.
-    """
-    try:
-        value = int(days)
-    except (TypeError, ValueError, OverflowError):
-        return _DEFAULT_DAYS
-    if value < 1:
-        return 1
-    if value > _MAX_DAYS:
-        return _MAX_DAYS
-    return value
 
 
 def _date_filter(code: str, start: date, end: date) -> str:
@@ -206,22 +190,12 @@ class BlockTradesTool(BaseTool):
         """
         symbol = str(kwargs.get("code") or "").strip()
         if not symbol:
-            return json.dumps(
-                {"ok": False, "error": "code is required"}, ensure_ascii=False
-            )
+            return tool_error("code is required")
 
         code = _resolve_code(symbol)
         if code is None:
-            return json.dumps(
-                {
-                    "ok": False,
-                    "error": (
-                        f"{symbol!r} is not a resolvable A-share symbol "
-                        "(use .SH/.SZ/.BJ)"
-                    ),
-                },
-                ensure_ascii=False,
-            )
+            return tool_error(f"{symbol!r} is not a resolvable A-share symbol "
+                        "(use .SH/.SZ/.BJ)")
 
         days = _clamp_days(kwargs.get("days", _DEFAULT_DAYS))
         end = datetime.now().date()
@@ -244,21 +218,15 @@ class BlockTradesTool(BaseTool):
             )
         except Exception as exc:  # noqa: BLE001 - surface upstream failure as envelope
             logger.warning("block-trade lookup failed for %s: %s", symbol, exc)
-            return json.dumps(
-                {"ok": False, "error": f"eastmoney request failed: {exc}"},
-                ensure_ascii=False,
-            )
+            return tool_error(f"eastmoney request failed: {exc}")
 
         rejection = datacenter_rejection(payload)
         if rejection is not None:
-            return json.dumps(
-                {"ok": False, "error": f"eastmoney datacenter rejected the request: {rejection}"},
-                ensure_ascii=False,
-            )
+            return tool_error(f"eastmoney datacenter rejected the request: {rejection}")
         rows = _extract_rows(payload)
         records = [_normalize_record(row) for row in rows[:_MAX_RECORDS]]
 
-        return json.dumps(
+        return dump_market_result(
             {
                 "ok": True,
                 "market": "china_a",
@@ -270,5 +238,4 @@ class BlockTradesTool(BaseTool):
                     "records": records,
                 },
             },
-            ensure_ascii=False,
         )

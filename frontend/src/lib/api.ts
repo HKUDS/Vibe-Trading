@@ -1,5 +1,7 @@
+import { downloadBlob } from "@/lib/download";
 import i18n from "@/i18n";
 import { authHeaders, withAuthTicket } from "@/lib/apiAuth";
+import { fetchWithTimeout, RequestTimeoutError, REQUEST_TIMEOUT_MS } from "@/lib/apiTransport";
 import type {
   OptionsChainResponse,
   OptionsPayoffRequest,
@@ -13,9 +15,6 @@ import type {
 } from "@/components/desk/types";
 
 const BASE = "";
-const configuredTimeout = Number(import.meta.env.VITE_API_TIMEOUT_MS);
-const REQUEST_TIMEOUT_MS = Number.isFinite(configuredTimeout) && configuredTimeout > 0
-  ? configuredTimeout : 120_000;
 const METADATA_TIMEOUT_MS = Math.min(REQUEST_TIMEOUT_MS, 15_000);
 
 /** Bound both the connection and body read; never automatically replay writes. */
@@ -25,21 +24,13 @@ async function performRequest<T>(
   read: (response: Response) => Promise<T>,
   timeoutMs = REQUEST_TIMEOUT_MS,
 ): Promise<T> {
-  const controller = new AbortController();
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, timeoutMs);
-  const abort = () => controller.abort(options.signal?.reason);
-  if (options.signal?.aborted) abort();
-  else options.signal?.addEventListener("abort", abort, { once: true });
   try {
-    const response = await fetch(`${BASE}${path}`, { ...options, signal: controller.signal });
-    if (!response.ok) throw await errorFromResponse(response);
-    return await read(response);
+    return await fetchWithTimeout(`${BASE}${path}`, options, async (response) => {
+      if (!response.ok) throw await errorFromResponse(response);
+      return read(response);
+    }, timeoutMs);
   } catch (error) {
-    if (timedOut) {
+    if (error instanceof RequestTimeoutError) {
       const mutation = options.method && !["GET", "HEAD"].includes(options.method.toUpperCase());
       throw new ApiError(i18n.t(mutation ? "connection.requestTimeoutMutation" : "connection.requestTimeout"), 0, "request_timeout");
     }
@@ -48,20 +39,12 @@ async function performRequest<T>(
       throw new ApiError(i18n.t("connection.requestFailed"), 0, "network_error");
     }
     throw error;
-  } finally {
-    clearTimeout(timer);
-    options.signal?.removeEventListener("abort", abort);
   }
 }
 
 export async function downloadGeneratedReport(reportId: string, filename: string): Promise<void> {
   const blob = await performRequest(`/api/reports/${encodeURIComponent(reportId)}`, { headers: authHeaders() }, (response) => response.blob());
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadBlob(blob, filename, 1000);
 }
 
 export class ApiError extends Error {
@@ -1249,12 +1232,7 @@ export const api = {
         ? await publishedDeskReport(id, version)
         : await performRequest(`/api/desk/runs/${encodeURIComponent(id)}/report`, { headers: authHeaders() },
           (response) => response.blob());
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = "report.md";
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      downloadBlob(blob, "report.md", 1000);
     },
   },
 
@@ -2758,10 +2736,6 @@ export interface HaltLiveResponse {
   sentinel: string;
 }
 
-export interface LiveAuthorizeRequest {
-  broker: string;
-}
-
 export interface LiveAuthorizeResponse {
   broker: string;
   connector_profile: string;
@@ -2804,11 +2778,7 @@ export interface LiveRunnerLiveness {
   last_tick_age_seconds?: number | null;
 }
 
-export interface LiveBrokerAuthStatus {
-  broker: string;
-  oauth_token_present: boolean;
-  is_live_broker: boolean;
-  /** Optional during rolling upgrades from OAuth-only runtime responses. */
+interface BrokerConnectionStatus {
   profile_id?: string | null;
   transport?: string | null;
   connection_state?: string | null;
@@ -2823,20 +2793,14 @@ export interface LiveBrokerAuthStatus {
   error?: string | null;
 }
 
-export interface ConnectorVerifyResponse {
+export interface LiveBrokerAuthStatus extends BrokerConnectionStatus {
+  broker: string;
+  oauth_token_present: boolean;
+  is_live_broker: boolean;
+}
+
+export interface ConnectorVerifyResponse extends BrokerConnectionStatus {
   status?: string;
-  profile_id?: string | null;
-  transport?: string | null;
-  connection_state?: string | null;
-  configured?: boolean | null;
-  credential_source?: string | null;
-  sdk_installed?: boolean | null;
-  last_checked_at?: string | null;
-  environment_identity?: string | null;
-  readonly?: boolean | null;
-  capabilities?: string[] | null;
-  error_code?: string | null;
-  error?: string | null;
   [key: string]: unknown;
 }
 
@@ -2990,16 +2954,6 @@ export interface ThreadPage {
   has_more: boolean;
   /** Highest seq in the thread; the event stream continues live from it. */
   cursor: number;
-}
-
-export interface ToolTrailItem {
-  tool: string;
-  status: "running" | "ok" | "error";
-  arguments?: Record<string, string>;
-  elapsed_ms?: number;
-  preview?: string;
-  call_id?: string;
-  timestamp?: number;
 }
 
 export interface PaperPosition { symbol: string; qty: number; avg_cost: number | string }

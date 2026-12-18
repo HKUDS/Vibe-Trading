@@ -1,3 +1,4 @@
+import { downloadBlob } from "@/lib/download";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
@@ -19,17 +20,6 @@ function choices(text: string, emptyMessage: string): Array<string | number | bo
     try { return JSON.parse(token) as string | number | boolean | null; }
     catch { return token; }
   });
-}
-
-function saveBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function ResearchLab() {
@@ -214,7 +204,7 @@ export function ResearchLab() {
       const blob = job.report_sha256
         ? await api.downloadResearchLabReport(job.id, job.report_sha256)
         : new Blob([JSON.stringify(job.result, null, 2)], { type: "application/json" });
-      saveBlob(blob, `research-${job.id}.json`);
+      downloadBlob(blob, `research-${job.id}.json`, 1000);
       setError(null);
     } catch {
       setError(t("projects.changedEvidence"));
@@ -225,7 +215,7 @@ export function ResearchLab() {
     if (!job?.report_sha256) return;
     try {
       const blob = await api.downloadResearchLabAccounts(job.id, job.report_sha256, scenario);
-      saveBlob(blob, `research-${job.id}-accounts-${scenario}.csv`);
+      downloadBlob(blob, `research-${job.id}-accounts-${scenario}.csv`, 1000);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : t("researchLab.failed"));
@@ -236,7 +226,7 @@ export function ResearchLab() {
     if (!job || job.action !== "walk_forward") return;
     try {
       const blob = await api.downloadResearchLabOosEquity(job.id, job.report_sha256);
-      saveBlob(blob, `research-${job.id}-oos-equity.csv`);
+      downloadBlob(blob, `research-${job.id}-oos-equity.csv`, 1000);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : t("researchLab.failed"));
@@ -248,7 +238,7 @@ export function ResearchLab() {
     const id = job.id;
     try {
       const blob = await api.downloadResearchLabFoldSummary(id, job.report_sha256);
-      saveBlob(blob, `research-${id}-folds.csv`);
+      downloadBlob(blob, `research-${id}-folds.csv`, 1000);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : t("researchLab.failed"));

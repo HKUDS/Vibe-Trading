@@ -5,7 +5,7 @@ call these same functions. Zero duplication — one source of truth.
 
 Also hosts symbol -> market detection helpers shared by ``runner.py`` and
 ``composite.py``: ``_MARKET_PATTERNS``, ``_detect_market``,
-``_is_china_futures``, ``_detect_submarket``. Keep regex tables here so the
+``_is_china_futures``. Keep regex tables here so the
 truncated-duplicate routing bug (bare ``RB2410`` getting routed to
 GlobalFutures because composite.py used a suffix-only check) cannot recur.
 """
@@ -13,7 +13,7 @@ GlobalFutures because composite.py used a suffix-only check) cannot recur.
 from __future__ import annotations
 
 import re
-from typing import Dict, List
+from typing import Dict
 
 import pandas as pd
 
@@ -497,27 +497,6 @@ def _is_china_futures(code: str) -> bool:
         if product in _CN_FUTURES_PRODUCTS:
             return True
     return False
-
-
-def _detect_submarket(codes: List[str]) -> str:
-    """Detect US, HK, Canada, or UK from symbol suffixes.
-
-    Args:
-        codes: Instrument codes.
-
-    Returns:
-        ``"hk"`` for ``.HK``, ``"ca"`` for ``.TO``/``.V``, ``"uk"`` for
-        ``.L``, else ``"us"``.
-    """
-    for code in codes:
-        upper = code.upper()
-        if upper.endswith(".HK"):
-            return "hk"
-        if upper.endswith((".TO", ".V")):
-            return "ca"
-        if upper.endswith(".L"):
-            return "uk"
-    return "us"
 
 
 # ── Crypto: OKX tiered maintenance margin table (simplified) ──

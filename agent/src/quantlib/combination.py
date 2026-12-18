@@ -31,12 +31,11 @@ Rank IC is computed locally rather than by importing
 
 from __future__ import annotations
 
-from src.quantlib._panels import _numeric
-from src.quantlib._panels import _check_panel
+from src.quantlib._panels import _check_panel, _numeric, _positive_int
 import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass
-from numbers import Integral, Real
+from numbers import Real
 from typing import Any
 
 import numpy as np
@@ -72,11 +71,6 @@ class CombinationResult:
 
 
 # --- input guards (same shape as src/quantlib/neutralization.py) ---
-
-
-def _positive_int(value: Any, name: str, minimum: int = 1) -> None:
-    if isinstance(value, bool) or not isinstance(value, Integral) or value < minimum:
-        raise ValueError(f"{name} must be an integer >= {minimum}")
 
 
 def _ordered_union(labels: list[pd.Index]) -> pd.Index:

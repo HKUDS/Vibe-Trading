@@ -8,10 +8,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from backtest.validation import write_report_json
 from backtest.rebalance_notes import (
     compute_rebalance_notes,
     render_rebalance_notes_markdown,
-    write_rebalance_notes,
 )
 
 
@@ -100,7 +100,7 @@ def test_write_strict_json_and_markdown(tmp_path):
     notes = compute_rebalance_notes(pos)
 
     out = tmp_path / "nested" / "rebalance_notes.json"
-    payload = write_rebalance_notes(out, notes)
+    payload = write_report_json(out, notes)
 
     parsed = json.loads(out.read_text(encoding="utf-8"))
     assert parsed["summary"]["target_change_count"] == 1

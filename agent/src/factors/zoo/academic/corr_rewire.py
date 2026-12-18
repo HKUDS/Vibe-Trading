@@ -39,6 +39,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from src.factors.base import zscore
+
 __alpha_meta__ = {
     "id": "academic_corr_rewire",
     "nickname": "correlation-rewiring stability score",
@@ -147,15 +149,6 @@ def _rewiring_scores(
     return scores
 
 
-def _cross_sectional_zscore(df: pd.DataFrame) -> pd.DataFrame:
-    """Per-row z-score: (x - row_mean) / row_std; zero/NaN std rows -> NaN."""
-    mean = df.mean(axis=1, skipna=True)
-    std = df.std(axis=1, ddof=1, skipna=True)
-    centered = df.sub(mean, axis=0)
-    result = centered.div(std.where(std > 0), axis=0)
-    return result.replace([np.inf, -np.inf], np.nan)
-
-
 def compute(panel: dict[str, pd.DataFrame]) -> pd.DataFrame:
     """Return the cross-sectional z-scored negative correlation-rewiring score.
 
@@ -184,4 +177,4 @@ def compute(panel: dict[str, pd.DataFrame]) -> pd.DataFrame:
         min_peers=2,
     )
     rewiring = pd.DataFrame(scores, index=close.index, columns=close.columns)
-    return _cross_sectional_zscore(-rewiring)
+    return zscore(-rewiring)

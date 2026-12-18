@@ -1,4 +1,6 @@
 import { safeGet, safeRemove, safeSet } from "@/lib/storage";
+import i18n from "@/i18n";
+import { fetchWithTimeout, RequestTimeoutError } from "@/lib/apiTransport";
 
 const STORAGE_KEY = "vibe_trading_api_auth_key";
 
@@ -36,14 +38,21 @@ export function authHeaders(): Record<string, string> {
 export async function withAuthTicket(url: string): Promise<string> {
   const key = getApiAuthKey();
   if (!key) return url;
-  const res = await fetch("/auth/sse-ticket", {
-    method: "POST",
-    headers: authHeaders(),
-  });
-  if (!res.ok) {
-    throw new Error(`Failed to obtain SSE ticket (HTTP ${res.status})`);
+  let data: unknown;
+  try {
+    data = await fetchWithTimeout("/auth/sse-ticket", {
+      method: "POST",
+      headers: authHeaders(),
+    }, async (response) => {
+      if (!response.ok) {
+        throw new Error(`Failed to obtain SSE ticket (HTTP ${response.status})`);
+      }
+      return response.json();
+    });
+  } catch (error) {
+    if (error instanceof RequestTimeoutError) throw new Error(i18n.t("connection.requestTimeout"));
+    throw error;
   }
-  const data: unknown = await res.json();
   const ticket = (data as { ticket?: unknown } | null)?.ticket;
   if (typeof ticket !== "string" || !ticket) {
     throw new Error("SSE ticket response missing ticket");

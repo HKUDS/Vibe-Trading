@@ -51,7 +51,7 @@ def test_sa_lines_must_be_declared_in_brl() -> None:
 
 
 def test_runner_and_composite_use_the_b3_engine() -> None:
-    assert isinstance(_create_market_engine("yahoo", {}, ["PETR4.SA"]), BrazilEquityEngine)
+    assert isinstance(_create_market_engine({"source": "yahoo"}, ["PETR4.SA"]), BrazilEquityEngine)
     engines = _build_rule_engines({}, ["PETR4.SA", "VALE3.SA"])
     assert isinstance(engines["br_equity"], BrazilEquityEngine)
 

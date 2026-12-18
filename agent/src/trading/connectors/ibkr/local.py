@@ -7,12 +7,10 @@ endpoints directly, and exposes no order-placement method.
 
 from __future__ import annotations
 
-from src.trading.connectors._shared import save_private_config
 import itertools
 import json
 import math
 import re
-import socket
 import sys
 import threading
 from dataclasses import asdict, dataclass, replace
@@ -22,6 +20,8 @@ from types import ModuleType
 from typing import Any, Mapping
 
 from src.config.paths import get_runtime_root
+from src.trading.connectors._shared import _optional_text as _clean_optional_str
+from src.trading.connectors._shared import _obj_get, save_private_config, tcp_port_open
 
 CONFIG_FILENAME = "ibkr-local.json"
 
@@ -276,15 +276,6 @@ def scan_default_ports(timeout: float = 0.35) -> list[dict[str, Any]]:
     ]
 
 
-def tcp_port_open(host: str, port: int, timeout: float = 0.5) -> bool:
-    """Return whether a TCP socket accepts connections."""
-    try:
-        with socket.create_connection((host, int(port)), timeout=timeout):
-            return True
-    except OSError:
-        return False
-
-
 def get_account_snapshot(config: IBKRLocalConfig | None = None) -> dict[str, Any]:
     """Fetch account codes and account summary values."""
     cfg = config or load_config()
@@ -362,7 +353,6 @@ def get_open_orders(config: IBKRLocalConfig | None = None, *, include_executions
         return result
     finally:
         _pool.release()
-
 
 
 
@@ -762,12 +752,6 @@ def _sleep(ib: Any, seconds: float) -> None:
         ib.sleep(seconds)
 
 
-def _obj_get(obj: Any, name: str, default: Any = None) -> Any:
-    if obj is None:
-        return default
-    if isinstance(obj, Mapping):
-        return obj.get(name, default)
-    return getattr(obj, name, default)
 
 
 def _clean_market_data_type(value: Any) -> int:
@@ -790,13 +774,6 @@ def _clean_market_data_type(value: Any) -> int:
     if code not in MARKET_DATA_TYPES:
         raise ValueError(f"market_data_type must be one of {sorted(MARKET_DATA_TYPES)}")
     return code
-
-
-def _clean_optional_str(value: Any) -> str | None:
-    if value is None:
-        return None
-    text = str(value).strip()
-    return text or None
 
 
 def _account_value_to_dict(item: Any) -> dict[str, Any]:

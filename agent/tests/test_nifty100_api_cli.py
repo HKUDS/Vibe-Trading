@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from src.api import alpha_routes as api
+from src.config import dotenv
 from src.tools import build_registry
 from src.product.tool_policy import ToolPolicy
 from src.config.accessor import get_env_config
@@ -52,7 +53,7 @@ def no_network(monkeypatch):
 
     monkeypatch.setattr(requests, "get", reject)
     monkeypatch.setattr("src.market_data.fetch_market_data", reject)
-    monkeypatch.setattr(cli, "_load_cli_env", lambda: None)
+    monkeypatch.setattr(dotenv, "load_cli_env", lambda: None)
     monkeypatch.setattr(cli, "_console", None)
     monkeypatch.setattr(cli, "_stderr_console", None)
     api.ALPHA_BENCH_JOBS.clear()

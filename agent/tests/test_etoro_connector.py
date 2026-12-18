@@ -31,12 +31,11 @@ pytestmark = pytest.mark.unit
 
 
 @pytest.fixture(autouse=True)
-def _reset_etoro_client_factory() -> None:
-    from src.trading.connectors.etoro.instruments import reset_instrument_type_cache
+def _reset_etoro_client_factory(monkeypatch) -> None:
+    from src.trading.connectors.etoro import instruments
 
-    reset_instrument_type_cache()
+    monkeypatch.setattr(instruments, "_type_catalog_cache", None)
     yield
-    reset_instrument_type_cache()
     set_client_factory(None)
 
 

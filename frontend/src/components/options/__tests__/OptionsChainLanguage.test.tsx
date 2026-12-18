@@ -1,7 +1,7 @@
+import "@/tests/isolateAnalysisState";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import i18n from "@/i18n";
 import { api } from "@/lib/api";
-import { clearAnalysisState } from "@/hooks/useAnalysisState";
 import type { OptionsChainResponse } from "@/lib/options";
 import { OptionsChainTable } from "../OptionsChainTable";
 
@@ -16,7 +16,6 @@ const chain: OptionsChainResponse = {
 };
 
 beforeEach(async () => {
-  clearAnalysisState("options-chain");
   vi.resetAllMocks();
   await i18n.changeLanguage("en");
 });

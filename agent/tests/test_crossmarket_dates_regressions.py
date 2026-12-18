@@ -1,6 +1,6 @@
 import pandas as pd
 import pytest
-from backtest.correlation import compute_correlation_matrix
+from backtest.correlation import compute_correlation_analysis
 from backtest.regime import compute_regime_timeline
 
 
@@ -17,8 +17,8 @@ def test_correlation_aligns_local_calendar_dates_across_timezones(monkeypatch, t
     monkeypatch.setattr(
         "backtest.correlation._fetch_price_series", lambda *args: prices
     )
-    actual = compute_correlation_matrix(["A", "B"], days=30)
-    assert actual["matrix"] == [[1.0, 1.0], [1.0, 1.0]]
+    actual = compute_correlation_analysis(["A", "B"], days=30)
+    assert actual["correlation"]["matrix"] == [[1.0, 1.0], [1.0, 1.0]]
 
 
 def test_regime_uses_same_calendar_alignment(monkeypatch):

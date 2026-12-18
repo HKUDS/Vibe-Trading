@@ -201,7 +201,7 @@ class TestRouting:
     def test_single_market_india_routes_to_india_engine(self) -> None:
         from backtest.runner import _create_market_engine
 
-        engine = _create_market_engine("yahoo", {"initial_cash": 100_000}, ["RELIANCE.NS"])
+        engine = _create_market_engine({"source": "yahoo", "initial_cash": 100_000}, ["RELIANCE.NS"])
         assert isinstance(engine, IndiaEquityEngine)
 
     def test_cross_market_with_india_builds_india_subengine(self) -> None:

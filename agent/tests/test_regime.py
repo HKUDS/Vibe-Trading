@@ -20,6 +20,7 @@ from backtest.regime import (
     compute_regime_timeline,
     detect_regimes,
 )
+from src.config.accessor import reset_env_config
 
 
 def _returns_panel(blocks: list[np.ndarray]) -> pd.DataFrame:
@@ -253,7 +254,8 @@ def local_client(monkeypatch: pytest.MonkeyPatch):
     from fastapi.testclient import TestClient
 
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
-    monkeypatch.setattr(api_server, "_API_KEY", "")
+    monkeypatch.delenv("VIBE_TRADING_API_KEY", raising=False)
+    reset_env_config()
     return TestClient(api_server.app, client=("127.0.0.1", 50000))
 
 
@@ -290,7 +292,8 @@ def test_regime_route_requires_auth_for_remote_client(monkeypatch):
     import api_server
     from fastapi.testclient import TestClient
 
-    monkeypatch.setattr(api_server, "_API_KEY", "server-secret")
+    monkeypatch.setenv("API_AUTH_KEY", "server-secret")
+    reset_env_config()
     remote = TestClient(api_server.app, client=("203.0.113.9", 51000))
     resp = remote.get("/correlation/analysis", params={"codes": "AAPL,SPY"})
     assert resp.status_code == 401

@@ -101,7 +101,7 @@ def test_data_support_never_enables_unimplemented_execution_rules(codes):
     with pytest.raises(ValueError, match="Japanese backtest execution rules"):
         BacktestConfigSchema(codes=codes, start_date="2026-11-12", end_date="2026-11-13")
     with pytest.raises(ValueError, match="Japanese backtest execution rules"):
-        _create_market_engine("yahoo", {}, codes)
+        _create_market_engine({"source": "yahoo"}, codes)
 
 
 @pytest.mark.parametrize("declared,expected,basis", [(None, "HKD", "instrument_market_contract"), ("USD", "USD", "source_metadata")])

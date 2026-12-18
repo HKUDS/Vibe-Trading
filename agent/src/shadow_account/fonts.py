@@ -15,7 +15,6 @@ _NOTO_URL = (
     "NotoSansCJKsc-Regular.otf"
 )
 _FONT_NAME = "NotoSansCJKsc-Regular.otf"
-_FALLBACK_FAMILY = "DejaVu Sans"
 
 
 def fonts_dir() -> Path:

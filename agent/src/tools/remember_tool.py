@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+
 import json
 from typing import Any
 
+from src.tools.tool_errors import status_error as _error
 from src.agent.tools import BaseTool
 from src.memory import journal
 from src.memory.recall import mentioned_symbols, relevant_notes
@@ -179,7 +181,3 @@ class RememberTool(BaseTool):
 
 def _ok(message: str, **fields: Any) -> str:
     return json.dumps({"status": "ok", "message": message, **fields}, ensure_ascii=False)
-
-
-def _error(message: str) -> str:
-    return json.dumps({"status": "error", "error": message}, ensure_ascii=False)

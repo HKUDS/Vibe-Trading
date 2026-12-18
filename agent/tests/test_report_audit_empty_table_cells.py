@@ -29,3 +29,8 @@ def test_extract_data_points_empty_mid_cell_uses_correct_quarter() -> None:
     assert points["Revenue · Q1"] == 100.0
     assert points["Net Income · Q2"] == 25.0
     assert "Net Income · Q1" not in points
+
+
+def test_escaped_pipe_in_a_label_preserves_the_quarter() -> None:
+    rows = _parse_md_tables(["|Metric|Q1|Q2|", "|---|---|---|", r"|East\|West||25M|"])
+    assert [row[:3] for row in rows] == [("East|West", "Q2", 25.0)]

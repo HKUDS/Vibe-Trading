@@ -23,14 +23,12 @@ from urllib.request import getproxies
 from src.trading.order_terms import order_terms_error, write_profile_error
 from src.config.paths import get_runtime_root
 from src.trading.crypto_reads import valid_bars, valid_price, valid_spot_quote, valid_ticker_time
+from src.trading.connectors._shared import build_connector_config, override_payload, _as_iter, _obj_get
 from src.trading.connectors.binance.shaping import (
-    as_iter as _as_iter,
     nonzero_balances as _nonzero_balances,
     normalize_symbol,
-    obj_get as _obj_get,
     ohlcv_to_dict as _ohlcv_to_dict,
     order_to_dict as _order_to_dict,
-    to_float as _to_float,
     trade_to_dict as _trade_to_dict,
 )
 from src.trading.connectors.binance.usdm import (
@@ -39,6 +37,8 @@ from src.trading.connectors.binance.usdm import (
     assert_exchange_endpoints,
     read_account_observation,
 )
+from src.utils.json_values import finite_float
+from src.utils.numeric import optional_float
 
 CONFIG_FILENAME = "binance.json"
 
@@ -126,19 +126,14 @@ class BinanceConfig:
         testnet_host: str | None = None,
     ) -> "BinanceConfig":
         """Return a copy with CLI/tool overrides applied."""
-        payload = asdict(self)
-        if api_key is not None:
-            payload["api_key"] = api_key
-        if api_secret is not None:
-            payload["api_secret"] = api_secret
-        if profile is not None:
-            payload["profile"] = profile
-        if market_type is not None:
-            payload["market_type"] = market_type
-        if observation_absolute_tolerance is not None:
-            payload["observation_absolute_tolerance"] = observation_absolute_tolerance
-        if testnet_host is not None:
-            payload["testnet_host"] = testnet_host
+        payload = override_payload(self,
+            api_key=api_key,
+            api_secret=api_secret,
+            profile=profile,
+            market_type=market_type,
+            observation_absolute_tolerance=observation_absolute_tolerance,
+            testnet_host=testnet_host,
+        )
         return BinanceConfig.from_mapping(payload)
 
     @property
@@ -173,13 +168,9 @@ def build_config(profile_config: Mapping[str, Any] | None = None, overrides: Map
     ``profile`` intent; CLI/tool overrides win last.
 
     """
-    base = asdict(load_config())
-    for key, value in dict(profile_config or {}).items():
-        if value is not None:
-            base[key] = value
-    cfg = BinanceConfig.from_mapping(base)
-    clean = {k: v for k, v in dict(overrides or {}).items() if k in _OVERRIDE_KEYS and v not in (None, "")}
-    return cfg.with_overrides(**clean) if clean else cfg
+    return build_connector_config(
+        load_config(), BinanceConfig.from_mapping, _OVERRIDE_KEYS, profile_config, overrides
+    )
 
 
 def config_path() -> Path:
@@ -285,7 +276,7 @@ def _spot_balances(balance, exchange):
             raise BinanceConfigError("Ambiguous Binance asset identity. Refresh the spot account.")
         seen.add(asset)
         for key, normalized in (("free", "free"), ("locked", "used")):
-            amount = _to_float(row.get(key))
+            amount = optional_float(row.get(key))
             if (isinstance(row.get(key), bool) or amount is None or not math.isfinite(amount)
                     or amount < 0 or amount != _obj_get(assets[asset], normalized)):
                 raise BinanceConfigError("Binance balance differs from the original account response.")
@@ -386,7 +377,7 @@ def get_positions(config: BinanceConfig | None = None) -> dict[str, Any]:
                 raise BinanceConfigError("Incomplete Binance Simple Earn Flexible book. Check the account.")
             for item in items:
                 asset = str(_obj_get(item, "asset", "")).strip().upper()
-                quantity = _to_float(_obj_get(item, "totalAmount"))
+                quantity = optional_float(_obj_get(item, "totalAmount"))
                 if not asset or not valid_price(quantity) or f"LD{asset}" in earn_wrappers:
                     raise BinanceConfigError("Invalid or repeated Binance Simple Earn balance.")
                 earn_wrappers.add(f"LD{asset}")
@@ -713,11 +704,12 @@ def place_order(
         config: Connector config; falls back to the saved config when ``None``.
         symbol: Trading pair in any accepted form (normalized to ``BASE/QUOTE``).
         side: ``"buy"`` or ``"sell"``.
-        quantity: Base-asset amount. Mutually exclusive with ``notional``.
-        notional: Quote-asset spend (market orders only). Mutually exclusive
-            with ``quantity``.
+        quantity: Finite positive base-asset amount. Mutually exclusive with
+            ``notional``.
+        notional: Finite positive quote-asset spend (market orders only).
+            Mutually exclusive with ``quantity``.
         order_type: ``"market"`` or ``"limit"``.
-        limit_price: Required when ``order_type`` is ``"limit"``.
+        limit_price: Finite positive price, required for ``"limit"`` orders.
         time_in_force: Explicit gtc, ioc or fok for limits.
 
     Returns:
@@ -749,11 +741,11 @@ def place_order(
     if qty_given == notional_given:
         return {"status": "error", "error": "provide exactly one of 'quantity' or 'notional'."}
 
-    qty_value = _to_float(quantity) if qty_given else None
-    notional_value = _to_float(notional) if notional_given else None
-    if qty_given and not valid_price(quantity):
+    qty_value = finite_float(quantity) if qty_given else None
+    notional_value = finite_float(notional) if notional_given else None
+    if qty_given and (isinstance(quantity, bool) or qty_value is None or qty_value <= 0):
         return {"status": "error", "error": "quantity must be a positive number."}
-    if notional_given and not valid_price(notional):
+    if notional_given and (isinstance(notional, bool) or notional_value is None or notional_value <= 0):
         return {"status": "error", "error": "notional must be a positive number."}
 
     error = order_terms_error("binance", cfg.profile, order_type, limit_price, time_in_force)
@@ -763,8 +755,8 @@ def place_order(
     if type_clean == "limit":
         if notional_given:
             return {"status": "error", "error": "limit orders require 'quantity', not 'notional'."}
-        price_value = _to_float(limit_price)
-        if not valid_price(limit_price):
+        price_value = finite_float(limit_price)
+        if isinstance(limit_price, bool) or price_value is None or price_value <= 0:
             return {"status": "error", "error": "limit orders require a positive 'limit_price'."}
     else:
         price_value = None

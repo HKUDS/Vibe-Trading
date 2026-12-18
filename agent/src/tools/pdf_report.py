@@ -11,6 +11,7 @@ from itertools import groupby
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from src.utils.markdown_tables import split_pipe_row
 
 
 @lru_cache(maxsize=1)
@@ -222,10 +223,10 @@ def render_markdown_pdf(content: str, target: Path) -> None:
         if not line:
             continue
         if line.startswith("|") and position < len(lines) and re.fullmatch(r"[| :\-]+", lines[position].strip()):
-            rows = [[part.strip() for part in line.strip("|").split("|")]]
+            rows = [split_pipe_row(line) or [""]]
             position += 1
             while position < len(lines) and lines[position].strip().startswith("|"):
-                rows.append([part.strip() for part in lines[position].strip().strip("|").split("|")])
+                rows.append(split_pipe_row(lines[position]))
                 position += 1
             columns = max(map(len, rows))
             table = Table([[_paragraph(inline(value), cell, family) for value in row + [""] * (columns - len(row))]

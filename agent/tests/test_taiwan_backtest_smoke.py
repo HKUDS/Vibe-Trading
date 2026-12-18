@@ -78,7 +78,7 @@ def _config(code: str) -> dict:
 
 def _run(code: str, weights: list[float], run_dir: Path) -> TaiwanEquityEngine:
     config = _config(code)
-    engine = _create_market_engine("auto", config, [code])
+    engine = _create_market_engine(config, [code])
     assert isinstance(engine, TaiwanEquityEngine), type(engine)
     engine.run_backtest(config, _FakeLoader(code), _WeightSignal(code, weights), run_dir)
     return engine
@@ -86,7 +86,7 @@ def _run(code: str, weights: list[float], run_dir: Path) -> TaiwanEquityEngine:
 
 @pytest.mark.parametrize("code", _CODES)
 def test_taiwan_symbol_runs_on_the_taiwan_engine_and_settles_in_twd(code: str) -> None:
-    engine = _create_market_engine("auto", {"initial_cash": 10_000_000}, [code])
+    engine = _create_market_engine({"source": "auto", "initial_cash": 10_000_000}, [code])
 
     assert isinstance(engine, TaiwanEquityEngine)
     assert code_currency(code) == "TWD"

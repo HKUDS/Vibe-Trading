@@ -188,11 +188,11 @@ class TestRegistryBinding:
     def test_filtered_registry_and_loop_keep_the_bound_handle(self) -> None:
         from types import SimpleNamespace
         from src.agent.runtime import AgentRuntime
-        from src.tools import build_filtered_registry
+        from src.tools import build_swarm_registry
         from src.tools.background_tools import BackgroundScope
 
         handle = BackgroundManager(scope=BackgroundScope(owner_id="filtered-owner"))
-        registry = build_filtered_registry(["background_run", "check_background"],
+        registry = build_swarm_registry(["background_run", "check_background"],
                                            include_shell_tools=True, background_manager=handle, policy=ToolPolicy.from_config(get_env_config()))
         assert registry.background.scope == handle.scope
         assert registry.background is registry.get("check_background").background

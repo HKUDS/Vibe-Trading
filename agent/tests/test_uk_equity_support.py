@@ -14,7 +14,7 @@ import pandas as pd
 import pytest
 
 from backtest.engines.global_equity import GlobalEquityEngine
-from backtest.engines._market_hooks import _detect_market, _detect_submarket, code_currency
+from backtest.engines._market_hooks import _detect_market, code_currency
 from backtest.loaders.base import (
     is_lse_symbol,
     normalize_lse_quote_currency,
@@ -48,15 +48,6 @@ class TestUKMarketClassification:
     def test_lowercase_classifies_as_uk_equity(self) -> None:
         assert _detect_market("shel.l") == "uk_equity"
 
-    def test_submarket_detects_uk(self) -> None:
-        assert _detect_submarket(["VOD.L", "SHEL.L"]) == "uk"
-        assert _detect_submarket(["BARC.L"]) == "uk"
-
-    def test_submarket_still_detects_other_markets(self) -> None:
-        assert _detect_submarket(["AAPL.US"]) == "us"
-        assert _detect_submarket(["TD.TO"]) == "ca"
-        assert _detect_submarket(["700.HK"]) == "hk"
-
 
 class TestUKSettlementContract:
     def test_lse_settles_in_gbp(self) -> None:
@@ -87,11 +78,11 @@ class TestUKFallbackChain:
 
 class TestUKBacktestRouting:
     def test_lse_engine_is_global_equity(self) -> None:
-        engine = _create_market_engine("yahoo", {"initial_cash": 100_000}, ["VOD.L"])
+        engine = _create_market_engine({"source": "yahoo", "initial_cash": 100_000}, ["VOD.L"])
         assert isinstance(engine, GlobalEquityEngine)
 
     def test_lse_engine_gets_uk_submarket(self) -> None:
-        engine = _create_market_engine("yahoo", {"initial_cash": 100_000}, ["VOD.L"])
+        engine = _create_market_engine({"source": "yahoo", "initial_cash": 100_000}, ["VOD.L"])
         assert engine.market == "uk"
 
     def test_auto_source_lse_engine_is_global_equity(self) -> None:
@@ -99,12 +90,12 @@ class TestUKBacktestRouting:
         # must land on GlobalEquity, never CryptoEngine (the silent wrong
         # routing a uk_equity gap used to produce).
         assert _MARKET_TO_SOURCE["uk_equity"] == "yahoo"
-        engine = _create_market_engine("auto", {"initial_cash": 100_000}, ["SHEL.L"])
+        engine = _create_market_engine({"source": "auto", "initial_cash": 100_000}, ["SHEL.L"])
         assert isinstance(engine, GlobalEquityEngine)
         assert engine.market == "uk"
 
     def test_other_lse_name_engine_is_global_equity(self) -> None:
-        engine = _create_market_engine("auto", {"initial_cash": 100_000}, ["BARC.L"])
+        engine = _create_market_engine({"source": "auto", "initial_cash": 100_000}, ["BARC.L"])
         assert isinstance(engine, GlobalEquityEngine)
         assert engine.market == "uk"
 

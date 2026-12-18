@@ -40,10 +40,10 @@ def test_two_hosts_one_claim_and_stale_recovery(home):
     runtime.snapshot()
     now = runtime._now()
     with ThreadPoolExecutor(2) as pool:
-        batches = list(pool.map(lambda host: runtime._claim(host, "worker", "paper", now), ["a", "b"]))
+        batches = list(pool.map(lambda host: runtime._claim(host, "paper", now), ["a", "b"]))
     assert [r["id"] for batch in batches for r in batch] == [key]
-    assert not runtime._claim("third", "worker", "paper", now + 1)
-    assert runtime._claim("third", "worker", "paper", now + runtime.LEASE + 1)[0]["id"] == key
+    assert not runtime._claim("third", "paper", now + 1)
+    assert runtime._claim("third", "paper", now + runtime.LEASE + 1)[0]["id"] == key
     assert not runtime.snapshot(manual)["tasks"][0]["enabled"]
 
 
@@ -51,20 +51,20 @@ def test_paper_worker_actual_catchup_pause_and_manual(home):
     key = account(home)
     w = runtime.Worker("worker")
     w._plan()
-    runtime._work(w.owner, w.mode, "paper")
+    runtime._work(w.owner, "paper")
     task = runtime.snapshot(key)["tasks"][0]
     assert task["history"][0]["outcome"] == "settled"
     assert task["details"]["last_success"]
     assert task["history"][0]["calls"] == 0
     assert task["due"] > runtime._now()
-    assert not runtime._claim("second", "api", "paper", runtime._now())
+    assert not runtime._claim("second", "paper", runtime._now())
     draft = proposals.propose_control(key, "pause")
     assert runtime.snapshot(key)["tasks"][0]["enabled"]
     proposals.commit_proposal(draft["proposal_id"])
     assert not runtime.snapshot(key)["tasks"][0]["enabled"]
     runtime.control(key, "check")
     runtime.control(key, "check")
-    runtime._work(w.owner, w.mode, "paper")
+    runtime._work(w.owner, "paper")
     task = runtime.snapshot(key)["tasks"][0]
     assert not task["enabled"] and len(task["history"]) == 2
     assert task["history"][0]["outcome"] == "no_change"
@@ -98,13 +98,13 @@ def test_thesis_retry_and_duplicate_protection(home, monkeypatch):
     w = runtime.Worker("worker")
     w._plan()
     monkeypatch.setattr(theses, "fetch_closes", lambda *a: ([], "missing"))
-    runtime._work(w.owner, w.mode, "thesis")
+    runtime._work(w.owner, "thesis")
     assert runtime.snapshot(key)["tasks"][0]["history"][0]["outcome"] == "pending"
     monkeypatch.setattr(
         theses, "fetch_closes", lambda *a: ([(theses.add_months(opening.date(), m), 101) for m in [1, 3, 6]], "fixture")
     )
     runtime.control(key, "check")
-    runtime._work(w.owner, w.mode, "thesis")
+    runtime._work(w.owner, "thesis")
     item = runtime.snapshot(key)["tasks"][0]
     assert len(item["details"]["reviews"]) == 3 and item["due"] is None
     assert not theses.review_theses(store, thesis.symbol, today=datetime.now(UTC).date())
@@ -212,12 +212,12 @@ def test_one_off_check_survives_host_loss_without_resuming(home):
     key = account(home, automatic=False)
     runtime.Worker("worker")._plan()
     runtime.control(key, "check")
-    assert runtime._claim("lost", "worker", "paper", runtime._now() - runtime.LEASE - 1)
-    runtime._work("replacement", "api", "paper")
+    assert runtime._claim("lost", "paper", runtime._now() - runtime.LEASE - 1)
+    runtime._work("replacement", "paper")
     task = runtime.snapshot(key)["tasks"][0]
     assert task["history"][0]["outcome"] == "settled"
     assert not task["enabled"] and not task["queued"]
-    assert not runtime._claim("next", "api", "paper", runtime._now() + 86400)
+    assert not runtime._claim("next", "paper", runtime._now() + 86400)
 
 
 def test_agent_creation_respects_tracking_choice(home):

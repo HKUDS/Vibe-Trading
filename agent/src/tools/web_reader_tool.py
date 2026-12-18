@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 import requests
 
+from src.tools.tool_errors import status_error
 from src.kernel.progress import emit_progress
 from src.data_gateway.reads import managed_reader, public_data_read
 from src.agent.tools import BaseTool
@@ -79,7 +80,7 @@ def read_url(url: str, no_cache: bool = False) -> str:
     target_url = url.strip()
     allowed, error = _url_allowed(target_url)
     if not allowed:
-        return json.dumps({"status": "error", "error": error}, ensure_ascii=False)
+        return status_error(error)
 
     try:
         headers = {"Accept": "text/markdown"}
@@ -97,10 +98,7 @@ def read_url(url: str, no_cache: bool = False) -> str:
         emit_progress("parsing", message="extracting markdown")
         if resp.status_code != 200:
             logger.warning("read_url upstream HTTP %s: %s", resp.status_code, resp.text[:500])
-            return json.dumps({
-                "status": "error",
-                "error": f"remote reader returned HTTP {resp.status_code}: {resp.text[:500]}",
-            }, ensure_ascii=False)
+            return status_error(f"remote reader returned HTTP {resp.status_code}: {resp.text[:500]}")
 
         text = resp.text
         title = ""
@@ -125,13 +123,10 @@ def read_url(url: str, no_cache: bool = False) -> str:
         return json.dumps(result, ensure_ascii=False)
 
     except requests.Timeout:
-        return json.dumps({"status": "error", "error": f"Request timed out ({_TIMEOUT}s)"}, ensure_ascii=False)
+        return status_error(f"Request timed out ({_TIMEOUT}s)")
     except Exception as exc:
         logger.warning("read_url request failed: %s", exc)
-        return json.dumps(
-            {"status": "error", "error": f"remote reader request failed: {exc}"},
-            ensure_ascii=False,
-        )
+        return status_error(f"remote reader request failed: {exc}")
 
 
 class WebReaderTool(BaseTool):
@@ -173,5 +168,5 @@ class WebReaderTool(BaseTool):
         try:
             no_cache = boolean_argument(kwargs.get("no_cache", False), field="no_cache")
         except ValueError as exc:
-            return json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False)
+            return status_error(str(exc))
         return read_url(kwargs["url"], no_cache=no_cache)

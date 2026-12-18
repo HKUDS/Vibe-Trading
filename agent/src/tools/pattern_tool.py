@@ -6,6 +6,7 @@ Can be called before coding (to inform strategy design) or after backtest (to an
 
 from __future__ import annotations
 
+from src.tools.tool_errors import status_error
 from src.tools.path_utils import FileRoots
 
 import json
@@ -344,30 +345,24 @@ def run_pattern(run_dir: str, patterns: str = "all", window: int = 10, *, roots:
     try:
         run_path = safe_run_dir(run_dir, roots=roots)
     except ValueError as exc:
-        return json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False)
+        return status_error(str(exc))
 
     arts = run_path / "artifacts"
     ohlcv_files = list(arts.glob("ohlcv_*.csv"))
     if not ohlcv_files:
-        return json.dumps({"status": "error", "error": "No OHLCV data found; run backtest first"}, ensure_ascii=False)
+        return status_error("No OHLCV data found; run backtest first")
 
     if patterns == "all":
         selected = list(_PATTERN_FUNCS.keys())
     else:
         selected = [p.strip() for p in patterns.split(",") if p.strip() in _PATTERN_FUNCS]
         if not selected:
-            return json.dumps({"status": "error", "error": f"Invalid pattern name(s). Available: {', '.join(_PATTERN_FUNCS.keys())}"}, ensure_ascii=False)
+            return status_error(f"Invalid pattern name(s). Available: {', '.join(_PATTERN_FUNCS.keys())}")
 
     if window < 1:
-        return json.dumps(
-            {"status": "error", "error": f"window must be >= 1, got {window}"},
-            ensure_ascii=False,
-        )
+        return status_error(f"window must be >= 1, got {window}")
     if "trend_slope" in selected and window < 2:
-        return json.dumps(
-            {"status": "error", "error": f"window must be >= 2 for trend_slope, got {window}"},
-            ensure_ascii=False,
-        )
+        return status_error(f"window must be >= 2 for trend_slope, got {window}")
 
     results: Dict[str, Any] = {}
     for f in ohlcv_files:
@@ -389,10 +384,7 @@ def run_pattern(run_dir: str, patterns: str = "all", window: int = 10, *, roots:
             allow_nan=False,
         )
     except ValueError as exc:
-        return json.dumps(
-            {"status": "error", "error": f"non-serializable numeric result: {exc}"},
-            ensure_ascii=False,
-        )
+        return status_error(f"non-serializable numeric result: {exc}")
 
 
 class PatternTool(FileBoundTool, BaseTool):
@@ -422,7 +414,7 @@ class PatternTool(FileBoundTool, BaseTool):
         """
         run_dir = kwargs.get("run_dir")
         if not isinstance(run_dir, str) or not run_dir.strip():
-            return json.dumps({"status": "error", "error": "run_dir is required"}, ensure_ascii=False)
+            return status_error("run_dir is required")
 
         patterns = kwargs.get("patterns")
         if patterns is None or patterns == "":
@@ -430,10 +422,7 @@ class PatternTool(FileBoundTool, BaseTool):
         elif isinstance(patterns, (list, tuple)):
             patterns = ",".join(str(p) for p in patterns)
         elif not isinstance(patterns, str):
-            return json.dumps(
-                {"status": "error", "error": "patterns must be a string or a list of names"},
-                ensure_ascii=False,
-            )
+            return status_error("patterns must be a string or a list of names")
 
         window_raw = kwargs.get("window")
         if window_raw is None or window_raw == "":
@@ -446,8 +435,5 @@ class PatternTool(FileBoundTool, BaseTool):
                     raise ValueError
                 window = int(window_raw)
             except (TypeError, ValueError, OverflowError):
-                return json.dumps(
-                    {"status": "error", "error": f"window must be an integer, got {window_raw!r}"},
-                    ensure_ascii=False,
-                )
+                return status_error(f"window must be an integer, got {window_raw!r}")
         return run_pattern(run_dir=run_dir, patterns=patterns, window=window, roots=self.roots)

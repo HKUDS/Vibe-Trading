@@ -7,7 +7,14 @@ and apply any configured UID pin. The flag is not a broker identity receipt.
 
 from __future__ import annotations
 
-from src.trading.connectors._shared import save_private_config
+from src.trading.connectors._shared import (
+    save_private_config,
+    build_connector_config,
+    override_payload,
+    _as_iter,
+    _first,
+    _obj_get,
+)
 import json
 import math
 import re
@@ -100,19 +107,14 @@ class OKXConfig:
         expected_uid: str | None = None,
     ) -> "OKXConfig":
         """Return a copy with CLI/tool overrides applied."""
-        payload = asdict(self)
-        if api_key is not None:
-            payload["api_key"] = api_key
-        if api_secret is not None:
-            payload["api_secret"] = api_secret
-        if passphrase is not None:
-            payload["passphrase"] = passphrase
-        if profile is not None:
-            payload["profile"] = profile
-        if host is not None:
-            payload["host"] = host
-        if expected_uid is not None:
-            payload["expected_uid"] = expected_uid
+        payload = override_payload(self,
+            api_key=api_key,
+            api_secret=api_secret,
+            passphrase=passphrase,
+            profile=profile,
+            host=host,
+            expected_uid=expected_uid,
+        )
         return OKXConfig.from_mapping(payload)
 
     @property
@@ -137,11 +139,9 @@ _OVERRIDE_KEYS = ("api_key", "api_secret", "passphrase", "profile", "expected_ui
 
 def build_config(profile_config: Mapping[str, Any] | None = None, overrides: Mapping[str, Any] | None = None) -> "OKXConfig":
     """Resolve config: saved file ← profile defaults ← CLI overrides."""
-    base = asdict(load_config())
-    for key, value in dict(profile_config or {}).items():
-        if value is not None:
-            base[key] = value
-    cfg = OKXConfig.from_mapping(base)
+    cfg = build_connector_config(
+        load_config(), OKXConfig.from_mapping, _OVERRIDE_KEYS, profile_config, None
+    )
     clean = {k: v for k, v in dict(overrides or {}).items() if k in _OVERRIDE_KEYS and v not in (None, "")}
     if cfg.expected_uid and clean.get("expected_uid", cfg.expected_uid) != cfg.expected_uid:
         raise OKXConfigError("Account selection differs from the saved OKX UID. Check the connection.")
@@ -861,30 +861,6 @@ def _public_config(cfg: OKXConfig) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Defensive field extraction (python-okx returns ``{"code":"0","data":[...]}``)
 # ---------------------------------------------------------------------------
-
-
-def _as_iter(value: Any) -> list[Any]:
-    if value is None:
-        return []
-    if isinstance(value, (list, tuple)):
-        return list(value)
-    return [value]
-
-
-def _obj_get(obj: Any, name: str, default: Any = None) -> Any:
-    if obj is None:
-        return default
-    if isinstance(obj, Mapping):
-        return obj.get(name, default)
-    return getattr(obj, name, default)
-
-
-def _first(obj: Any, names: tuple[str, ...], default: Any = None) -> Any:
-    for name in names:
-        value = _obj_get(obj, name, None)
-        if value is not None:
-            return value
-    return default
 
 
 def _finite(value):

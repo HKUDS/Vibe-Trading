@@ -172,14 +172,8 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def _safe_error(exc: BaseException) -> str:
-    """Sanitised user-facing error string for unexpected exceptions.
-
-    Always returns a fixed phrase — never echoes the exception message or
-    type, both of which can include filesystem paths, credentials, or stack
-    frame snippets. Callers should ``logger.exception`` BEFORE invoking this.
-    """
-    return "internal error; see server logs"
+# Keep exception details in server logs only.
+_INTERNAL_ERROR = "internal error; see server logs"
 
 
 def _prune_old_jobs() -> None:
@@ -327,13 +321,13 @@ def _run_bench_blocking(job_id: str, zoo: str, universe: str, period: str, top: 
             only=[alpha_id] if alpha_id else None,
             **({"costs": costs} if costs is not None else {}),
         )
-    except Exception as exc:  # noqa: BLE001 — worker must never crash the loop
+    except Exception:  # noqa: BLE001 — worker must never crash the loop
         logger.exception("alpha bench worker crashed (job=%s)", job_id)
         with _JOBS_LOCK:
             job = ALPHA_BENCH_JOBS.get(job_id)
             if job is not None:
                 job["status"] = "error"
-                job["error"] = _safe_error(exc)
+                job["error"] = _INTERNAL_ERROR
                 job["_finished_at"] = time.time()
         return
 
@@ -382,13 +376,13 @@ def _run_compare_blocking(
             on_progress=_make_progress_cb(job_id, ALPHA_COMPARE_JOBS),
             on_stage=_stage_callback(job_id, ALPHA_COMPARE_JOBS),
         )
-    except Exception as exc:  # noqa: BLE001 — worker must never crash the loop
+    except Exception:  # noqa: BLE001 — worker must never crash the loop
         logger.exception("alpha compare worker crashed (job=%s)", job_id)
         with _JOBS_LOCK:
             job = ALPHA_COMPARE_JOBS.get(job_id)
             if job is not None:
                 job["status"] = "error"
-                job["error"] = _safe_error(exc)
+                job["error"] = _INTERNAL_ERROR
                 job["_finished_at"] = time.time()
         return
 
@@ -503,9 +497,9 @@ def register_alpha_routes(
         registry = get_default_registry()
         try:
             ids = registry.list(zoo=zoo, theme=theme, universe=universe)
-        except Exception as exc:  # noqa: BLE001
+        except Exception:  # noqa: BLE001
             logger.exception("registry.list failed")
-            raise HTTPException(status_code=500, detail=_safe_error(exc))
+            raise HTTPException(status_code=500, detail=_INTERNAL_ERROR)
 
         total = len(ids)
         sliced = ids[:limit]
@@ -692,7 +686,7 @@ def register_alpha_routes(
                         job = ALPHA_BENCH_JOBS.get(job_id)
                         if job is not None and job["status"] not in ("done", "error"):
                             job["status"] = "error"
-                            job["error"] = "internal error; see server logs"
+                            job["error"] = _INTERNAL_ERROR
                             job["_finished_at"] = time.time()
 
         task = asyncio.create_task(_runner())
@@ -787,7 +781,7 @@ def register_alpha_routes(
                         job = ALPHA_COMPARE_JOBS.get(job_id)
                         if job is not None and job["status"] not in ("done", "error"):
                             job["status"] = "error"
-                            job["error"] = "internal error; see server logs"
+                            job["error"] = _INTERNAL_ERROR
                             job["_finished_at"] = time.time()
 
         task = asyncio.create_task(_runner())

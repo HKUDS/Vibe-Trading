@@ -7,16 +7,12 @@ from itertools import count
 from pathlib import Path
 from typing import Any
 
-from rich.console import Console
 from rich.text import Text
 
 from cli.commands.common import _dispatch_slash
 from cli.theme import get_console
 
 
-def _resolve_console() -> Console:
-    """Return the shared CLI console."""
-    return get_console()
 
 
 def cmd_history(ctx: Any = None, *args: str) -> int:  # noqa: ARG001
@@ -29,7 +25,7 @@ def cmd_history(ctx: Any = None, *args: str) -> int:  # noqa: ARG001
     Returns:
         Zero after listing sessions, or one if the history handler raises an exception.
     """
-    console = _resolve_console()
+    console = get_console()
     if args:
         console.print(Text("Usage: /history", style="bold red"))
         return 1
@@ -54,7 +50,7 @@ def cmd_search(ctx: Any = None, *args: str) -> int:  # noqa: ARG001
         Zero after displaying matches or reporting an empty result, or one for a missing query or a
         search error.
     """
-    console = _resolve_console()
+    console = get_console()
     if not args:
         console.print(Text("Usage: /search <query>", style="bold red"))
         return 1
@@ -96,7 +92,7 @@ def cmd_export(ctx: Any = None, *args: str) -> int:
     """
     from cli.main import _session_store
 
-    console = _resolve_console()
+    console = get_console()
     if args not in (("md",), ("json",)):
         console.print(Text("Usage: /export md or /export json", style="bold red"))
         return 1
@@ -150,7 +146,7 @@ def cmd_fork(ctx: Any = None, *args: str) -> int:
     Returns:
         Zero on successful fork, or one for missing inputs or a failed fork.
     """
-    console = _resolve_console()
+    console = get_console()
     session_id = getattr(ctx, "session_id", None)
     if not session_id or not args:
         console.print(Text("Usage: /fork <turn-id> [title]", style="bold red"))

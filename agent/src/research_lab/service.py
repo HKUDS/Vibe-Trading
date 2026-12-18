@@ -17,7 +17,8 @@ from pathlib import Path
 from typing import Any
 
 from src.config.paths import get_runs_dir
-from src.research_lab.execution import constructor_defaults, digest, source_run
+from src.research_lab.execution import constructor_defaults, source_run
+from src.utils.file_hash import file_sha256
 from src.research_lab.models import REQUEST_MODELS, SharedPaperRequest
 from src.research_lab.provenance import evidence_json, check_source_card, check_study_files, checked_inputs, matches_report, request_hash, study_inputs
 from src.utils.process import pid_is_running
@@ -86,7 +87,7 @@ def catalog() -> dict:
                 row = {
                     "id": root.name,
                     **({"daily_cash": True} if config.get("cash_execution") else {}),
-                    "source_card_sha256": digest(card) if card.is_file() else None,
+                    "source_card_sha256": file_sha256(card) if card.is_file() else None,
                     "codes": codes,
                     "start_date": config.get("start_date"),
                     "end_date": config.get("end_date"),

@@ -6,13 +6,12 @@ production paths on the same host. Each environment needs its own user key.
 
 from __future__ import annotations
 
-from src.trading.connectors._shared import save_private_config
 import json
 import logging
 import re
 import time
 import uuid
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -20,6 +19,7 @@ import requests
 
 from src.config.accessor import get_env_config
 from src.config.paths import get_runtime_root
+from src.trading.connectors._shared import build_connector_config, override_payload, save_private_config
 
 logger = logging.getLogger(__name__)
 
@@ -97,13 +97,7 @@ class EtoroConfig:
         profile: str | None = None,
     ) -> "EtoroConfig":
         """Return a copy with CLI/tool overrides applied."""
-        payload = asdict(self)
-        if api_key is not None:
-            payload["api_key"] = api_key
-        if user_key is not None:
-            payload["user_key"] = user_key
-        if profile is not None:
-            payload["profile"] = profile
+        payload = override_payload(self, api_key=api_key, user_key=user_key, profile=profile)
         return EtoroConfig.from_mapping(payload)
 
     @property
@@ -120,6 +114,18 @@ class EtoroConfig:
 _OVERRIDE_KEYS = ("api_key", "user_key", "profile")
 
 
+def _base_payload(cfg: EtoroConfig) -> dict[str, Any]:
+    return {
+        "profile": cfg.profile,
+        "environment": cfg.environment,
+        "paper_guard": "path_separated_key_bound",
+    }
+
+
+def _error(cfg: EtoroConfig, message: str, **extra: Any) -> dict[str, Any]:
+    return {"status": "error", "error": message, **_base_payload(cfg), **extra}
+
+
 def _environment_values() -> dict[str, str]:
     data = get_env_config().data
     return {
@@ -133,13 +139,9 @@ def build_config(
     overrides: Mapping[str, Any] | None = None,
 ) -> EtoroConfig:
     """Resolve config: saved file ← profile defaults ← CLI overrides."""
-    base = asdict(load_config())
-    for key, value in dict(profile_config or {}).items():
-        if value is not None:
-            base[key] = value
-    cfg = EtoroConfig.from_mapping(base)
-    clean = {k: v for k, v in dict(overrides or {}).items() if k in _OVERRIDE_KEYS and v not in (None, "")}
-    return cfg.with_overrides(**clean) if clean else cfg
+    return build_connector_config(
+        load_config(), EtoroConfig.from_mapping, _OVERRIDE_KEYS, profile_config, overrides
+    )
 
 
 def config_path() -> Path:

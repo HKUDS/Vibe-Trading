@@ -16,7 +16,7 @@ convention in ``test_alpha_compare_api.py``.
 from __future__ import annotations
 
 from src.tools.path_utils import FileRoots
-from src.config.accessor import get_env_config
+from src.config.accessor import get_env_config, reset_env_config
 
 
 import json
@@ -37,7 +37,8 @@ def _client() -> TestClient:
 @pytest.fixture(autouse=True)
 def _dev_mode_auth(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
-    monkeypatch.setattr(api_server, "_API_KEY", "")
+    monkeypatch.delenv("VIBE_TRADING_API_KEY", raising=False)
+    reset_env_config()
 
 
 def _long_call_body(**over: Any) -> dict[str, Any]:

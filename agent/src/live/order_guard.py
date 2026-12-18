@@ -61,6 +61,14 @@ from src.live.enforcement import (
     last_price_usd,
 )
 from src.live.extractors import get_extractor
+from src.live.gate_result import (
+    LIVE_ACTION_RESULT_KEY,
+    _DECISION_ALLOW,
+    _DECISION_DENY,
+    _DECISION_PAUSE,
+    _breach_decision,
+    _refusal_payload,
+)
 from src.live.halt import halt_flag_set
 from src.live.mandate.model import MANDATE_SCHEMA_VERSION, InstrumentType, Mandate, consent_current
 from src.live.mandate.store import load_mandate
@@ -76,25 +84,11 @@ from src.tools.mcp import MCPRemoteTool, MCPRemoteToolSpec, MCPServerAdapter
 
 logger = logging.getLogger(__name__)
 
-#: Frozen marker key the api_server SSE relay reads off the returned tool_result
-#: to emit a ``live.action`` event without touching the agent loop.
-LIVE_ACTION_RESULT_KEY = "live_action"
-
 #: Fallback READ tools the gate uses to snapshot positions/balance and live
 #: quotes. Connector mappings in ``src.trading`` override these when available.
 _POSITIONS_TOOLS = ("get_positions",)
 _BALANCE_TOOLS = ("get_account",)
 _QUOTE_TOOLS = ("get_quotes",)
-
-_DECISION_ALLOW = "allow"
-_DECISION_DENY = "deny"
-_DECISION_PAUSE = "pause_for_reauth"
-
-#: Environment variable controlling advisory review activation.
-#: Truthy values (case-insensitive): ``"1"``, ``"true"``, ``"yes"``.
-#: Default: off (advisory layer is purely observational and opt-in).
-_ADVISORY_ENABLED_ENV = "VIBE_TRADING_ENABLE_ADVISORY"
-_ADVISORY_TRUTHY = frozenset({"1", "true", "yes"})
 
 
 class LiveOrderGuardTool(MCPRemoteTool):
@@ -591,14 +585,7 @@ class LiveOrderGuardTool(MCPRemoteTool):
             intent=intent,
             broker_request=None,
             broker_response=None,
-            gate_decision={
-                "allowed": False,
-                "decision": decision,
-                "limit": breach.limit,
-                "kind": breach.kind,
-                "limit_value": breach.limit_value,
-                "attempted_value": breach.attempted_value,
-            },
+            gate_decision=_breach_decision(breach, decision),
             error=breach.detail or f"order breaches {breach.limit}",
         )
         return self._refusal(
@@ -619,35 +606,15 @@ class LiveOrderGuardTool(MCPRemoteTool):
         record: dict | None = None,
     ) -> str:
         """Build the structured refusal envelope returned to the agent loop."""
-        payload: dict[str, Any] = {
-            "status": "blocked",
-            "decision": decision,
-            "reason": reason,
-            "broker": self.broker,
-            "remote_tool": self.remote_name,
-            "requires_reauthorization": reauth,
-        }
-        if record is not None:
-            payload[LIVE_ACTION_RESULT_KEY] = record
-        if breach is not None:
-            payload["breach"] = {
-                "broker": breach.broker,
-                "limit": breach.limit,
-                "limit_value": breach.limit_value,
-                "attempted_value": breach.attempted_value,
-                "overage": breach.overage,
-                "remote_tool": breach.remote_tool,
-                "created_at": breach.created_at,
-                "kind": breach.kind,
-                "detail": breach.detail,
-                "proposed_action": {
-                    "symbol": breach.proposed_action.symbol,
-                    "side": breach.proposed_action.side,
-                    "notional_usd": breach.proposed_action.notional_usd,
-                    "quantity": breach.proposed_action.quantity,
-                    "instrument_type": breach.proposed_action.instrument_type.value,
-                },
-            }
+        payload = _refusal_payload(
+            self.broker,
+            decision=decision,
+            reason=reason,
+            reauth=reauth,
+            breach=breach,
+            record=record,
+            remote_tool=self.remote_name,
+        )
         return json.dumps(payload, ensure_ascii=False)
 
     # -- read snapshot ------------------------------------------------------

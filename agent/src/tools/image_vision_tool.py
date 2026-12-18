@@ -9,6 +9,8 @@ users can send a chart screenshot and ask about it.
 
 from __future__ import annotations
 
+
+from src.tools.tool_errors import tool_error as _error
 from src.product.tool_policy import ToolPolicy
 
 import base64
@@ -36,18 +38,6 @@ _DEFAULT_QUESTION = (
     "overall trend."
 )
 _VISION_TIMEOUT_S = 120
-
-
-def _error(message: str) -> str:
-    """Build the failure envelope as a JSON string.
-
-    Args:
-        message: Human-readable error description.
-
-    Returns:
-        A ``{"ok": false, "error": ...}`` JSON string.
-    """
-    return json.dumps({"ok": False, "error": message}, ensure_ascii=False)
 
 
 class AnalyzeImageTool(BaseTool):

@@ -1,8 +1,9 @@
+import "@/tests/isolateAnalysisState";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { api } from "@/lib/api";
 import type { OptionsLabParams, OptionsPayoffResponse } from "@/lib/options";
-import { clearAnalysisState } from "@/hooks/useAnalysisState";
 import { OptionsLab } from "../OptionsLab";
+
 vi.mock("@/lib/api", () => ({ api: { analyzeOptionsPayoff: vi.fn() } }));
 vi.mock("@/components/options/StrategyBuilder", () => ({ StrategyBuilder: ({ params, onParamsChange }: { params: OptionsLabParams; onParamsChange: (p: OptionsLabParams) => void }) => <button onClick={() => onParamsChange({ ...params, entry_spot: params.entry_spot + 10 })}>Edit spot</button> }));
 vi.mock("@/components/options/OptionsChainTable", () => ({ OptionsChainTable: () => <div>chain loaded</div> }));
@@ -10,7 +11,7 @@ vi.mock("@/components/options/GreeksCards", () => ({ GreeksCards: () => null }))
 vi.mock("@/components/charts/OptionsScenarioMatrix", () => ({ OptionsScenarioMatrix: () => null }));
 vi.mock("@/components/charts/OptionsPayoffChart", () => ({ OptionsPayoffChart: ({ entrySpot, curve, comparisonCurves }: { entrySpot: number; curve: { pnl: number[] }; comparisonCurves?: Array<{ label: string }> }) => <><div data-testid="payoff">{entrySpot}:{curve.pnl.join(",")}</div><div data-testid="comparison-curves">{comparisonCurves?.map((entry) => entry.label).join(",")}</div></> }));
 const output: OptionsPayoffResponse = { status: "ok", inputs: {}, summary: { net_premium: 10, entry_commission: 0, entry_cost: 10, entry_side: "debit", breakevens: [110], breakeven_intervals: [], max_profit: null, max_loss: -10, profit_unbounded: true, loss_unbounded: false }, greeks: { delta: 0, gamma: 0, theta: 0, vega: 0, rho: 0 }, expiry_curve: { spot: [100], pnl: [7] }, scenario_grid: { iv_values: [], spot: [], pnl: [] }, limitations: [] };
-beforeEach(() => { clearAnalysisState("options"); vi.clearAllMocks(); vi.useFakeTimers(); });
+beforeEach(() => { vi.clearAllMocks(); vi.useFakeTimers(); });
 afterEach(() => vi.useRealTimers());
 async function tick() { await act(async () => { await vi.advanceTimersByTimeAsync(260); }); }
 it("aborts the previous request immediately on edit, even before the debounce starts", async () => {

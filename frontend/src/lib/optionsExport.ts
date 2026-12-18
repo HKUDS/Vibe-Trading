@@ -1,5 +1,5 @@
 import type { OptionsPayoffRequest, OptionsPayoffResponse } from "./options";
-import { assertFiniteNumbers, csvText } from "./exportUtils";
+import { assertFiniteNumbers, renderCsvRow } from "./exportUtils";
 
 export const OPTIONS_ANALYSIS_FORMAT = "vibe-options-analysis-v1";
 
@@ -57,13 +57,6 @@ function validateExport(request: OptionsPayoffRequest, result: OptionsPayoffResp
   for (const alternative of result.alternatives ?? []) {
     if (alternative.status === "ok") validateGrids(alternative, `alternative ${alternative.label}`);
   }
-}
-
-function renderRow(row: CsvRow): string {
-  return CSV_COLUMNS.map((column) => {
-    const value = row[column];
-    return typeof value === "number" ? String(value) : csvText(value ?? "");
-  }).join(",");
 }
 
 function appendGridRows(
@@ -161,6 +154,6 @@ export function buildOptionsScenarioCsv(
 
   return `${String.fromCharCode(0xfeff)}${[
     CSV_COLUMNS.join(","),
-    ...rows.map(renderRow),
+    ...rows.map((row) => renderCsvRow(CSV_COLUMNS, row)),
   ].join("\n")}\n`;
 }

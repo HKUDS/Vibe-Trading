@@ -4,7 +4,7 @@ from src.tools.path_utils import FileRoots
 
 
 from src.product.tool_policy import ToolPolicy
-from src.config.accessor import get_env_config
+from src.config.accessor import get_env_config, reset_env_config
 
 
 import asyncio
@@ -136,8 +136,9 @@ def test_http_and_mcp_use_the_same_single_call_comparison(monkeypatch):
     import mcp_server
     from fastapi.testclient import TestClient
 
-    monkeypatch.setattr(api_server, "_API_KEY", "")
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
+    monkeypatch.delenv("VIBE_TRADING_API_KEY", raising=False)
+    reset_env_config()
     expected = json.loads(OptionsPayoffTool().execute(**request()))["comparisons"]
     client = TestClient(api_server.app, client=("127.0.0.1", 50000))
     result = client.post("/options/payoff", json=request())

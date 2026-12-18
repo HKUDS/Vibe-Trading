@@ -19,7 +19,7 @@ import json
 from pathlib import Path
 
 from src.product.resources.skills import SkillsLoader
-from src.tools import build_filtered_registry
+from src.tools import build_swarm_registry
 from src.tools.load_skill_tool import LoadSkillTool
 
 
@@ -70,7 +70,7 @@ def test_allowlist_empty_refuses_everything(tmp_path: Path) -> None:
 
 
 def test_filtered_registry_rebuilds_load_skill_with_allowlist() -> None:
-    registry = build_filtered_registry(
+    registry = build_swarm_registry(
         ["load_skill"], skill_allowlist=["strategy-generate"], policy=ToolPolicy.from_config(get_env_config())
     )
     tool = registry.get("load_skill")
@@ -83,14 +83,14 @@ def test_filtered_registry_rebuilds_load_skill_with_allowlist() -> None:
 
 
 def test_filtered_registry_none_allowlist_keeps_unrestricted_instance() -> None:
-    registry = build_filtered_registry(["load_skill"], policy=ToolPolicy.from_config(get_env_config()))
+    registry = build_swarm_registry(["load_skill"], policy=ToolPolicy.from_config(get_env_config()))
     tool = registry.get("load_skill")
     assert tool is not None
     assert json.loads(tool.execute(name="alpha-zoo"))["status"] == "ok"
 
 
 def test_allowlist_without_load_skill_in_whitelist_adds_nothing() -> None:
-    registry = build_filtered_registry(
+    registry = build_swarm_registry(
         ["read_file"], skill_allowlist=["strategy-generate"], policy=ToolPolicy.from_config(get_env_config())
     )
     assert registry.get("load_skill") is None

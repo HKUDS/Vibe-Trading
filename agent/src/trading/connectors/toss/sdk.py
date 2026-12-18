@@ -22,7 +22,6 @@ account.
 
 from __future__ import annotations
 
-from src.trading.connectors._shared import save_private_config
 import json
 from hashlib import sha256
 import math
@@ -38,10 +37,18 @@ from typing import Any, Mapping
 import requests
 
 from src.config.paths import get_runtime_root
+from src.trading.connectors._shared import (
+    build_connector_config,
+    override_payload,
+    READ_ONLY_GUARD as PAPER_GUARD,
+    _first,
+    _obj_get,
+    read_only_refusal,
+    save_private_config,
+)
 
 CONFIG_FILENAME = "toss.json"
 DEFAULT_BASE_URL = "https://openapi.tossinvest.com"
-PAPER_GUARD = "read_only_no_runtime_discriminator"
 
 PROFILE_ENVIRONMENTS = {
     "paper": "paper",
@@ -118,17 +125,13 @@ class TossConfig:
         base_url: str | None = None,
     ) -> "TossConfig":
         """Return a copy with CLI/tool overrides applied."""
-        payload = asdict(self)
-        if client_id is not None:
-            payload["client_id"] = client_id
-        if client_secret is not None:
-            payload["client_secret"] = client_secret
-        if account_seq is not None:
-            payload["account_seq"] = account_seq
-        if profile is not None:
-            payload["profile"] = profile
-        if base_url is not None:
-            payload["base_url"] = base_url
+        payload = override_payload(self,
+            client_id=client_id,
+            client_secret=client_secret,
+            account_seq=account_seq,
+            profile=profile,
+            base_url=base_url,
+        )
         return TossConfig.from_mapping(payload)
 
     @property
@@ -145,13 +148,9 @@ def build_config(
     overrides: Mapping[str, Any] | None = None,
 ) -> TossConfig:
     """Resolve config: saved file ← profile defaults ← CLI overrides."""
-    base = asdict(load_config())
-    for key, value in dict(profile_config or {}).items():
-        if value is not None:
-            base[key] = value
-    cfg = TossConfig.from_mapping(base)
-    clean = {k: v for k, v in dict(overrides or {}).items() if k in _OVERRIDE_KEYS and v not in (None, "")}
-    return cfg.with_overrides(**clean) if clean else cfg
+    return build_connector_config(
+        load_config(), TossConfig.from_mapping, _OVERRIDE_KEYS, profile_config, overrides
+    )
 
 
 def config_path() -> Path:
@@ -497,8 +496,8 @@ def place_order(
     cfg = config or load_config()
     # ---- HARD GUARD: no verified live safety boundary (must run first) ----
     if cfg.environment != "paper":
-        return _order_refused(cfg, _LIVE_ORDER_ERROR, symbol=symbol, side=side)
-    return _order_refused(
+        return read_only_refusal(cfg, _LIVE_ORDER_ERROR, symbol=symbol, side=side)
+    return read_only_refusal(
         cfg,
         _ORDER_DISABLED_ERROR,
         symbol=symbol,
@@ -521,8 +520,8 @@ def cancel_order(
     cfg = config or load_config()
     # ---- HARD GUARD: no verified live safety boundary (must run first) ----
     if cfg.environment != "paper":
-        return _order_refused(cfg, _LIVE_ORDER_ERROR, order_id=order_id, symbol=symbol)
-    return _order_refused(cfg, _ORDER_DISABLED_ERROR, order_id=order_id, symbol=symbol)
+        return read_only_refusal(cfg, _LIVE_ORDER_ERROR, order_id=order_id, symbol=symbol)
+    return read_only_refusal(cfg, _ORDER_DISABLED_ERROR, order_id=order_id, symbol=symbol)
 
 
 # ---------------------------------------------------------------------------
@@ -672,17 +671,6 @@ def _public_config(cfg: TossConfig) -> dict[str, Any]:
     return data
 
 
-def _order_refused(config: TossConfig, message: str, **extra: Any) -> dict[str, Any]:
-    payload: dict[str, Any] = {
-        "status": "error",
-        "error": message,
-        "profile": config.profile,
-        "paper_guard": PAPER_GUARD,
-    }
-    payload.update({key: value for key, value in extra.items() if value is not None})
-    return payload
-
-
 def _unwrap(payload: Any) -> Any:
     """Unwrap the Toss API's ``{"result": ...}`` envelope, present on every response."""
     if isinstance(payload, Mapping) and "result" in payload:
@@ -690,20 +678,6 @@ def _unwrap(payload: Any) -> Any:
     return payload
 
 
-def _obj_get(obj: Any, name: str, default: Any = None) -> Any:
-    if obj is None:
-        return default
-    if isinstance(obj, Mapping):
-        return obj.get(name, default)
-    return getattr(obj, name, default)
-
-
-def _first(obj: Any, names: tuple[str, ...], default: Any = None) -> Any:
-    for name in names:
-        value = _obj_get(obj, name, None)
-        if value is not None:
-            return value
-    return default
 
 
 def _nested(obj: Any, key: str, subkey: str, default: Any = None) -> Any:

@@ -14,6 +14,7 @@ import json
 import re
 from typing import Any
 
+from src.tools.tool_errors import status_error
 from src.agent.tools import BaseTool
 from src.factors.compare_runner import SORT_KEYS, compare_alphas
 from src.factors.universes.registry import (
@@ -109,16 +110,10 @@ class AlphaCompareTool(BaseTool):
         sort = str(kwargs.get("sort") or "ir").strip()
 
         if not universe or not period:
-            return json.dumps(
-                {"status": "error", "error": "universe and period are required"},
-                ensure_ascii=False,
-            )
+            return status_error("universe and period are required")
 
         try:
             envelope = compare_alphas(alpha_ids, universe, period, sort=sort)
         except Exception as exc:  # noqa: BLE001 — surface a clean tool error
-            return json.dumps(
-                {"status": "error", "error": f"alpha compare failed: {exc}"},
-                ensure_ascii=False,
-            )
+            return status_error(f"alpha compare failed: {exc}")
         return json.dumps(envelope, ensure_ascii=False, default=str)

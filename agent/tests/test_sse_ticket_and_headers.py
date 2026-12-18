@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 import api_server
 from src.api import security
+from src.config.accessor import reset_env_config
 
 
 def _remote_client() -> TestClient:
@@ -26,7 +27,8 @@ def _clean_state(monkeypatch: pytest.MonkeyPatch) -> None:
     """Start each test from dev-mode auth with an empty ticket store."""
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
     monkeypatch.delenv("VIBE_TRADING_TRUST_DOCKER_LOOPBACK", raising=False)
-    monkeypatch.setattr(api_server, "_API_KEY", "")
+    monkeypatch.delenv("VIBE_TRADING_API_KEY", raising=False)
+    reset_env_config()
     with security._sse_tickets_lock:
         security._sse_tickets.clear()
 
@@ -83,7 +85,7 @@ def test_sse_ticket_endpoint_requires_bearer_when_key_configured(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("API_AUTH_KEY", "secret")
-    monkeypatch.setattr(api_server, "_API_KEY", "secret")
+    reset_env_config()
 
     # Remote caller without the header is rejected — minting requires the key
     # in an Authorization header (never a URL).
@@ -103,7 +105,7 @@ def test_event_stream_accepts_ticket_once_then_rejects_reuse(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("API_AUTH_KEY", "secret")
-    monkeypatch.setattr(api_server, "_API_KEY", "secret")
+    reset_env_config()
 
     ticket = api_server._mint_sse_ticket()
     client = _remote_client()
@@ -121,7 +123,7 @@ def test_event_stream_still_accepts_bearer_header_for_non_browser_callers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("API_AUTH_KEY", "secret")
-    monkeypatch.setattr(api_server, "_API_KEY", "secret")
+    reset_env_config()
 
     response = _remote_client().get(
         "/sessions/missing/events",
@@ -156,7 +158,6 @@ def test_security_headers_present_on_response() -> None:
 
 def test_csp_report_only_opt_out(monkeypatch: pytest.MonkeyPatch) -> None:
     """``VIBE_TRADING_CSP_REPORT_ONLY=1`` is the documented rollback switch."""
-    from src.config.accessor import reset_env_config
 
     monkeypatch.setenv("VIBE_TRADING_CSP_REPORT_ONLY", "1")
     reset_env_config()
@@ -205,7 +206,7 @@ def test_security_headers_present_on_error_response(
 ) -> None:
     """Headers must wrap error responses from inner middleware too."""
     monkeypatch.setenv("API_AUTH_KEY", "secret")
-    monkeypatch.setattr(api_server, "_API_KEY", "secret")
+    reset_env_config()
 
     response = _local_client().get("/runs", headers={"Host": "attacker.example:8899"})
 

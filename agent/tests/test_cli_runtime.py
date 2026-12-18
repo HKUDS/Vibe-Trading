@@ -139,24 +139,28 @@ class TestRunnerDispatch:
         return _dispatch_connector(args)
 
     def test_run_routes_to_handler(self) -> None:
-        with patch('cli.commands.connectors.cmd_connector_start', return_value=0) as m:
+        with patch('cli.commands.connectors._dispatch_live_connector', return_value=0) as m:
             assert self._dispatch(["connector", "start", "robinhood-live-mcp"]) == 0
-        m.assert_called_once_with("robinhood-live-mcp")
+        m.assert_called_once_with("robinhood-live-mcp", "start")
+
 
     def test_start_default_profile_none(self) -> None:
-        with patch('cli.commands.connectors.cmd_connector_start', return_value=0) as m:
+        with patch('cli.commands.connectors._dispatch_live_connector', return_value=0) as m:
             self._dispatch(["connector", "start"])
-        m.assert_called_once_with(None)
+        m.assert_called_once_with(None, "start")
+
 
     def test_start_routes_to_handler(self) -> None:
-        with patch('cli.commands.connectors.cmd_connector_start', return_value=0) as m:
+        with patch('cli.commands.connectors._dispatch_live_connector', return_value=0) as m:
             self._dispatch(["connector", "start", "robinhood-live-mcp"])
-        m.assert_called_once_with("robinhood-live-mcp")
+        m.assert_called_once_with("robinhood-live-mcp", "start")
+
 
     def test_stop_routes_to_handler(self) -> None:
-        with patch('cli.commands.connectors.cmd_connector_stop', return_value=0) as m:
+        with patch('cli.commands.connectors._dispatch_live_connector', return_value=0) as m:
             self._dispatch(["connector", "stop"])
-        m.assert_called_once_with(None)
+        m.assert_called_once_with(None, "stop")
+
 
     def test_subparsers_registered(self) -> None:
         """start/stop parse without error (the parser knows them)."""
@@ -220,7 +224,7 @@ class TestRunnerControlEndpoints:
         self, capsys: pytest.CaptureFixture[str], spending_preview: list[str]
     ) -> None:
         from cli.commands.common import EXIT_SUCCESS
-        from cli.commands.connectors import cmd_connector_start
+        from cli.commands.connectors import _dispatch_live_connector
 
         def _post(
             url: str,
@@ -232,22 +236,24 @@ class TestRunnerControlEndpoints:
             return _FakeResp({"runner_id": "live-robinhood", "status": "started"})
 
         with patch("httpx.post", _post):
-            assert cmd_connector_start("robinhood-live-mcp") == EXIT_SUCCESS
+            assert _dispatch_live_connector("robinhood-live-mcp", "start") == EXIT_SUCCESS
 
         out = capsys.readouterr().out
         assert "vibe-trading connector status" in out
         assert "vibe-trading live" not in out
 
+
     def test_connector_start_rejects_readonly_ibkr_mcp(
         self, capsys: pytest.CaptureFixture[str]
     ) -> None:
         from cli.commands.common import EXIT_USAGE_ERROR
-        from cli.commands.connectors import cmd_connector_start
+        from cli.commands.connectors import _dispatch_live_connector
 
-        assert cmd_connector_start("ibkr-live-official-mcp-readonly") == EXIT_USAGE_ERROR
+        assert _dispatch_live_connector("ibkr-live-official-mcp-readonly", "start") == EXIT_USAGE_ERROR
 
         out = capsys.readouterr().out
         assert "does not support live runner management" in out
+
 
     def test_stop_posts_to_runner_stop(self) -> None:
         from cli.commands.common import EXIT_SUCCESS
@@ -479,9 +485,10 @@ class TestReplConnectorBridge:
 
     def test_connector_start_bridges_to_start_handler(self) -> None:
         console = main.get_console()
-        with patch('cli.commands.connectors.cmd_connector_start', return_value=0) as start:
+        with patch('cli.commands.connectors._dispatch_live_connector', return_value=0) as start:
             main._run_connector_command_from_repl(console, ["start"])
-        start.assert_called_once_with(None)
+        start.assert_called_once_with(None, "start")
+
 
     def test_invalid_connector_subcommand_keeps_loop_alive(
         self, capsys: pytest.CaptureFixture[str]

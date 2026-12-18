@@ -51,11 +51,6 @@ def latch_path(broker: str, episode: str | None = None) -> Path:
     return broker_dir(broker) / f"{_LATCH_FILENAME}-{digest}"
 
 
-def halt_episode(broker: str) -> str | None:
-    """Return the identity of the newest tripped halt episode (public alias)."""
-    return _halt_episode(broker)
-
-
 def _claim_filename(episode: str) -> str:
     digest = hashlib.sha256(episode.encode("utf-8")).hexdigest()[:16]
     return f"{_CLAIM_FILENAME}-{digest}"
@@ -262,4 +257,3 @@ def mark_sweep_fired(broker: str, episodes: list[str] | None = None) -> None:
             except OSError:
                 pass
             raise  # durability failure; caller decides (audit + flag)
-

@@ -290,7 +290,7 @@ def control(key, action, *, expected_revision=None):
         _local.kernel.request_wake()
 
 
-def _claim(owner, mode, kind, now):
+def _claim(owner, kind, now):
     with _db() as db:
         db.execute("BEGIN IMMEDIATE")
         rows = db.execute(
@@ -335,9 +335,9 @@ def _execute(kind, rows, now):
     return outcomes
 
 
-def _work(owner, mode, kind):
+def _work(owner, kind):
     now = datetime.now(UTC)
-    rows = _claim(owner, mode, kind, now.timestamp())
+    rows = _claim(owner, kind, now.timestamp())
     if not rows:
         return
     try:
@@ -418,7 +418,7 @@ class Worker:
             if due > _now():
                 self.delay = min(self.delay, max(0.1, due - _now()))
                 continue
-            task = asyncio.create_task(asyncio.to_thread(_work, self.owner, self.mode, kind))
+            task = asyncio.create_task(asyncio.to_thread(_work, self.owner, kind))
             self.active[kind] = task
             task.add_done_callback(lambda done, lane=kind: self._done(lane, done))
 

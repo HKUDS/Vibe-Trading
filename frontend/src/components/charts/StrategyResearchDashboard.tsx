@@ -3,7 +3,7 @@ import { formatBarTime, useBarTimeMode, type BarTimeMode } from "@/lib/barTime";
 import { useTranslation } from "react-i18next";
 import { CalendarRange, Database, FlaskConical } from "lucide-react";
 import i18n from "@/i18n";
-import { echarts } from "@/lib/echarts";
+import { mountChart } from "@/lib/chart-lifecycle";
 import { getChartTheme } from "@/lib/chart-theme";
 import { useThemeDark } from "@/lib/theme-store";
 import type { RunData } from "@/lib/api";
@@ -156,8 +156,8 @@ export function StrategyResearchDashboard({ run }: { run: RunData }) {
   useEffect(() => {
     const nodes = [navRef.current, riskRef.current, tradesRef.current];
     if (nodes.some((node) => !node)) return;
-    const charts = nodes.map((node) => echarts.init(node!));
-    const [navChart, riskChart, tradeChart] = charts;
+    const mounted = nodes.map((node) => mountChart(node!));
+    const [navChart, riskChart, tradeChart] = mounted.map((item) => item.chart);
     const theme = getChartTheme();
     const axis = {
       axisLine: { lineStyle: { color: theme.axisColor } },
@@ -235,17 +235,7 @@ export function StrategyResearchDashboard({ run }: { run: RunData }) {
       }],
     });
 
-    let frame: number | null = null;
-    const observer = new ResizeObserver(() => {
-      if (frame != null) cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => charts.forEach((chart) => chart.resize()));
-    });
-    nodes.forEach((node) => observer.observe(node!));
-    return () => {
-      observer.disconnect();
-      if (frame != null) cancelAnimationFrame(frame);
-      charts.forEach((chart) => chart.dispose());
-    };
+    return () => mounted.forEach((item) => item.dispose());
   }, [dark, equityRows, trades, timeMode, personal, cash, basis, t]);
 
   // This dashboard is built around a classic equity-curve backtest. A

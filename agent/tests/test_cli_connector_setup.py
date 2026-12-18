@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import cli.commands.common as _cmd_common
 import cli.commands.connectors as _cmd_connectors
-import cli.commands.execution as _cmd_execution
+from src.config import dotenv
 import cli.commands.parser as _cmd_parser
 
 from src.trading.connections import ConnectionStore
@@ -94,7 +94,7 @@ def test_connector_setup_saves_the_endpoint_used_by_the_agent_read_path(tmp_path
             "--skip-check",
         ]
     )
-    monkeypatch.setattr(_cmd_execution, "_ensure_cli_env", lambda: None)
+    monkeypatch.setattr(dotenv, "load_cli_env", lambda: None)
     assert _cmd_connectors._dispatch_connector(args) == _cmd_common.EXIT_SUCCESS
     assert store.get("gateway").endpoint == {"host": "localhost", "port": 4002}
     seen = []

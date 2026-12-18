@@ -93,7 +93,7 @@ def test_engine_reports_hourly_holding_in_days() -> None:
 
     import numpy as np
 
-    from backtest.metrics import calc_bars_per_year
+    from backtest.metrics import _market_bars_per_year
 
     index = pd.date_range("2026-01-01", periods=24 * 6, freq="1h")
     close = 100 + np.arange(len(index)) * 0.01
@@ -118,6 +118,6 @@ def test_engine_reports_hourly_holding_in_days() -> None:
     }
     engine = CryptoEngine(cfg)
     with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
-        metrics = engine.run_backtest(cfg, Loader(), Signal(), Path(d), bars_per_year=calc_bars_per_year("1H", "okx"))
+        metrics = engine.run_backtest(cfg, Loader(), Signal(), Path(d), bars_per_year=_market_bars_per_year("1H", "crypto"))
     assert engine.trades and engine.trades[0].holding_bars == 24
     assert metrics["avg_holding_days"] == pytest.approx(1.0)

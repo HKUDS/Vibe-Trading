@@ -39,9 +39,6 @@ logger = logging.getLogger(__name__)
 
 _HALT_FILENAME = "HALT"
 
-#: Recognized trip sources written into the sentinel's ``by`` field.
-_VALID_BY = ("cli", "frontend", "file")
-
 
 def halt_path() -> Path:
     """Return the path to the global kill-switch sentinel.

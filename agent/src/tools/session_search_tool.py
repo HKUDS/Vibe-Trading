@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from src.tools.tool_errors import status_error
 from src.agent.tools import BaseTool
 
 
@@ -59,10 +60,7 @@ class SessionSearchTool(BaseTool):
             try:
                 max_results = min(max(1, int(raw_max)), 10)
             except (TypeError, ValueError, OverflowError):
-                return json.dumps(
-                    {"status": "error", "error": f"max_results must be an integer, got {raw_max!r}"},
-                    ensure_ascii=False,
-                )
+                return status_error(f"max_results must be an integer, got {raw_max!r}")
 
         try:
             from src.session.search import get_shared_index
@@ -79,4 +77,4 @@ class SessionSearchTool(BaseTool):
                 ensure_ascii=False,
             )
         except Exception as exc:
-            return json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False)
+            return status_error(str(exc))

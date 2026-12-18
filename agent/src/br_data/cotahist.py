@@ -25,7 +25,7 @@ import logging
 import sqlite3
 import zipfile
 from datetime import date, timedelta
-from typing import Iterable, Iterator, Optional
+from typing import Iterable, Optional
 
 from src.br_data._download import fetch_bytes
 from src.br_data.store import is_done, mark_done
@@ -103,14 +103,6 @@ def parse_record(line: str) -> Optional[tuple]:
         factor,
         line[230:242].strip(),
     )
-
-
-def parse_text(text: str) -> Iterator[tuple]:
-    """Yield parsed records from a whole COTAHIST text body."""
-    for line in text.splitlines():
-        record = parse_record(line)
-        if record is not None:
-            yield record
 
 
 def ingest_zip(conn: sqlite3.Connection, payload: bytes) -> int:

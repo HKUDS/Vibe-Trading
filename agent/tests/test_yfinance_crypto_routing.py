@@ -15,26 +15,25 @@ from backtest.runner import _create_market_engine
 
 class TestYfinanceCryptoRouting:
     def test_usdt_pair_routes_to_crypto_engine(self) -> None:
-        engine = _create_market_engine("yfinance", {"initial_cash": 100_000}, ["BTC-USDT"])
+        engine = _create_market_engine({"source": "yfinance", "initial_cash": 100_000}, ["BTC-USDT"])
         assert isinstance(engine, CryptoEngine)
 
     def test_usd_pair_routes_to_crypto_engine(self) -> None:
         # yfinance's native crypto spelling
-        engine = _create_market_engine("yfinance", {"initial_cash": 100_000}, ["BTC-USD"])
+        engine = _create_market_engine({"source": "yfinance", "initial_cash": 100_000}, ["BTC-USD"])
         assert isinstance(engine, CryptoEngine)
 
     def test_us_equity_still_routes_to_global_equity_engine(self) -> None:
-        engine = _create_market_engine("yfinance", {"initial_cash": 100_000}, ["AAPL.US"])
+        engine = _create_market_engine({"source": "yfinance", "initial_cash": 100_000}, ["AAPL.US"])
         assert isinstance(engine, GlobalEquityEngine)
 
     def test_canadian_equity_routes_to_canadian_global_rules(self) -> None:
-        engine = _create_market_engine("yfinance", {"initial_cash": 100_000}, ["TD.TO"])
+        engine = _create_market_engine({"source": "yfinance", "initial_cash": 100_000}, ["TD.TO"])
         assert isinstance(engine, GlobalEquityEngine)
         assert engine.market == "ca"
 
     def test_fee_keys_reach_the_engine(self) -> None:
         engine = _create_market_engine(
-            "yfinance",
             {
                 "initial_cash": 100_000,
                 "taker_rate": 0.001,

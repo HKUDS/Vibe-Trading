@@ -241,3 +241,16 @@ class TestToolMetadata:
         assert "NOT per-stock" in desc
         assert "get_northbound_flow" in desc
         assert "get_southbound_flow(lookback_days=10)" in desc
+
+
+def test_nonfinite_channel_is_missing_without_losing_the_other_channel():
+    def get_json(url, *, params):
+        net = float("nan") if '"002"' in params["filter"] else 100.0
+        return _em_rows({"2026-09-17": net})
+
+    with patch.object(sb.eastmoney_client, "get_json", side_effect=get_json):
+        result = json.loads(sb.SouthboundFlowTool().execute(lookback_days=19))
+    assert result["complete"] is False
+    assert result["data"]["realtime"]["shanghai_connect"] is None
+    assert result["data"]["realtime"]["shenzhen_connect"] == 1.0
+    json.dumps(result, allow_nan=False)

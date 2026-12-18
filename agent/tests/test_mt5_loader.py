@@ -19,7 +19,8 @@ import numpy as np
 import pytest
 
 import backtest.loaders.mt5_loader as mt5_loader
-from backtest.loaders.mt5_loader import DataLoader, _to_query_base
+from backtest.loaders.mt5_loader import DataLoader
+from src.utils.symbols import normalize_base
 from tests.loader_contract import assert_loader_contract
 
 pytestmark = pytest.mark.unit
@@ -116,7 +117,7 @@ class TestQueryBase:
         ],
     )
     def test_normalizes(self, raw: str, expected: str) -> None:
-        assert _to_query_base(raw) == expected
+        assert normalize_base(raw) == expected
 
 
 class TestResolution:

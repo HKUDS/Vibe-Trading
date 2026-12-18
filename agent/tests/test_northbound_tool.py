@@ -260,3 +260,14 @@ class TestRoutingDescription:
 
     def test_description_keeps_a_concrete_example(self):
         assert "get_northbound_flow(lookback_days=10)" in nb.NorthboundFlowTool().description
+
+
+def test_nonfinite_realtime_does_not_discard_healthy_history():
+    realtime = _realtime_payload()
+    realtime["data"]["hk2sh"]["netBuyAmt"] = "1e400"
+    with patch.object(nb, "get_json", side_effect=lambda url, **_: _history_payload() if "kamt.kline" in url else realtime):
+        result = json.loads(nb.NorthboundFlowTool().execute(lookback_days=19))
+    assert result["complete"] is False
+    assert result["data"]["realtime"]["shanghai_connect"] is None
+    assert result["data"]["history"][0]["total"] == 150.0
+    json.dumps(result, allow_nan=False)

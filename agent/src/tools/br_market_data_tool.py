@@ -8,12 +8,14 @@ never rate-limited. BCB series that were not synced are fetched live.
 
 from __future__ import annotations
 
+
 import json
 import sqlite3
 from datetime import date, datetime, timedelta
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
+from src.tools.tool_errors import tool_error as _error
 from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
 from src.config.limits import TOOL_RESULT_LIMIT
@@ -52,10 +54,6 @@ def _dates(kwargs: dict) -> tuple[str, str]:
     if date.fromisoformat(start) > date.fromisoformat(end):
         raise ValueError("start_date must not be after end_date")
     return start, end
-
-
-def _error(message: str) -> str:
-    return json.dumps({"ok": False, "error": message}, ensure_ascii=False)
 
 
 def _envelope(action: str, rows: list[dict], extra: dict | None = None) -> str:

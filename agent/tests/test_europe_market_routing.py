@@ -183,7 +183,7 @@ def test_data_support_never_enables_unimplemented_execution_rules(
             codes=codes, start_date="2024-01-02", end_date="2024-01-31"
         )
     with pytest.raises(ValueError, match="European backtest execution rules"):
-        _create_market_engine("yahoo", {}, codes)
+        _create_market_engine({"source": "yahoo"}, codes)
 
 
 def test_one_pool_never_mixes_european_currencies() -> None:
