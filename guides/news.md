@@ -2,6 +2,8 @@
 
 ## 📰 News
 
+- **2026-12-19** 🚀 **[v0.1.21](https://github.com/HKUDS/Vibe-Trading/releases/tag/v0.1.21) — A rebuilt research and trading engine.** `pip install -U vibe-trading-ai==0.1.21`
+
 - **2026-12-04** 🛠️ **Trade journal fixes and Pixel Office retirement** — Broker journal imports now read comma decimals such as `12,50`, convert Excel fractional times in Futu and Eastmoney exports, and infer markets from Futu symbol suffixes when the Market column is missing. Pixel Office is no longer available in the Web, CLI, API, or agent tools. [fe5ce8983](https://github.com/HKUDS/Vibe-Trading/commit/fe5ce8983) · [9761d04e8](https://github.com/HKUDS/Vibe-Trading/commit/9761d04e8ea2253ff50d25f06a174dd00b56a705)
 
 - **2026-12-03** 🛠️ **Barrier option, paper-trade and memory fixes; one Alpha Zoo universe registry**

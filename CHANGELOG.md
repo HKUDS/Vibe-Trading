@@ -5,6 +5,28 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.21] — 2026-12-19
+
+**A rebuilt research and trading engine.**
+
+Take a factor ranking through a backtest, inspect the simulated fills, then follow the same strategy in Paper. You can keep chatting while the backtest runs.
+
+- **Agent and Desk** — The kernel loads tool definitions on demand. Skills bring their tools into context. Build a team in Desk (`/desk` replaces `/swarm`) and save your rules and investment theses as editable files.
+- **Alpha Zoo V2 and Backtest V2** — Rank stocks, set volume limits and compare target positions with next-open fills, fees and slippage. Check out-of-sample results in [Research Lab](https://github.com/HKUDS/Vibe-Trading/blob/v0.1.21/guides/research-lab.md).
+- **Paper, Shadow and Portfolio** — Compare Paper reviews, track a forward shadow and investigate portfolio weight changes from the inbox.
+- **Duplex Agent** — Correct a task while it runs, check scheduled work in Automations and receive notifications after closing the browser while the host stays online.
+- **Live trading** — Concurrent confirmations of a proposal can activate only one mandate. IBKR execution history identifies individual fills and corrections. Live orders still require explicit authorization.
+
+### Before upgrading
+
+Use Python 3.11–3.14. Back up your runtime directory and re-download intraday history stored before the exchange-time change. Daily bars keep their session dates.
+
+Scheduling and automatic settlement now default to on. Existing accounts and theses without consent stay paused. Review migrated jobs before resuming them. Scheduled research and automatic summaries can incur model fees. Set `VIBE_TRADING_ENABLE_SCHEDULER=0` to disable scheduling and `VIBE_TRADING_BACKGROUND_WAKE=0` to defer summaries until your next message.
+
+```bash
+python -m pip install -U vibe-trading-ai==0.1.21
+```
+
 ### Added
 
 - **Automations** shows the last outcome, next update and host availability

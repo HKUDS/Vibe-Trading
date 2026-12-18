@@ -525,7 +525,7 @@
     "shannon": "持仓诊断（香农）"
   },
   "app": {
-    "version": "v0.1.20"
+    "version": "v0.1.21"
   },
   "navigation": {
     "menu": "浏览功能",
