@@ -284,6 +284,25 @@ def test_concurrent_commit_consumes_proposal_once(live_runtime, monkeypatch):
     )["consent"]["account_ref"]
 
 
+def test_proposal_claim_does_not_depend_on_unlink_reporting_absence(live_runtime, monkeypatch):
+    from src.live.mandate import commit
+
+    pid = "mp_" + "a" * 32
+    save_proposal(_proposal(pid))
+    source = commit._proposal_path("robinhood", pid)
+
+    class PermissivePath(type(source)):
+        def unlink(self, missing_ok=False):
+            return super().unlink(missing_ok=missing_ok or self == source)
+
+    monkeypatch.setattr(commit, "_proposal_path", lambda broker, proposal_id: PermissivePath(source))
+    commit._consume_proposal("robinhood", pid)
+    with pytest.raises(CommitError, match="already consumed"):
+        commit._consume_proposal("robinhood", pid)
+    assert not source.exists()
+    assert not list(source.parent.glob("*.claimed"))
+
+
 def test_failed_publication_preserves_previous_mandate_and_consumes_proposal(live_runtime, monkeypatch):
     from src.live.mandate import commit
 

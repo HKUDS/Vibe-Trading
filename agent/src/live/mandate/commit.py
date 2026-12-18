@@ -263,7 +263,12 @@ def _load_proposal(broker: str, proposal_id: str) -> dict[str, Any] | None:
 def _consume_proposal(broker: str, proposal_id: str) -> None:
     """Claim the validated proposal once, even across API processes."""
     try:
-        _proposal_path(broker, proposal_id).unlink()
+        # Concurrent unlink calls can both report success on macOS. Only
+        # the caller that moves the source to its own private name may publish.
+        source = _proposal_path(broker, proposal_id)
+        claimed = source.with_name(f".{proposal_id}.{uuid.uuid4().hex}.claimed")
+        source.rename(claimed)
+        claimed.unlink()
     except FileNotFoundError as exc:
         raise CommitError("Proposal already consumed. Check the current mandate.") from exc
     except OSError as exc:
