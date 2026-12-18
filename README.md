@@ -81,6 +81,11 @@
 </p>
 
 ## 📰 News
+- **2026-12-19** 🔎 **Review Paper results and check corrected IBKR fills**
+  - **[Project reviews](guides/research.md#check-paper-evidence-and-performance)** — Compare two saved reviews to see how many trading days your Paper account confirmed between them. Both versions keep their original evidence.
+  - **[IBKR](guides/portfolio-and-brokers.md#trading-connectors-fastest-path)** — With `--include-executions`, each partial fill keeps its own ID. For a corrected fill, you get the latest revision and the IDs it replaced.
+  - **Live trading** — If two confirmations arrive at once, only one can activate a mandate from the same proposal.
+
 - **2026-12-18** 📈 **Alpha Zoo V2 and Backtest V2 — from factor scores to filled orders**
   - **[Alpha Zoo V2](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio)** — Pick two factors and click **Build a strategy**. Try ranking six US stocks every week and holding the top two. The run records factor scores, target positions and simulated fills.
   - **[Backtest V2](guides/research-lab.md#use-the-paper-ledger-for-a-python-stock-strategy)** — In a daily cash backtest, signals from the close drive orders at the next open. Cap orders at 5% of the past 20 sessions’ average volume and inspect the fill ratio, fees and slippage. Backtest and Paper use the same fee schedule.

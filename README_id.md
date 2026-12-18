@@ -74,6 +74,11 @@
 </p>
 
 ## 📰 Berita
+- **2026-12-19** 🔎 **Bandingkan hasil simulasi dan periksa koreksi eksekusi IBKR**
+  - **[Tinjauan proyek](guides/research.md#check-paper-evidence-and-performance)** — Bandingkan dua tinjauan tersimpan untuk melihat jumlah hari perdagangan yang dikonfirmasi akun simulasi di antara kedua tinjauan. Tiap versi menyimpan bukti aslinya.
+  - **[IBKR](guides/portfolio-and-brokers.md#trading-connectors-fastest-path)** — Dengan `--include-executions`, setiap eksekusi parsial memiliki ID tersendiri. Jika ada koreksi, Anda bisa melihat revisi terbaru beserta ID yang digantikan.
+  - **Perdagangan riil** — Jika dua konfirmasi untuk usulan yang sama tiba bersamaan, hanya satu yang dapat mengaktifkan mandat.
+
 - **2026-12-18** 📈 **Alpha Zoo V2 dan Backtest V2 — dari skor faktor hingga rincian eksekusi**
   - **[Alpha Zoo V2](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio)** — Pilih dua faktor dan klik **Buat strategi**. Misalnya, beri peringkat enam saham AS tiap minggu dan pegang dua saham teratas. Telusuri skor, target posisi, dan simulasi eksekusi tiap saham di hasil backtest.
   - **[Backtest V2](guides/research-lab.md#use-the-paper-ledger-for-a-python-stock-strategy)** — Backtest tunai harian memakai sinyal penutupan pada pembukaan sesi berikutnya. Batasi tiap pesanan hingga 5% dari rata-rata volume 20 sesi terakhir, lalu periksa persentase yang tereksekusi, biaya, dan slippage. Paper memakai tarif yang sama.

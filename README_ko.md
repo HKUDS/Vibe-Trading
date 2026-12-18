@@ -74,6 +74,11 @@
 </p>
 
 ## 📰 뉴스
+- **2026-12-19** 🔎 **모의투자 검토 기록 비교와 IBKR 체결 정정 내역 확인**
+  - **[프로젝트 검토](guides/research.md#check-paper-evidence-and-performance)** — 저장된 두 검토 기록을 비교하면 그사이 모의투자 계좌에서 새로 확정된 거래일 수를 확인할 수 있습니다. 두 버전 모두 저장 당시의 근거 자료를 보존합니다.
+  - **[IBKR](guides/portfolio-and-brokers.md#trading-connectors-fastest-path)** — `--include-executions` 옵션을 사용하면 부분 체결마다 고유 ID가 표시됩니다. 정정된 체결은 최신 내역과 대체된 ID를 함께 보여 줍니다.
+  - **실거래 승인** — 같은 제안에 대한 승인 요청이 동시에 두 건 도착해도 한 건만 효력이 발생합니다.
+
 - **2026-12-18** 📈 **Alpha Zoo V2와 Backtest V2 — 팩터 순위부터 개별 체결 내역까지**
   - **[Alpha Zoo V2](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio)** — 팩터 두 개를 선택하고 **전략 만들기**를 누르세요. 예를 들어 매주 미국 주식 6개에 점수를 매겨 상위 2개만 보유할 수 있습니다. 결과에서 팩터 점수와 목표 보유량, 모의 체결 내역을 확인하세요.
   - **[Backtest V2](guides/research-lab.md#use-the-paper-ledger-for-a-python-stock-strategy)** — 현금 계좌 일봉 백테스트는 전 거래일 종가 신호로 다음 거래일 시가에 주문을 처리합니다. 주문 한도를 지난 20거래일 평균 거래량의 5%로 설정하고 체결률, 수수료, 슬리피지를 확인하세요. 수수료 기준은 Paper와 같습니다.

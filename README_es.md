@@ -74,6 +74,11 @@
 </p>
 
 ## 📰 Noticias
+- **2026-12-19** 🔎 **Compara revisiones de la cuenta simulada y comprueba las correcciones de IBKR**
+  - **[Revisiones del proyecto](guides/research.md#check-paper-evidence-and-performance)** — Compara dos revisiones guardadas para ver cuántas sesiones confirmó la cuenta simulada entre ambas. Cada versión conserva la evidencia original.
+  - **[IBKR](guides/portfolio-and-brokers.md#trading-connectors-fastest-path)** — Con `--include-executions`, cada ejecución parcial conserva su propio identificador. Si IBKR la corrige, verás la última versión y los identificadores anteriores.
+  - **Operaciones reales** — Si llegan dos confirmaciones simultáneas de la misma propuesta, solo una puede activar el mandato.
+
 - **2026-12-18** 📈 **Alpha Zoo V2 y Backtest V2 — de la puntuación de los factores a cada ejecución**
   - **[Alpha Zoo V2](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio)** — Elige dos factores y pulsa **Crear estrategia**. Por ejemplo, puntúa seis acciones de EE. UU. cada semana y conserva las dos mejor clasificadas. Consulta la puntuación, la posición objetivo y las ejecuciones simuladas de cada acción.
   - **[Backtest V2](guides/research-lab.md#use-the-paper-ledger-for-a-python-stock-strategy)** — En el backtest diario al contado, las señales del cierre se ejecutan en la siguiente apertura. Limita cada orden al 5 % del volumen medio de las últimas 20 sesiones y revisa el porcentaje ejecutado, las comisiones y el deslizamiento. Paper aplica las mismas tarifas.

@@ -74,6 +74,11 @@
 </p>
 
 ## 📰 ニュース
+- **2026-12-19** 🔎 **ペーパー取引の振り返りと IBKR の約定訂正を確認**
+  - **[プロジェクトレビュー](guides/research.md#check-paper-evidence-and-performance)** — 保存した2回のレビューを比較すると、その間にペーパー口座で新たに確定した取引日数が分かります。どちらの版にも保存時の根拠資料が残ります。
+  - **[IBKR](guides/portfolio-and-brokers.md#trading-connectors-fastest-path)** — `--include-executions` を付けると、部分約定ごとに個別の ID が表示されます。訂正があった場合は最新版と訂正前の ID を確認できます。
+  - **実取引の承認** — 同じ提案に対して同時に2件の承認が届いても、有効になるのは1件だけです。
+
 - **2026-12-18** 📈 **Alpha Zoo V2 と Backtest V2 — ファクター順位から約定明細まで**
   - **[Alpha Zoo V2](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio)** — ファクターを2つ選んで「戦略を作成」をクリック。例えば米国株6銘柄を毎週採点し、上位2銘柄を保有します。結果画面でスコアから目標保有量、約定までを追えます。
   - **[Backtest V2](guides/research-lab.md#use-the-paper-ledger-for-a-python-stock-strategy)** — 日足の現金口座では前営業日の終値で決めた注文を次の寄り付きで執行します。注文量を過去20営業日の平均出来高の5%に制限し、約定率、手数料、スリッページを確認できます。手数料表は Paper と共通です。

@@ -74,6 +74,11 @@
 </p>
 
 ## 📰 新闻
+- **2026-12-19** 🔎 **对比模拟交易复盘，核对 IBKR 成交更正**
+  - **[项目复盘](guides/research.md#check-paper-evidence-and-performance)** — 对比两次已归档的复盘，查看模拟账户在此期间新增了多少个已确认的交易日。两个版本都保留归档时的证据。
+  - **[IBKR](guides/portfolio-and-brokers.md#trading-connectors-fastest-path)** — 使用 `--include-executions` 查询成交时，每笔部分成交都有独立编号。若券商更正了成交记录，结果会列出最新版本和被替换的编号。
+  - **实盘授权** — 同一份授权提案即使收到两次并发确认，也只有一次能生效。
+
 - **2026-12-18** 📈 **Alpha Zoo V2 与 Backtest V2 — 从因子排名到逐笔成交**
   - **[Alpha Zoo V2](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio)** — 选两个因子，点击「生成策略」。例如，每周给 6 只美股打分，只持有前两名。回测结果会列出因子得分、目标仓位和模拟成交记录。
   - **[Backtest V2](guides/research-lab.md#use-the-paper-ledger-for-a-python-stock-strategy)** — 日线现金回测在收盘后生成信号，下个交易日开盘时模拟成交。可将单笔委托上限设为过去 20 个交易日日均成交量的 5%，再查看成交比例、手续费和滑点。回测与 Paper 共用费率表。
