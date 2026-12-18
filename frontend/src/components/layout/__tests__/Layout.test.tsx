@@ -17,7 +17,7 @@ const sessions = [
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
     t: (key: string) => ({
-      "app.version": "v0.1.20",
+      "app.version": "v0.1.21",
       "layout.agent": "Agent",
       "layout.alphaZoo": "Alpha Zoo",
       "layout.cancel": "Cancel",

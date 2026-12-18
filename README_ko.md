@@ -74,14 +74,16 @@
 </p>
 
 ## 📰 뉴스
+- **2026-12-19** 🚀 **[v0.1.21](https://github.com/HKUDS/Vibe-Trading/releases/tag/v0.1.21) — 리서치 및 거래 엔진을 새롭게 구축했습니다.** `pip install -U vibe-trading-ai==0.1.21`
+
 - **2026-12-19** 🔎 **모의투자 검토 기록과 IBKR 체결 정정 내역** — [프로젝트 검토](guides/research.md#check-paper-evidence-and-performance)에서 두 버전을 비교하면 그사이 새로 확정된 거래일 수가 표시됩니다. 이전 기록이 달라지면 변경 사항을 표시하고 각 버전의 원본 자료를 보존합니다. [IBKR](guides/portfolio-and-brokers.md#trading-connectors-fastest-path) 조회에 `--include-executions`를 붙이면 세 번에 걸쳐 체결된 주문에는 ID가 세 개 표시됩니다. 정정된 체결은 최신 내역과 이전 ID를 함께 보여 줍니다. 같은 실거래 제안을 동시에 두 번 승인해도 한 번만 적용됩니다.
 
 - **2026-12-18** 📈 **Alpha Zoo V2와 Backtest V2로 순위부터 체결까지 추적** — [Alpha Zoo](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio)에서 팩터 두 개로 미국 주식 6개를 매주 평가하고 상위 2개만 보유합니다. [일봉 백테스트](guides/research-lab.md#use-the-paper-ledger-for-a-python-stock-strategy)는 종가 신호로 다음 거래일 시가에 주문합니다. 주문 한도를 최근 20거래일 평균 거래량의 5%로 설정해 목표 보유량과 모의 체결량, 수수료, 슬리피지를 비교하세요. [Research Lab](guides/research-lab.md#train-select-freeze-test)에서 표본 외 수익률을 확인한 뒤 같은 전략으로 모의투자를 시작할 수 있습니다.
 
-- **2026-12-17** 📊 **보유 비중 알림과 슬리피지 테스트** — AAPL의 [비중 변동 알림](guides/portfolio-and-brokers.md#research-a-change-in-portfolio-weight)을 3%포인트로 설정하면 비중이 10%에서 13%로 늘 때 연구 수신함에서 [계좌별 보유 내역](guides/portfolio-and-brokers.md#compare-independently-funded-accounts)을 비교할 수 있습니다. [Research Lab](guides/research-lab.md#reusable-inputs-and-execution-costs)에서 같은 가격 데이터에 슬리피지를 5bp 더해 순수익률과 최대 낙폭의 변화를 확인하세요. `vibe-trading connector list --evidence`로 주문 권한을 부여하지 않고 [증권사별 시세 조회 성공 내역](guides/portfolio-and-brokers.md#inspect-a-broker-profile)을 확인할 수 있습니다.
-
 <details>
 <summary>이전 뉴스</summary>
+
+- **2026-12-17** 📊 **보유 비중 알림과 슬리피지 테스트** — AAPL의 [비중 변동 알림](guides/portfolio-and-brokers.md#research-a-change-in-portfolio-weight)을 3%포인트로 설정하면 비중이 10%에서 13%로 늘 때 연구 수신함에서 [계좌별 보유 내역](guides/portfolio-and-brokers.md#compare-independently-funded-accounts)을 비교할 수 있습니다. [Research Lab](guides/research-lab.md#reusable-inputs-and-execution-costs)에서 같은 가격 데이터에 슬리피지를 5bp 더해 순수익률과 최대 낙폭의 변화를 확인하세요. `vibe-trading connector list --evidence`로 주문 권한을 부여하지 않고 [증권사별 시세 조회 성공 내역](guides/portfolio-and-brokers.md#inspect-a-broker-profile)을 확인할 수 있습니다.
 
 - **2026-12-16** 🔔 **브라우저를 닫아도 결과를 받고 검토한 버전의 보고서 내보내기**
   - **[알림](guides/cli-and-api.md#task-notifications)** — 서버가 실행 중이면 Telegram, Discord, 이메일로 결과나 실패 알림을 받고 원래 작업으로 돌아갈 수 있습니다.
