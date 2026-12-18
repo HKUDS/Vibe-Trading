@@ -866,3 +866,74 @@ def test_adapter_smtp_starttls_follows_verify_tls(
     expected = ssl.CERT_REQUIRED if verify_tls else ssl.CERT_NONE
     assert contexts[0].verify_mode == expected
     assert contexts[0].check_hostname is verify_tls
+
+
+def test_stop_wakes_an_idle_email_poller(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A five-minute poll interval must not delay shutdown or a subsequent start."""
+    channel = _make_channel(consent_granted=True, poll_interval_seconds=300)
+    monkeypatch.setattr(channel, "_fetch_new_messages", lambda: ([], set()))
+
+    async def scenario() -> None:
+        sleeping = asyncio.Event()
+        wait = channel._stop_polling.wait
+
+        async def observed_wait() -> None:
+            sleeping.set()
+            await wait()
+
+        monkeypatch.setattr(channel._stop_polling, "wait", observed_wait)
+        for _ in range(2):
+            sleeping.clear()
+            poll = asyncio.create_task(channel.start())
+            await asyncio.wait_for(sleeping.wait(), timeout=2)
+            await asyncio.wait_for(channel.stop(), timeout=2)
+            await asyncio.wait_for(poll, timeout=2)
+            assert not channel.is_running
+
+    _run(scenario())
+
+
+def test_runtime_restart_waits_for_reloaded_mail_batch(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A concurrent start must wait for mail even when the adapter was hot-loaded."""
+    from src.channels.manager import ChannelManager
+    from src.channels.runtime import ChannelRuntime
+
+    async def scenario() -> None:
+        bus = MessageBus()
+        monkeypatch.setattr("src.channels.manager.inspect_channels", lambda _: {})
+        manager = ChannelManager({}, bus)
+        runtime = ChannelRuntime(
+            bus=bus, manager=manager, session_service=None, session_map_path=tmp_path / "sessions.json",
+        )
+        handling, release = asyncio.Event(), asyncio.Event()
+        delivered, applied = [], []
+        batches = [[{"sender": IMAP_USER, "content": "hello", "metadata": {"uid": "42"}}]]
+
+        def fetch(self):
+            return (batches.pop(), set()) if batches else ([], set())
+
+        async def handle(self, **kwargs):
+            handling.set()
+            await release.wait()
+            delivered.append(kwargs["content"])
+
+        monkeypatch.setattr(EmailChannel, "_fetch_new_messages", fetch)
+        monkeypatch.setattr(EmailChannel, "_handle_message", handle)
+        monkeypatch.setattr(EmailChannel, "_apply_post_actions_batch", lambda self, uids: applied.extend(uids))
+        await runtime.start()
+        await manager.reload_channel("email", _config(enabled=True, consent_granted=True, post_action="delete"))
+        channel = manager.channels["email"]
+        await handling.wait()
+        stopping = asyncio.create_task(runtime.stop())
+        await channel._stop_polling.wait()
+        starting = asyncio.create_task(runtime.start())
+        await asyncio.sleep(0)
+        assert not stopping.done() and not runtime.status()["running"]
+        release.set()
+        await asyncio.gather(stopping, starting)
+        assert delivered == ["hello"] and not applied
+        assert runtime.status()["running"] and channel.is_running
+        assert list(manager._start_tasks.values()) == [channel]
+        await runtime.stop()
+
+    _run(asyncio.wait_for(scenario(), timeout=5))

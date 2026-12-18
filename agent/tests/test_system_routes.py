@@ -305,3 +305,18 @@ def test_host_alias_is_resolved_at_call_time(monkeypatch):
     assert observed == [("run_1", "run")]
     _compat.set_host_attr("setting", 3)
     assert _compat.host_attr("setting", None) == alias.setting == 3
+
+
+def test_readiness_uses_only_the_selected_connection(local_client, monkeypatch):
+    from src.providers import settings
+
+    monkeypatch.setattr(settings, "_ensure_dotenv", lambda: None)
+    monkeypatch.setenv("LANGCHAIN_PROVIDER", "deepseek")
+    monkeypatch.setenv("LANGCHAIN_MODEL_NAME", "deepseek-v4-pro")
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic-unrelated")
+    monkeypatch.setenv("DEEPSEEK_BASE_URL", "https://relay.invalid/v1")
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    missing = local_client.get("/ready")
+    assert missing.status_code == 503 and "credential" in missing.json()["detail"]
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "synthetic-dedicated")
+    assert local_client.get("/ready").status_code == 200

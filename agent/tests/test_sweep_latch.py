@@ -508,3 +508,16 @@ def test_concurrent_latch_updates_both_episodes_recorded(
         sweep_latch.sweep_already_fired(BROKER, "2026-08-27T10:00:00+00:00")
         is True
     )
+
+
+@pytest.mark.parametrize("attempted", [False, True])
+def test_invalid_sweep_records_are_audited_even_with_partial_progress(live_root, attempted):
+    _trip_with_timestamp(BROKER, "2026-08-27T01:00:00+00:00")
+
+    def sweep(*args):
+        return {"side_effects_attempted": attempted,
+                "errors": [{"phase": "flatten", "error": "invalid position qty"}]}
+
+    _, kinds = _count_audits(live_root, sweep, ticks=3)
+    assert kinds.count("breach") == 1
+    assert sweep_latch.latch_path(BROKER, "2026-08-27T01:00:00+00:00").exists() == attempted

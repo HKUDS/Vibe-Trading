@@ -455,6 +455,8 @@ _DEEPSEEK_NATIVE_CALL = (
     '```json\n{"marker": "ready"}\n```<｜tool▁call▁end｜><｜tool▁calls▁end｜>'
 )
 _NATIVE_TOOL_CALL_MARKUP = [
+    '<tool_call>{"name":"echo_probe","arguments":{}}</tool_call>',
+    '{"name":"financial_rigor","arguments":{"command":"calc","expr":"1+2"}}\n</tool_call>',
     "Report follows.<tool_calls_begin>echo_probe",
     "<tool_call_begin>echo_probe",
     'echo_probe<tool_sep>{"marker": "ready"}',

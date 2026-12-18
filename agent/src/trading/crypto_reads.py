@@ -5,6 +5,8 @@ from decimal import Decimal, InvalidOperation
 import math
 import time
 
+from src.utils.json_values import finite_float
+
 
 def valid_ticker_time(value: object) -> bool:
     """Require an observed ticker within the same window as the public check.
@@ -23,6 +25,19 @@ def valid_ticker_time(value: object) -> bool:
             and 0 <= time.time_ns() // 1_000_000 - int(stamp) < 86_400_000)
 
 
+def positive_number(value: object) -> float | None:
+    """Parse a positive spot price or order size, excluding boolean flags.
+
+    Args:
+        value: Raw price, quantity or notional.
+
+    Returns:
+        A finite positive number, or None for invalid input.
+    """
+    number = None if isinstance(value, bool) else finite_float(value)
+    return number if number is not None and number > 0 else None
+
+
 def valid_price(value) -> bool:
     """Check for a finite, positive price.
 
@@ -32,10 +47,7 @@ def valid_price(value) -> bool:
     Returns:
         Whether the value represents a usable price.
     """
-    try:
-        return not isinstance(value, bool) and math.isfinite(float(value)) and float(value) > 0
-    except (TypeError, ValueError, OverflowError):
-        return False
+    return positive_number(value) is not None
 
 
 def _volume(value):

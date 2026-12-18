@@ -859,3 +859,24 @@ def market_cap_usd(symbol: str, asset_class: AssetClass) -> float | None:
 account_balance_market_value = _account_balance_market_value
 coerce_position_rows = _coerce_position_rows
 positions_market_value = _positions_market_value
+
+
+def describe_intent(intent: OrderIntent | None) -> str | None:
+    """Format the normalized order for both SDK and MCP audit records.
+
+    Args:
+        intent: Parsed order, if available.
+
+    Returns:
+        A description of the size and instrument, or None for an unparsed order.
+    """
+    if intent is None:
+        return None
+    size = (
+        f"${intent.notional_usd:g}"
+        if intent.notional_usd is not None
+        else f"{intent.quantity:g} units"
+        if intent.quantity is not None
+        else "?"
+    )
+    return f"{intent.side} {size} {intent.symbol} ({intent.instrument_type.value})"

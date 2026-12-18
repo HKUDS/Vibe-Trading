@@ -93,8 +93,7 @@ def _configured_chat_model() -> str:
             return resolve_config().model
         except (RuntimeError, ValueError):
             return ""
-    return (environ.get("LANGCHAIN_MODEL_NAME", saved.get("LANGCHAIN_MODEL_NAME", "")).strip()
-            or environ.get("OPENAI_MODEL", saved.get("OPENAI_MODEL", "")).strip())
+    return environ.get("LANGCHAIN_MODEL_NAME", saved.get("LANGCHAIN_MODEL_NAME", "")).strip()
 
 
 def _probe_model_name() -> str:
@@ -133,12 +132,6 @@ def _is_supported_chat_invocation(argv: Sequence[str]) -> bool:
 def _maybe_run_onboarding() -> bool:
     """Allow the first model setup after saving data-source credentials alone."""
     if _configured_chat_model():
-        return True
-    # Preserve an explicit provider choice, including SDK-managed sign-in.
-    from src.config.dotenv import _read_env_values
-
-    path = _first_existing_env_path()
-    if path and _read_env_values(path).get("LANGCHAIN_PROVIDER", "").strip():
         return True
     console = get_console()
     written = run_onboarding(console=console)

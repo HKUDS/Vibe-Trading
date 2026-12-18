@@ -47,6 +47,444 @@ Projects replace the hypothesis registry, the strategy store (SDM), strategy dis
 
 **Projects page.** `/projects` in the Web UI lists projects with their idea, note and run counts. A project shows its question, ideas with stage, lifecycle and evidence, notes with their revisions (compare any two and export JSON or Markdown) and linked runs; Run Detail shows the projects that reference a run. Research Lab keeps its own page, and a finished study of a linked run is linked to the same projects.
 
+#### Follow an experiment through Paper
+
+Create a project with a question and add a hypothesis or strategy. Attach it to a
+research session and record the dataset, dates and limitations in a note. A
+backtest whose configuration names the strategy's `idea_id` records its bench.
+In Reports, Run Detail or a completed Lab study, choose **Link to project** and
+optionally select an idea. An already completed study can be linked later.
+
+The evidence picker also offers **New project** and opens its creation form
+when no active project exists. Enter a name and optional question, choose
+**Create project**, check the selected destination and choose **Save**. If filing
+fails, retry Save on that project. Creating it alone shares no evidence.
+
+Open **Research evidence** in Projects to inspect the report, rerun an experiment
+on its saved inputs or open Paper setup. Run Detail carries the selected report
+digest into chart, strategy, factor, attribution and position-sector reads.
+Backtest reads also recheck files listed in the run card. If any source changes,
+reopen the project and review it before continuing. Paper checks the strategy,
+report and manifest again after its trial and data lookup, before saving a new
+account or strategy binding.
+
+In Paper trading, **Link to project** preselects the original active project and
+hypothesis when they still match. Confirm the destination and save. The review
+shortcut then opens scheduling without enabling a job. An existing account can
+be linked when it is visible, its source report already belongs to the project
+and its frozen strategy agrees with the local run and manifest. Older reports
+without the required strategy manifest need a fresh backtest.
+
+Paper links identify both the attachment's `binding_id` and strategy digest.
+Reattaching identical code creates a different binding and invalidates the old
+link. Project progress counts only confirmed exchange closes with a decision
+from that binding and version, excluding provisional and hindsight valuations.
+The last eligible date appears alongside the count. A changed report, hidden
+account or mismatched binding makes its evidence unavailable. A project link
+does not validate a strategy or grant trading authority.
+
+```bash
+vibe-trading project link <idea-id> --run-id <run-id>
+vibe-trading project link <idea-id> --study-id <lab-job-id> --report-sha256 <report-digest>
+vibe-trading project link <idea-id> --paper-account-id <account-id> --binding-id <binding-id> --strategy-version <sha256>
+vibe-trading project show <project-id>
+```
+
+For Paper linkage through the CLI, Agent or API, read
+`GET /api/paper-accounts/{account_id}` and find the `versions` row for the current
+`binding_id`. Send that ID and its `sha256` as `binding_id` and `version` with
+`paper_account_id`. Omitting both chooses the current attachment at save time.
+The Web picker pins the attachment you viewed.
+
+The app Agent uses `project_write(action="link", id=..., runs=[...])`. Each item
+names one `run_id`, `study_id` or `paper_account_id`. Include the observed
+`report_sha256` for a run or study to reject a replacement before linking. The
+CLI accepts `--report-sha256` with one run or study. Send the same `id` and `runs`
+to `POST /api/projects/links`. Read the `research` list through
+`project(action="get", id=...)` or `GET /api/projects/{project_id}`. The MCP
+project writer remains limited to adaptation and evidence refresh.
+
+#### File and recheck inbox investigations
+
+In the task inbox, expand a completed Agent investigation and choose **Link to
+project**. Select the project and optional idea, review the text and save. The
+user-owned note starts unverified. Project Agents can read its question and
+conclusion, which may discuss holdings. Evidence records its ticket, dates,
+model, tool names, trigger and backtest variants. Raw transcripts, steering
+messages, account identifiers from event keys and the separate portfolio weight
+breakdown are omitted by default. The note survives a paused subscription.
+
+For a local portfolio investigation that has a shared breakdown, optionally
+select **Save the four weight contributions**. Changing the destination clears
+that choice. The server checks both snapshot fingerprints and reproduces the
+figures under the active rule and current account selection. If this fails, or
+an older investigation has no fingerprint, file the standard findings without
+the breakdown. Adding contributions does not alter an earlier note.
+
+The CLI accepts
+`vibe-trading project link <project-or-idea-id> --investigation-id <ticket-id>`.
+Use `--include-weight-effects` to share the checked contributions, or add
+`"include_weight_effects":true` to the API item. The server accepts no supplied
+amounts. Saved `weight_effects` contains percentage-point contributions named
+`price`, `fx`, `inventory` and `denominator`. `weight_reconciliation` compares
+their sum with the observed change within 0.000001 percentage points and lists
+the largest contributors by absolute value. These values remain readable by
+project Agents and exports after the rule is paused. A match checks arithmetic
+and cannot establish the model's explanation of the cause.
+
+An API link can pin the receipt shown by `GET /api/inbox`.
+
+```json
+{"id":"<project-or-idea-id>","runs":[{"investigation_id":"<ticket-id>","receipt_sha256":"<digest>"}]}
+```
+
+Send this body to `POST /api/projects/links`. The CLI reads the current completed
+receipt. Filing an investigation requires an owner action. Backtest variants
+with recorded report hashes are verified and linked to the note. Restore an
+original changed report before filing. Older variants without a hash lack this
+comparison baseline.
+
+Each new completed inbox result has a SHA-256 receipt covering its ticket,
+request, subscription, event and result. A changed result becomes unavailable
+for follow-ups, local signals and project filing. Restore the original record
+or start a fresh investigation. Older results retain their existing checks.
+These digests detect inconsistent records and cannot authenticate a database
+rewritten together with its digests.
+
+The returned project link opens the exact filed revision, including when a
+repeated save finds an earlier copy. **Open latest revision** selects later
+edits. **Investigation note** in version history opens a particular revision
+read-only. `linked[0].project_revision` works with the exact read and export
+commands below. A missing or changed revision fails the lookup.
+
+Opening a filed investigation rechecks each source independently. The same
+`investigation_check` is returned by `vibe-trading project show <note-id>`,
+`GET /api/projects/notes/<note-id>` and `project(action="get", id="<note-id>")`.
+
+| Check | Recorded scope |
+| --- | --- |
+| `receipt` | Original completed task inputs, result and trigger. |
+| `note_text` | Selected question and conclusion against the original text, after a matching receipt. An owner correction may change this while the receipt still matches. |
+| `details` and `changed_fields` | Filed symbol, dates, model, tools, parent investigation, event, weight change and variants. Diagnostics name differing fields without copying private original values. |
+| `market_files` | Saved JSON and CSV bytes from successful daily market-data and technical-indicator calls. Missing or redirected files are unavailable. Older receipts can have no baseline. |
+| `prior_receipts` | Follow-up ancestors, their saved excerpt, daily market files and successful backtest reports, files and parameter variants. |
+| `snapshots` | Opening and closing portfolio observations against the receipt, including when separate contributions remain private. |
+| `reports` | Each pinned backtest's project link, report and manifest files. A legacy report without a manifest checks only its report bytes. |
+
+A portfolio follow-up must retain the same subscription and observation through
+its ancestor chain. A broken chain can still allow filing standard findings,
+but prevents sharing the four contributions and starting a new follow-up.
+Restore the original records or begin from a new observation.
+
+For portfolio weight signals, compare the model's prose with
+`weight_change.observed_weight_change_percentage_points` and
+`weight_change.equivalent_basis_points`. The latter is a decimal string. A
+paused rule, missing snapshot or incompatible account configuration can make
+the snapshot check unavailable even with an intact receipt. These reads fetch
+no private account data or model response. They do not save a revision, update
+exports or mark a conclusion verified. Inspect the current evidence separately.
+
+#### Check strategy definitions and linked reports
+
+A backtest that resolves a declared project strategy or factor records its
+definition digest as `launch_sha256`. Before writing the bench measurement,
+Projects verifies the manifest against the launch configuration, strategy
+source and one metrics row with a positive whole trade count. It links the
+report first. An unavailable, replaced or unlinkable report stays out of decay
+history. Use a fresh run directory and retain earlier results.
+
+Each verified run directory retains its launch definition and report digest,
+including when a duplicate metric adds no new decay observation. Refreshing it
+checks that version. Relinking the same run to its idea restores the launch
+comparison. A definition changed before write leaves the report intact and
+returns a failed `bench_record`. Renaming an idea or advancing its stage does
+not change its definition.
+
+Inspect `launch_matches` on the run, bench history or scheduled review. Lab and
+Paper inherit that comparison only for an unambiguous matching idea, run and
+report. A Lab study must have captured the source-card digest in its original
+inputs. Linking to another idea or adding a digest afterward cannot establish
+the launch version. Definition mismatches are excluded from automatic evidence
+refresh and decay checks. Older unversioned records keep their previous
+behavior. This compares the declared idea and cannot certify that strategy
+code implements the thesis.
+
+Decay history records each scan's definition. `definition_matches` is true for
+the current definition, false for another and null for an unversioned scan.
+Only matching scans count toward consecutive warnings or recovery. Editing a
+definition does not itself change lifecycle. Each definition can record the
+same bench metrics once, even across copied run directories. Unversioned
+measurements still block duplicates across versions.
+
+Refreshed regime evidence also records the current definition. A linked run
+with a conflicting launch is refused. An unlinked run's stamp identifies only
+the definition at refresh. After editing an idea, old rows with
+`definition_matches: false` no longer support recommendations or adaptations,
+including with `include_stale`. Rerun and refresh. Legacy unversioned rows retain
+their original eligibility.
+
+#### Schedule and reopen a project review
+
+**Schedule review** opens an editable question asking the Agent to check linked
+backtests, Lab studies and confirmed Paper closes against the hypothesis and
+previous review. Edit the prompt and cadence before saving. Delivery defaults
+to local only. Include `project_id` in
+`scheduled_research(action="propose_create", draft=...)` to preview the target.
+A pinned session cannot propose another project. Confirmation rechecks that it
+exists and never infers a target from the current chat. See the
+[CLI preview and confirmation rules](cli-and-api.md).
+
+Each completed briefing for a continuously attached job becomes an unverified
+revision of the same note. Old citations do not carry forward. The scheduler
+captures the text, evidence checks and UTC data-as-of date when it first sees
+the completed reply, before any delayed filing. `briefing_observed_at` records
+that time in epoch milliseconds. A failed channel send does not discard local
+filing. Changing or removing the target leaves an old pending reply unfiled in
+the new project. Older queued sessions without a recorded project binding also
+stay unfiled.
+
+In **Reports → Filed review → Full Report** or **Automations → Run history →
+Filed review**, open the exact original revision. The report catalog includes
+scheduled revisions of active projects. Other notes and archived projects stay
+in Projects. **Open latest revision** selects the current series for editing.
+History links retain the original project when a job moves, and the note's
+revision list remains available after a run leaves the short automation history.
+
+```sh
+vibe-trading reports --source review
+# Use the ID and version returned together by that catalog.
+vibe-trading reports --source review --id "$ID" --version "$VERSION" --part markdown --output review.md
+```
+
+`GET /api/reports?source=review` returns the same catalog. The Agent uses
+`scheduled_research(action="reports", report_source="review")` and passes the
+returned `next_offset` as `report_offset` for older pages. Catalog Markdown
+exports contain the selected body. Use Projects for evidence and version
+history. On HTTP 409, refresh the catalog and inspect the original project.
+
+SQLite run history records `filed_project_id` and `project_revision`. The API
+returns up to ten runs and CLI/Agent automation status up to five. Copy the
+complete reference, including the digest after `@`, to reopen or export it.
+
+```text
+vibe-trading project show <project_revision>
+GET /api/projects/notes/<project_revision>
+project(action="get", id="<project_revision>")
+```
+
+```sh
+vibe-trading project export "$ref" --format json > review.json
+vibe-trading project export "$ref" --format markdown > review.md
+```
+
+The Agent accepts `project(action="export", id=ref, format="json")` and HTTP
+uses `GET /api/projects/notes/{ref}/export?format=json`. An exact reference
+exports one revision with its project links and full `project_revision`. It
+cannot be combined with a range. The result includes content, filename, media
+type and SHA-256. A plain note ID selects the latest version for reading and
+the series for export. Missing or altered pinned content is never replaced by
+a newer version.
+
+If a later revision is damaged, open the original filing. An intact selected
+revision remains readable with `revision_history_incomplete` and can be exported
+alone. Comparing revisions, exporting a series or adding a revision requires
+one project, consecutive files, predecessor identities and intact content and
+provenance hashes. Duplicate JSON keys or repeated metadata make evidence
+ambiguous. Restore the original files before using those operations. An
+interrupted search-index rebuild retries from files on the next indexed search.
+
+Open **Project links at filing** to compare the pinned evidence with fresh
+local checks. The note preserves report digests, verified file counts, Lab
+request and replay fingerprints, and Paper version and confirmed-close counts.
+Paper review links open the source backtest and contain no account ID or
+balance. Older links may lack a baseline. An older Paper link can inherit a
+unique report pin already present when it was linked, provided its files and
+binding still agree. Later availability cannot establish earlier access.
+
+`note.review_links` is the filed snapshot. `review_checks`, keyed by edge ID,
+is the current check. Reopening refreshes those checks without running a job,
+settling Paper or changing the note. Exports preserve the filed snapshot.
+
+| Status | Meaning |
+| --- | --- |
+| `matches` | Pinned evidence still agrees within its recorded scope. |
+| `extended` | Original Paper history agrees and `new_confirmed_sessions` followed it. |
+| `changed` | Identity or previously recorded history differs. |
+| `unavailable` | Original links or files cannot be verified. |
+| `no_baseline` | Comparable evidence was absent at filing. |
+| `invalid_revision` | The selected revision failed its integrity checks. |
+
+New Lab filings pin `request_sha256`. Factor audits also pin `audit_sha256`
+and `audit_files`. Replays pin `replay_sha256` and available `replay_files`.
+Projects compares current inputs, definitions and saved files against those
+fingerprints. Replaced symlinks are unavailable. Restore files at their recorded
+locations to check them again. Older filings retain their original scope.
+
+Reviews linked directly to an idea save its ID, title, stage and
+`idea_definition_sha256`, covering thesis, universe, instruments, signals,
+sources, invalidation conditions and strategy rules. The link copies no thesis
+or code. Inspect `review_checks[edge_id].idea_status` separately from report
+status, and `current_stage` for a stage change. **Open current idea** shows the
+current definition. A matching report can accompany a changed hypothesis.
+Project-level links and titles do not infer an idea or establish its launch
+version.
+
+A review also captures the exact revision of each latest owner-filed
+investigation in the project and its local check outcomes. Open that link to
+inspect the original question, receipt, snapshots and reports. It copies no
+account amounts, ticket ID or investigation text into the link. The briefing
+itself may still discuss them. `investigation_revision` opens the pinned source.
+In `review_checks`, `status` compares against filing and `current_status`
+describes that investigation today. A failed baseline cannot be established
+retroactively. A paused portfolio rule or incompatible configuration can make
+snapshots unavailable while receipts remain intact.
+
+#### Check Paper evidence and performance
+
+Paper pins the run reference and report card when attaching a strategy, even
+when `report_sha256` is omitted. Pass the digest you viewed to reject a
+replacement before attachment. A later report cannot supply missing attachment
+evidence. Settlement continues from the frozen strategy if report files go
+offline. Older receipts retain their previous checks.
+
+New bindings also fingerprint currency, interval, isolation level, rules and
+fees, instrument metadata and applicable Hong Kong board lots. Settlement
+checks these and each decision's fee settings before booking fills. An altered
+execution fingerprint pauses settlement and makes project evidence unavailable.
+The active binding must resolve to one version, with the recorded execution
+mode implied by source and configuration. Decisions must reference that version.
+
+Links pin the attachment event, timestamp, strategy version and original report
+through `attachment_sha256`. Relinking cannot overwrite that fingerprint.
+Reviewing **Paper strategy attachment** compares the event without copying it
+into the note. Key order and JSON spacing do not affect this digest. Relinking
+compatible legacy bindings establishes a baseline for future reviews only.
+
+Project performance starts at the first eligible confirmed close after
+attachment and ends at the last. It excludes the initial funding-to-first-close
+move and requires two closes. If an expected first target is missing after
+settlement, the calculation flags that date rather than shifting its start.
+Future targets do not count as missing valuations. Transfers adjust their own
+session's opening capital.
+
+`performance_start`, `paper_return` and `paper_drawdown` expose the result. Return
+and drawdown are decimal fraction strings, with `"0.05"` representing 5%.
+After a full withdrawal or reinvestment following total loss, `paper_periods`
+replaces full-window figures with funded periods and separate unfunded days.
+Each funded entry's `twr` and `max_drawdown` are numeric fractions. Transfer
+corrections can change the current calculation. Use the exact filed revision
+to read the original figures.
+
+Missing, unsettled, excluded or unreconciled closes, negative opening capital
+and nonzero closing value without capital withhold performance.
+`performance_gap` and `performance_gap_date` identify the issue. Counts and
+fingerprints remain available. A basket for another binding excludes that
+session, even when both bindings have receipts or identical code.
+
+The following fingerprints retain dated local evidence without exposing raw
+targets, fills, holdings, account amounts or identifiers in a review link.
+
+| Field or schema | Recorded scope |
+| --- | --- |
+| `confirmed_sha256` | Confirmed sessions, strategy targets and versions, calculation time, fee settings, balances, FX, benchmark close and isolation level for the selected binding and currency. |
+| `paper-closes-v2` and later | Closing holdings and fills. `holding_sessions` includes explicit empty records. `recorded_fills` counts partial executions separately and excludes hindsight entries. |
+| `paper-closes-v3` and later | Orders dated by ledger session, including unfilled and rejected orders. `recorded_orders` counts an order once even with multiple fills. |
+| `paper-closes-v4` | Corporate postings for splits, dividends, fractional cash and delistings on confirmed exchange dates. `recorded_corporate_events` counts postings, independently of later feed revisions. |
+| `transfers_sha256` and `transfer_details_sha256` | Applied net transfers and separate cash/security instructions and posting events. A same-value replacement can change the transfer check. |
+| `baskets_sha256` | Basket receipt version and opening timestamp, including absence. `recorded_baskets` counts receipts even with no fill. A skipped rebalance needs no receipt. |
+
+New filings use v4. Earlier schemas keep their original scope, and the first
+new-schema filing establishes a baseline. Holdings checks reconcile saved
+quantities, prices, currencies and conversions to invested value. A conflict
+withholds performance. Decision checks enforce the bound interface and universe,
+long-only weights, order quantities and unique personal rankings with usable
+prices. Duplicate JSON fields in decisions, holdings, FX or in-kind transfers
+also invalidate attribution. A decision error can leave the independent account
+balance visible. Settlement stops when a prepared decision changes.
+
+`basket_version_gap` identifies the first confirmed date whose receipt uses a
+different strategy. Invalid opening timestamps or strategy orders without an
+original receipt also block performance and settlement. Original order IDs
+determine their session even after rescheduling. Check the binding, target and
+receipt before resuming. Filed evidence remains intact.
+
+`review_checks[edge_id].changed_sections` names current differences since filing.
+The archived link's comma-separated `changed_sections` compares that filing
+with its previous review. Groups include `sessions`, `targets`, `nav`,
+`holdings`, `orders`, `fills`, `corporate`, `transfers` and `baskets`. Transfer
+instructions and postings appear together under transfers. Changes beyond the
+original interval do not count as corrections. A changed order can affect both
+orders and its linked fills. A fingerprint verifies stored history and cannot
+establish that prices or fills were accurate.
+
+For the same binding, strategy and report, `compared_revision` and
+`compared_identity` name the original baseline. When its history remains a
+prefix of current history, `new_confirmed_sessions` counts extra closes,
+including zero. Missing, backfilled or changed earlier closes can instead set
+`confirmed_history_changed`. Other schemas, bindings or missing baselines omit
+the comparison. Projects selects the recorded baseline when its links agree.
+
+In **Revision comparison**, select two review revisions to compare their filed
+Paper evidence. Ordinary drafts have no snapshot and do not imply tracking
+stopped. The CLI and API select previous-to-latest by default.
+
+```text
+vibe-trading project compare <note-id> --from-revision 2 --to-revision 3 --format markdown
+GET /api/projects/notes/<note-id>/compare?from_revision=2&to_revision=3
+project(action="compare", id="<note-id>", from_revision=2, to_revision=3)
+```
+
+Keep both `identity_hash` values to reproduce the selection. CLI options
+`--from-identity` and `--to-identity`, or API/Agent `from_identity` and
+`to_identity`, reject replaced revisions. Projects includes them automatically.
+`paper_comparison` pairs identical project edges. Only a later review that
+recorded the earlier revision's prefix check can report added closes. Reversed
+pairs and skipped baselines show `no_baseline`. A changed prefix shows `changed`.
+These comparisons read archived records and do not recheck the current ledger.
+
+#### Recover a delayed project filing
+
+If attachment fails at dispatch, research may run without a project. Automations
+shows a warning and history records `project_attachment_failed: true`. There
+is no note to retry for that run. Fix the project before the next firing.
+
+For an attached completed run, inspect filing status below the project link and
+in **Run history**. `GET /scheduled-runs`, `vibe-trading automation status
+<job_id>` and `scheduled_research(action="get_job", job_id=...)` return the same
+`run_history` fields.
+
+| `project_filing` | Meaning |
+| --- | --- |
+| `pending` | Local writing is outstanding. `filing_retry_at`, when present, gives the earliest retry in epoch milliseconds. |
+| `filed` | The note was saved or its original revision recovered after restart. |
+| `failed` | Filing exhausted its attempt limit. Read the original session to recover the briefing. |
+| `cancelled` | The target changed before filing. That reply will not be filed in the new project. |
+
+SQLite filings count local `filing_attempts` and recheck the original reply's
+digest. Retries run no model and do not resend an already delivered briefing.
+Pending filing holds the next scheduled run until success or exhaustion.
+Pausing the job suspends retries. The scheduler must run for them to proceed.
+
+The default limit is three attempts with exponential delay starting at one
+minute. `VIBE_TRADING_SCHEDULER_MAX_CONSECUTIVE_FAILURES`,
+`VIBE_TRADING_SCHEDULER_RETRY_BASE_DELAY_MS` and
+`VIBE_TRADING_SCHEDULER_RETRY_MAX_DELAY_MS` configure these retries too.
+
+The scheduler retains its last successful revision even after it leaves short
+history, so another job or manual edit cannot move that baseline. Older jobs
+recover it from matching history where possible, or retain their earlier latest
+review behavior. A missing, moved or damaged original note waits for recovery.
+Restore its folder and revisions in the same project before the retry limit.
+The scheduler never creates a substitute or reuses a missing revision number.
+Changing the target starts a separate series.
+
+If a restart lost the filing receipt after saving the note, recovery can find
+the original revision without the session. It checks project, session, UTC
+date, saved text and frozen links. Later replies or edits cannot replace that
+revision. Recovery sends nothing to a channel and cannot add evidence absent
+when the briefing completed. Older records without filing metadata have unknown
+filing status.
+
 **Sessions.** A chat session works on at most one project at a time.
 
 - In the Web chat and the interactive CLI, the first research save attaches the session to the project it went to, and the chat shows "saved to project X". Asking questions or running a plain backtest attaches nothing.
@@ -57,7 +495,7 @@ Projects replace the hypothesis registry, the strategy store (SDM), strategy dis
 
 **Agent tools.** `project` reads (search, get, compare, export, decay_check) and `project_write` writes (save, link, attach, detach, adapt, refresh_evidence, enable, disable, scan). Child agents and Desk steps get only `project`.
 
-**CLI.** `vibe-trading project list | show | search | create | archive | note | link | refresh | adapt | scan | enable | disable | attach | detach`; run `vibe-trading project --help` for the arguments. A CLI write is yours: the agent can read it but not overwrite it.
+**CLI.** `vibe-trading project list | show | compare | export | search | create | archive | note | link | refresh | adapt | scan | enable | disable | attach | detach`; run `vibe-trading project --help` for the arguments. A CLI write is yours: the agent can read it but not overwrite it.
 
 **REST and MCP.** See [the API reference](cli-and-api.md#research-projects) and [the MCP tools](mcp.md).
 

@@ -219,7 +219,9 @@ class TestMainRouting:
         project_env = tmp_path / "agent" / ".env"
         cwd_env = tmp_path / "cwd" / ".env"
         project_env.parent.mkdir(parents=True)
-        project_env.write_text("LANGCHAIN_PROVIDER=openai-codex\n", encoding="utf-8")
+        project_env.write_text(
+            "LANGCHAIN_PROVIDER=openai-codex\nLANGCHAIN_MODEL_NAME=openai-codex/gpt-6-sol\n", encoding="utf-8"
+        )
 
         monkeypatch.setattr(cli_main, "_ENV_PATH", home_env)
         monkeypatch.setattr(cli_main, "_PROJECT_ENV_PATH", project_env, raising=False)
@@ -643,3 +645,18 @@ def test_pine_reads_only_an_existing_artifact(tmp_path, monkeypatch):
     path.write_text("plot(close)")
     assert main._dispatch_slash("/pine demo", ctx) == 0
     assert path.read_text() == "plot(close)"
+
+
+@pytest.mark.parametrize("incomplete", ["LANGCHAIN_PROVIDER=openrouter", "OPENAI_MODEL=legacy-only"])
+def test_first_chat_requires_a_runtime_model(tmp_path, monkeypatch, incomplete):
+    cli = importlib.import_module("cli.main")
+    env = tmp_path / ".env"
+    env.write_text(incomplete + "\n")
+    monkeypatch.setattr(cli, "_ENV_PATH", env)
+    for name in ("LANGCHAIN_PROVIDER", "LANGCHAIN_MODEL_NAME", "OPENAI_MODEL"):
+        monkeypatch.delenv(name, raising=False)
+    prompted = []
+    monkeypatch.setattr(cli, "run_onboarding", lambda **kw: prompted.append(True))
+    assert cli._probe_model_name().startswith("unset")
+    assert not cli._maybe_run_onboarding() and prompted == [True]
+    assert env.read_text() == incomplete + "\n"

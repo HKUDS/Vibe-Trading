@@ -747,3 +747,48 @@ def test_model_display_failure_does_not_print_provider_exception(monkeypatch):
     assert chat.run() == 1
     assert "provider configuration" in output.getvalue()
     assert "private diagnostic" not in output.getvalue()
+
+
+def test_session_gateway_credentials_are_owned_by_selected_provider():
+    env = dict(LANGCHAIN_PROVIDER="deepseek", DEEPSEEK_API_KEY="other",
+               DEEPSEEK_BASE_URL="https://other.invalid/v1",
+               OPENAI_API_KEY="gateway", OPENAI_BASE_URL="https://gateway.invalid/v1")
+    _, config = validate_model_selection({"provider": "openai", "model": "deepseek-v4-pro"}, settings=env)
+    assert (config.api_key, config.base_url) == ("gateway", "https://gateway.invalid/v1")
+
+
+def test_session_accepts_the_anthropic_adapter_token_without_an_api_key():
+    _, config = validate_model_selection(
+        {"provider": "anthropic", "model": "claude-example"},
+        settings={"LANGCHAIN_PROVIDER": "openrouter", "ANTHROPIC_AUTH_TOKEN": "test-token"},
+    )
+    assert config.auth_token == "test-token" and not config.api_key
+
+
+def test_session_without_openai_credentials_cannot_infer_other_provider_keys():
+    with pytest.raises(ModelSelectionError, match="no credentials"):
+        validate_model_selection(
+            {"provider": "openai", "model": "deepseek-v4-pro"},
+            settings={"LANGCHAIN_PROVIDER": "deepseek", "DEEPSEEK_API_KEY": "other"},
+        )
+
+
+def test_explicit_openai_session_does_not_borrow_an_active_legacy_gateway():
+    with pytest.raises(ModelSelectionError, match="no credentials"):
+        validate_model_selection(
+            {"provider": "openai", "model": "deepseek-v4-pro"},
+            settings={"LANGCHAIN_PROVIDER": "deepseek", "OPENAI_API_KEY": "legacy",
+                      "OPENAI_BASE_URL": "https://legacy.invalid/v1"},
+        )
+
+
+def test_legacy_alias_keeps_its_own_connection_in_session_picker():
+    from src.providers.selection import configured_selection
+
+    base = {"LANGCHAIN_PROVIDER": "kimi", "LANGCHAIN_MODEL_NAME": "kimi-k2.6",
+            "OPENAI_API_KEY": "legacy", "OPENAI_API_BASE": "https://legacy.invalid/v1"}
+    assert configured_selection(base).provider == "moonshot"
+    _, config = validate_model_selection({"provider": "moonshot", "model": "kimi-k2.6"}, settings=base)
+    assert (config.api_key, config.base_url) == ("legacy", "https://legacy.invalid/v1")
+    with pytest.raises(ModelSelectionError, match="no credentials"):
+        validate_model_selection({"provider": "openai", "model": "gpt-4.1"}, settings=base)

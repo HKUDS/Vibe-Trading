@@ -58,11 +58,11 @@ def _is_tool_success(result: str) -> bool:
 
 # Recognize plain XML and both ASCII and fullwidth DSML bar spellings.
 _FORCED_TEXT_TOOL_CALL_RE = re.compile(
-    r"<\s*/?\s*(?:invoke|parameter|tool_calls|dsml)\b",
+    r"<\s*/?\s*(?:invoke|parameter|tool_calls?|dsml)\b",
     re.IGNORECASE,
 )
 _DSML_BAR_TOOL_CALL_RE = re.compile(
-    r"<\s*/?\s*[|\u2502\uFF5C]{2}\s*(?:dsml|tool_calls|invoke)\b",
+    r"<\s*/?\s*[|\u2502\uFF5C]{2}\s*(?:dsml|tool_calls?|invoke)\b",
     re.IGNORECASE,
 )
 # Native call tokens (DeepSeek <｜tool▁calls▁begin｜>, Kimi <|tool_call_begin|>, plain

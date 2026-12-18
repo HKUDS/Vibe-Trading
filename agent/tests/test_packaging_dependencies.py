@@ -46,29 +46,6 @@ def test_harmonic_backend_is_available_as_an_optional_extra() -> None:
     assert "pyharmonics" in harmonic_extra
 
 
-def test_longbridge_sdk_is_optional_and_available_as_an_extra() -> None:
-    """Broker SDK dependencies must not perturb every baseline installation."""
-    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text())
-
-    core_dependencies = {
-        _normalized_requirement_name(requirement)
-        for requirement in pyproject["project"]["dependencies"]
-    }
-    requirements_txt = {
-        _normalized_requirement_name(line)
-        for line in (ROOT / "agent" / "requirements.txt").read_text().splitlines()
-        if line and not line.startswith("#")
-    }
-    longbridge_extra = {
-        _normalized_requirement_name(requirement)
-        for requirement in pyproject["project"]["optional-dependencies"]["longbridge"]
-    }
-
-    assert "longbridge" not in core_dependencies
-    assert "longbridge" not in requirements_txt
-    assert "longbridge" in longbridge_extra
-
-
 def test_channel_core_websocket_dependency_is_declared_for_baseline_installs() -> None:
     """The built-in WebSocket gateway imports websockets at module import time."""
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text())
@@ -163,3 +140,53 @@ def test_baostock_is_a_base_install_dependency() -> None:
     assert "baostock==0.9.4" in (ROOT / "agent" / "requirements.txt").read_text().splitlines()
     for lock in ("requirements-lock.txt", "desktop/electron/requirements-windows-lock.txt"):
         assert "baostock==0.9.4" in (ROOT / lock).read_text()
+
+
+def test_research_paper_and_broker_runtime_files_are_packaged() -> None:
+    """Keep installed workflows independent of the developer checkout."""
+    config = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    source = ROOT / "agent" / "src"
+    packaged = {
+        path.relative_to(source).as_posix()
+        for pattern in config["tool"]["setuptools"]["package-data"]["src"]
+        for path in source.glob(pattern)
+        if path.is_file()
+    }
+    required = {
+        "projects/projects.yaml",
+        "paper/calendars_extra.yaml",
+        "paper/daily.yaml",
+        "paper/fees.yaml",
+        "paper/price_limits.yaml",
+        "personal/learning.yaml",
+        "scheduled_research/playbooks/portfolio-checkup.md",
+        "trading/public_reads.json",
+        "trading/public_failures.json",
+    }
+    assert not required - packaged, required - packaged
+    probe = "tools/check_public_broker_reads.py"
+    assert (ROOT / probe).is_file()
+    assert f"include {probe}" in (ROOT / "MANIFEST.in").read_text().splitlines()
+
+
+def test_broker_sdks_are_optional_and_available_as_extras() -> None:
+    """Broker SDK dependencies must not perturb every baseline installation."""
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text())
+
+    core_dependencies = {
+        _normalized_requirement_name(requirement)
+        for requirement in pyproject["project"]["dependencies"]
+    }
+    requirements_txt = {
+        _normalized_requirement_name(line)
+        for line in (ROOT / "agent" / "requirements.txt").read_text().splitlines()
+        if line and not line.startswith("#")
+    }
+    for extra, package in (("longbridge", "longbridge"), ("okx", "python-okx")):
+        dependencies = {
+            _normalized_requirement_name(requirement)
+            for requirement in pyproject["project"]["optional-dependencies"][extra]
+        }
+        assert package not in core_dependencies
+        assert package not in requirements_txt
+        assert package in dependencies

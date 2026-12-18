@@ -2,8 +2,9 @@
 
 import csv
 import json
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -75,3 +76,38 @@ def test_unusable_recorded_rates_keep_legacy_fallback(
         point["alpha_annualized"] == pytest.approx(0.252, abs=1e-12)
         for point in factor["rolling"]
     )
+
+
+@pytest.mark.parametrize(
+    "interval,step,count,expected_rate",
+    [
+        ("1D", timedelta(days=1), 366, 366),
+        # The US clock springs forward during these 69 elapsed hours.
+        ("1h", timedelta(hours=1), 70, int(70 * 365.25 * 24 / 69)),
+        # The engine treats spans below one day as a single year.
+        ("1m", timedelta(minutes=1), 70, 70),
+    ],
+)
+def test_cross_market_alpha_uses_elapsed_time(tmp_path, interval, step, count, expected_rate):
+    config = {"codes": ["BTC-USDT", "AAPL.US"], "interval": interval}
+    (tmp_path / "config.json").write_text(json.dumps(config), encoding="utf-8")
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    start = datetime(2025, 3, 8, 12, tzinfo=timezone.utc)
+    zone = ZoneInfo("America/New_York")
+    wealth = 1000.0
+    with (artifacts / "equity.csv").open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["timestamp", "ret", "benchmark_equity", "active_ret"])
+        for i in range(count):
+            stamp = (start + i * step).astimezone(zone)
+            change = 0.01 if i % 2 else -0.01
+            wealth *= 1 + change
+            timestamp = stamp.date().isoformat() if interval == "1D" else stamp.isoformat()
+            writer.writerow([timestamp, change + 0.001, wealth, 0.001])
+    write_run_card(tmp_path, {**config, "_run_card_bars_per_year": None}, {})
+    factor = _build_attribution_payload(tmp_path)["factor"]
+    expected = pytest.approx(0.001 * expected_rate, abs=1e-12)
+    assert factor["alpha_annualized"] == expected
+    assert factor["rolling"]
+    assert all(point["alpha_annualized"] == expected for point in factor["rolling"])

@@ -147,3 +147,36 @@ class TestCliInit:
         assert "OPENAI_CODEX_BASE_URL=https://chatgpt.com/backend-api/codex/responses" in content
         assert "LANGCHAIN_MODEL_NAME=openai-codex/gpt-6-sol" in content
         assert "OPENAI_API_KEY=" not in content
+
+
+def test_init_does_not_write_examples_or_treat_them_as_credentials(tmp_path, monkeypatch):
+    from src.providers.selection import LLM_PROVIDER_BY_NAME, credential_status
+
+    path = tmp_path / ".env"
+    monkeypatch.setattr(_cmd_common, "_INIT_ENV_PATH", path)
+    monkeypatch.setattr(_cmd_common.IntPrompt, "ask", lambda *a, **kw: 1)
+    monkeypatch.setattr(_cmd_common.Prompt, "ask", lambda *a, **kw: kw["default"])
+    assert _cmd_setup_memory.cmd_init() == 0
+    assert not path.exists()
+    for option in _cmd_common._PROVIDER_CHOICES:
+        if placeholder := option.get("key_placeholder"):
+            assert not _cmd_setup_memory._validate_api_key(placeholder, option["key_prefix"])
+            assert not credential_status(LLM_PROVIDER_BY_NAME[option["provider"]], placeholder)[0]
+
+
+def test_both_cli_flows_reject_invalid_header_credentials():
+    from cli import onboard
+
+    provider = next(p for p in onboard.PROVIDERS if p.key == "openai")
+    for key in ("sk-synthetic key", "sk-synthetic中文"):
+        assert onboard._validate_key(provider, key)
+        assert not _cmd_setup_memory._validate_api_key(key, "sk-")
+
+
+def test_init_rejects_non_codex_address_before_saving(tmp_path, monkeypatch):
+    path = tmp_path / ".env"
+    monkeypatch.setattr(_cmd_common, "_INIT_ENV_PATH", path)
+    monkeypatch.setattr(_cmd_common.IntPrompt, "ask", lambda *a, **kw: _provider_choice_number("openai-codex"))
+    monkeypatch.setattr(_cmd_common.Prompt, "ask", lambda *a, **kw: "https://example.invalid/v1")
+    assert _cmd_setup_memory.cmd_init() == _cmd_common.EXIT_USAGE_ERROR
+    assert not path.exists()

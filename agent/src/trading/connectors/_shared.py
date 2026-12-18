@@ -60,22 +60,6 @@ def save_private_config(path: Path, config: Any) -> Path:
     return path
 
 
-def broker_float(value: Any, default: float = 0.0) -> float:
-    """Convert an optional broker field to a number.
-
-    Args:
-        value: Broker response cell.
-        default: Value for absent or non-numeric fields.
-
-    Returns:
-        Parsed float or the supplied default.
-    """
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return default
-
-
 def _as_iter(value: Any) -> list[Any]:
     if value is None:
         return []

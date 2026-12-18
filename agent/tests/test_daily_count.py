@@ -125,3 +125,46 @@ def test_action_id_accounting_wraps_directory_failure(tmp_path, monkeypatch) -> 
 
     with pytest.raises(DailyCountError):
         increment_daily_count("alpaca", action_id="act_recovered")
+
+
+@pytest.mark.parametrize("raw", [
+    '{"date":"2026-08-25","count":99,"count":0}',
+    '{"date":"2026-08-25","date":"2026-08-24","count":99}',
+    "{", "null", '{"date":"9999-12-31","count":0}', '{"date":"2026-08-25","count":-1}',
+    '{"date":"2026-08-25","count":true}', '{"date":"2026-08-25","count":0,"action_ids":["a"]}',
+])
+def test_untrusted_counter_is_not_a_fresh_day(tmp_path, monkeypatch, raw):
+    monkeypatch.setattr(live_paths, "get_runtime_root", lambda: tmp_path)
+    monkeypatch.setattr(daily_count, "_utc_today", lambda: "2026-08-25")
+    path = tmp_path / "live" / "robinhood" / "trade_counter.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(raw)
+    with pytest.raises(DailyCountError):
+        read_daily_count("robinhood")
+    with pytest.raises(DailyCountError):
+        increment_daily_count("robinhood")
+    with pytest.raises(DailyCountError):
+        daily_count.reserve_daily_slot("robinhood", 1)
+    assert path.read_text() == raw
+
+
+def test_release_only_reserved_slot_across_days(tmp_path, monkeypatch):
+    monkeypatch.setattr(live_paths, "get_runtime_root", lambda: tmp_path)
+    current = ["2026-08-25"]
+    monkeypatch.setattr(daily_count, "_utc_today", lambda: current[0])
+    with daily_order_lock("robinhood"):
+        first = daily_count.reserve_daily_slot("robinhood", 2)
+        second = daily_count.reserve_daily_slot("robinhood", 2)
+        with pytest.raises(DailyCountError):
+            daily_count.reserve_daily_slot("robinhood", 2)
+        daily_count.release_daily_slot("robinhood", second)
+        with pytest.raises(DailyCountError):
+            daily_count.release_daily_slot("robinhood", second)
+        assert read_daily_count("robinhood") == 1
+        current[0] = "2026-08-26"
+        daily_count.release_daily_slot("robinhood", first)
+        assert read_daily_count("robinhood") == 0
+        daily_count.reserve_daily_slot("robinhood", 1)
+        with pytest.raises(DailyCountError):
+            daily_count.release_daily_slot("robinhood", first)
+        assert read_daily_count("robinhood") == 1

@@ -47,6 +47,7 @@ from src.live.enforcement import (
     BREACH_KIND_INSTRUMENT,
     BREACH_KIND_UNIVERSE,
     OrderIntent,
+    describe_intent,
     check_mandate,
 )
 from src.live.gate_result import (
@@ -1831,7 +1832,7 @@ def _audit_action(
             outcome=outcome,  # type: ignore[arg-type]
             server=broker,
             remote_tool=remote_tool,
-            intent_normalized=_describe_intent(intent),
+            intent_normalized=describe_intent(intent),
             mandate_snapshot_ref=consent.consent_token_sha256 if consent else None,
             consent_record_ref=consent.account_ref if consent else None,
             broker_request=broker_request,
@@ -1860,16 +1861,3 @@ def _error_message(result: object) -> str:
             if isinstance(value, str) and value:
                 return value
     return "broker order returned an error"
-
-
-def _describe_intent(intent: OrderIntent | None) -> str | None:
-    if intent is None:
-        return None
-    size = (
-        f"${intent.notional_usd:g}"
-        if intent.notional_usd is not None
-        else f"{intent.quantity:g} units"
-        if intent.quantity is not None
-        else "?"
-    )
-    return f"{intent.side} {size} {intent.symbol} ({intent.instrument_type.value})"

@@ -56,6 +56,7 @@ from src.live.enforcement import (
     BREACH_KIND_UNIVERSE,
     BreachEvent,
     OrderIntent,
+    describe_intent,
     check_mandate,
     instrument_asset_class,
     last_price_usd,
@@ -776,7 +777,7 @@ class LiveOrderGuardTool(MCPRemoteTool):
                 outcome=outcome,  # type: ignore[arg-type]
                 server=self.broker,
                 remote_tool=self.remote_name,
-                intent_normalized=_describe_intent(intent),
+                intent_normalized=describe_intent(intent),
                 mandate_snapshot_ref=consent.consent_token_sha256 if consent else None,
                 consent_record_ref=consent.account_ref if consent else None,
                 broker_request=broker_request,
@@ -954,17 +955,3 @@ def _price_from_quote_dict(quote: dict) -> float | None:
             if value == value and value > 0:  # finite + positive
                 return value
     return None
-
-
-def _describe_intent(intent: OrderIntent | None) -> str | None:
-    """Render a human-readable normalized intent for the audit record."""
-    if intent is None:
-        return None
-    size = (
-        f"${intent.notional_usd:g}"
-        if intent.notional_usd is not None
-        else f"{intent.quantity:g} units"
-        if intent.quantity is not None
-        else "?"
-    )
-    return f"{intent.side} {size} {intent.symbol} ({intent.instrument_type.value})"

@@ -22,7 +22,7 @@ from urllib.request import getproxies
 
 from src.trading.order_terms import order_terms_error, write_profile_error
 from src.config.paths import get_runtime_root
-from src.trading.crypto_reads import valid_bars, valid_price, valid_spot_quote, valid_ticker_time
+from src.trading.crypto_reads import positive_number, valid_bars, valid_price, valid_spot_quote, valid_ticker_time
 from src.trading.connectors._shared import build_connector_config, override_payload, _as_iter, _obj_get
 from src.trading.connectors.binance.shaping import (
     nonzero_balances as _nonzero_balances,
@@ -37,7 +37,6 @@ from src.trading.connectors.binance.usdm import (
     assert_exchange_endpoints,
     read_account_observation,
 )
-from src.utils.json_values import finite_float
 from src.utils.numeric import optional_float
 
 CONFIG_FILENAME = "binance.json"
@@ -741,11 +740,11 @@ def place_order(
     if qty_given == notional_given:
         return {"status": "error", "error": "provide exactly one of 'quantity' or 'notional'."}
 
-    qty_value = finite_float(quantity) if qty_given else None
-    notional_value = finite_float(notional) if notional_given else None
-    if qty_given and (isinstance(quantity, bool) or qty_value is None or qty_value <= 0):
+    qty_value = positive_number(quantity) if qty_given else None
+    notional_value = positive_number(notional) if notional_given else None
+    if qty_given and qty_value is None:
         return {"status": "error", "error": "quantity must be a positive number."}
-    if notional_given and (isinstance(notional, bool) or notional_value is None or notional_value <= 0):
+    if notional_given and notional_value is None:
         return {"status": "error", "error": "notional must be a positive number."}
 
     error = order_terms_error("binance", cfg.profile, order_type, limit_price, time_in_force)
@@ -755,8 +754,8 @@ def place_order(
     if type_clean == "limit":
         if notional_given:
             return {"status": "error", "error": "limit orders require 'quantity', not 'notional'."}
-        price_value = finite_float(limit_price)
-        if isinstance(limit_price, bool) or price_value is None or price_value <= 0:
+        price_value = positive_number(limit_price)
+        if price_value is None:
             return {"status": "error", "error": "limit orders require a positive 'limit_price'."}
     else:
         price_value = None

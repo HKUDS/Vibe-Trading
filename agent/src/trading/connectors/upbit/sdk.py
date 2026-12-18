@@ -29,8 +29,7 @@ from urllib.parse import urlencode
 import requests
 
 from src.config.paths import get_runtime_root
-from src.trading.crypto_reads import valid_bars, valid_price, valid_spot_quote, valid_ticker_time
-from src.utils.json_values import finite_float
+from src.trading.crypto_reads import positive_number, valid_bars, valid_price, valid_spot_quote, valid_ticker_time
 
 CONFIG_FILENAME = "upbit.json"
 
@@ -586,14 +585,14 @@ def place_order(
     has_notional = notional is not None
     if has_qty == has_notional:
         return {"status": "error", "error": "provide exactly one of quantity or notional"}
-    qty = finite_float(quantity) if has_qty else None
-    spend = finite_float(notional) if has_notional else None
-    if has_qty and (isinstance(quantity, bool) or qty is None or qty <= 0):
+    qty = positive_number(quantity) if has_qty else None
+    spend = positive_number(notional) if has_notional else None
+    if has_qty and qty is None:
         return {"status": "error", "error": "quantity must be a finite positive number"}
-    if has_notional and (isinstance(notional, bool) or spend is None or spend <= 0):
+    if has_notional and spend is None:
         return {"status": "error", "error": "notional must be a finite positive number"}
-    limit = finite_float(limit_price) if type_token == "limit" else None
-    if type_token == "limit" and (isinstance(limit_price, bool) or limit is None or limit <= 0):
+    limit = positive_number(limit_price) if type_token == "limit" else None
+    if type_token == "limit" and limit is None:
         return {"status": "error", "error": "limit order requires a finite positive limit_price"}
 
     # Paper-only: simulate locally against a live quote (Upbit has no
@@ -601,8 +600,8 @@ def place_order(
     # is available -- a simulated fill with no price is not a fill; any
     # position or P&L built on it would be invented.
     quote = get_quote(market, config=cfg)
-    last = finite_float(quote.get("quote", {}).get("last")) if quote.get("status") == "ok" else None
-    if last is None or last <= 0:
+    last = positive_number(quote.get("quote", {}).get("last")) if quote.get("status") == "ok" else None
+    if last is None:
         return {
             "status": "error",
             "error": f"could not resolve a live quote for {market!r}; Upbit may not recognize this market",
