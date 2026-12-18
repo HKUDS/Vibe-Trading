@@ -29,14 +29,14 @@ export const DOCS_STRUCTURE = [
           },
           {
             id: "capabilities",
-            title: "0.1.20 包含什么",
+            title: "0.1.21 包含什么",
             body: `
               <ul>
                 <li><strong>25 个行情数据源</strong>，一次调用即可，每个市场各有一条回退链。多数市场不需要任何 API key。</li>
                 <li><strong>13 个回测引擎</strong>：A 股、全球股票、印度、韩国、越南、台湾、巴西、阿根廷、加密货币、国内期货、海外期货、外汇和一个用于跨市场组合的复合引擎，另有一个期权组合引擎。</li>
-                <li><strong>87 个金融技能</strong>，分 9 类；<strong>31 个多智能体团队预设</strong>，用于投委会式研究。</li>
+                <li><strong>86 个金融技能</strong>，分 9 类；<strong>31 个 Desk 团队预设</strong>，用于投委会式研究。</li>
                 <li><strong>Alpha Zoo</strong>：478 个现成因子，一条命令即可在你的股票池上评测。</li>
-                <li><strong>86 个 MCP 工具</strong>，供其他智能体调用。</li>
+                <li><strong>76 个 MCP 工具</strong>，供其他智能体调用。</li>
                 <li><strong>20 个券商连接器</strong>，默认只读；另有只读的多券商持仓页。</li>
                 <li><strong>品种核验</strong>：点名某个代码的工具调用，只能用在本次运行已经确认的品种上。答案不再经过数字核验，也不会被改写或删减。</li>
                 <li>Web 界面支持十一种语言。</li>
@@ -392,7 +392,7 @@ vibe-trading --trace RUN_ID    # 回放智能体的每一步</code></pre>
       {
         id: "core-concepts/checked-numbers",
         title: "品种核验",
-        description: "0.1.20 在运行中检查什么，以及答案的数字核验去了哪里。",
+        description: "0.1.21 在运行中检查什么，以及答案的数字核验去了哪里。",
         lead: "从 0.1.20 起，核验发生在工具调用上，而不是答案上：点名某个代码的调用，必须对应本次运行已经确认的品种。答案里的数字在展示给你之前不再被核对、改写或删去。",
         sections: [
           {
@@ -503,14 +503,14 @@ vibe-trading --trace RUN_ID    # 回放智能体的每一步</code></pre>
       {
         id: "core-concepts/swarm-teams",
         title: "多智能体团队",
-        description: "投委会式研究用的专家智能体团队预设（Swarm）。",
+        description: "投委会式研究用的专家智能体团队预设（Desk）。",
         lead: "一个团队预设把一个问题交给一小组专家智能体：它们按依赖顺序工作，实时显示进度，最后写成一份报告。",
         sections: [
           {
             id: "presets",
             title: "预设",
             body: `
-              <p>0.1.20 自带 31 个预设：</p>
+              <p>0.1.21 自带 31 个 Desk 预设：</p>
               <p><code>investment_committee</code>、<code>quant_strategy_desk</code>、<code>risk_committee</code>、<code>crypto_trading_desk</code>、<code>crypto_research_lab</code>、<code>macro_rates_fx_desk</code>、<code>macro_strategy_forum</code>、<code>global_allocation_committee</code>、<code>global_equities_desk</code>、<code>equity_research_team</code>、<code>fundamental_research_team</code>、<code>earnings_research_desk</code>、<code>value_investing_committee</code>、<code>factor_research_committee</code>、<code>ml_quant_lab</code>、<code>statistical_arbitrage_desk</code>、<code>pairs_research_lab</code>、<code>derivatives_strategy_desk</code>、<code>convertible_bond_team</code>、<code>credit_research_team</code>、<code>commodity_research_team</code>、<code>etf_allocation_desk</code>、<code>fund_selection_panel</code>、<code>portfolio_review_board</code>、<code>sector_rotation_team</code>、<code>event_driven_task_force</code>、<code>geopolitical_war_room</code>、<code>sentiment_intelligence_team</code>、<code>social_alpha_team</code>、<code>technical_analysis_panel</code>、<code>research</code>。</p>
             `
           },

@@ -30,14 +30,14 @@ export const DOCS_STRUCTURE = [
           },
           {
             id: "capabilities",
-            title: "What is in 0.1.20",
+            title: "What is in 0.1.21",
             body: `
               <ul>
                 <li><strong>25 market-data sources</strong> behind one call, with a fallback chain per market. Most markets need no API key.</li>
                 <li><strong>13 backtest engines</strong>: China A-shares, global equities, India, Korea, Vietnam, Taiwan, Brazil, Argentina, crypto, China futures, global futures, forex and a composite engine for cross-market portfolios, plus an options portfolio engine.</li>
-                <li><strong>87 finance skills</strong> in 9 categories, and <strong>31 swarm presets</strong> for committee-style research.</li>
+                <li><strong>86 finance skills</strong> in 9 categories, and <strong>31 Desk playbooks</strong> for committee-style research.</li>
                 <li><strong>Alpha Zoo</strong>: 478 alphas you can benchmark on your own universe with one command.</li>
-                <li><strong>86 MCP tools</strong> for other agents.</li>
+                <li><strong>76 MCP tools</strong> for other agents.</li>
                 <li><strong>20 broker connectors</strong>, read-only by default, plus a read-only multi-broker portfolio page.</li>
                 <li><strong>Instrument checks</strong>: a tool call that names a symbol runs only on an instrument the run has resolved. Answers are no longer rewritten or cut by a figure check.</li>
                 <li>A web UI in eleven languages.</li>
@@ -333,7 +333,7 @@ pip install -U vibe-trading-ai</code></pre>
             title: "Pipeline",
             body: `
               <ol>
-                <li><strong>Plan</strong> — pick the skills, tools, data sources and, when useful, a swarm preset.</li>
+                <li><strong>Plan</strong> — pick the skills, tools, data sources and, when useful, a Desk playbook.</li>
                 <li><strong>Ground</strong> — fetch market bars, filings, documents, web pages, broker journals or local files at run time.</li>
                 <li><strong>Check</strong> — before a tool runs, every symbol in its arguments must match an instrument the run has resolved (<a data-doc-link="core-concepts/checked-numbers">Instrument checks</a>).</li>
                 <li><strong>Execute</strong> — write strategy code, run backtests, factor analysis, options checks or reports.</li>
@@ -393,7 +393,7 @@ vibe-trading --trace RUN_ID    # replay the agent's steps</code></pre>
       {
         id: "core-concepts/checked-numbers",
         title: "Instrument checks",
-        description: "What a run checks in 0.1.20, and what happened to the figure check on answers.",
+        description: "What a run checks in 0.1.21, and what happened to the figure check on answers.",
         lead: "Since 0.1.20 the check runs on tool calls, not on answers: a call that names a symbol must match an instrument the run has resolved. Figures in an answer are no longer checked, rewritten or cut before you see them.",
         sections: [
           {
@@ -503,15 +503,15 @@ vibe-trading --trace RUN_ID    # replay the agent's steps</code></pre>
       },
       {
         id: "core-concepts/swarm-teams",
-        title: "Swarm teams",
+        title: "Desk teams",
         description: "Preset teams of specialist agents for committee-style research.",
-        lead: "A swarm preset turns one question into a small team of specialist agents that work in dependency order, stream their progress and write one final report.",
+        lead: "A Desk playbook turns one question into a small team of specialist agents that work in dependency order, stream their progress and write one final report.",
         sections: [
           {
             id: "presets",
             title: "Presets",
             body: `
-              <p>31 presets ship with 0.1.20:</p>
+              <p>31 playbooks ship with 0.1.21:</p>
               <p><code>investment_committee</code>, <code>quant_strategy_desk</code>, <code>risk_committee</code>, <code>crypto_trading_desk</code>, <code>crypto_research_lab</code>, <code>macro_rates_fx_desk</code>, <code>macro_strategy_forum</code>, <code>global_allocation_committee</code>, <code>global_equities_desk</code>, <code>equity_research_team</code>, <code>fundamental_research_team</code>, <code>earnings_research_desk</code>, <code>value_investing_committee</code>, <code>factor_research_committee</code>, <code>ml_quant_lab</code>, <code>statistical_arbitrage_desk</code>, <code>pairs_research_lab</code>, <code>derivatives_strategy_desk</code>, <code>convertible_bond_team</code>, <code>credit_research_team</code>, <code>commodity_research_team</code>, <code>etf_allocation_desk</code>, <code>fund_selection_panel</code>, <code>portfolio_review_board</code>, <code>sector_rotation_team</code>, <code>event_driven_task_force</code>, <code>geopolitical_war_room</code>, <code>sentiment_intelligence_team</code>, <code>social_alpha_team</code>, <code>technical_analysis_panel</code>, <code>research</code>.</p>
             `
           },
@@ -539,7 +539,7 @@ vibe-trading desk retry RUN_ID --resume   # keep finished tasks</code></pre>
             id: "keys",
             title: "Model requirements",
             body: `
-              <p>Each worker is a full agent, so a swarm needs a model key and costs several single runs. Workers fetch their own market data, and a preset's list of skills is enforced: a worker cannot load a skill its preset does not name.</p>
+              <p>Each worker is a full agent, so a Desk team needs a model key and costs several single runs. Workers fetch their own market data, and a preset's list of skills is enforced: a worker cannot load a skill its preset does not name.</p>
             `
           }
         ]
@@ -944,7 +944,7 @@ vibe-trading --max-iter 40 -p "prompt"</code></pre>
             title: "Web UI pages",
             body: `
               <ul>
-                <li><strong>Agent</strong> — chat with streaming tool steps and the swarm dashboard; up to five files per message.</li>
+                <li><strong>Agent</strong> — chat with streaming tool steps and the Desk dashboard; up to five files per message.</li>
                 <li><strong>Reports</strong> and run detail — past runs, metrics, charts and code; <strong>Compare</strong> runs side by side.</li>
                 <li><strong>Portfolio</strong> — read-only holdings across your broker connections.</li>
                 <li><strong>Alpha Zoo</strong> — browse, bench and compare alphas.</li>
