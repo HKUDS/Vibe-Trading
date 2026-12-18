@@ -29,6 +29,12 @@ python -m pip install -U vibe-trading-ai==0.1.21
 
 ### Added
 
+- **Desk** lets you choose research roles, connect steps and lock a workflow. The team shares a budget across the seats and retries for each step. Open existing reports in Desk after switching from `/swarm` to `/desk`.
+- **Research projects** bring hypotheses, strategies, factors and versioned notes together. Link a run to its project and compare the revisions behind a conclusion.
+- **Backtest V2 and Alpha Zoo V2** let you take a factor ranking into a cash portfolio. Daily close signals generate orders for the next open. Compare target quantities with actual simulated fills under volume limits.
+- **Research Lab** replays costs on the same prices and separates training, selection and holdout periods. Inspect out-of-sample returns before starting Paper.
+- **Portfolio and Paper** support weight-change alerts and comparisons across saved reviews. A review flags corrections to earlier records and preserves both snapshots. Use a forward shadow to follow a strategy as new observations arrive.
+- **Notifications and exports** deliver task results while the browser is closed and the host is running. Select a saved report to export the revision you reviewed.
 - **Automations** shows the last outcome, next update and host availability
   for paper accounts, forward shadows, thesis reviews and scheduled research.
   Pause, resume or check an individual task from the dashboard or CLI.
@@ -44,6 +50,8 @@ python -m pip install -U vibe-trading-ai==0.1.21
 
 ### Changed
 
+- **Agent kernel, skills and tools.** The model starts with a compact catalog and loads full definitions on demand. A skill exposes the tools it declares. Use `load_tools` to search the catalog. The clean installation exposes 103 Agent tools and 76 MCP tools.
+- **Intraday data** uses exchange time at the opening of each bar. Exports retain UTC offsets. The Web UI defaults to the viewer’s time zone and can display exchange time.
 - **Upgrade note.** The API scheduler and automatic settlement now default
   to enabled. New paper accounts and forward shadows track automatically,
   and new investment theses receive 1/3/6-month reviews. Existing accounts
@@ -79,7 +87,7 @@ python -m pip install -U vibe-trading-ai==0.1.21
   `package.json`, which the new package no longer exports.
 - CI: docker/login-action 4.8.0.
 
-### Changed
+### Memory
 
 - **Memory is rebuilt around the user and their investment theses.** Everything
   lives in `~/.vibe-trading/memory/` as plain files:
@@ -119,6 +127,13 @@ python -m pip install -U vibe-trading-ai==0.1.21
   older release wrote without that stamp, becomes yours and read-only to the
   agent.
 
+### Fixed
+
+- **Live trading and IBKR.** Simultaneous confirmations can activate a proposal only once. IBKR execution reports preserve partial fills, superseded execution IDs and Decimal precision. The separate concurrent disconnect report remains under review in [#2564](https://github.com/HKUDS/Vibe-Trading/issues/2564).
+- **Backtest accounting.** Intraday holding periods are reported in days. China futures commission overrides use contract notional. Forex margin stop-outs also apply to the forex part of a composite portfolio.
+- **Financial data.** SEC calculations omit results that would mix reporting currencies. News lookups retain the share class of dotted US tickers.
+- **Sessions and tools.** A read following a mutation in the same batch sees the updated state. Queued inputs are reconciled after interruption. An incomplete provider stream no longer counts as a completed reply.
+
 ### Removed
 
 - Removed the research autopilot: `run_research_autopilot`,
@@ -143,6 +158,25 @@ python -m pip install -U vibe-trading-ai==0.1.21
   `source: "mootdx"`, choose `source: "auto"` or an explicit source such as
   `tencent`. The default A-share source order is unchanged.
 - Removed Pixel Office from the Web UI, CLI, REST API and Agent.
+
+### Contributors and reports
+
+The [release range](https://github.com/HKUDS/Vibe-Trading/compare/v0.1.20...v0.1.21) contains 365 commits, including merges. [@warren618](https://github.com/warren618) led the implementation and cleanup. Dependabot contributed dependency updates. Thank you to everyone who supplied fixes, reports and reproductions.
+
+- [@xxxGameLifexxx](https://github.com/xxxGameLifexxx) — SEC filing dates, options fills, attribution, intraday data and session recovery ([#2529](https://github.com/HKUDS/Vibe-Trading/issues/2529), [#2539](https://github.com/HKUDS/Vibe-Trading/issues/2539), [#2551](https://github.com/HKUDS/Vibe-Trading/issues/2551), [#2560](https://github.com/HKUDS/Vibe-Trading/issues/2560))
+- [@he-yufeng](https://github.com/he-yufeng) — Alpha Zoo universes, memory, research projects and IBKR reproduction ([#2447](https://github.com/HKUDS/Vibe-Trading/issues/2447), [#2520](https://github.com/HKUDS/Vibe-Trading/issues/2520), [#2523](https://github.com/HKUDS/Vibe-Trading/issues/2523), [#2564](https://github.com/HKUDS/Vibe-Trading/issues/2564))
+- [@Shizoqua](https://github.com/Shizoqua) — Multilingual recall, compaction and stream handling ([#2489](https://github.com/HKUDS/Vibe-Trading/issues/2489), [#2491](https://github.com/HKUDS/Vibe-Trading/issues/2491), [#2493](https://github.com/HKUDS/Vibe-Trading/issues/2493))
+- [@zhiwuyazhe-fjr](https://github.com/zhiwuyazhe-fjr) — Paper NAV, options exports and SEC excerpts ([#2465](https://github.com/HKUDS/Vibe-Trading/issues/2465), [#2484](https://github.com/HKUDS/Vibe-Trading/issues/2484), [#2485](https://github.com/HKUDS/Vibe-Trading/issues/2485), [#2488](https://github.com/HKUDS/Vibe-Trading/issues/2488))
+- [@chaitanya0305](https://github.com/chaitanya0305) — Valuation, mixed trading calendars and forex margin ([#2514](https://github.com/HKUDS/Vibe-Trading/issues/2514), [#2515](https://github.com/HKUDS/Vibe-Trading/issues/2515), [#2516](https://github.com/HKUDS/Vibe-Trading/issues/2516))
+- [@alexwan02](https://github.com/alexwan02) — Strategy decay horizons and benchmark universes ([#2427](https://github.com/HKUDS/Vibe-Trading/issues/2427), [#2428](https://github.com/HKUDS/Vibe-Trading/issues/2428), [#2471](https://github.com/HKUDS/Vibe-Trading/issues/2471))
+- [@kevi726n-del](https://github.com/kevi726n-del) — Alpha Zoo universe registry ([#2428](https://github.com/HKUDS/Vibe-Trading/issues/2428))
+- [@78k4srcz95-bit](https://github.com/78k4srcz95-bit) — Instrument resolution in research teams ([#2512](https://github.com/HKUDS/Vibe-Trading/issues/2512))
+- [@JimmyJiang086](https://github.com/JimmyJiang086) — Startup network probes ([#2178](https://github.com/HKUDS/Vibe-Trading/issues/2178))
+- [@BC8](https://github.com/BC8) — Python installation compatibility ([#2472](https://github.com/HKUDS/Vibe-Trading/issues/2472))
+- [@anh-nguyenn](https://github.com/anh-nguyenn) — China futures commission calculations ([#2502](https://github.com/HKUDS/Vibe-Trading/issues/2502))
+- [@huiihao](https://github.com/huiihao) — UTF-8 Research Lab jobs ([#2495](https://github.com/HKUDS/Vibe-Trading/issues/2495))
+- [@RubberDuck-OpenSourceTeam](https://github.com/RubberDuck-OpenSourceTeam) — Intraday holding periods ([#2483](https://github.com/HKUDS/Vibe-Trading/issues/2483))
+- [@ulf63](https://github.com/ulf63) — IBKR compatibility report ([#2564](https://github.com/HKUDS/Vibe-Trading/issues/2564))
 
 ## [0.1.20] — 2026-12-02
 
