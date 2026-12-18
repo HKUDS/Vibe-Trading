@@ -23,6 +23,8 @@ logger = logging.getLogger(__name__)
 
 _OHLCV_COLUMNS = ["open", "high", "low", "close", "volume"]
 
+_RAW_HK_MINUTES = "hk-1m-unadjusted-v1"
+
 _INTERVAL_MAP: dict[str, str] = {
     "1m": "K_1M",
     "5m": "K_5M",
@@ -200,6 +202,7 @@ class FutuLoader:
                 start_date=start_date,
                 end_date=end_date,
                 fields=_OHLCV_COLUMNS if _hk_minutes(code, interval) else None,
+                source_revision=_RAW_HK_MINUTES if _hk_minutes(code, interval) else None,
             )
             if cached is not None and not cached.empty:
                 results[code] = cached.copy()
@@ -222,6 +225,8 @@ class FutuLoader:
         try:
             for code in pending:
                 futu_code = _to_futu_symbol(code)
+                strict = _hk_minutes(code, interval)
+                options = {"autype": futu.AuType.NONE} if strict else {}
                 page_key = None
                 seen_pages = set()
                 pages: List[pd.DataFrame] = []
@@ -232,7 +237,8 @@ class FutuLoader:
                         start=start_date,
                         end=end_date,
                         ktype=ktype,
-                        max_count=10_000,
+                        max_count=1000 if strict else 10_000,
+                        **options,
                         page_req_key=page_key,
                     )
                     if ret != futu.RET_OK:
@@ -252,10 +258,10 @@ class FutuLoader:
 
                 if failed or not pages:
                     continue
-                strict = _hk_minutes(code, interval)
                 native = _normalize_frame(pd.concat(pages, ignore_index=True), hk_minutes=strict)
                 if strict:
                     normalized = _close_labelled(native, self.name, code, start_date, end_date)
+                    normalized.attrs["adjustment"] = "raw"
                 else:
                     normalized = label_intraday_bars(
                         native, source=self.name, code=code, interval=interval,
@@ -271,6 +277,7 @@ class FutuLoader:
                     end_date=end_date,
                     fields=_OHLCV_COLUMNS if _hk_minutes(code, interval) else None,
                     frame=normalized,
+                    source_revision=_RAW_HK_MINUTES if strict else None,
                 )
                 results[code] = normalized
         finally:

@@ -744,3 +744,18 @@ class TestLoaderPayloadShapes:
         trailing_hist_close = trailing_ctx.history("AAPL")["close"]
         assert trailing_ctx.rsi(trailing_hist_close) is None
         assert trailing_ctx.bollinger(trailing_hist_close) is None
+
+
+@pytest.mark.parametrize("dtype", ["Float32", "float32", "float64", "Float64"])
+def test_wilder_seed_precision_and_missing_observations(dtype):
+    from src.quantlib.indicators import _wilder_average
+
+    values = pd.Series([1.2, 3.4, None, 5.8, 1.1, None, 4.3], dtype=dtype)
+    original = values.copy()
+    observed = values.dropna()
+    seed = observed.iloc[:3].mean()
+    expected = pd.Series([seed, *observed.iloc[3:]]).ewm(alpha=1 / 3, adjust=False).mean()
+    result = _wilder_average(values, 3)
+    assert result.notna().tolist() == [False, False, False, True, True, False, True]
+    assert result.dropna().tolist() == expected.tolist()
+    pd.testing.assert_series_equal(values, original)

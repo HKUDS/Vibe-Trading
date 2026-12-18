@@ -14,6 +14,7 @@ from .booking import book
 from .calendar import next_session, session
 from .execution_fees import _Input, _Terms, _Weight
 from .fees import calculate, decimal, money
+from .fill import HK_ETP_BANDS, _hk_stock_bands
 from .ledger import Ledger, encode, timestamp
 from .matching.execution import cash_after_fill
 from .matching.volume_policy import market_cap
@@ -23,6 +24,14 @@ from src.quantlib.impact import _execution_tick
 
 _Symbol = Annotated[str, Field(pattern=r"^[A-Z][A-Z0-9-]{0,15}$")]
 _MINUTE = 60_000_000_000
+
+
+def _hk_bands(instrument, day):
+    # The table minimum selects exchange increments. Other ticks stay fixed.
+    if instrument.market != "hk":
+        return ()
+    bands = HK_ETP_BANDS if instrument.is_etf else _hk_stock_bands(day)
+    return bands if instrument.tick == bands[0][1] else ()
 
 
 class _Minute(_Input):
@@ -138,6 +147,7 @@ def _plan(req, bar, prior, cash, held, volume, period, *, equity=None, instrumen
             prior.volume[s],
             req.impact,
             instruments[s].tick if hk else Decimal("0.01"),
+            bands=_hk_bands(instruments[s], day) if hk else (),
         )
         if price <= 0:
             raise ValueError("Impact implies a nonpositive execution price")

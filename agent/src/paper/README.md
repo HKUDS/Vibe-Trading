@@ -84,6 +84,15 @@ For `action="reconcile"`, supply `account_state` and `result` (the complete matc
 
 Both saved accounts and one-off simulations use the same price checks, fee arithmetic, cash and position checks, and cost basis calculation. A saved account applies dated fees and tracks sellable lots. A one-off simulation uses the fee model in the request. Both share each five-minute bar’s available volume across orders in submission order.
 
+## Saved daily accounts
+
+An order eligible at the open can fill at that price when its limit permits.
+When only the day's high or low proves a touch, the ledger books the limit
+price at the close. Those proceeds cannot finance opening purchases. A
+close-only order still checks just the closing price. A reported zero-volume
+bar expires the order as `suspended`. A bound strategy also checks effective
+split and dividend terms against its saved configuration before settlement.
+
 ## Saved five-minute accounts
 
 The default interval is `1D`. Choose `5m` at creation for a CNY account trading ordinary Shanghai or Shenzhen stocks. Tushare minute access is required. Only one active order symbol or one bound strategy symbol is supported. Strategies still produce daily instructions. After the close and data readiness delay, the ledger replays five-minute bars in sequence and records each fill with its time and fee. A manual order cannot use a bar that began before submission. Cancellation prevents subsequent fills. The bar volume is shared across outstanding orders. Unfilled quantities expire at the end of the session. NAV is daily. Missing minute data leaves settlement pending without a daily fallback.

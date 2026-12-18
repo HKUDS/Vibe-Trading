@@ -881,7 +881,7 @@ def update_research_goal_status(
 
 
 @mcp.tool
-def backtest(run_dir: str) -> str:
+def backtest(run_dir: str = "", alpha_strategy: dict[str, Any] | None = None) -> str:
     """Run a vectorized backtest using config.json and code/signal_engine.py.
 
     The run_dir must contain:
@@ -906,8 +906,15 @@ def backtest(run_dir: str) -> str:
 
     Args:
         run_dir: Path to the run directory containing config.json and code/.
+        alpha_strategy: Generate a fresh cash portfolio from alpha_ids, codes,
+            start_date, end_date and top_n. Optional method, rebalance and idea_id.
     """
-    from src.tools.backtest_tool import run_backtest
+    from src.tools.backtest_tool import build_alpha_run, run_backtest
+
+    if alpha_strategy is not None:
+        return build_alpha_run(alpha_strategy, roots=_get_registry().policy.file_roots)
+    if not run_dir:
+        return json.dumps({"status": "error", "error": "Supply run_dir or alpha_strategy"})
 
     return run_backtest(run_dir, roots=_get_registry().policy.file_roots)
 

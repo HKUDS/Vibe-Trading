@@ -212,6 +212,10 @@ def test_window_signals_match_every_prefix_including_rounding_ties(monkeypatch):
     ("import pandas as pd", "pd.Timestamp('to' + 'day')", "wall clock"),
     ("from pandas import DatetimeIndex as idx", "idx(['now'])", "wall clock"),
     ("import pandas as pd", "pd.date_range(start='today', periods=3)", "wall clock"),
+    ("import pandas as pd", "pd.date_range(start='9:30', periods=3)", "wall clock"),
+    ("import pandas as pd", "pd.Timestamp('09:30:00+08:00')", "wall clock"),
+    ("import pandas as pd", "pd.to_datetime(['09:30 PM'])", "wall clock"),
+    ("import pandas as pd", "pd.to_datetime('now', format='%H:%M')", "wall clock"),
     ("import pandas as pd", "pd.Period.now('D')", "wall clock"),
     ("import pandas as pd", "pd.Timestamp('Now'.lower())", "wall clock"),
     ("import pandas as pd", "pd.Timestamp(**{'ts_input':'today'})", "wall clock"),
@@ -244,9 +248,27 @@ def test_replay_inputs_rejected_in_runner_and_paper(tmp_path, imports, expressio
 
 @pytest.mark.parametrize(("lines", "reason"), [
     (["helper = wall", "return helper()"], "wall clock"),
+    (["name = 'n' + 'ow'", "return getattr(pd.Timestamp, name)()"], "wall clock"),
+    (["return pd.to_datetime({'key': 'today'}['key'])"], "wall clock"),
+    (["word = 'day'", "return pd.Timestamp(f'to{word}')"], "wall clock"),
+    (["return pd.Timestamp('today' if data_map else '2020')"], "wall clock"),
+    (["return pd.Timestamp('not_now'[4:])"], "wall clock"),
+    (["return pd.to_datetime(pd.Series(['today']).to_list())"], "wall clock"),
+    (["return np.random.default_rng(*(None,))"], "ambient randomness"),
+    (["return np.random.default_rng(seed=[42, None][-1])"], "ambient randomness"),
+    (["return np.random.default_rng(seed=42 if data_map else None)"], "ambient randomness"),
+    (["time = pd.Timestamp.fromtimestamp(0)", "return time.now()"], "wall clock"),
+    (["return (np.random.default_rng,)[0]()"], "ambient randomness"),
+    (["return np.random.default_rng(seed=(None,)[0])"], "ambient randomness"),
+    (["getattr(pd, 'set_' + 'option')('display.precision', 3)"], "global settings"),
+    (["setattr(pd.options.display, 'precision', 2)"], "global settings"),
+    (["settings = pd.options.display", "settings.precision = 3"], "global settings"),
+    (["import decimal", "decimal.DefaultContext.prec = 4"], "global settings"),
     (["days = np.asarray(['today'])", "return days.astype(dtype='M8[D]')"], "wall clock"),
     (["t = 'to'", "t = t + 'day'", "return pd.Timestamp(t)"], "wall clock"),
     (["seed = None", "return np.random.default_rng(seed)"], "ambient randomness"),
+    (["seed = None", "return np.random.default_rng(seed or None)"], "ambient randomness"),
+    (["labels = pd.Series(['09:30'])", "return pd.to_datetime(labels)"], "wall clock"),
     (["seed = None", "return f.sample(random_state=seed)"], "ambient randomness"),
     (["return hash(self)"], "process identity"),
     (["path = 'data.csv'", "return pd.read_csv(path)"], "external dataset"),
@@ -269,6 +291,9 @@ def test_local_rng_and_decision_time_are_reproducible():
 
     _validate_source("import numpy as np\n" + _source([
         "labels = np.array(['today'])",
+        "opening = pd.Timestamp('2024-01-04 09:30')",
+        "times = pd.Series(['09:30'])",
+        "fixed = pd.to_datetime(times, format='%H:%M')",
         "seed = 42",
         "generator = np.random.default_rng(seed)",
         "return {s: f.close * generator.random() for s, f in data_map.items()}",
@@ -527,3 +552,154 @@ class Helper:
             check(arg)
     path.write_text(code + _source(["return {}"]))
     _validate_signal_engine_source(path)
+
+
+def test_replay_isolates_decimal_context_even_after_error():
+    from decimal import getcontext, localcontext
+    from backtest.strategy_replay import strategy_inputs
+
+    with localcontext() as parent:
+        parent.prec = 17
+        with pytest.raises(RuntimeError):
+            with strategy_inputs():
+                assert getcontext().prec == 28
+                getcontext().prec = 4
+                raise RuntimeError
+        with strategy_inputs():
+            assert getcontext().prec == 28
+        assert getcontext().prec == 17
+
+
+def test_replay_copies_nested_market_data_per_decision():
+    import pandas as pd
+    from backtest.signal_timing import ReplayStrategy, verified_signals
+
+    class Engine:
+        def generate(self, data):
+            levels = data["X"].iloc[0]["book"]["bids"]
+            levels.append(2)
+            return {"X": pd.Series([len(levels)])}
+
+    original = pd.DataFrame({"book": [{"bids": [1]}]})
+    signals = verified_signals(ReplayStrategy(Engine(), Engine), {"X": original})
+    assert signals["X"].iat[0] == 2
+    assert original.iat[0, 0]["bids"] == [1]
+
+
+@pytest.mark.parametrize("args, expression, reason", [
+    ("seed=None", "np.random.default_rng(seed)", "ambient randomness"),
+    ("*, clock='today'", "pd.Timestamp(clock)", "wall clock"),
+    ("", "np.random.default_rng({}.get('seed'))", "ambient randomness"),
+    ("", "pd.Timestamp(pd.Series(['now']).iloc[0])", "wall clock"),
+    ("", "pd.Timestamp('to-day'.replace('-', ''))", "wall clock"),
+    ("", "len(__file__)", "process-specific path"),
+])
+def test_replay_rejects_implicit_inputs_in_both_paths(tmp_path, args, expression, reason):
+    from backtest.runner import _validate_signal_engine_source
+    from src.paper.strategy import _validate_source
+
+    source = ("import pandas as pd\nimport numpy as np\nclass SignalEngine:\n"
+              f"    def generate(self, data_map, {args}):\n        return {expression}\n")
+    path = tmp_path / "signal_engine.py"
+    path.write_text(source)
+    for check, arg in [(_validate_signal_engine_source, path), (_validate_source, source)]:
+        with pytest.raises(ValueError, match=reason):
+            check(arg)
+    _validate_source(source.replace(expression, "np.random.default_rng({'seed': 42}.get('seed'))"))
+
+
+def test_replay_isolates_inherited_numeric_settings_and_rng_reads(monkeypatch):
+    import decimal
+    import random
+    import numpy as np
+    from backtest.strategy_replay import strategy_inputs
+
+    monkeypatch.setattr(decimal.DefaultContext, "prec", 6)
+    monkeypatch.setattr(decimal.DefaultContext, "rounding", decimal.ROUND_FLOOR)
+    with np.errstate(all="raise"), np.printoptions(precision=2, linewidth=32):
+        with strategy_inputs():
+            assert decimal.getcontext().prec == 28
+            assert decimal.getcontext().rounding == decimal.ROUND_HALF_EVEN
+            assert np.geterr()["under"] == "ignore"
+            assert np.get_printoptions()["precision"] == 8
+            assert random.getstate() == random.Random(0).getstate()
+            assert np.random.get_state()[1].tolist() == np.random.RandomState(0).get_state()[1].tolist()
+        assert np.geterr()["under"] == "raise"
+        assert np.get_printoptions()["precision"] == 2
+
+
+@pytest.mark.parametrize("arg", ["None", "value=None", "data_map if data_map else None"])
+def test_replay_tracks_null_seed_across_helpers(tmp_path, arg):
+    from backtest.runner import _validate_signal_engine_source
+    from src.paper.strategy import _validate_source
+
+    helpers = ("import numpy as np\ndef make(seed):\n    return np.random.default_rng(seed)\n"
+               "def forward(value):\n    return make(value)\n")
+    path = tmp_path / "signal_engine.py"
+    for value in ("0", arg):
+        source = helpers + _source(["make(42)", "forward(123)", f"return forward({value})"])
+        path.write_text(source)
+        for check, obj in [(_validate_signal_engine_source, path), (_validate_source, source)]:
+            if value == "0":
+                check(obj)
+            else:
+                with pytest.raises(ValueError, match="ambient randomness"):
+                    check(obj)
+
+
+@pytest.mark.parametrize("expression", [
+    "self.generator(None)", "self.generator(seed=None)", "self.generator(*[None])",
+    "(lambda seed: np.random.default_rng(seed))(None)",
+    "np.random.default_rng(pd.Series([None]).iat[0])",
+    "np.random.default_rng(pd.Series(data=[1, None]).iloc[-1])",
+])
+def test_indirect_null_seed_rejected_without_blocking_local_rng(tmp_path, expression):
+    from backtest.runner import _validate_signal_engine_source
+    from src.paper.strategy import _validate_source
+
+    source = ("import numpy as np\n" + _source(["return " + expression]) +
+              "\n    def generator(self, seed=2):\n        return np.random.default_rng(seed)\n")
+    path = tmp_path / "signal_engine.py"
+    for seed in ("None", "42"):
+        code = source.replace("None", seed)
+        path.write_text(code)
+        for check, arg in [(_validate_signal_engine_source, path), (_validate_source, code)]:
+            if seed == "None":
+                with pytest.raises(ValueError, match="ambient randomness"):
+                    check(arg)
+            else:
+                check(arg)
+
+
+def test_dependency_pin_checks_resolved_code_even_if_metadata_is_unchanged(tmp_path, monkeypatch):
+    import os
+    import sys
+    from backtest.strategy_replay import _dependency_digest, runtime_identity, verify_runtime
+
+    monkeypatch.syspath_prepend(str(tmp_path))
+    dep = tmp_path / "local_dependency"
+    dep.mkdir()
+    (dep / "__init__.py").write_text("raise AssertionError('fingerprinting must not import')")
+    implementation = dep / "nested.py"
+    implementation.write_text("value = 1")
+    initial = _dependency_digest(dep.name)
+    when = implementation.stat().st_mtime_ns
+    implementation.write_text("value = 2")
+    os.utime(implementation, ns=(when, when))
+    assert initial != _dependency_digest(dep.name)
+    implementation.write_text("value = 1")
+    assert initial == _dependency_digest(dep.name)
+    (dep / "native.so").write_bytes(b"binary")
+    assert initial != _dependency_digest(dep.name)
+
+    source = "from sklearn.ensemble import RandomForestClassifier"
+    monkeypatch.delitem(sys.modules, "threadpoolctl", raising=False)
+    substitute = tmp_path / "threadpoolctl.py"
+    substitute.write_text("value = 1")
+    identity = runtime_identity(source)
+    substitute.write_text("value = 2")
+    assert runtime_identity(source)["packages"] == identity["packages"]
+    with pytest.raises(ValueError, match="strategy_runtime_mismatch"):
+        verify_runtime({"_strategy_runtime": identity}, source)
+    stats = runtime_identity("from src.quantlib.timeseries import adf_test")
+    assert {"statsmodels", "arch", "python-dateutil", "bottleneck", "tzdata"} <= stats["dependency_sha256"].keys()

@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from datetime import timedelta
 from decimal import Decimal, ROUND_HALF_UP
+from functools import lru_cache
 from pathlib import Path
 
 from backtest.engines.china_a import _order_grid
@@ -16,6 +17,19 @@ from .prices import Bar, Instrument
 _CONFIG = yaml.safe_load(Path(__file__).with_name("price_limits.yaml").read_text(encoding="utf-8"))
 RULES_VERSION = _CONFIG["version"]
 HK_DEFAULT_LOT = 100
+HK_ETP_BANDS = tuple((upper, Decimal(step)) for upper, step in _CONFIG["hk_etp"])
+
+
+HK_STOCK_TABLE = _CONFIG["hk_stock"]
+
+
+@lru_cache(maxsize=64)
+def _hk_stock_bands(day):
+    steps = dict(HK_STOCK_TABLE["bands"])
+    for effective, changes in sorted(HK_STOCK_TABLE["changes"].items()):
+        if day >= effective:
+            steps.update(changes)
+    return tuple((Decimal(upper), Decimal(step)) for upper, step in steps.items())
 
 
 @dataclass(frozen=True)

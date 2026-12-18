@@ -69,7 +69,7 @@ def _build_rule_engines(config: dict, codes: List[str]) -> Dict[str, BaseEngine]
             engines[market] = ChinaAEngine(config)
         elif market in _EQUITY_REGIONS:
             from backtest.engines.global_equity import GlobalEquityEngine
-            engines[market] = GlobalEquityEngine(config, market=_EQUITY_REGIONS[market])
+            engines[market] = GlobalEquityEngine({**config, "codes": codes}, market=_EQUITY_REGIONS[market])
         elif market == "india_equity":
             from backtest.engines.india_equity import IndiaEquityEngine
             engines[market] = IndiaEquityEngine(config)
@@ -315,7 +315,14 @@ class CompositeEngine(BaseEngine):
         """Delegate to active symbol's sub-engine."""
         sub = self._rule_for(self._active_symbol)
         sub._active_symbol = self._active_symbol
+        sub._bar_ts = self._bar_ts
         return sub.calc_commission(size, price, direction, is_open)
+
+    def _execution_commission(self, size, price, direction, is_open):
+        sub = self._rule_for(self._active_symbol)
+        sub._active_symbol = self._active_symbol
+        sub._bar_ts = self._bar_ts
+        return sub._execution_commission(size, price, direction, is_open)
 
     def apply_slippage(self, price: float, direction: int) -> float:
         """Delegate to active symbol's sub-engine."""

@@ -167,6 +167,16 @@ def test_decay_linear_warmup() -> None:
 # ---------------- signed_power ----------------
 
 
+def test_power_panel_preserves_negative_exponents_and_isolates_overflow() -> None:
+    base = pd.DataFrame([[0.5, 1, np.nan, 0.1, -2, 0]])
+    powers = pd.DataFrame([[-2, np.nan, 0, -500, 3, -1]])
+    with np.errstate(all="raise"):
+        result = signed_power(base, powers)
+    np.testing.assert_allclose(result, [[4, np.nan, np.nan, np.nan, -8, np.nan]])
+    with pytest.raises(ValueError, match="identical axes"):
+        signed_power(base, powers.iloc[:, ::-1])
+
+
 def test_signed_power_preserves_sign_no_complex() -> None:
     df = _frame([[-4.0, 4.0, 0.0, -1.0]])
     out = signed_power(df, 0.5)

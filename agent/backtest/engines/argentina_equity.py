@@ -475,6 +475,8 @@ class ArgentinaEquityEngine(BaseEngine):
             if not symbol.upper().endswith(".BA"):
                 problems.append(f"{symbol}: expected a .BA listing")
                 continue
+            if self.config.get("frozen_data_manifest") and not self._declared.get(symbol.upper(), {}).get("kind"):
+                raise ValueError(f"{symbol}: missing frozen BYMA instrument kind. Regenerate the source run.")
             info, provenance, gaps = resolve_instrument(
                 symbol,
                 {
@@ -829,6 +831,7 @@ def write_byma_artifacts(
         out / "cash_ledger.csv", index=False
     )
     diagnostics = argentina_diagnostics(state, rules)
+    diagnostics["ar_instrument_kinds"] = {code: info["kind"] for code, info in rules.instruments.items()}
     diagnostics["ar_unliquidated_positions"] = list(state.unliquidated_positions)
     diagnostics["ar_dropped_no_trade_dates"] = list(rules.dropped_no_trade_dates)
     (out / "byma_preparation.json").write_text(

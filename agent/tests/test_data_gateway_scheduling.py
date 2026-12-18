@@ -174,6 +174,35 @@ def test_background_cannot_consume_foreground_coordinator():
         queue.shutdown(wait=True)
 
 
+def test_next_loader_batch_can_start_before_previous_callbacks(tmp_path):
+    g = MarketDataGateway(Config(tmp_path))
+    finish, in_callback, resume = threading.Event(), threading.Event(), threading.Event()
+    token = background.set(True)
+    submit = g.sources.submit
+
+    def pause(_):
+        in_callback.set()
+        resume.wait(5)
+
+    def submit_with_prior_callback(*args, **kwargs):
+        future = submit(*args, **kwargs)
+        future.add_done_callback(pause)
+        return future
+
+    try:
+        g.sources.submit = submit_with_prior_callback
+        first = g.submit_source(finish.wait, {"timeout": 5}, 5, shared_bulk=True)
+        g.sources.submit = submit
+        finish.set()
+        assert first.result(timeout=5) and in_callback.wait(5)
+        assert g.invoke(lambda: "second batch", {}, 5) == "second batch"
+    finally:
+        resume.set()
+        finish.set()
+        background.reset(token)
+        g.close()
+
+
 def test_timed_out_background_source_keeps_its_one_slot(tmp_path):
     g = MarketDataGateway(Config(tmp_path))
     release = threading.Event()

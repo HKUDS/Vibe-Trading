@@ -255,7 +255,7 @@ def _load_validated_source(source: str, filename: str) -> types.ModuleType:
     module.__file__ = filename
     sys.modules[_STRATEGY_MODULE_NAME] = module
     try:
-        exec(compile(source, filename, "exec"), module.__dict__)
+        exec(compile(source, filename, "exec", dont_inherit=True), module.__dict__)
     except BaseException:
         sys.modules.pop(_STRATEGY_MODULE_NAME, None)
         raise
@@ -294,6 +294,7 @@ def _child_main(conn: Any, payload: dict[str, Any]) -> None:
             repeated = fresh()
             with strategy_inputs():
                 orders = executor.execute(day, deepcopy(frames), account=deepcopy(state), symbols=payload["symbols"])
+            with strategy_inputs():
                 if orders != repeated.execute(day, frames, account=state, symbols=payload["symbols"]):
                     raise StrategyContractError("non_reproducible_strategy: repeated orders differ")
         except Exception as exc:

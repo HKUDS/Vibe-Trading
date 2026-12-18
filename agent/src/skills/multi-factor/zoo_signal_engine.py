@@ -10,16 +10,15 @@ signal of the same shape as ``panel["close"]``.
 Pipeline (executed by ``compute_signal``):
 
 1. For each ``alpha_id`` in ``alpha_ids``, call ``Registry.compute(alpha_id, panel)``.
-   Alphas that ``SkipAlpha`` or fail with ``RegistryError`` are logged and
-   excluded; their weight is redistributed across the surviving alphas.
+   Unknown, unavailable or broken factors fail the strategy.
 2. Optionally cross-sectionally z-score each alpha panel per date.
-3. Weighted sum across survivors (equal weights when ``weights is None``).
+3. Weighted sum across selected factors (equal weights when ``weights is None``).
 4. If ``top_n`` and/or ``bottom_n`` are set, convert the composite to
    discrete positions in ``{-1.0, 0.0, +1.0}`` (long top-N, short bottom-N,
    long-short when both are set). Otherwise return the raw composite score
    and let the caller decide how to size positions.
 
-NaN policy: NaN is preserved wherever every alpha is NaN for that cell, or
+NaN policy: NaN is preserved wherever any alpha is NaN for that cell, or
 when the row had no valid cross-sectional data to standardize. We never
 silently fill with zero.
 
@@ -30,30 +29,11 @@ loads even when ``src.factors`` is not on ``sys.path`` (callers that only
 want the dataclass shape can still import it for inspection/testing).
 """
 
-import logging
 from dataclasses import dataclass, field
 from typing import Any, Optional, Tuple
 
 import numpy as np
 import pandas as pd
-
-logger = logging.getLogger(__name__)
-
-
-def _zscore_cross_section(df: pd.DataFrame) -> pd.DataFrame:
-    """Per-row z-score (mean 0, std 1). Rows with zero std become NaN.
-
-    Args:
-        df: Wide panel, ``index = date``, ``columns = instrument``.
-
-    Returns:
-        Standardized panel of the same shape; rows with <2 valid values or
-        zero std become all-NaN (never silent zero).
-    """
-    mean = df.mean(axis=1, skipna=True)
-    std = df.std(axis=1, ddof=1, skipna=True)
-    std = std.where(std > 1e-12)  # zero std -> NaN
-    return df.sub(mean, axis=0).div(std, axis=0)
 
 
 @dataclass(frozen=True)
@@ -63,8 +43,7 @@ class ZooSignalEngine:
     Attributes:
         alpha_ids: Ordered tuple of alpha IDs to combine.
         weights: Optional per-alpha weights; defaults to equal weights. Must
-            match ``len(alpha_ids)`` when given. Surviving-alpha weights are
-            re-normalized when any alpha is skipped at compute time.
+            match ``len(alpha_ids)`` when given. Weights are normalized by absolute sum.
         standardize: If True, cross-sectionally z-score each alpha per date
             before combining. Recommended whenever alphas have heterogeneous
             scales.
@@ -120,7 +99,7 @@ class ZooSignalEngine:
         """Build an engine that pulls alphas from the (bundled) Alpha Zoo.
 
         Args:
-            alpha_ids: Alpha IDs to combine, e.g. ``["alpha101_001", "guotai_002"]``.
+            alpha_ids: Alpha IDs to combine, e.g. ``["alpha101_001", "gtja191_002"]``.
             weights: Optional per-alpha weights; defaults to equal weights.
             standardize: Cross-sectionally z-score each alpha per date.
             top_n: Long top-N names (positive integer).
@@ -167,49 +146,20 @@ class ZooSignalEngine:
 
         registry = self._registry if self._registry is not None else _default_registry()
 
-        per_alpha: list[pd.DataFrame] = []
-        per_alpha_weights: list[float] = []
-        for idx, alpha_id in enumerate(self.alpha_ids):
-            w = float(self.weights[idx]) if self.weights is not None else 1.0
-            try:
-                raw = registry.compute(alpha_id, panel)
-            except Exception as exc:  # noqa: BLE001 -- isolate per-alpha failure
-                # SkipAlpha / RegistryError / KeyError(unknown id) all land here.
-                logger.warning(
-                    "ZooSignalEngine: alpha %r skipped (%s: %s); redistributing weight",
-                    alpha_id, type(exc).__name__, exc,
-                )
-                continue
-            per_alpha.append(_zscore_cross_section(raw) if self.standardize else raw)
-            per_alpha_weights.append(w)
+        from src.quantlib.combination import combine_factors
 
-        if not per_alpha:
-            logger.warning(
-                "ZooSignalEngine: no surviving alphas from %d requested; returning all-NaN panel",
-                len(self.alpha_ids),
-            )
-            return pd.DataFrame(np.nan, index=ref.index, columns=ref.columns)
-
-        # Re-normalize weights across survivors so dropping alphas doesn't
-        # silently shrink overall signal magnitude.
-        total_w = sum(abs(w) for w in per_alpha_weights)
-        if total_w <= 1e-12:
-            norm_weights = [1.0 / len(per_alpha)] * len(per_alpha)
-        else:
-            norm_weights = [w / total_w for w in per_alpha_weights]
-
-        # Weighted sum, NaN-aware: a cell where ALL alphas are NaN -> NaN.
-        # Cells where at least one alpha is non-NaN use the survivors only,
-        # but we also need to scale by the surviving weight per-cell to avoid
-        # bias toward alphas that happen to have more coverage. Using
-        # ``DataFrame.add(fill_value=0)`` would silently treat NaN as 0;
-        # instead we keep NaN strict and let the caller decide.
-        composite = per_alpha[0].mul(norm_weights[0])
-        for df, w in zip(per_alpha[1:], norm_weights[1:]):
-            composite = composite.add(df.mul(w), fill_value=np.nan)
-
-        # Align to reference shape (defensive: registry already enforces shape).
-        composite = composite.reindex(index=ref.index, columns=ref.columns)
+        if len(set(self.alpha_ids)) != len(self.alpha_ids):
+            raise ValueError("Select distinct factor identifiers")
+        raw = {aid: registry.compute(aid, panel) for aid in self.alpha_ids}
+        weights = dict(zip(self.alpha_ids, self.weights, strict=True)) if self.weights is not None else None
+        result = combine_factors(
+            raw, method="explicit" if weights else "equal", weights=weights, standardize=self.standardize
+        )
+        composite = result.composite.reindex_like(ref)
+        for values in raw.values():
+            composite = composite.where(np.isfinite(values))
+            if self.standardize:
+                composite = composite.where(values.std(axis=1).gt(1e-12), axis=0)
 
         if self.top_n is None and self.bottom_n is None:
             return composite
@@ -300,79 +250,8 @@ class ZooSignalEngine:
         return out
 
 
-# ── Lazy registry construction ──
-
-_DEFAULT_REGISTRY: Any = None
-
-
 def _default_registry():
-    """Build (or reuse) the default bundled-zoo registry on demand.
+    """Use the process-wide bundled registry without importing it at module load."""
+    from src.factors.registry import get_default_registry
 
-    Imported lazily so ``zoo_signal_engine`` can be imported by standalone
-    tooling that does not have ``src.factors`` on ``sys.path``.
-    """
-    global _DEFAULT_REGISTRY
-    if _DEFAULT_REGISTRY is None:
-        from src.factors.registry import Registry  # local import (see module docstring)
-
-        _DEFAULT_REGISTRY = Registry()
-    return _DEFAULT_REGISTRY
-
-
-# ── Smoke test (executed via ``python zoo_signal_engine.py``) ──
-
-if __name__ == "__main__":
-    # Build a tiny synthetic panel and confirm the engine survives a registry
-    # that holds zero matching alphas (everything is skipped -> all-NaN frame).
-    dates = pd.date_range("2026-01-01", periods=10, freq="D")
-    symbols = ["AAA", "BBB", "CCC"]
-    rng = np.random.default_rng(0)
-    synthetic_panel: dict[str, pd.DataFrame] = {
-        col: pd.DataFrame(
-            rng.standard_normal((len(dates), len(symbols))) + 100.0,
-            index=dates,
-            columns=symbols,
-        )
-        for col in ("open", "high", "low", "close", "volume")
-    }
-
-    class _EmptyRegistry:
-        """Mimics ``Registry`` shape; every compute() raises KeyError."""
-
-        def compute(self, alpha_id: str, panel: dict[str, pd.DataFrame]) -> pd.DataFrame:
-            raise KeyError(f"alpha_id {alpha_id!r} not in registry")
-
-    engine = ZooSignalEngine.from_zoo(
-        ["nonexistent_001", "nonexistent_002"],
-        registry=_EmptyRegistry(),  # type: ignore[arg-type]
-    )
-    out = engine.compute_signal(synthetic_panel)
-    assert out.shape == synthetic_panel["close"].shape, "shape mismatch"
-    assert out.isna().all().all(), "expected all-NaN panel with zero surviving alphas"
-    print(f"ok: engine={engine}")
-    print(f"ok: output shape={out.shape}, all-NaN={bool(out.isna().all().all())}")
-
-    # Also exercise the long-short branch with a fake registry that returns
-    # deterministic alpha panels.
-    class _FakeRegistry:
-        def compute(self, alpha_id: str, panel: dict[str, pd.DataFrame]) -> pd.DataFrame:
-            close = panel["close"]
-            if alpha_id == "fake_mom":
-                return close.pct_change(3, fill_method=None)
-            if alpha_id == "fake_rev":
-                return -close.pct_change(1, fill_method=None)
-            raise KeyError(alpha_id)
-
-    ls_engine = ZooSignalEngine.from_zoo(
-        ["fake_mom", "fake_rev", "missing_001"],
-        weights=[0.6, 0.4, 1.0],
-        top_n=1,
-        bottom_n=1,
-        registry=_FakeRegistry(),  # type: ignore[arg-type]
-    )
-    positions = ls_engine.compute_signal(synthetic_panel)
-    assert positions.shape == synthetic_panel["close"].shape
-    last_row = positions.iloc[-1]
-    assert (last_row == 1.0).sum() == 1, "expected exactly one long"
-    assert (last_row == -1.0).sum() == 1, "expected exactly one short"
-    print(f"ok: long-short last row={last_row.to_dict()}")
+    return get_default_registry()

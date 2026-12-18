@@ -1,3 +1,4 @@
+import { AlphaStrategyBuilder } from "./AlphaStrategyBuilder";
 import i18n from '@/i18n';
 /**
  * Alpha Zoo — browse / detail / bench views.
@@ -328,6 +329,7 @@ function BrowseView() {
         </Link>
       </div>
 
+      {selected.size > 0 && <AlphaStrategyBuilder ids={draft.selected} />}
       <p className="text-sm text-muted-foreground">{i18n.t("analysis.factorSelectionHint")}</p>
       {/* Table */}
       {/* TODO(v0.2): switch to react-window if alpha count exceeds 5000 */}

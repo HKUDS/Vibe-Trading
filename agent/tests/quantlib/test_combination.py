@@ -413,3 +413,18 @@ def test_combination_is_allowlisted_and_dispatchable():
     listed = json.loads(tool.execute(action="list", module="combination"))
     names = {entry["name"] for entry in listed["functions"]}
     assert "combine_factors" in names
+
+
+@pytest.mark.parametrize("method", ["equal", "explicit", "ic", "icir"])
+def test_decision_only_combination_preserves_scores_and_weights(method):
+    first, second = sample(rows=25)
+    params = dict(method=method, window=4, min_periods=4)
+    if method == "explicit":
+        params["weights"] = {"a": 0.7, "b": -0.3}
+    panels = {"a": first, "b": second}
+    full = combine_factors(panels, first, **params)
+    decisions = combine_factors(panels, first, diagnostics=False, **params)
+    assert full.diagnostics["correlation"] is not None
+    assert decisions.diagnostics == {}
+    pd.testing.assert_frame_equal(full.weights, decisions.weights, check_exact=True)
+    pd.testing.assert_frame_equal(full.composite, decisions.composite, check_exact=True)

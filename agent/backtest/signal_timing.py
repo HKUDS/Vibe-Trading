@@ -61,6 +61,11 @@ def verified_signals(engine, history, *, options=False):
             snapshot = frame.copy()
             snapshot.index = frame.index.copy(deep=True)
             snapshot.columns = frame.columns.copy(deep=True)
+            # pandas copies an object array but shares its nested Python values.
+            for i, dtype in enumerate(frame.dtypes):
+                if dtype == object:
+                    values = deepcopy(frame.iloc[:, i].tolist())
+                    snapshot.isetitem(i, pd.Series(values, index=snapshot.index, dtype=object))
             snapshot.attrs.clear()
             if not options and isinstance(snapshot.index, pd.DatetimeIndex):
                 snapshot.index.name = "date"

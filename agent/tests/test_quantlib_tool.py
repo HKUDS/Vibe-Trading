@@ -306,3 +306,21 @@ def test_an_assumption_without_its_basis_is_refused(tool):
         "discounting_convention": "mid_year", "terminal_value_method": "perpetuity_growth",
     })
     assert result["ok"] is False and "basis" in json.dumps(result), result
+
+
+def test_indicator_envelopes_match_strategy_series(tool):
+    import pandas as pd
+    from src.quantlib.indicators import compute_bollinger, compute_obv, compute_rsi
+
+    close = pd.Series([8, 7, 6, 4, 5, 6, 5], dtype="uint16")
+    values = {"__series__": {"values": close.tolist()}}
+    payload = call(tool, action="call", module="indicators", function="compute_rsi",
+                   kwargs={"close": values, "period": 3})
+    expected = compute_rsi(close, period=3)
+    assert expected.iloc[3] == 0
+    assert payload["result"]["__series__"]["values"] == ["NaN"] * 3 + expected.iloc[3:].tolist()
+    payload = call(tool, action="call", module="indicators", function="compute_bollinger",
+                   kwargs={"close": values, "window": 3})
+    assert payload["result"]["__dataframe__"]["data"][-1] == compute_bollinger(close, 3).iloc[-1].tolist()
+    with pytest.raises(ValueError, match="index"):
+        compute_obv(close, close.iloc[1:])

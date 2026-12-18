@@ -77,6 +77,7 @@ ALLOWED_MODULES: dict[str, str] = {
     "var_backtest": "src.quantlib.var_backtest",
     "attribution": "src.quantlib.attribution",
     "impact": "src.quantlib.impact",
+    "indicators": "src.quantlib.indicators",
     "fundmath": "src.quantlib.fundmath",
     "performance": "src.quantlib.performance",
     "eventstudy": "src.quantlib.eventstudy",

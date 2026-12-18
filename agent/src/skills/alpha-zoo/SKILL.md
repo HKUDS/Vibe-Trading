@@ -2,9 +2,21 @@
 name: alpha-zoo
 description: "Browse and bench the bundled alpha libraries (Alpha101, GTJA 191, Qlib 158, Fama-French). Use to list alphas, read an alpha's metadata or run IC/IR on a whole zoo."
 category: research
-tools: [alpha_zoo, alpha_bench, factor_analysis]
+tools: [alpha_zoo, alpha_bench, factor_analysis, backtest]
 ---
 # Alpha Zoo
+
+## Daily Alpha Zoo portfolios
+
+For a long-only daily basket in one US, mainland Chinese or HK equity market, call
+`backtest(alpha_strategy={"alpha_ids":["alpha101_012","alpha101_101"],"codes":["AAPL.US","MSFT.US","GOOG.US"],"start_date":"2023-01-03","end_date":"2025-12-31","top_n":1,"rebalance":"weekly"})`.
+Use verified identifiers and a complete aligned OHLCV panel. Set explicit ETF symbols and HK board lots where applicable.
+For raw local bars, supply `actions` with verified ex-dates and dividend `pay_date` when known.
+For `local` or `paper_raw`, use `action_reference` only with a complete independent source. Supply source, source_sha256, codes, start, end and actions in native units. Never copy the primary feed or invent missing reference events. Resolve mismatches before interpreting performance.
+Unscheduled dividends remain receivables. Check the exchange calendar even when all symbols align.
+Specify signed weights with method `explicit` or use `equal`, `ic` or `icir`. Include the chosen project idea_id when known.
+Keep the returned run_id and report_sha256 for Research Lab and Paper. Inspect execution.jsonl and account.csv.
+A factor screen or in-sample result alone cannot establish out-of-sample performance.
 
 ## Purpose
 
@@ -21,7 +33,7 @@ When the user asks about prebuilt cross-sectional alphas — Kakushadze 101, GTJ
 ## Decision Tree
 
 - "list all momentum alphas" → `alpha_zoo` with `action=list_alphas, theme=momentum`.
-- "show me gtja191_alpha_001" → `alpha_zoo` with `action=get_alpha, alpha_id=gtja191_alpha_001`.
+- "show me gtja191_001" → `alpha_zoo` with `action=get_alpha, alpha_id=gtja191_001`.
 - "bench all of GTJA 191 on CSI 300 from 2020 to 2024" → `alpha_bench` with `zoo=gtja191, universe=csi300, period=2020-2024`.
 - "bench Alpha101 on NIFTY 100 for 2024" → `alpha_bench` with `zoo=alpha101, universe=nifty100, period=2024-2024`.
 - "is the registry healthy" → `alpha_zoo` with `action=health` — surfaces `loaded`, `failed`, and per-error reasons.

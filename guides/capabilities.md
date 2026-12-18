@@ -319,7 +319,7 @@ The shared backtest market classifier recognizes `BTC/USD`, `ETH/USD`,
 </details>
 
 <details>
-<summary><b>Quant Library</b> <sub>313 public exports across 26 modules, with read-only functions callable from every transport</sub></summary>
+<summary><b>Quant Library</b> <sub>317 public exports across 27 modules, with read-only functions callable from every transport</sub></summary>
 
 `src/quantlib` holds one tested implementation of each piece of finance math the
 agent needs. Skills **import** these rather than carrying formulas inside
@@ -328,6 +328,7 @@ that is a bug, not a pattern.
 
 | Module | What it covers |
 |--------|----------------|
+| `indicators` | Wilder RSI, Bollinger bands, ADX and on-balance volume. The technical tools and strategy examples share these implementations. |
 | `options` | Black-Scholes price + greeks, implied-volatility inversion |
 | `fixedincome` | Bond math, Nelson-Siegel / Svensson curve fitting; schedules, accrual, key-rate tenors and yield inversion reject non-finite inputs by name. |
 | `credit` | Altman Z-score, Merton / KMV distance-to-default; CDS premium dates retain their configured frequency, with a final stub when maturity falls between coupons. |
@@ -345,7 +346,7 @@ that is a bug, not a pattern.
 | `copula` | Gaussian and Archimedean copulas |
 | `microstructure` | VPIN, Roll spread, Amihud illiquidity, Kyle's lambda |
 
-The read-only `quantlib_call` tool exposes 237 callable exports through one contract on the CLI, the Web UI, the REST API and MCP, including deployments where `bash` is gated off. The library inventory above also includes file exporters that this read-only tool deliberately refuses. It is
+The read-only `quantlib_call` tool exposes 241 callable exports through one contract on the CLI, the Web UI, the REST API and MCP, including deployments where `bash` is gated off. The library inventory above also includes file exporters that this read-only tool deliberately refuses. It is
 structurally not a shell — module allowlist, `__all__`-only dispatch, `export_*`
 refused. Econometrics needs the `stats` extra
 (`pip install "vibe-trading-ai[stats]"`); those functions lazy-import and tell

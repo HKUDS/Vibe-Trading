@@ -194,3 +194,20 @@ def test_signal_engine_preserves_unavailable_future_labels_as_nan() -> None:
     assert captured["prediction_horizon"] == 5
     assert labels.iloc[:5].eq(1.0).all()
     assert labels.iloc[-5:].isna().all()
+
+
+def test_ml_features_reuse_agent_indicators_and_preserve_warmup():
+    from src.quantlib.indicators import compute_bollinger, compute_rsi
+
+    ns = _namespace() | dict(compute_rsi=compute_rsi, compute_bollinger=compute_bollinger)
+    for name in ("build_features", "validate_data"):
+        _load_node(name, ast.FunctionDef, ns)
+    engine = _load_node("SignalEngine", ast.ClassDef, ns)()
+    close = pd.Series([100., 105., 99., 102.] * 10)
+    frame = pd.DataFrame(dict(close=close, high=close+1, low=close-1, open=close, volume=1000.))
+    features = ns["build_features"](frame)
+    bands = compute_bollinger(close)
+    pd.testing.assert_series_equal(features.f_rsi_14, compute_rsi(close, flat_value=100.), check_names=False)
+    expected = (close - bands.bb_lower) / (bands.bb_upper - bands.bb_lower)
+    pd.testing.assert_series_equal(features.f_bb_position, expected, check_names=False)
+    assert engine.generate({"A": frame})["A"].eq(0).all()

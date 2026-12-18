@@ -413,10 +413,29 @@ def decay_linear(df: pd.DataFrame, n: int) -> pd.DataFrame:
     return pd.DataFrame(result, index=df.index, columns=df.columns)
 
 
-def signed_power(df: pd.DataFrame, p: float) -> pd.DataFrame:
-    """``sign(df) * |df|**p`` — preserves sign; never produces complex output."""
+def signed_power(df: pd.DataFrame, p: float | pd.DataFrame) -> pd.DataFrame:
+    """Compute the signed real power, masking incomplete or unrepresentable cells.
+
+    Args:
+        df: Bases indexed by date and symbol.
+        p: Scalar exponent or exponents with identical row and column labels.
+
+    Returns:
+        Signed powers with NaN for missing operands and overflow.
+
+    Raises:
+        ValueError: The exponent panel does not align with the bases.
+    """
+    if isinstance(p, pd.DataFrame):
+        if not df.index.equals(p.index) or not df.columns.equals(p.columns):
+            raise ValueError("Power operands must have identical axes")
+        p = p.to_numpy(dtype=np.float64, na_value=np.nan)
     arr = df.to_numpy(dtype=np.float64, na_value=np.nan)
-    out = np.sign(arr) * np.power(np.abs(arr), p)
+    # IEEE returns 1 for 1 ** NaN and NaN ** 0. Neither is an observed signal.
+    observed = np.isfinite(arr) & np.isfinite(p)
+    with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+        out = np.sign(arr) * np.power(np.abs(arr), p)
+    out[~observed | ~np.isfinite(out)] = np.nan
     return pd.DataFrame(out, index=df.index, columns=df.columns)
 
 

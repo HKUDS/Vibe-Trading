@@ -426,17 +426,50 @@ class BacktestTool(FileBoundTool, BaseTool):
         "execution.first_bar/last_bar delimit evaluation after warmup. Distinguish fill_count "
         "(individual executions) from trade_count. Verify signal timing separately."
     )
-    catalog_summary = "Run a backtest on a prepared run_dir (config.json plus signal_engine.py) and return metrics and artifact paths."
+    catalog_summary = "Backtest a prepared run_dir or build and evaluate an Alpha Zoo cash portfolio from alpha_strategy."
     parameters = {
         "type": "object",
         "properties": {
             "run_dir": {"type": "string", "description": "Path to the run directory"},
+            "alpha_strategy": {
+                "type": "object",
+                "description": (
+                    "Instead of a prepared run, supply alpha_ids, codes, start_date, end_date and top_n. "
+                    "Optional method (equal, explicit with weights, ic, icir), window, rebalance "
+                    "(daily, weekly, monthly), initial_cash, source (paper_raw for US/HK native bars and actions), slippage_bps, max_participation "
+                    "(fraction), adv_window, impact_coefficient, fees (market fee overrides), etfs, hk_lot_sizes, idea_id, membership [{known_on,day,members}], actions [{symbol,day,ratio,cash,pay_date,delist}] with raw local bars. "
+                    "For local or paper_raw, optional action_reference supplies separate source, source_sha256, "
+                    "codes, start, end and complete split and cash actions. Unscheduled dividends stay receivable."
+                ),
+            },
         },
-        "required": ["run_dir"],
     }
     repeatable = True
     is_readonly = False
 
     def execute(self, **kwargs) -> str:
         """Execute backtest."""
+        if kwargs.get("alpha_strategy") is not None:
+            return build_alpha_run(kwargs["alpha_strategy"], roots=self.roots)
+        if not kwargs.get("run_dir"):
+            return json.dumps({"status": "error", "error": "Supply run_dir or alpha_strategy"})
         return run_backtest(kwargs["run_dir"], roots=self.roots)
+
+
+def build_alpha_run(spec: dict, *, roots: FileRoots) -> str:
+    """Validate an Alpha Zoo specification and return the sandbox run receipt.
+
+    Args:
+        spec: Structured strategy inputs.
+        roots: Caller path policy.
+
+    Returns:
+        JSON success or validation error.
+    """
+    from src.factors.strategy_run import AlphaStrategyRequest, run_strategy
+
+    try:
+        result = run_strategy(AlphaStrategyRequest.model_validate(spec), roots=roots)
+    except (ValueError, KeyError) as exc:
+        result = {"status": "error", "error": str(exc)}
+    return json.dumps(result, ensure_ascii=False, allow_nan=False)

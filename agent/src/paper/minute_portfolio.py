@@ -17,7 +17,8 @@ from .fees import decimal, money
 from .ledger import Ledger, encode, timestamp
 from .matching.execution import cash_after_fill
 from .execution_fees import _Input, _Rate, _Terms, _Weight
-from .minute_basket import _instant, _paper_fill, _plan, _MINUTE
+from .fill import HK_ETP_BANDS, HK_STOCK_TABLE
+from .minute_basket import _instant, _paper_fill, _plan, _MINUTE, _hk_bands
 from .reconciliation import BasketReference, reconcile
 from .tape import _TS
 
@@ -461,6 +462,14 @@ def compare_portfolio(request: MinutePortfolio, root: Path, parent=None):
         policy["settlement_calendar"] = US_SETTLEMENT_VERSION
     if any((request.settlement_sessions or {}).get("hk", {}).values()):
         policy["hk_settlement_calendar"] = HK_SETTLEMENT_VERSION
+    for sec in request.instruments.values():
+        if _hk_bands(sec, _instant(request.bars[0].at).date()):
+            if sec.is_etf:
+                policy["hk_etp_bands"] = [[upper, str(step)] for upper, step in HK_ETP_BANDS]
+            else:
+                # Pin the schedule across windows, including future effective dates.
+                policy["hk_stock_bands"] = HK_STOCK_TABLE["bands"]
+                policy["hk_stock_changes"] = {d.isoformat(): v for d, v in HK_STOCK_TABLE["changes"].items()}
     config = sha256(encode(policy).encode()).hexdigest()
     path = root / "minute.sqlite"
     if any(

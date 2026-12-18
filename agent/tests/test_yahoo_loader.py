@@ -475,3 +475,51 @@ def test_intraday_normalization_needs_the_symbol():
             [_intraday_stamped_row("2026-11-12", 10, 11, 9, 10, 100)],
             "2026-11-12", "2026-11-12", interval="1m",
         )
+
+
+def test_hk_minute_history_pages_and_verifies_exchange_grid(monkeypatch):
+    from backtest.loaders import yahoo_client, yfinance_loader
+
+    calls = []
+    day = 86400
+
+    def fetch(code, interval, period1, period2):
+        calls.append((period1, period2))
+        assert interval == "1m" and period2 - period1 <= 8 * day
+        rows = []
+        for t in range(period1, period2, day):
+            if pd.Timestamp(t, unit="s").weekday() >= 5:
+                continue
+            for minute in [*range(90, 240), *range(300, 480), 488]:
+                rows.append(dict(trade_date=t + minute * 60, open=1, high=1, low=1, close=1,
+                                 volume=0 if minute == 90 else 500))
+        return rows, "HKD"
+
+    monkeypatch.setenv("VIBE_TRADING_DATA_CACHE", "0")
+    monkeypatch.setattr(yahoo_client, "get_chart", fetch)
+    args = (["00700.HK"], "2026-11-17", "2026-11-25")
+    for loader in (DataLoader(), yfinance_loader.DataLoader()):
+        calls.clear()
+        frame = loader.fetch(*args, interval="1m")["00700.HK"]
+        assert len(calls) == 2 and calls[0][1] == calls[1][0]
+        assert len(frame) == 7 * 330 and frame.volume.eq(0).sum() == 7
+        assert frame.attrs["coverage_verified"] and frame.attrs["excluded_auction_points"] == 7
+        assert str(frame.index.tz) == "Asia/Hong_Kong"
+
+    def corrupt(*a, **kw):
+        rows, currency = fetch(*a, **kw)
+        if kw["period1"] == _epoch("2026-11-25"):
+            rows.pop(30)
+        return rows, currency
+
+    monkeypatch.setattr(yahoo_client, "get_chart", corrupt)
+    with pytest.raises(ValueError, match="missing=1"):
+        DataLoader()._fetch_one("0700.HK", args[1], args[2], "1m")
+
+
+@pytest.mark.parametrize("bad", [None, -1, float("inf"), 1.2, "bad"])
+def test_hk_missing_volume_is_not_zero(bad):
+    stamp = _epoch("2026-11-17") + 90 * 60
+    row = dict(trade_date=stamp, open=3, high=4, low=2, close=4, volume=bad)
+    with pytest.raises(ValueError, match="whole shares"):
+        _rows_to_frame([row], "2026-11-17", "2026-11-17", "1m", code="0700.HK")

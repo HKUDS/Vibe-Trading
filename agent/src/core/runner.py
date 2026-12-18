@@ -637,7 +637,10 @@ class Runner:
             Environment mapping for subprocess.
         """
 
+        from backtest.strategy_replay import CHILD_ENV
+
         env = _copy_runtime_env()
+        env.update(CHILD_ENV)
         env.update(
             {
                 "PYTHONUNBUFFERED": "1",

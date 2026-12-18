@@ -142,7 +142,24 @@ therefore be expensive.
 For ordinary Python and options strategies the runner starts each prefix
 with a fresh strategy module, class and constructor arguments. Use the last
 completed bar for time and a locally seeded generator for randomness. The
-runner and Paper reject direct clock calls and unseeded draws. A scoped
+runner and Paper reject direct clock calls and unseeded draws. Avoid
+`pd.Timestamp("09:30")`, which supplies the computer's current date. Use the
+session date from history or parse a time with an explicit `%H:%M` format.
+Both execution paths also
+check the Python and NumPy global random states around decisions, including
+indirect draws by libraries. Avoid using a source file path as a strategy
+input. Check default arguments for a missing seed or an implicit current date.
+Use scoped options such as `np.errstate` instead
+of changing process-wide numerical settings. Each decision gets a fresh
+decimal context, NumPy error and display defaults, and a private copy of
+nested Python values in history columns. Explicit null seeds passed through
+direct calls to module helpers, instance methods and inline lambdas are
+checked too. The checks cover literal Series positions accessed with
+`iat` or `iloc`. Dynamic dispatch can still hide implicit inputs.
+Direct writes to pandas options or shared decimal templates are rejected.
+The replay checks follow constant tuple and dictionary lookups and computed
+attribute names. The runtime digest includes the runner, so rebind an old
+custom strategy after regenerating its evidence when the digest changes. A scoped
 Python audit hook catches file reads such as a dynamically supplied CSV during
 a decision. Supply data through the versioned history. The runner compares
 two fresh module instances with private inputs, including option instructions.
@@ -158,13 +175,18 @@ Keep persistent positions in the ledger. Module variables reset each day. A diff
 Backtest and Paper child processes use UTC, a common hash seed and the same
 numerical thread limits. Exchange timestamps retain their explicit zones.
 Each pinned Paper worker verifies its own runtime before loading strategy
-code. Policy 2 adds CPU architecture and hashes of the timing, replay and
-Paper execution code. Rerun and rebind strategies pinned to an older policy.
+code. Policy 3 retains the CPU architecture and execution code checks.
+It also records `dependency_sha256` for resolved Python sources, bundled
+native libraries and time zone package data. A local change can invalidate
+a binding even if the installed distribution version stays the same.
+Rerun and rebind strategies pinned to an older policy.
 Python cash strategies receive the same five columns as Paper in open,
 high, low, close, volume order. Vendor-specific columns are excluded.
 
 New ordinary Python run cards include the runtime policy, Python, platform,
-NumPy, pandas and SciPy versions. Strategies importing project math also pin
+NumPy, pandas and SciPy versions, date handling and optional pandas backends.
+QuantLib time series imports also pin statsmodels, arch, patsy, formulaic
+and packaging. Strategies importing project math also pin
 the source tree of `src.quantlib`. Factor imports pin both factor and math
 sources. The ML example pins scikit-learn, joblib, Narwhals and threadpoolctl versions.
 Paper accepts explicit imports of its three classifiers and StandardScaler.
@@ -610,8 +632,18 @@ If a full month exceeds the gateway deadline, request smaller date ranges
 and use a continuation for each validated range. For older periods use an
 archived trade-volume feed. Quote sizes cannot establish traded volume.
 
-For HK one-minute bars Futu follows the SDK history cursor and rejects
-repeated cursors. With a separate [Tushare hk_mins entitlement](https://tushare.pro/document/2?doc_id=304),
+For HK one-minute bars Futu requests unadjusted prices with `AuType.NONE`
+and follows the SDK history cursor, rejecting repeated cursors. Previously
+cached default-adjusted minutes must be fetched again. A verified grid
+certifies timestamps only. The loader retains the excluded auction share
+counts by session in `hk_excluded_volume`. New caches also retain the number
+of excluded observations for each date in `hk_auction_counts`. If dates
+disagree, reload the minute history. For daily reconciliation subtract
+both the retained minute volume and observed excluded volume from the
+settled daily count. Revalidate the minute grid after slicing. If the two
+sources use different share units around a split, convert only the daily
+reference with a documented ratio for each session. Keep the signed
+residual out of trading capacity. With a separate [Tushare hk_mins entitlement](https://tushare.pro/document/2?doc_id=304),
 the Tushare loader requests up to 24 sessions per call. Both loaders
 convert bar ends to opens, remove the opening auction and validate every
 continuous minute. Tushare also excludes its closing auction at close
@@ -622,7 +654,15 @@ The USD account converts enough for HKD purchases and sweeps residual HKD
 to USD at the supplied spread. US fee periods use monthly executed shares.
 Hong Kong uses the engine commission, dated stamp duty and exchange charges
 from 2023, including the June 2025 settlement fee change. Set `is_etf` only
-for an eligible instrument. Set `settlement_sessions` by market and effective
+for an eligible instrument. For a Hong Kong ETF on the
+[HKEX standard ETP spread table](https://www.hkex.com.hk/Products/Securities/Exchange-Traded-Products/Investors?sc_lang=en)
+use `is_etf: true` and the minimum tick `0.001`. For an ordinary Hong Kong
+stock, use `is_etf: false` and `tick: 0.001` for the Part A spread table,
+including the [dated HKEX changes](https://www.hkex.com.hk/Services/Trading/Securities/Overview/Trading-Mechanism/Reduction-of-Minimum-Spreads)
+on 4 August 2025 and 3 August 2026. The simulator selects the
+applicable increment after impact and before rounding. Other tick settings
+remain fixed. Restart affected studies from the first window to apply the table.
+Set `settlement_sessions` by market and effective
 date to reserve net sales until the specified later local session opens.
 Omission permits immediate reuse. Pending sales count towards NAV. The model
 counts local trading sessions, skipping Columbus Day and Veterans Day
@@ -692,23 +732,49 @@ price above zero and optional decimal `fee` on every row. Matching is exact at n
 precision and preserves repeated fills regardless of input order. Supply
 partial fills individually. Resolve corrections before export.
 
+The default fill `time_basis` is `execution`. For a journal containing only
+receipt or status times, mark every fill `receipt` or `status` respectively.
+The report then lists `fills.execution_time` as unchecked even if every
+amount agrees. Compare each time basis in a separate window. A delayed
+report of a fill can arrive after an order's cancellation acknowledgement.
+For otherwise identical fills, a simulated execution after the reported
+receipt or status is a timing discrepancy (`fills.after_report`).
+
 On a fill mismatch, `broker_check.fill_diagnostics` lists the compared
 fields and counts unmatched records on both sides after excluding time,
-then time and venue, then time, venue and price. Each comparison preserves
-duplicate counts and any supplied fees. These counts help isolate differences
-without changing the exact verdict. Check `unchecked` for missing evidence.
+then time and venue, then additionally price, fees or both. Each comparison
+preserves duplicate counts. For equities with matching total shares by symbol,
+side and currency, `simulation_minus_broker` shows gross cash, fees and net cash
+differences by side in native currency for up to 20 groups. Purchases consume
+cash. Higher fees reduce net cash. Missing fees leave fees and net cash null.
+Different partial sizes set `different_fill_sizes` and still fail exact
+matching. For one linked parent order, `fills_before_submission` counts
+simulated fills earlier than the reported submission. Check `unchecked`
+for missing evidence.
 
 For a single account and a closed window, you can include a redacted
 `order_id` on every order and corresponding fill, and an `execution_id`
 on every fill. Use unique opaque strings scoped to that export. Split fills
 share an order ID and have distinct execution IDs. Linked fills must agree
-on symbol, side, timing and total filled quantity. A missing order journal
+on symbol, side, timing, currency and total filled quantity. When aggregate
+fills agree, the comparison also checks which order received each fill.
+Immediate orders execute at their own snapshot. A resting order can fill later. A missing order journal
 still means partial coverage. IDs check the integrity of the broker export
 and do not set simulation inputs. Use native execution prices. Rounded
 summary prices and averages inferred from net cash cannot certify fills.
 Alpaca closed orders carry `execution_basis=order_summary` and can change
 after an expiry notification. Use individual fills from trade updates
 for reconciliation. Never substitute submission time for execution time.
+
+When available, include a map of named decimal charges in `components`
+on each basket fill. For dated execution fees, each fill exposes the change
+in each unrounded component and each executed order exposes the cumulative
+`fee_components`. A minimum commission already charged at the first price
+level is not charged again on the next level. Compare each charge in its native currency before rounding the
+total. Equal totals can hide a different commission or rebate. Keep the
+posted `fee` on fills for the separate cash comparison. Omitted breakdowns
+remain unchecked when the simulation provides them. A rejected order cannot
+also report executions or a cancellation.
 
 For orders
 include `symbol`, `at`, signed `requested`, unsigned `submitted` and `filled`,
@@ -738,10 +804,21 @@ Without a reference, successful replay covers simulation only.
   `passive` with `cancel_at`, integer `latency_ns` and ordered `trades`. Each
   trade supplies `at`, `price`, `size` and `aggressor` (buyer or seller).
   Aggregate all displayed orders at each price first. A post-only order joins
-  the best same-side queue. Opposing prints consume the queue ahead. Cover at
-  least one trade after cancel arrival. This models cancellation of the
-  simulated order. It cannot infer other traders’ cancellations or hidden
-  liquidity from prints.
+  the best same-side queue. Opposing prints consume the queue ahead. Keep
+  the original timestamps. Cover at least one trade after cancel arrival.
+  If order-level records confirm a reduction of an older order at the same
+  price and side, supply it in `passive.ahead_cancellations` with `at` and
+  `size`. Supply reductions in order between the snapshot and cancel arrival.
+  When prints or reductions share a timestamp, include the original integer
+  `sequence` on every tied event. For an event at `cancel_at + latency_ns`,
+  also provide `passive.cancel_sequence` from the venue acknowledgement.
+  Only earlier events at that timestamp can contribute to fills. Ambiguous
+  ties are rejected. A reduction consumes queue priority
+  without adding executable volume. Omit uncertain reductions. Prints alone
+  cannot establish other traders’ cancellations or hidden liquidity.
+  When a linked broker fill supplies a receipt or status timestamp, a
+  simulated resting fill must also fall within the order lifetime. The
+  receipt may arrive after a confirmed cancellation.
 * **Futures.** Supply `underlying`, `multiplier`, `expiration` and `margin`.
   For new or increased exposure, NautilusTrader's standard margin model
   applies the requested fraction to the resulting contract notional.

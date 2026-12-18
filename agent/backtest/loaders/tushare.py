@@ -1,7 +1,7 @@
 """Tushare loader for A-share daily and intraday bars plus optional fundamentals.
 
 Supports ``interval``: 1D (default) / 1m / 5m / 15m / 30m / 1H.
-Minute data uses ``pro.stk_mins()`` (Tushare points >= 2000).
+A-shares use ``pro.stk_mins()``. Hong Kong 1m uses separately entitled ``pro.hk_mins()``.
 """
 
 import logging
@@ -10,6 +10,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 import pandas as pd
 
+from backtest.loaders._hk_minutes import _close_labelled, _hk_minutes
 from backtest.loaders._symbol_utils import _is_etf_listed
 from backtest.loaders.base import (
     RAW_CACHE_FIELDS,
@@ -431,6 +432,33 @@ class DataLoader:
 
         return result
 
+    def _hk_history(self, code, start_date, end_date):
+        """Fetch complete HK sessions in shares, never mainland board lots."""
+        from src.data_gateway.calendars import schedule
+
+        prepared = schedule("hk_equity", start_date, end_date)
+        days = prepared[2].index
+        symbol = code.upper().split(".")[0].zfill(5) + ".HK"
+        pages = []
+        # https://tushare.pro/document/2?doc_id=304
+        # Up to 330 continuous minutes + two auction prints per session.
+        per_page = 8000 // 332
+        fetch = managed_reader(self.api.hk_mins)
+        for i in range(0, len(days), per_page):
+            window = days[i:i + per_page]
+            page = fetch(ts_code=symbol, freq="1min", start_date=f"{window[0]:%Y-%m-%d} 00:00:00",
+                         end_date=f"{window[-1]:%Y-%m-%d} 23:59:59")
+            if page is None or page.empty or not page["ts_code"].eq(symbol).fillna(False).all():
+                raise ValueError("Missing or wrong-symbol Tushare HK minute page")
+            page = page.rename(columns={"vol": "volume"}).set_index("trade_time")
+            page.index = pd.to_datetime(page.index).rename("trade_date")
+            if not page.index.normalize().isin(window).all():
+                raise ValueError("Out-of-window Tushare HK minute page")
+            pages.append(page[["open", "high", "low", "close", "volume"]].apply(pd.to_numeric))
+        if not pages:
+            return None
+        return _close_labelled(pd.concat(pages), self.name, code, start_date, end_date, prepared)
+
     def _fetch_minutes(
         self,
         codes: List[str],
@@ -460,6 +488,16 @@ class DataLoader:
         result: Dict[str, pd.DataFrame] = {}
 
         for code in codes:
+            if _hk_minutes(code, interval):
+                try:
+                    frame = self._hk_history(code, start_date, end_date)
+                    if frame is not None:
+                        result[code] = frame
+                except Exception as exc:
+                    # Do not log SDK exception text, which may include a token.
+                    logger.warning("No complete hk_mins history for %s (%s). Check entitlement and date range.",
+                                   code, type(exc).__name__)
+                continue
             if _is_etf_listed(code):
                 # tushare has no fund_mins endpoint; ETF intraday is unavailable
                 logger.warning("tushare does not support intraday data for %s (ETF); skipping", code)

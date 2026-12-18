@@ -49,3 +49,35 @@ ipo:
 # SZSE's original 20% ETF list. New listings require periodic review.
 # https://docs.static.szse.cn/www/aboutus/trends/news/W020200821764606607644.pdf
 chinext_etfs: ["159804", "159810", "159814", "159908", "159915", "159948", "159949", "159952", "159955", "159956", "159957", "159958", "159964", "159966", "159967", "159971", "159977", "159991"]
+# HKEX ETP spread table, Part D, effective 2020-06-01
+# https://www.hkex.com.hk/Products/Securities/Exchange-Traded-Products/Investors?sc_lang=en
+hk_etp:
+  - [1, "0.001"]
+  - [5, "0.002"]
+  - [10, "0.005"]
+  - [20, "0.010"]
+  - [100, "0.020"]
+  - [200, "0.050"]
+  - [500, "0.100"]
+  - [1000, "0.200"]
+  - [2000, "0.500"]
+  - [9999, "1.000"]
+# HKEX Second Schedule, Part A. Changes apply on the first trading day shown.
+# https://www.hkex.com.hk/Services/Trading/Securities/Overview/Trading-Mechanism/Reduction-of-Minimum-Spreads
+hk_stock:
+  bands:
+    - ["0.25", "0.001"]
+    - ["0.50", "0.005"]
+    - [10, "0.010"]
+    - [20, "0.020"]
+    - [50, "0.050"]
+    - [100, "0.050"]
+    - [200, "0.100"]
+    - [500, "0.200"]
+    - [1000, "0.500"]
+    - [2000, "1.000"]
+    - [5000, "2.000"]
+    - [9995, "5.000"]
+  changes:
+    2025-08-04: {20: "0.010", 50: "0.020"}
+    2026-08-03: {10: "0.005"}

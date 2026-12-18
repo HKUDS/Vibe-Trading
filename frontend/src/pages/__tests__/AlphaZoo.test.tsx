@@ -2,10 +2,10 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { AlphaZoo } from "../AlphaZoo";
 import { clearAnalysisState } from "@/hooks/useAnalysisState";
-const mock = vi.hoisted(() => ({ job: vi.fn(), submit: vi.fn(), list: vi.fn(), detail: vi.fn(), readiness: vi.fn(), setFormError: vi.fn() }));
+const mock = vi.hoisted(() => ({ strategy: vi.fn(), job: vi.fn(), submit: vi.fn(), list: vi.fn(), detail: vi.fn(), readiness: vi.fn(), setFormError: vi.fn() }));
 vi.mock("@/hooks/useAlphaJob", () => ({ useAlphaJob: mock.job }));
 vi.mock("@/hooks/useChartLifecycle", () => ({ useChartLifecycle: vi.fn() }));
-vi.mock("@/lib/api", () => ({ api: { getAlphaReadiness: mock.readiness, listAlphas: mock.list, getAlpha: mock.detail } }));
+vi.mock("@/lib/api", () => ({ api: { createAlphaStrategy: mock.strategy, getAlphaReadiness: mock.readiness, listAlphas: mock.list, getAlpha: mock.detail } }));
 const READINESS = { universes: { csi300: { ready: false, reason: "tushare_token_missing", metadata_tag: "equity_cn" }, sp500: { ready: true, reason: "public_data", metadata_tag: "equity_us" }, nifty100: { ready: true, reason: "public_data", metadata_tag: "equity_in" }, "btc-usdt": { ready: false, reason: "single_asset", metadata_tag: "crypto" } }, zoo_counts: { alpha101: 101 } };
 const SINGLE_ASSET = "BTC-USDT (Crypto) is one asset; cross-sectional IC needs a stock universe. Choose one of the stock universes.";
 const COMPARE_DRAFT = "alpha-compare:alpha101_001, alpha101_002";
@@ -36,6 +36,7 @@ const renderAt = (path: string) => render(
   <MemoryRouter initialEntries={[path]}>
     <Routes>
       <Route path="/alpha-zoo" element={<AlphaZoo />} />
+      <Route path="/runs/:runId" element={<p>Saved portfolio</p>} />
       <Route path="/alpha-zoo/bench" element={<AlphaZoo />} />
       <Route path="/alpha-zoo/compare" element={<AlphaZoo />} />
       <Route path="/alpha-zoo/:alphaId" element={<AlphaZoo />} />
@@ -203,4 +204,21 @@ it("submits explicit cost assumptions and renders the leader's gross and net ret
   expect(mock.submit).toHaveBeenCalledWith(expect.objectContaining({ costs: { capital: 100000, borrow_rate: 0.03 } }));
   expect(screen.getByText("8.00%")).toBeInTheDocument();
   expect(screen.getByText("6.00%")).toBeInTheDocument();
+});
+
+it("sends the selected portfolio and execution assumptions to the sandbox", async () => {
+  mock.list.mockResolvedValue({ status: "ok", alphas: [{ id: "alpha101_012", zoo: "alpha101", theme: [], universe: ["equity_us"] }], total: 1, returned: 1, truncated: false });
+  mock.strategy.mockResolvedValue({ run_id: "alpha-123", report_sha256: "a".repeat(64) });
+  renderAt("/alpha-zoo");
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Select alpha101_012 for compare" }));
+  fireEvent.click(screen.getByText("Build a strategy", { exact: false }));
+  fireEvent.change(screen.getByLabelText("Symbols"), { target: { value: "AAPL.US, MSFT.US" } });
+  fireEvent.change(screen.getByLabelText("Start date"), { target: { value: "2025-01-02" } });
+  fireEvent.change(screen.getByLabelText("End date"), { target: { value: "2026-01-02" } });
+  fireEvent.click(screen.getByRole("button", { name: "Run backtest" }));
+  expect(await screen.findByText("Saved portfolio")).toBeTruthy();
+  expect(mock.strategy).toHaveBeenCalledWith(expect.objectContaining({
+    alpha_ids: ["alpha101_012"], codes: ["AAPL.US","MSFT.US"], rebalance: "monthly",
+    top_n: 1, max_participation: 0.05, slippage_bps: 5, adv_window: 20,
+  }));
 });

@@ -10,6 +10,7 @@ legacy same-date fill for strategies that want it.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pandas as pd
@@ -113,6 +114,8 @@ def test_fill_price_uses_next_bar_spot_not_signal_date_spot(tmp_path: Path) -> N
 
 def test_same_day_fill_flag_preserves_legacy_behavior(tmp_path: Path) -> None:
     trades = _run(tmp_path, date="2025-01-02", same_day=True)
+    card = json.loads((tmp_path / "run_card.json").read_text())
+    assert any("same_day_fill" in warning for warning in card["warnings"])
 
     assert len(trades) == 1
     assert trades.iloc[0]["timestamp"] == "2025-01-02"
@@ -292,6 +295,11 @@ def test_unpriced_signal_counts_as_a_rejected_open_only_when_it_opens(
     assert metrics.iloc[0]["options_rejected_opens"] == counted
 
 
+def test_missing_expiry_close_cannot_settle_at_another_symbols_bar(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="Missing valid expiry close for SPY on 2025-01-02"):
+        _run_gapped(tmp_path, date="2025-01-01", expiry="2025-01-02", same_day=True)
+
+
 def test_future_closes_cannot_rewrite_an_option_order(tmp_path: Path) -> None:
     class MeanEngine:
         def generate(self, data_map):
@@ -327,3 +335,44 @@ def test_same_day_fill_string_cannot_enable_legacy_fill(tmp_path: Path) -> None:
             {"codes": ["SPY"], "options_config": {"same_day_fill": "false"}},
             _FlatLoader(), _signal("2025-01-02"), tmp_path,
         )
+
+
+def test_other_exchange_cannot_trigger_early_expiry_or_leak_prices(tmp_path: Path) -> None:
+    ny = pd.DatetimeIndex(["2025-01-02 15:55", "2025-01-03 15:55", "2025-01-06 15:55"],
+                          tz="America/New_York")
+    hk = pd.DatetimeIndex(["2025-01-02 15:55", "2025-01-03 15:55", "2025-01-06 15:55"],
+                          tz="Asia/Hong_Kong")
+
+    class Loader:
+        name = "local"
+
+        def fetch(self, codes, start_date, end_date):
+            return {
+                "SPY": _BARS.iloc[[0, 1, 3]].set_axis(ny),
+                "0700.HK": _QQQ_DAILY.set_axis(hk),
+            }
+
+    class Strategy:
+        def generate(self, data_map):
+            # When Hong Kong closes, the US close for that day is still unknown.
+            if len(data_map["0700.HK"]) == 1 and data_map["SPY"].empty:
+                return []
+            if len(data_map["0700.HK"]) == len(data_map["SPY"]) == 1:
+                return _signal("2025-01-02", expiry="2025-01-06").generate({})
+            return []
+
+    run_options_backtest(
+        dict(codes=["SPY", "0700.HK"], interval="5m", engine="options", source="local",
+             start_date="2025-01-02", end_date="2025-01-06"),
+        Loader(), Strategy(), tmp_path, bars_per_year=None,
+    )
+    trades = pd.read_csv(tmp_path / "artifacts/trades.csv")
+    assert trades.side.tolist() == ["buy", "exercise"]
+    assert trades.timestamp.tolist() == [ny[1].isoformat(), ny[2].isoformat()]
+    assert trades.price.iloc[-1] == 20.0
+
+
+def test_missing_last_session_cannot_leave_expired_position_open(tmp_path: Path) -> None:
+    # The loader stops on Jan 6 while the requested end and expiry are Jan 7.
+    with pytest.raises(ValueError, match="Missing valid expiry close for SPY on 2025-01-07"):
+        _run(tmp_path, date="2025-01-01", expiry="2025-01-07")

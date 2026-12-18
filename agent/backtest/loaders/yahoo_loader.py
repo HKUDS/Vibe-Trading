@@ -25,6 +25,7 @@ from typing import Dict, List, Optional
 import pandas as pd
 
 from backtest.loaders import yahoo_client
+from backtest.loaders._hk_minutes import _coverage, _hk_minutes, _hk_volume
 from backtest.loaders.base import (
     cached_loader_fetch,
     acquisition_error_kind,
@@ -115,6 +116,47 @@ def _epoch_seconds(date_str: str) -> int:
     return int(moment.timestamp())
 
 
+def _hk_history(code, start_date, end_date):
+    from backtest.engines._market_hooks import hk_counter_currency
+
+    from src.data_gateway.calendars import schedule
+
+    # The entire Hong Kong session falls within the same UTC date. Padding
+    # this query can cross Yahoo's retention boundary even on a valid day.
+    start = _epoch_seconds(start_date)
+    stop = _epoch_seconds(end_date) + 86400
+    prepared = schedule("hk_equity", start_date, end_date)
+    sessions = prepared[2]
+    rows = []
+    page_seconds = 8 * 86400  # Yahoo chart request limit for 1m bars.
+    for left in range(start, stop, page_seconds):
+        right = min(stop, left + page_seconds)
+        first = dt.datetime.fromtimestamp(left, dt.timezone.utc).date()
+        last = dt.datetime.fromtimestamp(right - 1, dt.timezone.utc).date()
+        if sessions.loc[str(first):str(last)].empty:
+            continue
+        page, currency = yahoo_client.get_chart(code, interval="1m", period1=left, period2=right)
+        if currency != hk_counter_currency(code):
+            raise ValueError("Unexpected Hong Kong quote currency")
+        if not page or any(not left <= row["trade_date"] < right for row in page):
+            raise ValueError("Missing or out-of-window Yahoo HK minute page")
+        rows.extend(page)
+    frame = _rows_to_frame(rows, start_date, end_date, "1m", code=code)
+    if sessions.empty:
+        return frame
+    # Yahoo also returns a closing auction print after the scheduled close.
+    # Keep it out of both continuous-session signals and next-open capacity.
+    closes = sessions["close"].dt.tz_convert(prepared[1])
+    local_close = dict(zip(sessions.index.date, closes))
+    auction = [
+        t for t in frame.index if t.date() in local_close
+        and local_close[t.date()] <= t <= local_close[t.date()] + pd.Timedelta(minutes=10)
+    ]
+    excluded = frame.loc[auction]
+    frame = frame.drop(index=auction)
+    return _coverage(frame, "yahoo", start_date, end_date, excluded, prepared)
+
+
 def _rows_to_frame(
     rows: List[dict],
     start_date: str,
@@ -168,10 +210,11 @@ def _rows_to_frame(
 
     for column in _OHLCV_COLUMNS:
         if column not in frame.columns:
-            frame[column] = 0.0 if column == "volume" else pd.NA
+            frame[column] = pd.NA
 
     frame = frame.loc[:, list(_OHLCV_COLUMNS)].apply(pd.to_numeric, errors="coerce")
-    frame["volume"] = frame["volume"].fillna(0.0)
+    if not _hk_minutes(code, interval):
+        frame["volume"] = frame["volume"].fillna(0.0)
     frame = frame.dropna(subset=["open", "high", "low", "close"])
 
     if intraday:
@@ -184,7 +227,7 @@ def _rows_to_frame(
             end_date=end_date,
             declared_timezone=declared_timezone,
         )
-        return frame
+        return _hk_volume(frame) if _hk_minutes(code, interval) else frame
     lower = pd.Timestamp(start_date).normalize()
     upper = pd.Timestamp(end_date).normalize() + pd.Timedelta(days=1)
     frame = frame[(frame.index >= lower) & (frame.index < upper)]
@@ -267,7 +310,7 @@ class DataLoader:
                     timeframe=interval,
                     start_date=start_date,
                     end_date=end_date,
-                    fields=None,
+                    fields=_OHLCV_COLUMNS if _hk_minutes(code, interval) else None,
                     fetch=lambda code=code: self._fetch_one(
                         code, start_date, end_date, interval
                     ),
@@ -313,6 +356,9 @@ class DataLoader:
         """
         if not _is_supported(code):
             return None
+
+        if _hk_minutes(code, interval):
+            return _hk_history(code, start_date, end_date)
 
         # period2 is exclusive on Yahoo; extend one day past end_date so the
         # final inclusive bar is fetched, then clip precisely in _rows_to_frame.

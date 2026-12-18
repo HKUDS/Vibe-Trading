@@ -314,16 +314,13 @@ def test_frozen_research_lab_replay_keeps_the_ars_declaration(tmp_path, monkeypa
     from src.research_lab.execution import freeze_run, trial
 
     frame = _frame("2024-06-03", "2024-06-28", 26000.0, 0.001)
-    # The replay subprocess cannot inherit _run's in-process Yahoo stub.
-    config = _config(
-        ["YPFD.BA"], "2024-06-01", "2024-06-28", position_adjustment="hold",
-        ar_instruments={"YPFD.BA": {"kind": "share"}},
-    )
+    config = _config(["YPFD.BA"], "2024-06-01", "2024-06-28", position_adjustment="hold")
     _, ledger, _, run_dir = _run(tmp_path, monkeypatch, config, {"YPFD.BA": frame})
     card = json.loads((run_dir / "run_card.json").read_text())
     assert card["quote_currencies"] == {"artifacts/ohlcv_YPFD.BA.csv": "ARS"}
 
     saved, manifest, _, _ = freeze_run(run_dir, tmp_path / "study")
+    assert saved["ar_instruments"]["YPFD.BA"]["kind"] == "share"
     entry = json.loads(manifest.read_text())["frames"]["YPFD.BA"]
     assert entry["attrs"] == {"quote_currency": "ARS"}
 
@@ -335,6 +332,10 @@ def test_frozen_research_lab_replay_keeps_the_ars_declaration(tmp_path, monkeypa
             pd.read_csv(f"{replay}/artifacts/{name}"),
         )
     assert len(ledger) == 2
+    evidence = run_dir / "artifacts/byma_preparation.json"
+    evidence.write_bytes(evidence.read_bytes() + b" ")
+    with pytest.raises(ValueError, match="BYMA preparation evidence changed"):
+        freeze_run(run_dir, tmp_path / "damaged")
 
 
 def test_frozen_input_quote_currency_must_be_a_currency_string():
