@@ -154,7 +154,17 @@ jobs:
         # BaoStock-backed history contract tests exercise the real SDK with
         # controlled replies, so install the existing optional source extra.
         # The execution extra installs Nautilus Trader on Python >= 3.12.
-        run: pip install -e ".[dev,openbb,stats,anthropic,matrix,execution]"
+        # Exercise broker SDKs with offline replies and loopback servers on
+        # 3.11. ib_async 3.x reuses the first fill for duplicate execution IDs
+        # and returns Decimal order fields that the connector cannot serialize.
+        run: |
+          extras=dev,openbb,stats,anthropic,matrix,execution
+          sdks=()
+          if [[ "${{ matrix.python-version }}" == "3.11" ]]; then
+            extras+=,dhan,ibkr,longbridge,okx,shoonya,zerodha
+            sdks=(alpaca-py==0.45.0 futu-api==10.12.7208 ib_async==2.2.0 tigeropen==3.9.5)
+          fi
+          python -m pip install -e ".[$extras]" "${sdks[@]}"
 
       - name: Verify optional extras under test are importable
         if: needs.change-scope.outputs.scope == 'full'
@@ -200,21 +210,37 @@ jobs:
         # upload), and on 3.11 its tracer was most of the job's runtime.
         run: pytest -n auto --reruns 2 --reruns-delay 1 --ignore=agent/tests/e2e_backtest --ignore=agent/tests/test_e2e_harness_v2.py --tb=short -v --junitxml="$RUNNER_TEMP/pytest.xml"
 
-      - name: Check Nautilus Trader execution coverage
-        if: needs.change-scope.outputs.scope == 'full' && matrix.python-version == '3.14'
-        # These suites include 58 replay, 2 portfolio and 1 Alpha Zoo cases
-        # that would otherwise silently skip without the execution extra.
+      - name: Check broker SDK and Nautilus Trader test coverage
+        if: needs.change-scope.outputs.scope == 'full'
+        # Minimum distinct cases in each full suite, including 123 broker
+        # SDK cases on 3.11 and 61 Nautilus Trader cases on 3.14.
         run: |
           python - "$RUNNER_TEMP/pytest.xml" <<'PY'
           import sys
           from xml.etree import ElementTree
 
+          suites = {
+              (3, 11): {
+                  "test_alpaca_sdk_reads": 28,
+                  "test_connection_routes": 157,
+                  "test_dhan_period_reject": 5,
+                  "test_futu_bound_reads": 41,
+                  "test_ibkr_scoped_reads": 18,
+                  "test_india_account_reads": 69,
+                  "test_longbridge_portfolio": 26,
+                  "test_okx_read_evidence": 116,
+                  "test_sdk_order_gate": 275,
+                  "test_tiger_sdk_reads": 27,
+                  "test_zerodha_sdk": 51,
+              },
+              (3, 14): {
+                  "test_execution_replay": 93,
+                  "test_minute_portfolio": 41,
+                  "test_alpha_strategy_v2": 29,
+              },
+          }
           report = ElementTree.parse(sys.argv[1])
-          for suite, minimum in [
-              ("test_execution_replay", 93),
-              ("test_minute_portfolio", 41),
-              ("test_alpha_strategy_v2", 29),
-          ]:
+          for suite, minimum in suites[sys.version_info[:2]].items():
               cases = report.findall(f".//testcase[@classname='agent.tests.{suite}']")
               # Reruns can add extra XML entries for one parametrized case.
               names = {case.attrib["name"] for case in cases}
