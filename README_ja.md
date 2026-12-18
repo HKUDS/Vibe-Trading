@@ -74,14 +74,16 @@
 </p>
 
 ## 📰 ニュース
+- **2026-12-18** 📈 **Alpha Zoo からペーパートレードまで** — [Alpha Zoo](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio) でファクターを選び、「戦略を作成」をクリック。手数料、スリッページ、出来高の上限を設定してバックテストを実行できます。[Research Lab](guides/research-lab.md#train-select-freeze-test) でサンプル外の成績を検証し、Paper で戦略を追跡できます。テクニカル指標ツールとサンプル戦略は、RSI とボリンジャーバンドの計算に共通の QuantLib 関数を使います。
+
 - **2026-12-17** 📊 **口座比較、Research Lab、証券会社の接続確認** — [複数の口座を比較](guides/portfolio-and-brokers.md#compare-independently-funded-accounts)し、保有銘柄の比率が変わった理由をエージェントに調べてもらえます。[Research Lab](guides/research-lab.md) で取引コストを変えて再検証し、レポートをプロジェクトに保存して、ペーパートレードで戦略を追跡できます。[接続確認](guides/portfolio-and-brokers.md#inspect-a-broker-profile)では公開データの取得結果を表示します。実際の取引権限は付与されません。
 
 - **2026-12-16** 🔔 **バックグラウンド通知、レポート出力、口座別の運用履歴** — サーバーが稼働していれば、ブラウザを閉じても Telegram、Discord、メールで[調査結果や失敗の通知](guides/cli-and-api.md#task-notifications)を受け取り、通知履歴から元のタスクに戻れます。[レポート](guides/cli-and-api.md#reports-and-exports)は Agent、Desk、バックテスト、ポートフォリオで絞り込み、選んだ版を出力できます。元データが変わった場合は更新してからダウンロードしてください。証券口座を切り替えると、保有銘柄、資産推移、レポートには現在の口座に対応するデータだけが表示されます。ローカルに残る旧版のスナップショットは `vibe-trading portfolio recover` で取得元を確認し、1 件ずつ復元できます。[初期設定ガイド](guides/cli-and-api.md#web-ui-settings)ではモデルから始め、必要に応じてデータソース、証券会社との接続、通知を設定できます。
 
-- **2026-12-15** 🔄 **双方向エージェントアーキテクチャとイベント駆動型リサーチ** — [Web チャットと `vibe-trading duplex`](guides/cli-and-api.md#keep-chatting-during-a-task) で実行中も指示を追加できます。対応する相場・財務諸表の検索とバックテストは既定で 5 秒後、追加入力があればそれより早くバックグラウンドに移り、結果は元の会話に戻ります。[タスク受信箱](guides/cli-and-api.md#research-task-inbox)で承認待ちの項目、進捗、レポートを確認でき、[常時稼働サーバー](guides/cli-and-api.md#run-on-a-server-while-the-client-is-offline)では切断後も処理が続きます。[期間収益率、最大ドローダウン、外部イベント](guides/cli-and-api.md#ask-a-question-when-an-event-arrives)に応じた調査は既定で承認制で、自動実行も選べます。稼働中の[自動化機能](guides/cli-and-api.md#scheduled-research)は新規の模擬口座とシャドー口座を既定で毎日更新し、新しい投資仮説を 1、3、6 か月後に検証します。移行した定期調査は一時停止状態です。自動調査と要約にはモデル利用料がかかる場合があります。[`alpha bench --costs`](guides/research.md#strategy--backtesting) では標本内の情報レシオが最高のファクターの収益率をスリッページ、市場インパクト、貸株料の控除前後で比較できます。模擬注文は銘柄ごとに 5 分足の約定数量上限を共有します。`/swarm` に代わる `/desk` は過去のレポートを保持し、各ステップの予算を担当者と再試行で共有します。
-
 <details>
 <summary>過去のニュース</summary>
+
+- **2026-12-15** 🔄 **双方向エージェントアーキテクチャとイベント駆動型リサーチ** — [Web チャットと `vibe-trading duplex`](guides/cli-and-api.md#keep-chatting-during-a-task) で実行中も指示を追加できます。対応する相場・財務諸表の検索とバックテストは既定で 5 秒後、追加入力があればそれより早くバックグラウンドに移り、結果は元の会話に戻ります。[タスク受信箱](guides/cli-and-api.md#research-task-inbox)で承認待ちの項目、進捗、レポートを確認でき、[常時稼働サーバー](guides/cli-and-api.md#run-on-a-server-while-the-client-is-offline)では切断後も処理が続きます。[期間収益率、最大ドローダウン、外部イベント](guides/cli-and-api.md#ask-a-question-when-an-event-arrives)に応じた調査は既定で承認制で、自動実行も選べます。稼働中の[自動化機能](guides/cli-and-api.md#scheduled-research)は新規の模擬口座とシャドー口座を既定で毎日更新し、新しい投資仮説を 1、3、6 か月後に検証します。移行した定期調査は一時停止状態です。自動調査と要約にはモデル利用料がかかる場合があります。[`alpha bench --costs`](guides/research.md#strategy--backtesting) では標本内の情報レシオが最高のファクターの収益率をスリッページ、市場インパクト、貸株料の控除前後で比較できます。模擬注文は銘柄ごとに 5 分足の約定数量上限を共有します。`/swarm` に代わる `/desk` は過去のレポートを保持し、各ステップの予算を担当者と再試行で共有します。
 
 - **2026-12-14** 🧩 **Desk でチーム編成と独立検証** — 「チームを編成」を選ぶか、キャンバスに役割をドラッグし、手順を固定して保存できます。調査中に専門家を招き、モデルの呼び出し 1 回で独立した再計算を依頼できます。Desk が基本シナリオとストレスシナリオを同じ基準で検証し、議長は最終判断と報告書の作成に専念できます。中断後は検証済みの結果から再開できます。 [Desk プレビュー版ガイド](guides/research.md#desk-workflows)
 
