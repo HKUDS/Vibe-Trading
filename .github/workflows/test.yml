@@ -153,7 +153,8 @@ jobs:
         # tests skip without statsmodels/arch, and skipped is not tested.
         # BaoStock-backed history contract tests exercise the real SDK with
         # controlled replies, so install the existing optional source extra.
-        run: pip install -e ".[dev,openbb,stats,anthropic,matrix]"
+        # The execution extra installs Nautilus Trader on Python >= 3.12.
+        run: pip install -e ".[dev,openbb,stats,anthropic,matrix,execution]"
 
       - name: Verify optional extras under test are importable
         if: needs.change-scope.outputs.scope == 'full'
@@ -166,6 +167,10 @@ jobs:
           python -c "import arch; print('arch', arch.__version__)"
           python -c "import baostock; print('baostock imported')"
           python -c "import langchain_anthropic; print('langchain-anthropic', langchain_anthropic.__version__)"
+
+      - name: Verify Nautilus Trader
+        if: needs.change-scope.outputs.scope == 'full' && matrix.python-version == '3.14'
+        run: python -c "import nautilus_trader; print(nautilus_trader.__version__)"
 
       - name: Repository safety gates
         if: needs.change-scope.outputs.scope == 'full'
@@ -193,7 +198,31 @@ jobs:
         # the suite never silently switches state on env presence.
         # Coverage is not collected: nothing consumed it (fail_under = 0, no
         # upload), and on 3.11 its tracer was most of the job's runtime.
-        run: pytest -n auto --reruns 2 --reruns-delay 1 --ignore=agent/tests/e2e_backtest --ignore=agent/tests/test_e2e_harness_v2.py --tb=short -v
+        run: pytest -n auto --reruns 2 --reruns-delay 1 --ignore=agent/tests/e2e_backtest --ignore=agent/tests/test_e2e_harness_v2.py --tb=short -v --junitxml="$RUNNER_TEMP/pytest.xml"
+
+      - name: Check Nautilus Trader execution coverage
+        if: needs.change-scope.outputs.scope == 'full' && matrix.python-version == '3.14'
+        # These suites include 58 replay, 2 portfolio and 1 Alpha Zoo cases
+        # that would otherwise silently skip without the execution extra.
+        run: |
+          python - "$RUNNER_TEMP/pytest.xml" <<'PY'
+          import sys
+          from xml.etree import ElementTree
+
+          report = ElementTree.parse(sys.argv[1])
+          for suite, minimum in [
+              ("test_execution_replay", 93),
+              ("test_minute_portfolio", 41),
+              ("test_alpha_strategy_v2", 29),
+          ]:
+              cases = report.findall(f".//testcase[@classname='agent.tests.{suite}']")
+              # Reruns can add extra XML entries for one parametrized case.
+              names = {case.attrib["name"] for case in cases}
+              skipped = [case.get("name") for case in cases if case.find("skipped") is not None]
+              if skipped or len(names) < minimum:
+                  sys.exit(f"{suite}: expected at least {minimum} cases, got {len(names)}, skipped {skipped}")
+              print(f"{suite}: {len(names)} passed")
+          PY
 
   frontend:
     name: frontend
