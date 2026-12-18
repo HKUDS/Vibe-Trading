@@ -671,7 +671,29 @@ def test_indirect_null_seed_rejected_without_blocking_local_rng(tmp_path, expres
                 check(arg)
 
 
+def test_single_file_dependency_pin_is_stable_after_import(tmp_path, monkeypatch):
+    import sys
+    from importlib.util import module_from_spec, spec_from_file_location
+
+    from backtest.strategy_replay import _dependency_digest
+
+    monkeypatch.syspath_prepend(str(tmp_path))
+    source = tmp_path / "single_dependency.py"
+    source.write_text("value = 1")
+    before = _dependency_digest(source.stem)
+    module = module_from_spec(spec_from_file_location(source.stem, source))
+    monkeypatch.setitem(sys.modules, source.stem, module)
+    # Like six.moves, expose virtual submodules without a package directory.
+    module.__spec__.submodule_search_locations = []
+    (tmp_path / "unrelated.py").write_text("value = 2")
+    assert _dependency_digest(source.stem) == before
+    source.write_text("value = 3")
+    assert _dependency_digest(source.stem) != before
+
+
 def test_dependency_pin_checks_resolved_code_even_if_metadata_is_unchanged(tmp_path, monkeypatch):
+    from hashlib import sha256
+    from importlib import invalidate_caches
     import os
     import sys
     from backtest.strategy_replay import _dependency_digest, runtime_identity, verify_runtime
@@ -696,7 +718,10 @@ def test_dependency_pin_checks_resolved_code_even_if_metadata_is_unchanged(tmp_p
     monkeypatch.delitem(sys.modules, "threadpoolctl", raising=False)
     substitute = tmp_path / "threadpoolctl.py"
     substitute.write_text("value = 1")
+    # The earlier lookup may have cached tmp_path before this file existed.
+    invalidate_caches()
     identity = runtime_identity(source)
+    assert identity["dependency_sha256"]["threadpoolctl"] == sha256(substitute.read_bytes()).hexdigest()
     substitute.write_text("value = 2")
     assert runtime_identity(source)["packages"] == identity["packages"]
     with pytest.raises(ValueError, match="strategy_runtime_mismatch"):

@@ -14,6 +14,7 @@ from importlib.metadata import PackageNotFoundError, version
 from importlib.util import find_spec
 from pathlib import Path
 from threading import Lock
+from time import time_ns
 
 from src.config.accessor import get_env_value
 
@@ -55,12 +56,17 @@ def _dependency_digest(module):
     if not spec.origin or not os.path.isfile(spec.origin):
         raise ValueError(f"strategy_runtime_mismatch: cannot fingerprint {module}")
     entry = Path(spec.origin)
-    if spec.submodule_search_locations is None:
+    # six.py sets an empty search path for virtual submodules after import.
+    # Its parent is site-packages, not the dependency's own directory.
+    if not spec.submodule_search_locations:
         return sha256(entry.read_bytes()).hexdigest()
     # RECORD and version metadata can both survive a local patch. Read the
     # installed bytes on each verification, including newly added submodules.
     root = entry.parent
     digest = sha256()
+    # Same-size edits can share a filesystem clock tick, even for ctime.
+    # Never seed the stat cache until the file is older than a coarse tick.
+    cache_before = time_ns() - 2_000_000_000
     for folder in (root, root.with_name(module + ".libs")):
         if not folder.is_dir():
             continue
@@ -78,8 +84,10 @@ def _dependency_digest(module):
                           or ".so." in name or module in {"pytz", "tzdata"}):
                         digest.update((prefix + "/" + name).encode() + b"\0")
                         st = entry.stat()
-                        digest.update(_file_digest(entry.path, st.st_dev, st.st_ino, st.st_size,
-                                                   st.st_mtime_ns, st.st_ctime_ns))
+                        stable = max(st.st_mtime_ns, st.st_ctime_ns) < cache_before
+                        read = _file_digest if stable else _file_digest.__wrapped__
+                        digest.update(read(entry.path, st.st_dev, st.st_ino, st.st_size,
+                                           st.st_mtime_ns, st.st_ctime_ns))
             pending.extend(reversed(children))
     return digest.hexdigest()
 
