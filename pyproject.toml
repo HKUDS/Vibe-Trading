@@ -159,7 +159,7 @@ okx = [
     "python-okx==0.4.5",
 ]
 ibkr = [
-    "ib_async>=2.0",
+    "ib_async>=2.1",
 ]
 longbridge = [
     "longbridge>=0.2.5",

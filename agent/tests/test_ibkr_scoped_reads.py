@@ -2,6 +2,7 @@
 
 import json
 from datetime import datetime, timezone
+from decimal import Decimal
 
 import pytest
 
@@ -31,13 +32,16 @@ def gateway(monkeypatch, tmp_path):
 
         def positions():
             for index, number in enumerate(managed, 1):
-                self.wrapper.position(number, contract, index, 75)
+                self.wrapper.position(number, contract, Decimal(index), Decimal("75.25"))
             self.wrapper.positionEnd()
 
         def orders():
             for index, number in enumerate(managed, 1):
-                self.wrapper.openOrder(index, contract, ib.Order(orderId=index, account=number, permId=index,
-                                       clientId=42, action="BUY", totalQuantity=index), ib.OrderState(status="Submitted"))
+                order = ib.Order(
+                    orderId=index, account=number, permId=index, clientId=42, action="BUY",
+                    totalQuantity=Decimal(index), lmtPrice=Decimal("90.25"),
+                )
+                self.wrapper.openOrder(index, contract, order, ib.OrderState(status="Submitted"))
             self.wrapper.openOrderEnd()
 
         def executions(req_id, filters):
@@ -61,7 +65,8 @@ def gateway(monkeypatch, tmp_path):
         def bars(req_id, requested, *args):
             assert requested.conId == 123
             self.wrapper.historicalData(req_id, ib.BarData(
-                date="20261201", open=89, high=91, low=88, close=90, volume=500,
+                date="20261201", open=Decimal("89.5"), high=Decimal(91), low=Decimal(88),
+                close=Decimal(90), volume=Decimal("500.25"), average=Decimal("89.75"),
             ))
             self.wrapper.historicalDataEnd(req_id, "", "")
 
@@ -80,8 +85,6 @@ def gateway(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("environment", ["paper", "live"])
 def test_read_only_selection_through_api_cli_tool_and_portfolio(gateway, environment):
-    from decimal import Decimal
-
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
@@ -119,12 +122,17 @@ def test_read_only_selection_through_api_cli_tool_and_portfolio(gateway, environ
     assert other not in json.dumps([summary, positions, orders])
     assert summary["accounts"] == [selected]
     assert [row["position"] for row in positions["positions"]] == [2]
+    assert positions["positions"][0]["avg_cost"] == 75.25
+    assert orders["open_orders"][0]["order"]["total_quantity"] == 2
+    assert orders["open_orders"][0]["order"]["limit_price"] == 90.25
     assert [row["order"]["order_id"] for row in orders["open_orders"]] == [2]
     assert [row["exec_id"] for row in orders["executions"]] == ["2"]
 
     quote = service.get_quote("AAPL", profile, connection_id="desk")
     bars = service.get_history("AAPL", profile, connection_id="desk")
     assert quote["quote"]["last"] == bars["bars"][0]["close"] == 90
+    assert bars["bars"][0]["volume"] == 500.25
+    assert bars["bars"][0]["open"] == 89.5
     json.dumps([quote, bars, positions, orders], allow_nan=False)
     settings.save({"sources": [{"connection_id": "desk", "label": "Desk"}]})
     portfolio = PortfolioService(settings_store=settings, fx_fetcher=lambda: (
@@ -156,17 +164,18 @@ def test_live_rejects_paper_gateway(gateway):
         local.get_account_snapshot(local.IBKRLocalConfig(profile="live-readonly"))
 
 
-def _replay_fills(monkeypatch, rows):
+def _replay_fills(monkeypatch, rows, *, live=()):
     import ib_async as ib
 
     def replay(self, filters=None):
         def dispatch(req_id, filters):
             assert filters.acctCode == "DU12345"
-            for fields in rows:
-                execution = dict(orderId=9, clientId=42, acctNumber="DU12345", execId="abc.01.01",
-                                 shares=2, price=72, side="BOT", time=datetime(2026, 12, 1, 15, tzinfo=timezone.utc))
-                self.wrapper.execDetails(req_id, ib.Stock("AAPL", "SMART", "USD", conId=123),
-                                         ib.Execution(**(execution | fields)))
+            for callback_id, batch in ((-1, live), (req_id, rows)):
+                for fields in batch:
+                    execution = dict(orderId=9, clientId=42, acctNumber="DU12345", execId="abc.01.01",
+                                     shares=2, price=72, side="BOT", time=datetime(2026, 12, 1, 15, tzinfo=timezone.utc))
+                    self.wrapper.execDetails(callback_id, ib.Stock("AAPL", "SMART", "USD", conId=123),
+                                             ib.Execution(**(execution | fields)))
             self.wrapper.execDetailsEnd(req_id)
 
         self.client.reqExecutions = dispatch
@@ -211,3 +220,62 @@ def test_tws_rejects_unusable_or_conflicting_fills(gateway, monkeypatch, bad):
     _replay_fills(monkeypatch, rows)
     with pytest.raises(local.IBKRConnectionError):
         service.get_open_orders("ibkr-paper-local", account=gateway[0], include_executions=True)
+
+
+def test_tws_history_uses_current_request_even_if_exec_id_was_cached(gateway, monkeypatch):
+    selected = {"price": Decimal("72.25"), "shares": Decimal("0.125")}
+    _replay_fills(monkeypatch, [
+        {"acctNumber": gateway[1], "price": 25}, selected, selected,
+    ], live=[{"price": 100}, {"execId": "unsolicited"}])
+    report = service.get_open_orders("ibkr-paper-local", account=gateway[0], include_executions=True)
+    fill, = json.loads(json.dumps(report, allow_nan=False))["executions"]
+    assert fill["exec_id"] == "abc.01.01" and fill["account"] == gateway[0]
+    assert fill["price"] == 72.25 and fill["shares"] == 0.125
+
+
+def test_tws_duplicate_prices_do_not_round_to_the_same_float(gateway, monkeypatch):
+    _replay_fills(monkeypatch, [{"price": Decimal("72.0000000000000001")}, {"price": Decimal("72")}])
+    with pytest.raises(local.IBKRConnectionError, match="Conflicting"):
+        service.get_open_orders("ibkr-paper-local", account=gateway[0], include_executions=True)
+
+
+def test_tws_decimal_status_and_missing_values_are_json_safe(gateway):
+    import ib_async as ib
+
+    status = ib.OrderStatus(filled=Decimal("0.1"), remaining=Decimal("0.9"), avgFillPrice=Decimal("72.25"))
+    row = json.loads(json.dumps(local._order_status_to_dict(status), allow_nan=False))
+    assert (row["filled"], row["remaining"], row["avg_fill_price"]) == (0.1, 0.9, 72.25)
+    assert local._optional_number({"bid": Decimal("NaN")}, "bid") is None
+    price = Decimal("72.0000000000000001")
+    assert local._optional_number({"ask": price}, "ask") == str(price)
+
+
+def test_tws_restores_callback_after_request_failure(gateway, monkeypatch):
+    import ib_async as ib
+
+    client = ib.IB()
+    callback = client.wrapper.execDetails
+
+    def fail(filters):
+        raise TimeoutError
+
+    monkeypatch.setattr(client, "reqExecutions", fail)
+    with pytest.raises(TimeoutError):
+        local._request_fills(client, ib.ExecutionFilter(acctCode=gateway[0]))
+    assert client.wrapper.execDetails == callback
+
+
+def test_tws_equivalent_precise_fills_collapse_without_rounding(gateway, monkeypatch):
+    price = "72.0000000000000001"
+    _replay_fills(monkeypatch, [{"price": Decimal(price)}, {"price": Decimal(price + "0")}])
+    report = service.get_open_orders("ibkr-paper-local", account=gateway[0], include_executions=True)
+    fill, = json.loads(json.dumps(report, allow_nan=False))["executions"]
+    assert Decimal(fill["price"]) == Decimal(price)
+
+
+def test_tws_rejects_sdk_with_shared_thread_loop(gateway, monkeypatch):
+    import ib_async as ib
+
+    monkeypatch.setattr(ib, "__version_info__", (2, 0, 1))
+    with pytest.raises(local.IBKRDependencyError, match="ib_async>=2.1"):
+        local.get_positions(local.IBKRLocalConfig(account=gateway[0]))

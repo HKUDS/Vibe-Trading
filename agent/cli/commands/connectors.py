@@ -296,7 +296,7 @@ def cmd_connector_check(
         common.console.print(f"Target: [bold]{target.get('host')}:{target.get('port')}[/bold] ({target_state})")
         sdk = report.get("sdk", {})
         if not sdk.get("installed"):
-            common.console.print("[yellow]Missing optional dependency:[/yellow] pip install 'ib_async>=2.0'")
+            common.console.print("[yellow]IBKR requires a compatible SDK:[/yellow] pip install 'ib_async>=2.1'")
     else:
         table = common.Table(title=title, box=common.box.SIMPLE_HEAVY, show_lines=False)
         table.add_column("Field", style="cyan")
