@@ -1438,7 +1438,7 @@ def _scheduled_mail(monkeypatch):
     from src.scheduled_research.store import default_store
 
     jobs = default_store()
-    monkeypatch.setattr(api_server, "_API_KEY", "")
+    monkeypatch.setattr("src.api.security._configured_api_key", lambda: "")
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
     jobs.upsert(ScheduledResearchJob(
         id="daily", prompt="research", schedule="60000", next_run_at=1000,

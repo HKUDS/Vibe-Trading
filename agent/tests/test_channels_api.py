@@ -116,7 +116,7 @@ def test_cold_channel_reads_keep_health_responsive_and_share_runtime(tmp_path, m
     from src.channels import config
 
     monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
-    monkeypatch.setattr(api_server, "_API_KEY", "")
+    monkeypatch.setattr("src.api.security._configured_api_key", lambda: "")
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
     for module in (state, api_server):
         for name in ("_channel_runtime", "_channel_manager", "_channel_bus"):
