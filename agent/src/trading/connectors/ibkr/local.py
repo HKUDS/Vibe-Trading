@@ -15,6 +15,7 @@ import sys
 import threading
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Mapping
@@ -49,10 +50,11 @@ MARKET_DATA_TYPES = {
 }
 
 DEFAULT_MARKET_DATA_TYPE = 3
+_SDK_INSTALL = "pip install 'ib_async>=2.1'"
 
 
 class IBKRDependencyError(RuntimeError):
-    """Raised when the optional ``ib_async`` package is not installed."""
+    """Raised when the optional ``ib_async`` package is missing or incompatible."""
 
 
 class IBKRConnectionError(RuntimeError):
@@ -243,7 +245,7 @@ def check_local_status(
 
     if not report["sdk"]["installed"]:
         report["status"] = "error"
-        report["error"] = "Optional dependency missing: install with `pip install ib_async>=2.0`."
+        report["error"] = f"IBKR requires ib_async 2.1 or newer. Run `{_SDK_INSTALL}`."
         return report
 
     try:
@@ -325,7 +327,7 @@ def get_positions(config: IBKRLocalConfig | None = None) -> dict[str, Any]:
                     "exchange": _obj_get(contract, "exchange"),
                     "currency": _obj_get(contract, "currency"),
                     "con_id": _obj_get(contract, "conId"),
-                    "position": _obj_get(item, "position"),
+                    "position": _json_number(_obj_get(item, "position")),
                     "avg_cost": _optional_number(item, "avgCost"),
                 }
             )
@@ -349,7 +351,7 @@ def get_open_orders(config: IBKRLocalConfig | None = None, *, include_executions
         if include_executions:
             result["execution_scope"] = "ibkr_session_fills"
             filters = _require_ib_async().ExecutionFilter(acctCode=selected)
-            result["executions"] = _session_fills(ib.reqExecutions(filters), selected)
+            result["executions"] = _session_fills(_request_fills(ib, filters), selected)
         return result
     finally:
         _pool.release()
@@ -639,7 +641,10 @@ def _require_ib_async() -> ModuleType:
     try:
         import ib_async  # type: ignore
     except ModuleNotFoundError as exc:
-        raise IBKRDependencyError("ib_async is not installed; run `pip install ib_async>=2.0`.") from exc
+        raise IBKRDependencyError(f"ib_async is not installed. Run `{_SDK_INSTALL}`.") from exc
+    # 2.0.1 caches a single asyncio loop across all gateway worker threads.
+    if getattr(ib_async, "__version_info__", (2, 1)) < (2, 1):
+        raise IBKRDependencyError(f"Threaded IBKR reads require ib_async 2.1 or newer. Run `{_SDK_INSTALL}`.")
     return ib_async
 
 
@@ -650,11 +655,23 @@ def _finite(value):
         return False
 
 
+def _json_number(value):
+    """Keep ordinary SDK numbers numeric, preserving finer decimals without rounding."""
+    if not isinstance(value, Decimal):
+        return value
+    if not value.is_finite():
+        return None
+    number = float(value)
+    if math.isfinite(number) and Decimal(str(number)) == value:
+        return number
+    return str(value)
+
+
 def _optional_number(item, field):
     value = _obj_get(item, field)
     if not _finite(value) or abs(float(value)) == sys.float_info.max:
         return None
-    return value
+    return _json_number(value)
 
 
 def _matches_environment(account, profile):
@@ -780,7 +797,7 @@ def _account_value_to_dict(item: Any) -> dict[str, Any]:
     return {
         "account": _obj_get(item, "account"),
         "tag": _obj_get(item, "tag"),
-        "value": _obj_get(item, "value"),
+        "value": _json_number(_obj_get(item, "value")),
         "currency": _obj_get(item, "currency"),
         "model_code": _obj_get(item, "modelCode"),
     }
@@ -799,7 +816,7 @@ def _order_to_dict(order: Any) -> dict[str, Any]:
         "order_id": _obj_get(order, "orderId"),
         "action": _obj_get(order, "action"),
         "order_type": _obj_get(order, "orderType"),
-        "total_quantity": _obj_get(order, "totalQuantity"),
+        "total_quantity": _optional_number(order, "totalQuantity"),
         "limit_price": _optional_number(order, "lmtPrice"),
         "aux_price": _optional_number(order, "auxPrice"),
         "tif": _obj_get(order, "tif"),
@@ -810,10 +827,43 @@ def _order_to_dict(order: Any) -> dict[str, Any]:
 def _order_status_to_dict(status: Any) -> dict[str, Any]:
     return {
         "status": _obj_get(status, "status"),
-        "filled": _obj_get(status, "filled"),
-        "remaining": _obj_get(status, "remaining"),
-        "avg_fill_price": _obj_get(status, "avgFillPrice"),
+        "filled": _optional_number(status, "filled"),
+        "remaining": _optional_number(status, "remaining"),
+        "avg_fill_price": _optional_number(status, "avgFillPrice"),
     }
+
+
+def _request_fills(ib, filters):
+    """Read the response before ib_async 3 reuses a cached Fill for the same execId."""
+    wrapper = getattr(ib, "wrapper", None)
+    registry = getattr(wrapper, "requests", None)
+    if registry is None:
+        # Older 2.x wrappers return the individual reports directly.
+        return ib.reqExecutions(filters)
+
+    original = wrapper.execDetails
+    reports = []
+
+    def capture(reqId, contract, execution):
+        request = registry.find_by_reqid(reqId)
+        if request is not None:
+            reports.append((request.container, {"contract": contract, "execution": execution}))
+        original(reqId, contract, execution)
+
+    # Only this thread's read-only connection is wrapped. Keep the SDK's
+    # request lifecycle, callbacks and live fill cache intact.
+    wrapper.execDetails = capture
+    try:
+        fills = ib.reqExecutions(filters)
+    finally:
+        wrapper.execDetails = original
+
+    # Both SDK generations return the request's own accumulator. Ignore
+    # unrelated requests and unsolicited live reports on the same connection.
+    rows = [row for container, row in reports if container is fills]
+    if not isinstance(fills, (list, tuple)) or len(rows) != len(fills):
+        raise IBKRConnectionError("Incomplete IBKR execution response. Refresh the TWS Trade Log.")
+    return rows
 
 
 def _session_fills(items, selected):
@@ -842,6 +892,8 @@ def _session_fills(items, selected):
         latest = versions[max(versions)]
         if latest.pop("pending_price_revision"):
             raise IBKRConnectionError("An IBKR execution price is pending revision. Refresh after confirmation.")
+        for field in ("shares", "price"):
+            latest[field] = _json_number(latest[field])
         latest["superseded_exec_ids"] = [versions[n]["exec_id"] for n in sorted(versions)[:-1]]
         fills.append(latest)
     return fills
@@ -869,8 +921,9 @@ def _execution_to_dict(item: Any) -> dict[str, Any]:
         "pending_price_revision": pending,
         "account": _obj_get(execution, "acctNumber"),
         "side": _obj_get(execution, "side"),
-        "shares": float(shares),
-        "price": float(price),
+        # Compare exact quantities before formatting the winning revision for JSON.
+        "shares": Decimal(str(shares)),
+        "price": Decimal(str(price)),
         "time": stamp.astimezone(timezone.utc).isoformat(),
     }
 
@@ -889,10 +942,10 @@ def _contract_to_dict(contract: Any) -> dict[str, Any]:
 def _bar_to_dict(bar: Any) -> dict[str, Any]:
     return {
         "date": str(_obj_get(bar, "date", "")),
-        "open": _obj_get(bar, "open"),
-        "high": _obj_get(bar, "high"),
-        "low": _obj_get(bar, "low"),
-        "close": _obj_get(bar, "close"),
+        "open": _optional_number(bar, "open"),
+        "high": _optional_number(bar, "high"),
+        "low": _optional_number(bar, "low"),
+        "close": _optional_number(bar, "close"),
         "volume": _optional_number(bar, "volume"),
         "average": _optional_number(bar, "average"),
         "bar_count": _optional_number(bar, "barCount"),

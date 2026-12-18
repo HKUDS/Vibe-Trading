@@ -154,15 +154,15 @@ jobs:
         # BaoStock-backed history contract tests exercise the real SDK with
         # controlled replies, so install the existing optional source extra.
         # The execution extra installs Nautilus Trader on Python >= 3.12.
-        # Exercise broker SDKs with offline replies and loopback servers on
-        # 3.11. ib_async 3.x reuses the first fill for duplicate execution IDs
-        # and returns Decimal order fields that the connector cannot serialize.
+        # Exercise both ib_async generations with offline TWS callbacks.
+        # The other broker SDKs run on 3.11 with offline replies or loopback servers.
         run: |
-          extras=dev,openbb,stats,anthropic,matrix,execution
-          sdks=()
+          extras=dev,openbb,stats,anthropic,matrix,execution,ibkr
           if [[ "${{ matrix.python-version }}" == "3.11" ]]; then
-            extras+=,dhan,ibkr,longbridge,okx,shoonya,zerodha
+            extras+=,dhan,longbridge,okx,shoonya,zerodha
             sdks=(alpaca-py==0.45.0 futu-api==10.12.7208 ib_async==2.2.0 tigeropen==3.9.5)
+          else
+            sdks=(ib_async==3.1.0)
           fi
           python -m pip install -e ".[$extras]" "${sdks[@]}"
 
@@ -171,6 +171,7 @@ jobs:
         # Fails loudly if an extra stops resolving, instead of letting its
         # suite silently degrade to skips.
         run: |
+          python -c "import ib_async; print('ib_async', ib_async.__version__)"
           python -c "import nio; from src.channels.matrix import MatrixChannel"
           python -c "import openbb_ai, importlib.metadata as m; print('openbb-ai', m.version('openbb-ai'))"
           python -c "import statsmodels; print('statsmodels', statsmodels.__version__)"
@@ -212,8 +213,8 @@ jobs:
 
       - name: Check broker SDK and Nautilus Trader test coverage
         if: needs.change-scope.outputs.scope == 'full'
-        # Minimum distinct cases in each full suite, including 123 broker
-        # SDK cases on 3.11 and 61 Nautilus Trader cases on 3.14.
+        # Require IBKR on both interpreters, other broker SDKs on 3.11
+        # and Nautilus Trader on 3.14. A skipped case fails the job.
         run: |
           python - "$RUNNER_TEMP/pytest.xml" <<'PY'
           import sys
@@ -225,7 +226,6 @@ jobs:
                   "test_connection_routes": 157,
                   "test_dhan_period_reject": 5,
                   "test_futu_bound_reads": 41,
-                  "test_ibkr_scoped_reads": 18,
                   "test_india_account_reads": 69,
                   "test_longbridge_portfolio": 26,
                   "test_okx_read_evidence": 116,
@@ -240,7 +240,11 @@ jobs:
               },
           }
           report = ElementTree.parse(sys.argv[1])
-          for suite, minimum in suites[sys.version_info[:2]].items():
+          required = suites[sys.version_info[:2]] | {
+              "test_ibkr_local": 39,
+              "test_ibkr_scoped_reads": 24,
+          }
+          for suite, minimum in required.items():
               cases = report.findall(f".//testcase[@classname='agent.tests.{suite}']")
               # Reruns can add extra XML entries for one parametrized case.
               names = {case.attrib["name"] for case in cases}
