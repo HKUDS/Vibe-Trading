@@ -72,3 +72,16 @@ def test_sortino_preserves_calendar_annualization() -> None:
     assert result["sortino"] == pytest.approx(
         0.0025 / math.sqrt(0.00005) * math.sqrt(3), abs=1e-4
     )
+
+
+@pytest.mark.parametrize("values", [[], [100.0], [100.0, 100.0], [100.0, 110.0], [100.0, 0.0, 50.0]])
+def test_report_sortino_is_missing_when_undefined(values):
+    equity = pd.Series(values, dtype=float)
+    assert calc_metrics(equity, [], 100.0, nullable_sortino=True)["sortino"] is None
+
+
+def test_report_sortino_preserves_measured_zero_and_small_losses():
+    flat_mean = pd.Series([90.0, 99.0])
+    assert calc_metrics(flat_mean, [], 100.0, nullable_sortino=True)["sortino"] == 0.0
+    small_loss = pd.Series([99.9999, 100.001])
+    assert calc_metrics(small_loss, [], 100.0, nullable_sortino=True)["sortino"] > 0

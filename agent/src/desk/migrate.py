@@ -504,12 +504,10 @@ def _convert(
         choices[agent.id] = choice
         matches.append(AgentMatch(agent.id, choice.role.role_id, choice.mode, score))
         if score < threshold:
-            if agent.system_prompt.strip():
-                original_prompts[agent.id] = agent.system_prompt
-                detail = "The original system_prompt is kept as migrated custom instructions on its steps."
-            else:
-                detail = "The source has no non-empty system_prompt to preserve."
-            review.append(f"Agent {agent.id!r} scored below {threshold:.3f}. {detail}")
+            review.append(
+                f"Agent {agent.id!r} scored below {threshold:.3f}. Migration paused. "
+                "Review the suggested role and its output fields before adapting the source preset."
+            )
         elif agent.system_prompt.strip():
             review.append(f"Agent {agent.id!r}: original system_prompt retained as step instructions.")
         if ties:
@@ -543,6 +541,8 @@ def _convert(
     if raw.get("name", stem) != stem:
         review.append("The source name differs from its filename. The Desk ID follows Swarm filename lookup.")
     variables = _variables(raw.get("variables", []), review)
+    if any(match.score < threshold for match in matches):
+        return None
     node_ids.update(_task_node_ids(task.id for task in tasks))
     document = _graph(definition_id, _source_label(source_name), variables, tasks, choices, original_prompts, node_ids, agents)
     document["display_name"] = stem
@@ -760,7 +760,7 @@ def _bind_legacy_receipt(
 
 def _upgrade_receipt(
     key: str, target_dir: Path, state_path: Path, state: dict, *, source: Path | None = None,
-    candidates: tuple[_Candidate, ...] | None = None,
+    candidates: tuple[_Candidate, ...], threshold: float,
 ) -> PresetMigration | None:
     receipt = state[key]
     old_hash = receipt.get("previous_output_hash")
@@ -795,9 +795,10 @@ def _upgrade_receipt(
                 if expected_source is not None and sha256(original).hexdigest() != expected_source:
                     raise ValueError("Original YAML backup differs from its migration receipt")
                 document = _convert(original, previous.definition_id, previous.source, candidates or _candidates(),
-                                    _DEFAULT_MATCH_THRESHOLD, restored_matches, restored_review, node_ids)
+                                    threshold, restored_matches, restored_review, node_ids)
                 if document is None:
-                    raise ValueError("Original YAML could not be restored")
+                    return replace(previous, status="needs review", matches=tuple(restored_matches),
+                                   review=tuple(restored_review), upgraded_from_version=None)
                 document["revision"] = revision
                 document.setdefault("display_name", Path(previous.source).stem)
                 compile_definition(document, _migration=(previous.definition_id, previous.source, revision))
@@ -934,7 +935,7 @@ def _one_file(
                         *status.review, "Source changed while verifying its legacy receipt.",
                     ))
                 upgraded = _upgrade_receipt(key, target_dir, state_path, state, source=source if legacy else None,
-                                            candidates=candidates)
+                                            candidates=candidates, threshold=threshold)
                 if upgraded is not None:
                     return replace(upgraded, backup_missing=status.backup_missing)
                 if legacy:
@@ -1079,7 +1080,8 @@ def _migrate(
                         )))
                         reported.add(definition_id)
                         continue
-                    upgraded = _upgrade_receipt(digest, target_dir, state_path, state, candidates=candidates)
+                    upgraded = _upgrade_receipt(digest, target_dir, state_path, state,
+                                                candidates=candidates, threshold=threshold)
                     if upgraded is not None:
                         results.append(upgraded)
                         reported.add(upgraded.definition_id)

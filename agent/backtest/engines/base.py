@@ -1297,6 +1297,7 @@ class BaseEngine(ABC):
             bench_ret,
             actual_pos,
             turnover_series=realized_turnover,
+            nullable_sortino=True,
             bars_per_day=bars_per_year / trading_days if bars_per_year else 1.0,
         )
         m.update(benchmark_metadata)

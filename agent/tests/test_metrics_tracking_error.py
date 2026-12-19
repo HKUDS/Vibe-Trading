@@ -85,3 +85,13 @@ class TestBenchmarkBeta:
         metrics = _metrics(rng.normal(0.0, 0.01, len(_DATES)), np.zeros(len(_DATES)))
 
         assert metrics["benchmark_beta"] == 0.0
+
+    def test_constant_growth_has_no_measurable_beta(self):
+        prices = pd.Series(100.0 * 1.01 ** np.arange(11))
+        bench = prices.pct_change().dropna().reset_index(drop=True)
+        equity = pd.Series(np.resize([100.0, 101.0, 98.0], len(bench)))
+        assert calc_metrics(equity, [], 100.0, bench_ret=bench)["benchmark_beta"] == 0.0
+
+    def test_small_measurable_moves_retain_beta(self):
+        bench = np.resize([1e-8, -1e-8], len(_DATES))
+        assert _metrics(2 * bench, bench)["benchmark_beta"] == pytest.approx(2.0)
