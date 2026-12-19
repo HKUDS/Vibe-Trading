@@ -8,6 +8,11 @@ it is a dry run. One rule is new: the scan never moves the lifecycle of an
 idea the user wrote. It records the snapshot and reports the transition as
 ``recommended_transition`` with ``held: user-owned``; the user applies it with
 ``enable`` / ``disable``.
+
+The check and the scan read the same bench window (``DECAY_BENCH_WINDOW``):
+``compute_decay_metrics`` takes its baseline from the oldest five rows of
+whichever window it receives, so different limits let the two paths report
+different signals for the same stored history (#2526).
 """
 
 from __future__ import annotations
@@ -18,11 +23,26 @@ from typing import Any
 from .decay import DecayEvaluator
 from .decay_metrics import DECAY_BENCH_TYPES, compute_decay_metrics, decay_inputs, has_decay_inputs
 from .models import Idea
-from .sdm_models import ArtifactStatus, DecaySignal, DecaySnapshot
+from .sdm_models import ArtifactStatus, BenchResult, DecaySignal, DecaySnapshot
 from .store import ProjectStore, idea_definition_sha256
 
 #: Benches a scan needs before it can judge an idea.
 MIN_BENCHES = 3
+
+#: Bench window both the check and the scan read. Keep it in one place: a
+#: longer window in one path only shifts the baseline the other path computes
+#: (#2526).
+DECAY_BENCH_WINDOW = 20
+
+
+def _decay_benches(store: ProjectStore, idea_id: str) -> list[BenchResult]:
+    """Read an idea's decay bench history, newest first, for check and scan."""
+    return store.benches(
+        idea_id,
+        limit=DECAY_BENCH_WINDOW,
+        bench_types=DECAY_BENCH_TYPES,
+        current_definition=True,
+    )
 
 
 def _prior_signals(store: ProjectStore, idea_id: str) -> list[DecaySignal]:
@@ -58,7 +78,7 @@ def _check_locked(store: ProjectStore, idea_id: str) -> dict[str, Any]:
         raise KeyError(f"idea not found: {idea_id}")
     if idea.kind == "hypothesis":
         raise ValueError("decay is measured on strategies and factors, not hypotheses")
-    benches = store.benches(idea_id, limit=10, bench_types=DECAY_BENCH_TYPES, current_definition=True)
+    benches = _decay_benches(store, idea_id)
     if len(benches) < MIN_BENCHES:
         return {"idea_id": idea_id, "signal": "insufficient_data",
                 "message": f"Need at least {MIN_BENCHES} initial or periodic bench results, have {len(benches)}"}
@@ -124,7 +144,7 @@ def scan(
                     or (universe and idea.universe != universe)):
                 continue
             counts["total_scanned"] += 1
-            benches = store.benches(idea.idea_id, limit=20, bench_types=DECAY_BENCH_TYPES, current_definition=True)
+            benches = _decay_benches(store, idea.idea_id)
             metrics = compute_decay_metrics(benches) if len(benches) >= MIN_BENCHES else {}
             if len(benches) < MIN_BENCHES or not has_decay_inputs(metrics):
                 counts["insufficient_data"] += 1

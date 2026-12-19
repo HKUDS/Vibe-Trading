@@ -13,7 +13,9 @@ from src.projects.sdm_models import (
     ArtifactType,
     BenchResult,
     DecaySignal,
+    DecaySnapshot,
 )
+from src.projects.store import idea_definition_sha256
 from src.config.accessor import get_env_config
 from src.tools.path_utils import FileRoots
 from src.tools.project_tool import ProjectTool, ProjectWriteTool
@@ -77,7 +79,11 @@ def test_a_positive_baseline_turning_negative_is_critical():
 
 @pytest.mark.parametrize(
     ("sharpes", "signal"),
-    [([0.8] * 10, "healthy"), ([3.0] * 5 + [1.1] * 5, "decayed")],
+    [
+        ([0.8] * 10, "healthy"),
+        ([3.0] * 5 + [1.1] * 5, "decayed"),
+        ([3.0] * 10 + [0.8] * 10, "critical"),  # more benches than the old 10-row check window (#2526)
+    ],
 )
 def test_both_tools_judge_the_same_relative_signal(tmp_path, sharpes, signal):
     store = idea_store(tmp_path / "projects")
@@ -105,3 +111,50 @@ def test_both_tools_judge_the_same_relative_signal(tmp_path, sharpes, signal):
 
     assert status["signal"] == signal
     assert scan["summary"][signal] == 1
+
+
+def test_check_and_scan_agree_on_a_history_longer_than_ten_benches(tmp_path):
+    """#2526: the check read ten benches and the scan twenty, and the metrics
+    baseline comes from the oldest five rows of whichever window a path reads.
+    On a twenty-bench history (Sharpe 3.0 then 0.8) the check read as healthy
+    while the scan read as critical for the same stored benchmarks. Two earlier
+    critical readings make the disagreement visible in the recommended
+    transition as well: only the scan recommended moving the idea to monitoring.
+    """
+    store = idea_store(tmp_path / "projects")
+    artifact_id = store.register_artifact(
+        Artifact(
+            id="",
+            name="long-history-decay",
+            type=ArtifactType.STRATEGY,
+            universe="test",
+            status=ArtifactStatus.ACTIVE,
+        )
+    )
+    for day in range(1, 21):
+        store.record_bench(
+            BenchResult(
+                artifact_id=artifact_id,
+                bench_type="initial" if day == 1 else "periodic",
+                sharpe=3.0 if day <= 10 else 0.8,
+                created_at=f"2026-01-{day:02d}T00:00:00",
+            )
+        )
+    digest = idea_definition_sha256(store.store.get_idea(artifact_id))
+    for day in (1, 2):
+        store.record_decay_snapshot(
+            DecaySnapshot(
+                artifact_id=artifact_id,
+                definition_sha256=digest,
+                decay_signal=DecaySignal.CRITICAL,
+                created_at=f"2026-01-{day:02d}T00:00:00",
+            )
+        )
+
+    status = _check(store, artifact_id)
+    scan = _scan_tool(store, dry_run=True)
+    entry = next(item for item in scan["ideas"] if item["idea_id"] == artifact_id)
+
+    assert status["signal"] == entry["signal"] == "critical"
+    assert status["recommended_transition"] == "monitoring"
+    assert entry["recommended_transition"] == "monitoring"
