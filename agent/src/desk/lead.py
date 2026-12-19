@@ -142,6 +142,17 @@ def _configured_tokens(key: str, default: int | None) -> int | None:
     return value
 
 
+def _desk_reasoning_effort(configured: str | None) -> str | None:
+    """Desk request effort: the environment override, else lead.yaml; empty or null keeps the global setting."""
+    raw = get_env_value("VIBE_TRADING_DESK_REASONING_EFFORT")
+    value = raw if raw else configured
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("Invalid Desk reasoning effort")
+    return value.strip().lower() or None
+
+
 @dataclass(frozen=True, slots=True)
 class DeskRunView:
     """Read-only representation of a Desk lead run.
@@ -960,6 +971,7 @@ class _LeadRun:
             follow_up_batch=self._follow_up_batch if coordinator else None,
             ready_to_write=self._ready_to_write if coordinator else None, decision_focus=decision_focus,
             comparison_note=self._comparison_note if coordinator else None,
+            reasoning_effort=_desk_reasoning_effort(self.lead_config.get("reasoning_effort")),
             step_tokens=step_tokens, required_steps=self._coordination_steps if coordinator else None,
             input_reservation_margin=model_budget.get("input_reservation_margin", 0),
             input_calibration=calibration,

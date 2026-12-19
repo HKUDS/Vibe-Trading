@@ -231,3 +231,9 @@ def test_metered_overrun_still_stops_the_run():
     account = SimpleNamespace(_reason=None, _exceeds_reservation=lead_budget.RunAccounting._exceeds_reservation)
     lead_budget.RunAccounting._check_reservation(account, _reservation(False), _overrun())
     assert account._reason == "Provider usage exceeded the Desk request reservation"
+
+
+def test_desk_model_rejects_a_malformed_effort():
+    with pytest.raises(ValueError, match="reasoning_effort"):
+        lead_budget.DeskModel(None, None, None, "lead", None, 1, None, None,
+                              evidence_label=None, input_calibration=None, reasoning_effort="low; rm")
