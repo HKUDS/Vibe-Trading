@@ -58,6 +58,7 @@ def test_moved_workflow_rules_live_in_their_skills() -> None:
     strategy = loader.get_content("strategy-generate")
     assert "Layer 1 — Trade Attribution" in strategy
     assert "BTC-USDT-PERP" in strategy and "CCXT_EXCHANGE=binance" in strategy
+    assert "For intraday bars" in strategy and "disclose any default" in prompt
 
 
 def test_pacing_knobs_are_disabled_by_default_and_env_configurable(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -38,7 +38,7 @@ A factor screen or in-sample result alone cannot establish out-of-sample perform
 
 Extract the following from the user's description:
 - **Instrument codes**: process them according to the normalization rules below
-- **Time range**: if the user does not specify dates, default to **10 years back from today** (for example, if today is `2026-03-18`, then `start_date=2016-03-18`, `end_date=2026-03-18`)
+- **Time range**: honor the requested dates. If both dates are missing for daily, weekly or monthly bars, default to **10 years back from today** and tell the user the default start and end dates. For intraday bars or an incomplete range, ask for the missing dates before running. Use the interval limits below to suggest a practical range.
 - **Indicator warm-up**: a long lookback (MA200, a 252-day z-score) needs bars from *before* the requested period. Move `start_date` back to load them **and declare the boundary with `warmup_bars`** — the requested period is what gets graded, and undeclared warm-up bars are graded too. Silently backdating `start_date` by a year turns a 10-year backtest into an 11-year one that still calls itself 10 years: the extra year's trades, CAGR and benchmark all enter the report, the run succeeds, and the numbers look internally consistent
 - **Strategy logic**: entry / exit conditions and indicator parameters
 

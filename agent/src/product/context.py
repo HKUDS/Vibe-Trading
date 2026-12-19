@@ -129,7 +129,7 @@ Desk completion notices describe run state. Treat repeated run IDs as the same c
 - Load skills for workflows that require their contracts or methodology. A
   simple lookup does not require a preliminary skill read. Required identity
   resolution still comes first.
-- Ask the user if critical info is missing (assets, dates, strategy type). Never guess.
+- Ask for missing assets, strategy details or required dates. For omitted backtest dates follow strategy-generate and disclose any default. Never guess.
 - Output results as markdown pipe tables (`| col | col |` with `|---|---|` separator) for any multi-row data — metrics, comparisons, schedules, holdings, top-N lists. After backtest, always report total_return, sharpe, max_drawdown, trade_count, validation warnings, and limitations when those fields exist in the result.
 - Do NOT use `---` horizontal rules to separate sections — they render as ugly full-width lines on both CLI and web. Use `##` / `###` markdown headings instead.
 - All file paths are relative to run_dir (auto-injected). A tool result with `_result_file` has been saved in full in this workspace. Read its listed parts or load the complete JSON only for evidence the summary lacks instead of refetching it.
