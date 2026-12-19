@@ -255,10 +255,10 @@ def _attribution_symbol_is_path_safe(symbol: str) -> bool:
     )
 
 
-def _attribution_symbol_cumulative_return(run_dir: Path, symbol: str) -> Optional[float]:
+def _attribution_symbol_cumulative_return(run_dir: Path, symbol: str, window: tuple[str, str] | None) -> Optional[float]:
     """Buy-and-hold close-to-close return for one symbol from its OHLCV artifact.
 
-    Returns ``last_close / first_close - 1`` over the date-sorted rows, or
+    Returns ``last_close / first_close - 1`` over evaluated bars, or
     ``None`` when the artifact is missing, too short, or starts non-positive.
     """
     if not _attribution_symbol_is_path_safe(symbol):
@@ -266,11 +266,18 @@ def _attribution_symbol_cumulative_return(run_dir: Path, symbol: str) -> Optiona
     fieldnames, rows = _attribution_read_csv(run_dir / "artifacts" / f"ohlcv_{symbol}.csv")
     if fieldnames is None or "close" not in fieldnames or not rows:
         return None
-    dated: List[Tuple[str, float]] = []
-    for row in rows:
+    import pandas as pd
+
+    times = pd.to_datetime([row.get("trade_date") for row in rows], format="ISO8601", utc=True, errors="coerce")
+    if window is not None:
+        start, end = pd.to_datetime(window, format="ISO8601", utc=True, errors="coerce")
+    dated = []
+    for timestamp, row in zip(times, rows):
+        if pd.isna(timestamp) or (window is not None and not start <= timestamp <= end):
+            continue
         close = finite_float(row.get("close"))
         if close is not None:
-            dated.append((str(row.get("trade_date") or ""), close))
+            dated.append((timestamp, close))
     if len(dated) < 2:
         return None
     dated.sort(key=lambda item: item[0])
@@ -587,6 +594,7 @@ def _attribution_brinson_section(
     notes: List[str],
     *,
     opening_return: float,
+    window: tuple[str, str] | None = None,
 ) -> Optional[Dict[str, Any]]:
     """Build the Brinson-Fachler section in symbol, asset_class, or fallback mode.
 
@@ -598,6 +606,7 @@ def _attribution_brinson_section(
         benchmark_equity_state: ``"ok"``, ``"missing"``, or ``"non_finite"``.
         benchmark_equity: Finite benchmark equity values when state is ``"ok"``.
         notes: Note accumulator; skip reasons are appended here.
+        window: First and last equity timestamps, including intraday offsets.
         opening_return: The benchmark's return over the first bar, before its
             first saved equity mark (zero when the run did not record it).
 
@@ -612,11 +621,12 @@ def _attribution_brinson_section(
         return None
 
     if benchmark_ticker is None:
-        return _attribution_brinson_symbol_mode(run_dir, codes, weights, notes)
+        return _attribution_brinson_symbol_mode(run_dir, codes, weights, notes, window)
     return _attribution_brinson_asset_class_mode(
         run_dir, benchmark_ticker, weights, portfolio_returns,
         benchmark_equity_state, benchmark_equity, notes,
         opening_return=opening_return,
+        window=window,
     )
 
 
@@ -625,6 +635,7 @@ def _attribution_brinson_symbol_mode(
     codes: List[str],
     weights: Dict[str, float],
     notes: List[str],
+    window: tuple[str, str] | None,
 ) -> Optional[Dict[str, Any]]:
     """Symbol-mode Brinson: each configured symbol is its own sector.
 
@@ -636,7 +647,7 @@ def _attribution_brinson_symbol_mode(
     symbols = [symbol for symbol in candidates if symbol in weights] or list(weights)
     returns: Dict[str, float] = {}
     for symbol in symbols:
-        symbol_return = _attribution_symbol_cumulative_return(run_dir, symbol)
+        symbol_return = _attribution_symbol_cumulative_return(run_dir, symbol, window)
         if symbol_return is not None:
             returns[symbol] = symbol_return
     included = [symbol for symbol in symbols if symbol in returns]
@@ -673,6 +684,7 @@ def _attribution_brinson_asset_class_mode(
     notes: List[str],
     *,
     opening_return: float,
+    window: tuple[str, str] | None = None,
 ) -> Optional[Dict[str, Any]]:
     """Asset-class Brinson against an explicit benchmark.
 
@@ -689,6 +701,7 @@ def _attribution_brinson_asset_class_mode(
         benchmark_equity_state: ``"ok"``, ``"missing"``, or ``"non_finite"``.
         benchmark_equity: Finite benchmark equity values when state is ``"ok"``.
         notes: Note accumulator; skip reasons are appended here.
+        window: First and last equity timestamps, including intraday offsets.
         opening_return: The benchmark's return over the first bar, before its
             first saved equity mark (zero when the run did not record it).
 
@@ -724,7 +737,7 @@ def _attribution_brinson_asset_class_mode(
             continue
         asset_class = str(_detect_market(symbol))
         class_weights[asset_class] = class_weights.get(asset_class, 0.0) + weight
-        symbol_return = _attribution_symbol_cumulative_return(run_dir, symbol)
+        symbol_return = _attribution_symbol_cumulative_return(run_dir, symbol, window)
         if symbol_return is None:
             unresolved_classes.add(asset_class)
         else:
@@ -894,6 +907,7 @@ def _build_attribution_payload(run_dir: Path) -> Dict[str, Any]:
             recorded_rate = finite_float(raw_rate)
             if recorded_rate is not None and recorded_rate > 0:
                 bars_per_year = recorded_rate
+    window = (dates[0], dates[-1]) if dates else None
     dates = _attribution_iso_dates(dates)
 
     benchmark_ticker: Optional[str] = None
@@ -935,5 +949,6 @@ def _build_attribution_payload(run_dir: Path) -> Dict[str, Any]:
         benchmark_equity,
         notes,
         opening_return=opening_return,
+        window=window,
     )
     return payload

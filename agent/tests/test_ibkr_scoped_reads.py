@@ -279,3 +279,33 @@ def test_tws_rejects_sdk_with_shared_thread_loop(gateway, monkeypatch):
     monkeypatch.setattr(ib, "__version_info__", (2, 0, 1))
     with pytest.raises(local.IBKRDependencyError, match="ib_async>=2.1"):
         local.get_positions(local.IBKRLocalConfig(account=gateway[0]))
+
+
+def test_ib3_disconnect_does_not_cancel_another_worker(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    sdk = pytest.importorskip("ib_async")
+    if sdk.__version_info__ < (3, 0):
+        pytest.skip("Only ib_async 3.x broadcasts normal disconnects")
+    monkeypatch.setattr(local, "tcp_port_open", lambda *a: True)
+    monkeypatch.setattr(sdk.IB, "connect", lambda *a, **kw: None)
+    monkeypatch.setattr(sdk.IB, "disconnect", lambda ib: ib.wrapper.connectionClosed())
+    pool = local._TwsPool()
+    config = local.IBKRLocalConfig()
+    ready = Event()
+
+    def read():
+        ib = pool.acquire(config)
+        try:
+            sdk.util.getLoop().call_soon(ready.set)
+            return ib.sleep(0.2)
+        finally:
+            pool.release()
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        first = executor.submit(read)
+        assert ready.wait(5)
+        pool.acquire(config)
+        pool.release()
+        assert first.result(timeout=5)

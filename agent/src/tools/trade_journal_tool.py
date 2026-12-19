@@ -3,10 +3,10 @@
 Parses a broker CSV/Excel export and produces:
   - profile: holding days, trade frequency, win rate, PnL ratio, cumulative
     PnL, max drawdown, top symbols, market/hourly distribution
-  - behavior (Phase 4b): disposition effect, overtrading, chasing momentum,
+  - behavior: disposition effect, overtrading, chasing momentum,
     anchoring — each with severity + numeric evidence
 
-Strategy extraction → backtest bridge still pending (Phase 4c).
+The shadow-account skill handles strategy extraction and historical validation.
 """
 
 from __future__ import annotations
@@ -668,8 +668,8 @@ def analyze_trade_journal(file_path: str, analysis_type: str = "full", filter_ex
     Args:
         file_path: Path to CSV/Excel file.
         analysis_type: "full" | "profile" | "behavior" | "strategy".
-            "profile" and "behavior" are fully implemented; "strategy" still
-            returns a Phase 4c placeholder.
+            "full" includes profile and behavior. The legacy "strategy"
+            option directs callers to shadow-account.
         filter_expr: Optional filter. Examples: "2026-01 to 2026-03",
             "symbol=600519.SH", "market=china_a".
 
@@ -731,7 +731,7 @@ def analyze_trade_journal(file_path: str, analysis_type: str = "full", filter_ex
     if analysis_type in {"full", "strategy"}:
         result["strategy_features"] = {
             "status": "pending",
-            "note": "Strategy extraction → backtest bridging lands in Phase 4c.",
+            "note": "Use the shadow-account skill for strategy extraction and historical validation.",
         }
 
     return json.dumps(finite_json(result, stringify_keys=False), ensure_ascii=False, default=str, allow_nan=False)
@@ -776,7 +776,7 @@ class TradeJournalTool(FileBoundTool, BaseTool):
             "analysis_type": {
                 "type": "string",
                 "enum": ["full", "profile", "behavior", "strategy"],
-                "description": "Which analysis to run. 'full' = profile (behavior/strategy are Phase 4b placeholders).",
+                "description": "'full' includes profile and behavior. Use shadow-account for strategy extraction.",
                 "default": "full",
             },
             "filter_expr": {

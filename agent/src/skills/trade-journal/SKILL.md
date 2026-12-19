@@ -1,12 +1,12 @@
 ---
 name: trade-journal
-description: "Analyze a broker trade export (Tonghuashun, Eastmoney, Futu or generic) with analyze_trade_journal: trading profile and four behavior diagnostics. Use when the user uploads their trades."
+description: "Analyze a broker trade export (Tonghuashun, Eastmoney, Futu or generic) with analyze_trade_journal: trading profile and four behavior diagnostics. Use for questions about trading habits and biases."
 category: tool
 tools: [analyze_trade_journal]
 ---
 # Trade Journal Analysis
 
-For personal strategy extraction, historical validation or future tracking, load the shadow-account skill after the journal analysis. Include both winning and losing trades.
+For personal strategy extraction, historical validation or future tracking, start with the shadow-account skill. Include both winning and losing trades.
 
 ## Purpose
 
@@ -18,8 +18,6 @@ of their own trading. Two layers are live:
 - **Behavior diagnostics** — 4 biases, each with severity (low/medium/high)
   and numeric evidence: disposition effect, overtrading, chasing momentum,
   anchoring.
-
-Strategy extraction → backtest bridge lands in Phase 4c.
 
 Supported formats (auto-detected):
 - **同花顺** (Tonghuashun) — A-share CSV, typically GBK-encoded
@@ -40,10 +38,10 @@ analyze_trade_journal(file_path="uploads/xxx.csv", filter_expr="market=china_a")
 ```
 
 `analysis_type`:
-- `full` (default) — profile + behavior (strategy still placeholder)
+- `full` (default) — profile + behavior
 - `profile` — profile metrics only (fastest)
 - `behavior` — 4 behavior diagnostics only
-- `strategy` — Phase 4c placeholder
+- `strategy` — legacy option only. Use shadow-account for strategy extraction.
 
 `filter_expr` (optional):
 - Date range: `"YYYY-MM to YYYY-MM"` or `"YYYY-MM-DD to YYYY-MM-DD"`
@@ -131,7 +129,7 @@ readers skimming on a phone.
 Guidance:
 - If `win_rate < 0.4` AND `profit_loss_ratio < 1.0` → explicit warning: losing
   on both win rate and payoff. Ask whether they want behavior diagnostics
-  (Phase 4b) or a cooling-off reality check.
+  or a cooling-off reality check.
 - If `avg_holding_days < 1` AND `trade_frequency_per_week > 15` → flag
   intraday-heavy pattern, note that minute-level backtest would be better.
 - If `symbols_count <= 3` → concentration risk; ask if they want a sector-
@@ -143,8 +141,7 @@ After the initial report, users typically ask:
 - **Time-slice**: "3 月份表现怎么样" → re-call with `filter_expr="2026-03-01 to 2026-03-31"`.
 - **Symbol deep-dive**: "茅台这只赚了多少" → `filter_expr="symbol=600519.SH"`.
 - **Market split**: "港股和美股分开看" → two calls, `market=hk` and `market=us`.
-- **Hypothetical** ("如果我严格止损 -5%") → Phase 4b feature; for now tell the
-  user this is on the roadmap.
+- **Hypothetical** ("如果我严格止损 -5%") → Use shadow-account for historical validation if the requested rule is supported. Explain any missing inputs or unsupported rules.
 
 Do NOT re-upload — the file path is still valid for subsequent tool calls
 in the same session.
@@ -220,9 +217,3 @@ Under `result["behavior"]`:
 - 追涨杀跌 high → 改买回调而不是新高，设置"涨幅 X% 以上当日不追"规则
 - 锚定效应 high → 扩宽价格带，不要死守某个"心理价"
 ```
-
-## Phase 4c preview (not yet implemented)
-
-Strategy extraction → SignalEngine code gen → auto-backtest lands in Phase 4c.
-When the user asks for it, respond honestly and offer the behavior diagnostics
-instead (they're live).
