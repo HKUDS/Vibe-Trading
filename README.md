@@ -331,6 +331,12 @@ Yahoo `4H`/`4h` requests aggregate hourly OHLCV into four-hour bars aligned to U
 
 Risk X-Ray includes `risk_contributions` in the Agent tool response and saved JSON/Markdown reports. Components use `weight × Cov(asset return, portfolio return) / portfolio volatility`, with the same sample and annualization as total volatility. Each `assets` row names its `symbol`; `risk_contribution` is annualized decimal volatility and `contribution_pct` is in percentage points. They add up to total volatility, not portfolio return. A hedge can have a negative risk share, and another holding can exceed 100%; shares are unavailable for zero volatility or an insufficient sample. This is a historical weighted-basket diagnosis, not realized PnL attribution or a forecast. The `portfolio_risk_xray` tool does not request prices for symbols with an explicit zero weight or include them in the sample.
 
+### Options Lab
+
+Observed-slice diagnostics use your spot price and continuously compounded risk-free rate and dividend yield to reconstruct European call model prices. They check vertical spread bounds and butterfly convexity within each observed expiry, report incomplete or unavailable coverage, and show up to 20 findings without reducing the check counts. The grid is unchanged. Use the read-only `quantlib_call` function `volatility.diagnose_iv_surface` or `POST /options/volatility-surface/diagnostics` with the same observations and decimal rates. These are model-price checks, not executable quotes or trading advice.
+
+See the [model scope and example](agent/src/skills/options-advanced/SKILL.md#volatility-surface).
+
 ### Accounts and trading
 
 | Feature | What you can do |
@@ -524,16 +530,24 @@ Vibe-Trading is part of the **[HKUDS](https://github.com/HKUDS)** agent ecosyste
 
 ## 🗺 Roadmap
 
-| Now in v0.1.21 | Next priorities |
-|---|---|
-| Build a research team in Desk, run backtests while chatting and receive notifications. | Improve setup and make task progress easier to follow. |
-| Test Alpha Zoo rankings in Backtest V2, compare fills in Paper and track a Shadow account. | Verify trade costs, benchmark alignment and portfolio comparisons against reported cases. |
+### H1 2027 · Draft
 
-### Options Lab
+**From a financial agent to an investment workspace**　Individuals and teams can follow markets, research investments, track positions and trade in one place.
 
-Observed-slice diagnostics use your spot price and continuously compounded risk-free rate and dividend yield to reconstruct European call model prices. They check vertical spread bounds and butterfly convexity within each observed expiry, report incomplete or unavailable coverage, and show up to 20 findings without reducing the check counts. The grid is unchanged. Use the read-only `quantlib_call` function `volatility.diagnose_iv_surface` or `POST /options/volatility-surface/diagnostics` with the same observations and decimal rates. These are model-price checks, not executable quotes or trading advice.
+Colored squares show when work takes priority. Milestones may change.
 
-See the [model scope and example](agent/src/skills/options-advanced/SKILL.md#volatility-surface).
+| Product area | Jan | Feb | Mar | Apr | May | Jun |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|
+| **Workspace**<br>Arrange quotes, positions and research panels. Select a chart to give the agent context for your question. | 🟧 | 🟧 | 🟧 |  |  |  |
+| **Personal Agent**<br>Remember preferences and past decisions, monitor holdings and flag assumptions worth revisiting after major events. |  | 🟧 | 🟧 | 🟧 |  |  |
+| **Connected Apps**<br>Start research on a computer and read results on a phone. Open a notification to ask a follow-up in the same task. |  |  | 🟧 | 🟧 | 🟧 | 🟧 |
+| **Team Mode**<br>Edit research together, annotate evidence and track revisions. Share findings while keeping accounts and trading permissions separate. |  |  |  | 🟧 | 🟧 | 🟧 |
+| **Open Financial Data**<br>Cross-check free quotes and public filings. Aim for the accuracy and timeliness of paid feeds without requiring subscriptions where possible. | 🟩 | 🟩 | 🟩 | 🟩 | 🟩 | 🟩 |
+| **Real-time Voice**<br>Ask for charts, check positions or place orders. Interrupt or correct a request at any time. The agent clarifies ambiguous instructions and keeps live trades within authorized risk limits. | 🟩 | 🟩 | 🟩 | 🟩 | 🟩 | 🟩 |
+
+- **End of February · Workspace preview**　Customize the layout, call up a chart by voice and ask about selected prices.
+- **End of April · Personal Agent across devices**　Follow a watchlist and ask follow-up questions from a phone alert.
+- **End of June · Team preview**　Review a report together while each person controls their own accounts and trading permissions.
 
 ## Citation
 
@@ -553,7 +567,13 @@ If you use Vibe-Trading in your research, please cite the technical report.
 
 ## Contributing
 
-**The cleanup is complete. External pull requests are welcome again.** We prioritize bug fixes, data source repairs, compatibility and performance. For new features, open an issue first and wait for @warren618 to mark it `accepted`.
+**The cleanup is complete. External pull requests are welcome again.** Thanks to everyone who reports and fixes bugs.
+
+**Bug fixes come first.** Submit a focused PR directly without prior approval. Include reproduction steps and a regression test. A reproducible issue helps even if you have no fix yet.
+
+We also welcome repairs to existing data sources, compatibility fixes and performance improvements. Measure performance before and after on the same workload.
+
+**We only accept new features in the six roadmap areas above.** Open an issue with the use case and scope. Wait for @warren618 to confirm the direction and mark it `accepted` before starting work. This also applies to new markets, brokers, factors and data sources.
 
 [Contributing guide](CONTRIBUTING.md) · [Report an issue](https://github.com/HKUDS/Vibe-Trading/issues/new/choose)
 

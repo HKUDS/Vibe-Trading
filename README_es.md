@@ -478,10 +478,24 @@ Vibe-Trading forma parte del ecosistema de agentes de **[HKUDS](https://github.c
 
 ## 🗺 Hoja de ruta
 
-| Disponible en v0.1.21 | Prioridades |
-|---|---|
-| Forma un equipo en Desk, conversa durante las pruebas y recibe avisos. | Simplificar la configuración y mostrar mejor el progreso. |
-| Prueba las clasificaciones de Alpha Zoo en Backtest V2, compara ejecuciones en Paper y sigue una cuenta Shadow. | Verificar costes, referencias y comparaciones de carteras con casos reales. |
+### Primer semestre de 2027 · Borrador
+
+**De agente financiero a espacio de inversión**　Personas y equipos podrán consultar cotizaciones, investigar, seguir posiciones y operar en un mismo lugar.
+
+Los cuadros de color indican los meses prioritarios. Los objetivos pueden cambiar.
+
+| Área | Ene | Feb | Mar | Abr | May | Jun |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|
+| **Espacio de trabajo**<br>Organiza paneles de cotizaciones, posiciones y análisis. Selecciona un gráfico para que el agente lo tenga en cuenta. | 🟧 | 🟧 | 🟧 |  |  |  |
+| **Agente personal**<br>Recuerda tus preferencias y decisiones, sigue tus posiciones y señala qué conviene revisar tras un evento importante. |  | 🟧 | 🟧 | 🟧 |  |  |
+| **Aplicaciones conectadas**<br>Empieza a investigar en el ordenador y consulta los resultados en el móvil. Vuelve a la misma tarea desde una notificación para seguir preguntando. |  |  | 🟧 | 🟧 | 🟧 | 🟧 |
+| **Trabajo en equipo**<br>Edita estudios en grupo, anota evidencias y sigue las versiones. Comparte resultados con cuentas y permisos de negociación separados. |  |  |  | 🟧 | 🟧 | 🟧 |
+| **Datos financieros abiertos**<br>Contrasta cotizaciones gratuitas e informes públicos. Buscamos la precisión y rapidez de los servicios de pago sin exigir suscripciones siempre que sea posible. | 🟩 | 🟩 | 🟩 | 🟩 | 🟩 | 🟩 |
+| **Voz en tiempo real**<br>Abre gráficos, consulta posiciones y envía órdenes por voz. Puedes interrumpir o corregir la petición. El agente aclara dudas y solo opera en real dentro de los permisos y límites de riesgo. | 🟩 | 🟩 | 🟩 | 🟩 | 🟩 | 🟩 |
+
+- **Finales de febrero · Vista previa del espacio**　Personaliza los paneles, abre un gráfico por voz y pregunta por las cotizaciones seleccionadas.
+- **Finales de abril · Agente personal en varios dispositivos**　Sigue tu lista de valores y haz preguntas desde una alerta móvil.
+- **Finales de junio · Vista previa del modo equipo**　Revisad un informe juntos mientras cada persona gestiona sus cuentas y permisos.
 
 ## Cita
 
@@ -501,7 +515,13 @@ Si usas Vibe-Trading en tu investigación, cita el informe técnico.
 
 ## Cómo contribuir
 
-**La limpieza ha terminado. Volvemos a aceptar PR externos.** Priorizamos correcciones de errores, fuentes de datos, compatibilidad y rendimiento. Para nuevas funciones, abre una incidencia y espera a que @warren618 la marque como `accepted`.
+**La limpieza ha terminado. Volvemos a aceptar PR externos.** Gracias a quienes detectan y corrigen errores.
+
+**Damos prioridad a las correcciones de errores.** Puedes enviar un PR directamente sin aprobación previa. Incluye los pasos para reproducir un problema y una prueba de regresión. También ayuda un issue reproducible sin solución.
+
+Agradecemos reparaciones de fuentes existentes y mejoras de compatibilidad y rendimiento. Compara el rendimiento antes y después en las mismas condiciones.
+
+**Solo aceptamos funciones nuevas en las seis áreas de la hoja de ruta.** Abre un issue con el caso de uso y el alcance. Espera a que @warren618 confirme el enfoque y añada `accepted` antes de empezar. Esto incluye nuevos mercados, brókeres, factores y fuentes de datos.
 
 [Guía de contribución](CONTRIBUTING.md) · [Abrir incidencia](https://github.com/HKUDS/Vibe-Trading/issues/new/choose)
 
