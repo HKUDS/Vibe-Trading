@@ -170,7 +170,7 @@ describe("i18n utilities", () => {
     // the order the switcher renders, and that "en" stays first so the
     // primary-match fallback in Layout resolves regional codes to it.
     const codes = SUPPORTED_LANGUAGES.map((l) => l.code);
-    expect(codes).toEqual(["en", "zh-CN", "ja", "ko", "ar", "fa", "es", "de", "pt-BR", "id", "tr"]);
+    expect(codes).toEqual(["en", "ru", "zh-CN", "ja", "ko", "ar", "fa", "es", "de", "pt-BR", "id", "tr"]);
   });
 
   it("accepts zh-CN as an explicit supported language", async () => {
@@ -212,5 +212,33 @@ describe("new locale content", () => {
     expect(isRtl("fa")).toBe(true);
     expect(isRtl("fa-IR")).toBe(true);
     expect(isRtl("tr")).toBe(false);
+  });
+});
+
+describe("Russian locale", () => {
+  it("preserves left-to-right layout for ru and ru-RU", () => {
+    expect(isRtl("ru")).toBe(false);
+    expect(isRtl("ru-RU")).toBe(false);
+  });
+
+  it("loads Russian on selection and switches back to English", async () => {
+    await i18n.changeLanguage("ru");
+    await vi.waitFor(() => expect(i18n.t("layout.settings")).toBe("Настройки"));
+    expect(document.documentElement.lang).toBe("ru");
+    expect(document.documentElement.dir).toBe("ltr");
+    expect(localStorage.getItem("i18nextLng")).toBe("ru");
+    await i18n.changeLanguage("en");
+    expect(i18n.t("layout.settings")).toBe(en.layout.settings);
+  });
+
+  it("keeps links and formatting placeholders unchanged", () => {
+    const translated = collectStrings(locales.ru);
+    const tokens = (s: string) =>
+      s.match(/https?:[^\s)]+|\]\([^)]+\)|\{\{.*?\}\}|<\/?\d+>/g)?.sort() ?? [];
+    for (const [key, original] of Object.entries(enStrings)) {
+      expect(tokens(translated[key]), key).toEqual(tokens(original));
+      expect(translated[key], key).not.toContain("\uFFFD");
+      if (original.trim()) expect(translated[key].trim(), key).not.toBe("");
+    }
   });
 });
