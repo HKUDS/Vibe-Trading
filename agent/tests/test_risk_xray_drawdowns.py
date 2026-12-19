@@ -74,8 +74,15 @@ def test_first_loss_uses_the_first_shared_close_as_the_peak():
 
 @pytest.mark.parametrize(
     ("prices", "peak_row"),
-    [([None, 128.0, 96.0, 48.0], 1), ([None, 128.0, 256.0, 96.0], 2)],
-    ids=["initial-close", "later-peak"],
+    [
+        ([None, 128.0, 96.0, 48.0], 1),
+        ([None, 128.0, 256.0, 96.0], 2),
+        ([128.0, 256.0, 192.0, 256.0, 96.0], 3),
+        ([128.0, 256.0, 256.0, 96.0], 2),
+        ([128.0, 96.0, 128.0 - 1e-11, 48.0], 2),
+        ([128.0, 96.0, 128.0 - 1e-7, 48.0], 0),
+    ],
+    ids=["initial-close", "later-peak", "revisited-peak", "flat-peak", "near-recovery", "still-underwater"],
 )
 def test_saved_max_drawdown_uses_the_observed_peak(
     tmp_path: Path, prices: list[float | None], peak_row: int
