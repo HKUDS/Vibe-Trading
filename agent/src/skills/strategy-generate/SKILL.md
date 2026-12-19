@@ -128,14 +128,14 @@ still adds its normal next-open delay, and the run card discloses the extra lag.
 - US stocks: uppercase letters + `.US`, such as `AAPL.US` (`yfinance` converts automatically)
 - Hong Kong stocks: digits + `.HK`, such as `700.HK` (`yfinance` converts automatically)
 - Canadian stocks: Yahoo ticker + `.TO` for TSX or `.V` for TSXV, such as `TD.TO` or `PNG.V`
-- Cryptocurrencies: `BTC-USDT` format (OKX spot pairs, **must use the hyphen `-`, not slash `/`**)
-  - The user may write `BTC/USDT`, but `config.json` must use `"BTC-USDT"`
+- Spot cryptocurrencies: `BTC-USDT` format (OKX spot pairs, **must use the hyphen `-`, not slash `/`**)
+  - For spot, the user may write `BTC/USDT`, but `config.json` must use `"BTC-USDT"`
 
 ## Cryptocurrency Notes
 
-- **Code format**: must be `XXX-USDT` (uppercase + hyphen), such as `BTC-USDT` and `ETH-USDT`
-- **source**: must be set to `"okx"`
-- **extra_fields**: must be `null` (OKX does not support fundamentals)
+- **Spot**: use `BTC-USDT` with `"source": "okx"`.
+- **USDT-margined perpetuals**: use `BTC-USDT-PERP` with `"source": "ccxt"` and `CCXT_EXCHANGE=binance`. Keep the contract suffix. If contract bars are unavailable, report the gap instead of substituting spot bars.
+- Set `extra_fields` to `null` for both.
 - **Data format**: `DataLoader` has already normalized the output to match China A-shares exactly: `open, high, low, close, volume` + `DatetimeIndex`
 - **No special handling needed in strategy code**: `signal_engine.py` should be written the same way as for China A-shares; do not add extra data conversion for OKX
 
@@ -147,7 +147,8 @@ still adds its normal next-open delay, and the run card discloses the extra lag.
 | `^[A-Z]+\.US$` | US stocks | yfinance | - |
 | `^\d{3,5}\.HK$` | Hong Kong stocks | yfinance | - |
 | `^[A-Z0-9&.-]+\.(TO\|V)$` | Canadian stocks (TSX / TSXV) | yahoo / yfinance | - |
-| `^[A-Z]+-USDT$` | Cryptocurrency | okx | - |
+| `^[A-Z]+-USDT$` | Crypto spot | okx | - |
+| `^[A-Z0-9]+-USDT-PERP$` | Crypto perpetual | ccxt (Binance) | - |
 
 **`extra_fields` selection logic**: only China A-shares (`tushare`) support daily valuation fields. If the strategy needs `PE/PB/ROE` and similar daily_basic fields, specify them in `config.json.extra_fields` and `DataLoader` will retrieve them automatically. Hong Kong, US, Canadian stocks, and crypto do not support `extra_fields`.
 
@@ -209,7 +210,7 @@ still adds its normal next-open delay, and the run card discloses the extra lag.
   `slippage_us` if both are supplied. Read the backtest result's
   `execution_costs` for the rates actually applied, including extra slippage.
   Cite metrics with the returned `metric_sources`; never copy a sample `rp/` path.
-- Crypto: `commission` sets both fee sides unless `maker_rate` / `taker_rate` explicitly override that side. Bare spot pairs such as `BTC-USDT` do not pay funding by default. `-PERP`, `-SWAP`, CCXT settled contract codes and strict perpetual mode retain funding; a nonzero explicit `funding_rate` also opts a bare pair into a perpetual proxy assumption. `crypto_funding_pnl` in metrics reports the signed funding actually applied, separately from trade P&L.
+- Crypto: `commission` sets both fee sides unless `maker_rate` / `taker_rate` explicitly override that side. Bare spot pairs such as `BTC-USDT` do not pay funding by default. Perpetuals such as `BTC-USDT-PERP` include funding by default. Only a nonzero explicit `funding_rate` also opts a bare pair into a perpetual proxy assumption. `crypto_funding_pnl` in metrics reports the signed funding actually applied, separately from trade P&L.
 - `hk_lot_sizes`: optional, Hong Kong only — `{"00700.HK": 100, "02800.HK": 500}`. HK board lots are set per issuer, so without this table every HK order is rounded to 100 shares and a name whose real lot is smaller than its target trades zero times. Codes match with or without leading zeros. Every symbol with no configured lot size uses 100 shares and is listed under `lot_assumptions` in the metrics, including runs without a table. Reports must identify these as assumptions rather than verified exchange lots.
 - Argentina (BYMA `.BA` codes, e.g. `"YPFD.BA"`): use `"source": "yahoo"` and keep `"engine": "daily"`; `.BA` codes select the BYMA engine. Local shares can take their kind from Yahoo's descriptor (ARS, one-share lots as an assumption). Declare `ar_tick_table` as `"2024-07-04"`, `"2025-09-08-leader"` (leader panel / CEDEARs) or `"2025-09-08-general"`, or an instrument-specific `tick_table` / positive `tick_size`. These are explicit rule assumptions: choose the applicable table/panel for the window and split runs across rule changes; panel membership and effective dates are not inferred. `commission` is the brokerage rate; `ar_exchange_fee_rate`, `ar_fixed_fee` and `ar_slippage` add costs. Settlement is T+2 (T+1 from 2024-05-27) counted in observed trading sessions, an approximation rather than an official calendar. Settlement is not a ban on reselling acquired shares; CEDEAR credit dates still restrict exits, including terminal liquidation. `artifacts/cash_ledger.csv` reports each fill's cash flow and settlement session (`beyond_loaded_data` past the last bar). **CEDEARs** (e.g. `"AAPL.BA"`) must be declared: `"ar_instruments": {"AAPL.BA": {"kind": "cedear", "underlying": "AAPL", "ratio_history": [{"effective_date": "YYYY-MM-DD", "ratio": "20", "credit_date": "YYYY-MM-DD"}]}}`, with ratios from the issuer's notices. A `BYMA backtest configuration incomplete` error lists every missing key at once: ask the user for them rather than guessing. Report the `ar_data_basis` metric's labels (declared / vendor / assumption).
 - `validation`: optional statistical validation after backtest completes. Omit to skip. Example:
