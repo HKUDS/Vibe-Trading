@@ -237,3 +237,9 @@ def test_only_unmetered_overruns_are_merely_logged(caplog, advisory, reason):
     lead_budget.RunAccounting._check_reservation(account, _reservation(advisory), _overrun())
     assert account._reason == reason
     assert ("exceeded its reservation" in caplog.text) is advisory
+
+
+def test_desk_model_rejects_a_malformed_effort():
+    with pytest.raises(ValueError, match="reasoning_effort"):
+        lead_budget.DeskModel(None, None, None, "lead", None, 1, None, None,
+                              evidence_label=None, input_calibration=None, reasoning_effort="low; rm")
