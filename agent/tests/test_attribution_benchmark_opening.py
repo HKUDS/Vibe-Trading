@@ -154,3 +154,20 @@ def test_brinson_benchmark_return_includes_the_opening_bar(
     assert brinson["active_return"] == pytest.approx(
         brinson["portfolio_return"] - expected, abs=1e-12
     )
+
+
+@pytest.mark.parametrize("warmup,last,active", [(100, 100, 0), (10, 100, 0), (10, 110, 0.025)])
+def test_brinson_uses_only_evaluated_bars(tmp_path, warmup, last, active):
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    times = pd.date_range("2026-01-05 09:30", periods=5, freq="5min", tz="Asia/Shanghai")
+    pd.DataFrame({"timestamp": times[1:4], "ret": 0}).to_csv(artifacts / "equity.csv", index=False)
+    pd.DataFrame({"timestamp": times[1:4], "AAA": .75, "BBB": .25}).to_csv(
+        artifacts / "positions.csv", index=False
+    )
+    for symbol, prices in (("AAA", [warmup, 100, 100, last, last]), ("BBB", [100] * 5)):
+        pd.DataFrame({"trade_date": times, "close": prices}).to_csv(
+            artifacts / f"ohlcv_{symbol}.csv", index=False
+        )
+    result = _build_attribution_payload(tmp_path)
+    assert result["brinson"]["active_return"] == pytest.approx(active)
