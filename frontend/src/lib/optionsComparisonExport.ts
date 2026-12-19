@@ -3,7 +3,7 @@ import type {
   OptionsStrategyCompareRequest,
   OptionsStrategyCompareResponse,
 } from "./options";
-import { assertFiniteNumbers, renderCsvRow } from "./exportUtils";
+import { assertFiniteNumberArray, assertFiniteNumberGrid, assertFiniteNumbers, renderCsvRow } from "./exportUtils";
 
 export const OPTIONS_STRATEGY_COMPARISON_FORMAT = "vibe-options-strategy-comparison-v1";
 
@@ -47,6 +47,7 @@ function resolvePair(
   const targetIndex = baselineIndex === 0 ? 1 : 0;
   const baseline = request.strategies[baselineIndex];
   const target = request.strategies[targetIndex];
+  if (baseline.name === target.name) throw new Error("comparison strategies must use distinct series names");
   if (context.target_key !== target.name) throw new Error("comparison target key does not match the request");
   if (
     result.comparison.baseline_index !== baselineIndex
@@ -68,6 +69,7 @@ function validateCurve(values: unknown, spotCount: number, name: string): void {
   if (!Array.isArray(values) || values.length !== spotCount) {
     throw new Error(`${name} expiry curve length differs from spot`);
   }
+  assertFiniteNumberArray(values, `${name} expiry curve`);
 }
 
 function validateScenarioRows(
@@ -83,6 +85,27 @@ function validateScenarioRows(
   ) {
     throw new Error(`${name} scenario grid dimensions differ from IV and spot`);
   }
+  assertFiniteNumberGrid(values, ivCount, spotCount, `${name} scenario grid`);
+}
+
+function validateSeriesMap(
+  values: unknown,
+  label: string,
+  requiredKeys: string[],
+  validate: (value: unknown, path: string) => void,
+): void {
+  if (!values || typeof values !== "object" || Array.isArray(values)) {
+    throw new Error(`${label} series are missing`);
+  }
+  const record = values as Record<string, unknown>;
+  for (const key of requiredKeys) {
+    if (!(key in record)) {
+      throw new Error(`${label} series for ${key} is missing`);
+    }
+  }
+  for (const [key, series] of Object.entries(record)) {
+    validate(series, `${label} ${key}`);
+  }
 }
 
 function validateComparison(
@@ -95,20 +118,29 @@ function validateComparison(
   assertFiniteNumbers(context.source_request, "source_request");
   const pair = resolvePair(request, result, context);
   const expiry = result.expiry_curve;
-  const baselineExpiry = expiry.pnl[pair.baselineName];
-  const targetExpiry = expiry.pnl[pair.targetName];
-  const deltaExpiry = expiry.delta_to_baseline[pair.targetName];
-  validateCurve(baselineExpiry, expiry.spot.length, "baseline");
-  validateCurve(targetExpiry, expiry.spot.length, "target");
-  validateCurve(deltaExpiry, expiry.spot.length, "delta_to_baseline");
+  if (!expiry) throw new Error("expiry curve data is missing");
+  if (!Array.isArray(expiry.spot)) throw new Error("expiry spot must be an array");
+  assertFiniteNumberArray(expiry.spot, "expiry spot");
+  const spotCount = expiry.spot.length;
+  validateSeriesMap(expiry.pnl, "expiry_curve pnl", [pair.baselineName, pair.targetName], (values, path) =>
+    validateCurve(values, spotCount, path));
+  validateSeriesMap(expiry.delta_to_baseline, "expiry_curve delta_to_baseline", [pair.targetName], (values, path) =>
+    validateCurve(values, spotCount, path));
 
   const scenario = result.scenario_grid;
-  if (scenario.spot.length !== expiry.spot.length || scenario.spot.some((spot, index) => spot !== expiry.spot[index])) {
+  if (!scenario) throw new Error("scenario grid data is missing");
+  if (!Array.isArray(scenario.iv_values)) throw new Error("scenario grid IV must be an array");
+  if (!Array.isArray(scenario.spot)) throw new Error("scenario grid spot must be an array");
+  assertFiniteNumberArray(scenario.iv_values, "scenario grid IV");
+  assertFiniteNumberArray(scenario.spot, "scenario grid spot");
+  if (scenario.spot.length !== spotCount || scenario.spot.some((spot, index) => spot !== expiry.spot[index])) {
     throw new Error("scenario grid and expiry curve must share one spot grid");
   }
-  validateScenarioRows(scenario.pnl[pair.baselineName], scenario.iv_values.length, scenario.spot.length, "baseline");
-  validateScenarioRows(scenario.pnl[pair.targetName], scenario.iv_values.length, scenario.spot.length, "target");
-  validateScenarioRows(scenario.delta_to_baseline[pair.targetName], scenario.iv_values.length, scenario.spot.length, "delta_to_baseline");
+  const ivCount = scenario.iv_values.length;
+  validateSeriesMap(scenario.pnl, "scenario_grid pnl", [pair.baselineName, pair.targetName], (values, path) =>
+    validateScenarioRows(values, ivCount, spotCount, path));
+  validateSeriesMap(scenario.delta_to_baseline, "scenario_grid delta_to_baseline", [pair.targetName], (values, path) =>
+    validateScenarioRows(values, ivCount, spotCount, path));
   return pair;
 }
 
