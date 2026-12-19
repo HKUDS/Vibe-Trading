@@ -281,16 +281,20 @@ def test_tws_rejects_sdk_with_shared_thread_loop(gateway, monkeypatch):
         local.get_positions(local.IBKRLocalConfig(account=gateway[0]))
 
 
-def test_ib3_disconnect_does_not_cancel_another_worker(monkeypatch):
+def test_disconnect_does_not_cancel_another_worker(monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
     sdk = pytest.importorskip("ib_async")
-    if sdk.__version_info__ < (3, 0):
-        pytest.skip("Only ib_async 3.x broadcasts normal disconnects")
+
+    def connect(ib, *args, **kwargs):
+        # Bypass only the socket handshake. Let each SDK perform its real
+        # disconnect, including the global error broadcast since ib_async 2.2.
+        ib.client.connState = ib.client.CONNECTED
+        ib.client._apiReady = True
+
     monkeypatch.setattr(local, "tcp_port_open", lambda *a: True)
-    monkeypatch.setattr(sdk.IB, "connect", lambda *a, **kw: None)
-    monkeypatch.setattr(sdk.IB, "disconnect", lambda ib: ib.wrapper.connectionClosed())
+    monkeypatch.setattr(sdk.IB, "connect", connect)
     pool = local._TwsPool()
     config = local.IBKRLocalConfig()
     ready = Event()
@@ -306,6 +310,8 @@ def test_ib3_disconnect_does_not_cancel_another_worker(monkeypatch):
     with ThreadPoolExecutor(max_workers=1) as executor:
         first = executor.submit(read)
         assert ready.wait(5)
-        pool.acquire(config)
+        second = pool.acquire(config)
+        assert second.isConnected()
         pool.release()
+        assert not second.isConnected()
         assert first.result(timeout=5)
