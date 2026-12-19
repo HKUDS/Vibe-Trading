@@ -274,4 +274,29 @@ describe("Compare page", () => {
     expect(cells.slice(0, 3)).toEqual(["P/L Ratio", "2.000", "1.000"]);
     expect(cells[3]).toContain("-1.000");
   });
+
+  it("translates metric rows when the UI language changes while Compare is open", async () => {
+    const i18n = (await import("@/i18n")).default;
+    apiMock.getRun.mockImplementation((runId: string) => Promise.resolve({
+      status: "success",
+      run_id: runId,
+      metrics: { total_return: 0.1, profit_loss_ratio: 2.0 },
+    }));
+    render(<Compare />);
+    expect(await screen.findByText("Total Return")).toBeInTheDocument();
+
+    const previous = i18n.language;
+    try {
+      await act(async () => {
+        await i18n.changeLanguage("zh-CN");
+      });
+      expect(await screen.findByText("总收益率")).toBeInTheDocument();
+      expect(screen.getByText("盈亏比")).toBeInTheDocument();
+      expect(screen.queryByText("Total Return")).not.toBeInTheDocument();
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage(previous);
+      });
+    }
+  });
 });
