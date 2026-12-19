@@ -113,10 +113,12 @@ def detect_source(code: str) -> str:
 
 
 def normalize_crypto_symbol(code: str) -> str:
-    """Normalize USDT spot aliases without changing the requested quote asset."""
+    """Normalize stablecoin spot aliases without changing the requested quote asset."""
     cleaned = code.strip().upper()
-    match = re.fullmatch(r"((?!\d+[-/]?USDT)[A-Z0-9]{2,})[-/]?USDT", cleaned)
-    return f"{match.group(1)}-USDT" if match else code
+    match = re.fullmatch(r"([A-Z0-9]+)[-/]?(USDT|USDC|BUSD)", cleaned)
+    if not match or match.group(1).isdigit():
+        return code
+    return f"{match.group(1)}-{match.group(2)}"
 
 
 def get_loader(source: str):
@@ -491,7 +493,13 @@ def _fetch_market_data_direct(
                     partial.pop(symbol)
                 record(rejected, serving_source, "adjustment_unsupported")
             for symbol in attempt_symbols:
-                if symbol not in partial and symbol not in rejected:
+                if market == "crypto" and symbol in partial:
+                    quote = getattr(partial[symbol], "attrs", {}).get("quote_currency")
+                    expected = loader_symbols[symbol].rpartition("-")[2]
+                    if quote and expected in {"USDC", "BUSD", "USDT"} and str(quote).upper() != expected:
+                        partial.pop(symbol)
+                        record([symbol], serving_source, "quote_currency_mismatch")
+                elif symbol not in partial and symbol not in rejected:
                     failure = getattr(loader, "fetch_errors", {}).get(loader_symbols[symbol], "no_data")
                     record([symbol], serving_source, failure)
             if not partial:

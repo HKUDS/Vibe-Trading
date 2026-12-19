@@ -18,8 +18,8 @@ class TestToYfinanceSymbolCrypto:
     def test_usdt_suffix_converted_to_usd(self) -> None:
         assert _to_yfinance_symbol("BTC-USDT") == "BTC-USD"
 
-    def test_usdc_suffix_converted_to_usd(self) -> None:
-        assert _to_yfinance_symbol("ETH-USDC") == "ETH-USD"
+    def test_usdc_never_substitutes_usd(self) -> None:
+        assert _to_yfinance_symbol("ETH-USDC") == "ETH-USDC"
 
     def test_lowercase_normalized(self) -> None:
         assert _to_yfinance_symbol("sol-usdt") == "SOL-USD"

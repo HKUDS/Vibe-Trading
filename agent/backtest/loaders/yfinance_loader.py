@@ -75,8 +75,6 @@ def _to_yfinance_symbol(code: str) -> str:
     # Crypto: BTC-USDT -> BTC-USD, ETH-USDT -> ETH-USD, etc.
     if upper.endswith("-USDT"):
         return upper[:-5] + "-USD"
-    if upper.endswith("-USDC"):
-        return upper[:-5] + "-USD"
     # India NSE/BSE (RELIANCE.NS, 500325.BO), Korea KRX (005930.KS,
     # 247540.KQ), Canada TSX/TSXV (TD.TO, PNG.V), and Vietnam HOSE (VIC.VN):
     # yfinance carries these suffixes as-is.
@@ -355,7 +353,8 @@ class DataLoader:
 
         symbol_groups: Dict[str, List[str]] = defaultdict(list)
         for code in codes:
-            symbol_groups[_to_yfinance_symbol(code)].append(code)
+            if not code.strip().upper().endswith("USDC"):
+                symbol_groups[_to_yfinance_symbol(code)].append(code)
 
         # yf.download replaces null volume with zero before returning its
         # DataFrame. Use the shared raw Yahoo chart reader for HK minutes.

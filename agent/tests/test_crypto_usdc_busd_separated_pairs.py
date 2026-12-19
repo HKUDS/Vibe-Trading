@@ -47,3 +47,42 @@ def test_non_crypto_symbols_keep_their_market(code: str, market: str) -> None:
 @pytest.mark.parametrize("code", ["000001-USDC", "000001/BUSD"])
 def test_digit_only_base_is_not_crypto(code: str) -> None:
     assert _detect_market(code) != "crypto"
+
+
+@pytest.mark.parametrize("quote", [None, "USDC", "USD"])
+def test_usdc_cache_hit_preserves_key_and_quote(monkeypatch, quote):
+    import pandas as pd
+    from backtest.loaders import okx
+    from src.market_data import fetch_market_data
+
+    day = "2025-06-09"
+    bar = pd.DataFrame({"close": [100.]}, index=pd.to_datetime([day]))
+    if quote:
+        bar.attrs["quote_currency"] = quote
+    monkeypatch.setattr(okx, "_okx_session", lambda: None)
+
+    def cached(**kwargs):
+        assert kwargs["symbol"] == "BTC-USDC"
+        return bar
+
+    monkeypatch.setattr(okx, "cached_loader_fetch", cached)
+    result = fetch_market_data(
+        codes=["BTC/USDC"], start_date=day, end_date=day,
+        source="okx", loader_resolver=lambda _: okx.DataLoader,
+        max_fallback_attempts=1, include_provenance=True,
+    )
+    if quote == "USD":
+        assert "BTC/USDC" in result["_unresolved"]
+        assert "BTC/USDC" not in result
+        return
+    assert not result.get("_unresolved")
+    assert result["BTC/USDC"][0]["close"] == 100
+    assert "BTC-USDC" not in result
+
+
+def test_usdc_history_does_not_plan_a_usd_proxy():
+    from src.data_gateway.history_router import candidates
+
+    assert not candidates("BTC-USDC", "1D", "yfinance")
+    assert "yfinance" not in candidates("BTC/USDC", "1D")
+    assert "okx" in candidates("BTC-USDC", "1D")

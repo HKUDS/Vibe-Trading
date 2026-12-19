@@ -105,6 +105,7 @@ def candidates(symbol, interval, source="auto"):
         item
         for item in order
         if item != "local"
+        and not (item == "yfinance" and symbol.upper().endswith("USDC"))
         and item in profiles
         and (profiles[item]["intervals"] is None or interval in profiles[item]["intervals"])
     ]
