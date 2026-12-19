@@ -127,6 +127,24 @@ class ToolExecution:
         """
         # Keep the explicit resolver’s provider call ID when moving it ahead of the read.
         tool_calls = list(tool_calls)
+        # A question pauses the turn; calls after it in the batch wait for the answer.
+        if self.delivery.waiting_user is not None:
+            waiting = json.dumps(
+                {
+                    "status": "error",
+                    "skipped": True,
+                    "error_code": "waiting_user",
+                    "message": (
+                        "Not run: an earlier call in this batch asked the user a question. "
+                        "Call it again after the answer."
+                    ),
+                }
+            )
+            for tc in tool_calls:
+                self.delivery.deliver_blocked_call(
+                    tc, waiting, context, messages, trace, iteration
+                )
+            return False, ""
         window = self.env.data_window
         if window is not None:
             for index, tc in enumerate(tool_calls):
