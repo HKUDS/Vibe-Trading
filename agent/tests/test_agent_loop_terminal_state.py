@@ -473,3 +473,58 @@ def test_empty_reply_on_forced_last_iteration_gets_the_final_answer_retry(tmp_pa
 
     assert result["status"] == "success"
     assert "Final answer after the nudge." in result["content"]
+
+
+class _StubLLMAskThenWrite:
+    """Asks the user a question and writes a file in the same batch."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def stream_chat(
+        self, messages: list[dict[str, Any]], tools: list[Any] | None = None, **_: Any
+    ) -> _StubLLMResponse:
+        self.calls += 1
+        response = _StubLLMResponse()
+        if self.calls == 1:
+            response.has_tool_calls = True
+            response.tool_calls = [
+                SimpleNamespace(
+                    id="ask",
+                    name="ask_user",
+                    arguments={
+                        "prompt": "Overwrite report.md or keep it?",
+                        "options": ["Overwrite", "Keep"],
+                    },
+                ),
+                SimpleNamespace(
+                    id="write",
+                    name="write_file",
+                    arguments={"path": "report.md", "content": "OVERWRITTEN"},
+                ),
+            ]
+        else:
+            response.content = "done"
+        return response
+
+    def chat(self, messages: list[dict[str, Any]], **_: Any) -> _StubLLMResponse:
+        return _StubLLMResponse()
+
+
+def test_calls_after_ask_user_in_the_same_batch_wait_for_the_answer(
+    tmp_path: Path,
+) -> None:
+    """A write batched after a question must not run before the user answers."""
+    run_dir = tmp_path / "run"
+    agent = _build_agent(_StubLLMAskThenWrite(), max_iter=3, tmp_run_dir=run_dir)
+
+    result = agent.run(user_message="Update report.md if needed")
+
+    assert result["status"] == "waiting_user"
+    assert not (Path(result["run_dir"]) / "report.md").exists()
+    write_results = [
+        json.loads(message["content"])
+        for message in agent._conversation.delta
+        if message.get("role") == "tool" and message.get("tool_call_id") == "write"
+    ]
+    assert write_results and write_results[0]["skipped"] is True
