@@ -642,7 +642,8 @@ def calc_metrics(
         if not np.isfinite(tracking_error):
             tracking_error = 0.0
         bench_var = float(aligned_bench.var()) if len(aligned_bench) > 1 else 0.0
-        if returns_finite and bench_var > 0:
+        # Variance is squared dispersion. Constant growth can leave rounding noise.
+        if returns_finite and bench_var > _DEGENERATE_DISPERSION_ATOL**2:
             covariance = float(port_ret.cov(aligned_bench))
             bench_beta = covariance / bench_var
             if not np.isfinite(bench_beta):
