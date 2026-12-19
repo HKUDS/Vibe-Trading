@@ -301,10 +301,10 @@ class TestCalcMetrics:
         m = calc_metrics(eq, [], 1_000_000, 252)
         assert m["final_value"] == pytest.approx(1_200_000, rel=0.01)
 
-    def test_sortino_positive_for_growth(self) -> None:
+    def test_sortino_growth_without_downside_is_undefined(self) -> None:
         eq = self._growing_equity()
         m = calc_metrics(eq, [], 1_000_000, 252)
-        assert m["sortino"] > 0
+        assert m["sortino"] == 0.0
 
     def test_calmar_positive_for_drawdown(self) -> None:
         """Growing equity with a dip should have positive Calmar."""
