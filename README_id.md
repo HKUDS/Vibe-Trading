@@ -478,10 +478,24 @@ Vibe-Trading adalah bagian dari ekosistem agent **[HKUDS](https://github.com/HKU
 
 ## 🗺 Peta jalan
 
-| Tersedia di v0.1.21 | Prioritas berikutnya |
-|---|---|
-| Susun tim di Desk, lanjutkan percakapan selama uji balik dan terima notifikasi. | Permudah pengaturan awal dan perjelas progres tugas. |
-| Uji peringkat Alpha Zoo di Backtest V2, bandingkan eksekusi di Paper dan pantau akun Shadow. | Periksa biaya, keselarasan tolok ukur dan perbandingan portofolio berdasarkan laporan pengguna. |
+### Semester pertama 2027 · Draf
+
+**Dari agen keuangan ke ruang kerja investasi**　Individu dan tim dapat memantau pasar, melakukan riset, melacak posisi dan bertransaksi di satu tempat.
+
+Kotak berwarna menunjukkan bulan prioritas. Target dapat berubah.
+
+| Bidang | Jan | Feb | Mar | Apr | Mei | Jun |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|
+| **Ruang kerja keuangan**<br>Atur panel harga, posisi dan riset. Pilih grafik agar agen menganalisisnya sesuai konteks. | 🟧 | 🟧 | 🟧 |  |  |  |
+| **Agen pribadi**<br>Ingat preferensi dan keputusan investasi, pantau posisi dan tandai keputusan yang perlu ditinjau saat terjadi peristiwa penting. |  | 🟧 | 🟧 | 🟧 |  |  |
+| **Aplikasi terhubung**<br>Mulai riset di komputer dan baca hasilnya di ponsel. Buka notifikasi untuk melanjutkan pertanyaan dalam tugas yang sama. |  |  | 🟧 | 🟧 | 🟧 | 🟧 |
+| **Kolaborasi tim**<br>Sunting riset bersama, beri catatan pada bukti dan lacak versi. Bagikan hasil dengan akun dan izin transaksi yang terpisah. |  |  |  | 🟧 | 🟧 | 🟧 |
+| **Data keuangan terbuka**<br>Periksa silang harga gratis dan laporan keuangan publik. Targetnya adalah akurasi dan kecepatan layanan berbayar dengan kebutuhan berlangganan seminimal mungkin. | 🟩 | 🟩 | 🟩 | 🟩 | 🟩 | 🟩 |
+| **Suara waktu nyata**<br>Buka grafik, periksa posisi atau buat pesanan dengan suara. Sela atau koreksi kapan saja. Agen meminta klarifikasi jika perlu dan hanya menjalankan transaksi riil sesuai izin dan batas risiko. | 🟩 | 🟩 | 🟩 | 🟩 | 🟩 | 🟩 |
+
+- **Akhir Februari · Pratinjau ruang kerja**　Atur tata letak, buka grafik dengan suara dan tanyakan harga yang dipilih.
+- **Akhir April · Agen pribadi lintas perangkat**　Pantau daftar saham dan lanjutkan pertanyaan dari notifikasi ponsel.
+- **Akhir Juni · Pratinjau kolaborasi tim**　Tinjau laporan bersama dan kelola akun serta izin transaksi masing-masing.
 
 ## Sitasi
 
@@ -501,7 +515,13 @@ Jika Anda menggunakan Vibe-Trading dalam riset, harap kutip laporan teknis ini.
 
 ## Cara berkontribusi
 
-**Masa penataan selesai. Kami kembali menerima PR eksternal.** Kami memprioritaskan perbaikan bug, sumber data, kompatibilitas dan kinerja. Untuk fitur baru, buka isu terlebih dahulu dan tunggu label `accepted` dari @warren618.
+**Masa penataan selesai. Kami kembali menerima PR eksternal.** Terima kasih kepada semua yang melaporkan dan memperbaiki bug.
+
+**Perbaikan bug menjadi prioritas.** Kirim PR langsung tanpa persetujuan awal. Fokus pada satu masalah, sertakan langkah reproduksi dan uji regresi. Issue yang dapat direproduksi juga membantu meski belum ada solusi.
+
+Kami juga menerima perbaikan sumber data yang ada, kompatibilitas dan kinerja. Bandingkan kinerja sebelum dan sesudah dalam kondisi yang sama.
+
+**Fitur baru hanya diterima dalam enam bidang peta jalan di atas.** Buka issue berisi kasus penggunaan dan cakupan. Tunggu hingga @warren618 menyetujui arah dan memberi label `accepted` sebelum mulai. Aturan ini juga berlaku untuk pasar, broker, faktor dan sumber data baru.
 
 [Panduan kontribusi](CONTRIBUTING.md) · [Laporkan masalah](https://github.com/HKUDS/Vibe-Trading/issues/new/choose)
 

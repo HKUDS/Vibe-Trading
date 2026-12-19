@@ -12,17 +12,25 @@ and feature requests, use the GitHub issue templates.
 
 ## The cleanup is complete
 
-Thank you to everyone who helped during the cleanup. I
-([@warren618](https://github.com/warren618)) welcome external pull requests
-again. I prioritize bug fixes, repairs to existing data sources, compatibility
-fixes and measured performance improvements.
+I ([@warren618](https://github.com/warren618)) welcome external pull requests
+again. Thank you to everyone who helped find and fix bugs during the cleanup.
 
-For a fix, open a focused PR with reproduction steps and a regression test.
-For a performance change, include before and after measurements on the same
-workload. Link any related issue.
+**Bug fixes come first.** You can submit a fix directly without opening an
+issue or waiting for approval. Please focus on one problem, include steps to
+reproduce it and add a regression test. Link any related issue. A reproducible
+bug report is valuable even if you don't have a fix.
 
-For a new feature, including a new market, connector, factor or data source,
-[open an issue](https://github.com/HKUDS/Vibe-Trading/issues/new/choose)
+I also welcome repairs to existing data sources, compatibility fixes and
+performance improvements. For performance changes, include before and after
+measurements on the same workload.
+
+**I only accept new features in the six areas of the [2027 H1 roadmap](guides/project.md#-roadmap).**
+These are Workspace, Personal Agent, Connected Apps, Team Mode, Open Financial
+Data and Real-time Voice. This restriction applies to new features, including
+new markets, brokers, connectors, factors and data sources. Bug fixes are
+welcome throughout the project.
+
+[Open an issue](https://github.com/HKUDS/Vibe-Trading/issues/new/choose)
 first. Describe the use case and proposed scope. Wait for me to confirm the
 direction and mark the issue `accepted` before starting implementation.
 Keep the PR within that agreed scope.

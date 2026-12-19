@@ -33,10 +33,24 @@ Vibe-Trading is part of the **[HKUDS](https://github.com/HKUDS)** agent ecosyste
 
 ## 🗺 Roadmap
 
-| Now in v0.1.21 | Next priorities |
-|---|---|
-| Build a research team in Desk, run backtests while chatting and receive notifications. | Improve setup and make task progress easier to follow. |
-| Test Alpha Zoo rankings in Backtest V2, compare fills in Paper and track a Shadow account. | Verify trade costs, benchmark alignment and portfolio comparisons against reported cases. |
+### H1 2027 · Draft
+
+**From a financial agent to an investment workspace**　Individuals and teams can follow markets, research investments, track positions and trade in one place.
+
+Colored squares show when work takes priority. Milestones may change.
+
+| Product area | Jan | Feb | Mar | Apr | May | Jun |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|
+| **Workspace**<br>Arrange quotes, positions and research panels. Select a chart to give the agent context for your question. | 🟧 | 🟧 | 🟧 |  |  |  |
+| **Personal Agent**<br>Remember preferences and past decisions, monitor holdings and flag assumptions worth revisiting after major events. |  | 🟧 | 🟧 | 🟧 |  |  |
+| **Connected Apps**<br>Start research on a computer and read results on a phone. Open a notification to ask a follow-up in the same task. |  |  | 🟧 | 🟧 | 🟧 | 🟧 |
+| **Team Mode**<br>Edit research together, annotate evidence and track revisions. Share findings while keeping accounts and trading permissions separate. |  |  |  | 🟧 | 🟧 | 🟧 |
+| **Open Financial Data**<br>Cross-check free quotes and public filings. Aim for the accuracy and timeliness of paid feeds without requiring subscriptions where possible. | 🟩 | 🟩 | 🟩 | 🟩 | 🟩 | 🟩 |
+| **Real-time Voice**<br>Ask for charts, check positions or place orders. Interrupt or correct a request at any time. The agent clarifies ambiguous instructions and keeps live trades within authorized risk limits. | 🟩 | 🟩 | 🟩 | 🟩 | 🟩 | 🟩 |
+
+- **End of February · Workspace preview**　Customize the layout, call up a chart by voice and ask about selected prices.
+- **End of April · Personal Agent across devices**　Follow a watchlist and ask follow-up questions from a phone alert.
+- **End of June · Team preview**　Review a report together while each person controls their own accounts and trading permissions.
 
 ### Release history and current capabilities
 
@@ -54,13 +68,19 @@ Vibe-Trading is part of the **[HKUDS](https://github.com/HKUDS)** agent ecosyste
 | **Strategy Development Manager** | Register papers / broker research as factors & strategies with a persistent store + automated IC/Sharpe decay lifecycle | **Shipped 0.1.11**; merged into [research projects](research.md#research-projects) (#2518): factors and strategies are project ideas, and the workflow is the `research-projects` skill |
 | **Correlation Regime** | Edge-density + hysteresis regime timeline layered on `/correlation` — spot when markets fuse into one bloc | **Shipped 0.1.12** |
 | **Research Delivery** | Scheduled briefs and live research sessions through Slack / Telegram / email-style IM channels | Scheduler + IM Runtime Shipped |
-| **Community** | External pull requests and feedback | Reopened after v0.1.21. New features need an accepted issue. |
+| **Community** | External pull requests and feedback | Reopened after v0.1.21. New features must fit one of the six roadmap areas and have an issue marked `accepted`. |
 
 ---
 
 ## Contributing
 
-**The cleanup is complete. External pull requests are welcome again.** We prioritize bug fixes, data source repairs, compatibility and performance. For new features, open an issue first and wait for @warren618 to mark it `accepted`.
+**The cleanup is complete. External pull requests are welcome again.** Thanks to everyone who reports and fixes bugs.
+
+**Bug fixes come first.** Submit a focused PR directly without prior approval. Include reproduction steps and a regression test. A reproducible issue helps even if you have no fix yet.
+
+We also welcome repairs to existing data sources, compatibility fixes and performance improvements. Measure performance before and after on the same workload.
+
+**We only accept new features in the six roadmap areas above.** Open an issue with the use case and scope. Wait for @warren618 to confirm the direction and mark it `accepted` before starting work. This also applies to new markets, brokers, factors and data sources.
 
 [Contributing guide](../CONTRIBUTING.md) · [Report an issue](https://github.com/HKUDS/Vibe-Trading/issues/new/choose)
 
