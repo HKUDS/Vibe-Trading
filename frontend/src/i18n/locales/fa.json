@@ -2492,6 +2492,7 @@
     "volatility": "نوسان",
     "winRate": "نرخ برد",
     "profitFactor": "فاکتور سود",
+    "profitLossRatio": "نسبت سود به زیان",
     "trades": "معاملات",
     "maxConsecLosses": "حداکثر زیان‌های پیاپی",
     "avgHoldingPeriod": "میانگین دوره نگهداری",

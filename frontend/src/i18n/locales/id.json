@@ -2492,6 +2492,7 @@
     "volatility": "Volatilitas",
     "winRate": "Win Rate",
     "profitFactor": "Profit Factor",
+    "profitLossRatio": "Rasio untung/rugi",
     "trades": "Trade",
     "maxConsecLosses": "Maks. Kerugian Beruntun",
     "avgHoldingPeriod": "Rata-rata Periode Holding",

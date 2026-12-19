@@ -2492,6 +2492,7 @@
     "volatility": "Volatility",
     "winRate": "Win Rate",
     "profitFactor": "Profit Factor",
+    "profitLossRatio": "P/L Ratio",
     "trades": "Trades",
     "maxConsecLosses": "Max Consec. Losses",
     "avgHoldingPeriod": "Avg Holding Period",

@@ -2454,6 +2454,7 @@
     "volatility": "Oynaklık",
     "winRate": "Kazanma oranı",
     "profitFactor": "Kâr faktörü",
+    "profitLossRatio": "Kâr/Zarar Oranı",
     "trades": "İşlemler",
     "maxConsecLosses": "En fazla ardışık zarar",
     "avgHoldingPeriod": "Ortalama elde tutma süresi",

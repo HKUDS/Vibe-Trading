@@ -2486,6 +2486,7 @@
     "volatility": "ボラティリティ",
     "winRate": "勝率",
     "profitFactor": "プロフィットファクター",
+    "profitLossRatio": "損益比",
     "trades": "トレード数",
     "maxConsecLosses": "最大連続損失",
     "avgHoldingPeriod": "平均保有期間",
