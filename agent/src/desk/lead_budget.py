@@ -625,7 +625,11 @@ class DeskModel:
         input_reservation_margin: float = 0,
         provider: Callable[..., ChatLLM] = ChatLLM,
         max_retries: int = 0,
+        reasoning_effort: str | None = None,
     ) -> None:
+        if reasoning_effort is not None and not (isinstance(reasoning_effort, str) and reasoning_effort.isalpha()):
+            raise ValueError("Desk reasoning_effort must be null or an effort name such as low")
+        self._reasoning_effort = reasoning_effort
         self._caps = get_provider_capabilities(snapshot.provider, snapshot.model)
         if not self._caps.desk_output_cap:
             raise ValueError("Desk requires a provider with a supported output-token ceiling")
@@ -671,7 +675,8 @@ class DeskModel:
         self.finish_reason: str | None = None
         self.model_name = snapshot.model
         self.runtime_snapshot = LLMRuntimeSnapshot(
-            snapshot.provider, snapshot.model, snapshot.options.langchain_reasoning_effort,
+            snapshot.provider, snapshot.model,
+            self._reasoning_effort or snapshot.options.langchain_reasoning_effort,
         )
 
     def _soft_state(self) -> tuple[bool, bool]:
@@ -935,6 +940,9 @@ class DeskModel:
             snapshot = self._snapshot
             if self._caps.openrouter_reasoning_body or _sends_top_level_reasoning_effort(self._caps, snapshot.model, snapshot.base_url):
                 updates["langchain_reasoning_effort"] = "low"
+        if self._reasoning_effort is not None:
+            # Hidden reasoning shares the output cap; an explicit Desk effort overrides the global one for every request.
+            updates["langchain_reasoning_effort"] = self._reasoning_effort
         options = self._snapshot.options.model_copy(update=updates)
 
         request = None
