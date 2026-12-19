@@ -2492,6 +2492,7 @@
     "volatility": "Volatilität",
     "winRate": "Trefferquote",
     "profitFactor": "Gewinnfaktor",
+    "profitLossRatio": "Gewinn-/Verlust-Verhältnis",
     "trades": "Trades",
     "maxConsecLosses": "Max. aufeinanderfolgende Verluste",
     "avgHoldingPeriod": "Ø Halteperiode",
