@@ -589,9 +589,9 @@ class _TwsPool:
                 "Open TWS or IB Gateway, log in, and enable API socket clients."
             )
         module = _require_ib_async()
-        # ib_async 3.x broadcasts even a normal disconnect to every blocking
+        # ib_async 2.2+ broadcasts even a normal disconnect to every blocking
         # request. Keep the entire outer session exclusive through disconnect.
-        self._local.exclusive = getattr(module, "__version_info__", ()) >= (3, 0)
+        self._local.exclusive = getattr(module, "__version_info__", ()) >= (2, 2)
         if self._local.exclusive and not self._lock.acquire(timeout=config.timeout):
             raise IBKRConnectionError("Another IBKR read is still active. Retry when it finishes.")
         try:
