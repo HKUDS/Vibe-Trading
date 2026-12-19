@@ -97,12 +97,12 @@ const METRIC_ALIASES: Record<string, string> = {
   risk_xray_annualized_vol: "volatility",
 };
 
-function resolveMetric(metrics: Record<string, number> | null, key: string): number | undefined {
+function resolveMetric(metrics: Record<string, number | null | undefined> | null, key: string): number | undefined {
   if (!metrics) return undefined;
-  if (metrics[key] !== undefined) return metrics[key];
+  if (metrics[key] !== undefined) return metrics[key] ?? undefined;
   // Check if any alias maps to this key
   for (const [alias, canonical] of Object.entries(METRIC_ALIASES)) {
-    if (canonical === key && metrics[alias] !== undefined) return metrics[alias];
+    if (canonical === key && metrics[alias] !== undefined) return metrics[alias] ?? undefined;
   }
   return undefined;
 }

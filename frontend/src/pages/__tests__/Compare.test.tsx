@@ -147,6 +147,65 @@ describe("Compare page", () => {
     }
   });
 
+  it.each([
+    {
+      name: "explicit null alias",
+      leftMetrics: { total_return: 0.1, annual_return: null },
+      rightMetrics: { total_return: 0.1, annual_return: 0.04 },
+      value: "—",
+      delta: "—",
+      verdict: null,
+    },
+    {
+      name: "explicit null canonical key",
+      leftMetrics: { total_return: 0.1, annualized_return: null },
+      rightMetrics: { total_return: 0.1, annualized_return: 0.04 },
+      value: "—",
+      delta: "—",
+      verdict: null,
+    },
+    {
+      name: "missing key",
+      leftMetrics: { total_return: 0.1 },
+      rightMetrics: { total_return: 0.1, annual_return: 0.04 },
+      value: "—",
+      delta: "—",
+      verdict: null,
+    },
+    {
+      name: "numeric zero alias",
+      leftMetrics: { total_return: 0.1, annual_return: 0 },
+      rightMetrics: { total_return: 0.1, annual_return: 0.04 },
+      value: "0.00%",
+      delta: "+4.00%",
+      verdict: "Better:",
+    },
+  ])("treats an annualized return of $name correctly", async ({ leftMetrics, rightMetrics, value, delta, verdict }) => {
+    apiMock.getRun.mockImplementation((runId: string) => Promise.resolve({
+      status: "success",
+      run_id: runId,
+      metrics: runId === "right" ? rightMetrics : leftMetrics,
+    }));
+
+    render(<Compare />);
+    const row = (await screen.findByText("Annualized Return")).closest("tr");
+    expect(row).not.toBeNull();
+
+    const cells = Array.from(row!.querySelectorAll("td")).map((cell) => cell.textContent);
+    expect(cells[0]).toBe("Annualized Return");
+    expect(cells[1]).toBe(value);
+    expect(cells[2]).toBe("4.00%");
+    if (verdict) {
+      expect(cells[3]).toContain(delta);
+      expect(cells[3]).toContain(verdict);
+    } else {
+      expect(cells[3]).toBe(delta);
+      expect(row!.querySelector(".sr-only")).toBeNull();
+      expect(row!.textContent).not.toContain("0.00%");
+      expect(row!.textContent).not.toContain("+4.00%");
+    }
+  });
+
   it("localizes the title and gives metric deltas non-color verdicts", async () => {
     apiMock.getRun.mockImplementation((runId: string) => Promise.resolve({
       status: "success",
