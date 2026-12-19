@@ -119,15 +119,19 @@ def test_mask_is_rejected_with_hold_mode() -> None:
         )
 
 
-def test_monthly_alias_executes_first_trading_bar_of_each_month() -> None:
-    dates = pd.DatetimeIndex(
-        [
-            pd.Timestamp("2026-01-30"),
-            pd.Timestamp("2026-02-02"),
-            pd.Timestamp("2026-02-03"),
-        ]
-    )
-    engine = _MaskEngine(rebalance_mask="MS")
+@pytest.mark.parametrize(
+    ("alias", "dates"),
+    [
+        ("MS", pd.bdate_range("2026-01-30", periods=3)),
+        ("MS", pd.date_range("2026-01-30", periods=3, freq="W-FRI")),
+        ("QS", pd.date_range("2026-03-27", periods=3, freq="W-FRI")),
+    ],
+)
+def test_calendar_alias_executes_first_trading_bar_of_each_period(
+    alias: str,
+    dates: pd.DatetimeIndex,
+) -> None:
+    engine = _MaskEngine(rebalance_mask=alias)
 
     _run_masked(engine, [0.2, 0.8, 0.2], dates=dates)
 
