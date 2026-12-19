@@ -101,9 +101,9 @@ def _validate_model_configuration() -> ProviderConfig:
             "desk_model_configuration_invalid", "Check the model provider configuration in Settings.",
         ) from exc
 
-    from .lead_budget import _BOUNDED_BACKENDS, _UNBOUNDED_PROVIDERS
+    from .lead_budget import desk_capabilities
 
-    if snapshot.backend not in _BOUNDED_BACKENDS or snapshot.provider in _UNBOUNDED_PROVIDERS:
+    if not desk_capabilities(snapshot).desk_output_cap:
         raise DeskModelConfigurationError(
             "desk_model_provider_unsupported", "Select a provider that supports Desk's output-token limits in Settings.",
         )

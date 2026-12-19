@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from collections.abc import Callable
 from copy import deepcopy
+import logging
 from dataclasses import dataclass, replace
 from math import ceil, inf
 from threading import Condition
@@ -15,7 +16,7 @@ from src.kernel.contracts import LLMResponse, LLMRuntimeSnapshot
 from src.product.tool_policy import ToolPolicy
 from src.providers.adapters.reasoning import _sends_top_level_reasoning_effort
 from src.providers.chat import ChatLLM
-from src.providers.registry import get_provider_capabilities
+from src.providers.registry import ProviderCapabilities, get_provider_capabilities
 from src.providers.response import ProviderStreamError
 from src.providers.settings import ProviderConfig
 from src.session.context_budget import estimate_tokens
@@ -27,8 +28,12 @@ from .evidence_capture import evidence_messages
 from .lead_receipts import _measured_usage
 from .model_client import _InputCalibration, _submit_bounded_chat
 
-_BOUNDED_BACKENDS = frozenset({"openai_compatible", "anthropic", "deepseek"})
-_UNBOUNDED_PROVIDERS = frozenset({"openai_codex", "copilot", "claude_cli"})
+_LOG = logging.getLogger(__name__)
+
+
+def desk_capabilities(snapshot: ProviderConfig) -> ProviderCapabilities:
+    """The provider's declared Desk facts: whether output can be capped and whether usage is exact."""
+    return get_provider_capabilities(snapshot.provider, snapshot.model)
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,6 +68,8 @@ class _Reservation:
     request_bytes: int
     input_upper_bound: int
     calibration_id: str | None
+    # Set for providers without exact usage metering: an overrun is logged instead of stopping the run.
+    advisory: bool = False
 
     @property
     def soft_tokens(self) -> int:
@@ -372,6 +379,7 @@ class RunAccounting:
     def begin_request(
         self, *, report: bool, input_tokens: int, output_tokens: int, request_bytes: int,
         calibration: _InputCalibration, owner: str = "lead", coordinate: bool = False,
+        advisory: bool = False,
     ) -> _Reservation | None:
         """Reserve the serialized request and a slot before transport.
 
@@ -383,6 +391,7 @@ class RunAccounting:
             calibration: Overhead and identity for the deployment's input bound.
             owner: Lead or child attempt charged for this request.
             coordinate: Whether this turn spends the lead's required dispatch reserve.
+            advisory: Record an overrun of this reservation as a warning instead of stopping the run.
 
         Returns:
             Durable reservation, or None when the serialized request cannot fit.
@@ -401,7 +410,7 @@ class RunAccounting:
                 return None
             request = _Reservation(
                 uuid4().hex, owner, input_tokens, output_tokens, phase,
-                request_bytes, input_upper_bound, calibration.calibration_id,
+                request_bytes, input_upper_bound, calibration.calibration_id, advisory,
             )
             self._pending[request.request_id] = request
             if owner != "lead":
@@ -475,8 +484,7 @@ class RunAccounting:
                 self._totals.update({name: measured.get(name, 0) for name in (
                     "input_tokens", "output_tokens", "total_tokens", "cache_read_tokens", "cache_creation_tokens",
                 )})
-                if self._exceeds_reservation(request, measured):
-                    self._reason = "Provider usage exceeded the Desk request reservation"
+                self._check_reservation(request, measured)
             elif not no_response:
                 self._totals["unavailable_requests"] += 1
                 self._totals["unknown_tokens"] += tokens
@@ -506,8 +514,7 @@ class RunAccounting:
             self._coordination_spent += delta
         if old_child_reserve is not None:
             self._child_reserves[request.owner] = max(0, old_child_reserve - delta)
-        if self._exceeds_reservation(request, measured):
-            self._reason = "Provider usage exceeded the Desk request reservation"
+        self._check_reservation(request, measured)
         if self._charged_tokens() >= self.ceiling:
             self._reason = "Desk run reached the actual token limit"
         receipt = {"token_source": "provider", "charged_tokens": actual, **measured}
@@ -527,6 +534,18 @@ class RunAccounting:
             self._reason = old_reason
             raise
         return receipt
+
+    def _check_reservation(self, request: _Reservation, measured: dict) -> None:
+        if not self._exceeds_reservation(request, measured):
+            return
+        if request.advisory:
+            _LOG.warning(
+                "Desk request %s for %s exceeded its reservation: input %s > %s or output %s > %s",
+                request.request_id, request.owner, measured["input_tokens"], request.input_upper_bound,
+                measured["output_tokens"], request.output_tokens,
+            )
+            return
+        self._reason = "Provider usage exceeded the Desk request reservation"
 
     @staticmethod
     def _exceeds_reservation(request: _Reservation, measured: dict) -> bool:
@@ -611,8 +630,12 @@ class DeskModel:
         input_reservation_margin: float = 0,
         provider: Callable[..., ChatLLM] = ChatLLM,
         max_retries: int = 0,
+        reasoning_effort: str | None = None,
     ) -> None:
-        if snapshot.backend not in _BOUNDED_BACKENDS or snapshot.provider in _UNBOUNDED_PROVIDERS:
+        if reasoning_effort is not None and not (isinstance(reasoning_effort, str) and reasoning_effort.isalpha()):
+            raise ValueError("Desk reasoning_effort must be null or an effort name such as low")
+        self._reasoning_effort = reasoning_effort
+        if not desk_capabilities(snapshot).desk_output_cap:
             raise ValueError("Desk requires a provider with a supported output-token ceiling")
         if type(max_retries) is not int or max_retries < 0:
             raise ValueError("Desk max_retries must be a nonnegative integer")
@@ -921,6 +944,9 @@ class DeskModel:
             caps = get_provider_capabilities(snapshot.provider, snapshot.model)
             if caps.openrouter_reasoning_body or _sends_top_level_reasoning_effort(caps, snapshot.model, snapshot.base_url):
                 updates["langchain_reasoning_effort"] = "low"
+        if self._reasoning_effort is not None:
+            # Hidden reasoning shares the output cap; an explicit Desk effort overrides the global one for every request.
+            updates["langchain_reasoning_effort"] = self._reasoning_effort
         options = self._snapshot.options.model_copy(update=updates)
 
         request = None
@@ -932,7 +958,7 @@ class DeskModel:
             if not self._stop.is_set():
                 request = self._account.begin_request(
                     **offer, output_tokens=output_tokens, request_bytes=request_bytes,
-                    calibration=self._input_calibration,
+                    calibration=self._input_calibration, advisory=not desk_capabilities(self._snapshot).metered_usage,
                 )
             if request is None:
                 capacity = self._account._output_capacity(request_bytes + self._input_calibration.overhead, self._owner)

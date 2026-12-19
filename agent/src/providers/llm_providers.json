@@ -122,7 +122,8 @@
       "openai-codex/gpt-6-sol",
       "openai-codex/gpt-6-astra",
       "openai-codex/gpt-6-luna"
-    ]
+    ],
+    "capabilities": {"desk_output_cap": false}
   },
   {
     "name": "deepseek",
@@ -563,7 +564,8 @@
     "backend": "copilot",
     "aliases": [
       "github-copilot"
-    ]
+    ],
+    "capabilities": {"desk_output_cap": false}
   },
   {
     "name": "claude-cli",
@@ -583,6 +585,7 @@
       "max"
     ],
     "backend": "claude_cli",
-    "automatic_model_list": true
+    "automatic_model_list": true,
+    "capabilities": {"metered_usage": false}
   }
 ]

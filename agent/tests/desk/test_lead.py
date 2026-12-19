@@ -2630,3 +2630,24 @@ def test_node_override_controls_transport(sandbox, monkeypatch, tokens, expected
     view = _await_finish(sandbox, run_id)
     assert view.subtasks
     assert len(calls) == expected_calls
+
+
+@pytest.mark.parametrize("backend", ["claude_cli", "openai_compatible"])
+@pytest.mark.parametrize(("configured", "env", "expected"), [
+    ("low", "", "low"), (None, "", "global"), (None, "High", "high"), ("low", "medium", "medium"),
+])
+def test_desk_requests_use_the_configured_effort(sandbox, monkeypatch, backend, configured, env, expected):
+    import yaml
+    assert yaml.safe_load(lead._LEAD_CONFIG.read_text(encoding="utf-8"))["reasoning_effort"] is None
+    load = yaml.safe_load
+    monkeypatch.setattr(lead.yaml, "safe_load", lambda text: {**load(text), "reasoning_effort": configured})
+    real_env = lead.get_env_value
+    monkeypatch.setattr(lead, "get_env_value", lambda key: env if key == "VIBE_TRADING_DESK_REASONING_EFFORT" else real_env(key))
+    snapshot = lead.resolve_config()
+    global_options = snapshot.options.model_copy(update={"langchain_reasoning_effort": "global"})
+    monkeypatch.setattr(lead, "resolve_config", lambda: replace(snapshot, backend=backend, options=global_options))
+    options = []
+    _provider(monkeypatch, lambda messages, tools: _answer("## Findings\n\nDone."), options=options)
+    run_id = lead.start_desk_run(_playbook(), as_of=None, budget=lead.RunBudget(DEFAULT_BUDGET_PROFILE))
+    _await_finish(sandbox, run_id)
+    assert options and {request.langchain_reasoning_effort for request in options} == {expected}

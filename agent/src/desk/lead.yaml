@@ -17,6 +17,9 @@ lead_research_fraction: 0.15
 # Fund multiple delegate-only handoffs, including the review and chair.
 coordination_reserve_tokens: 75000
 terminal_wait_seconds: 2
+# Effort for every Desk request; null keeps the global LANGCHAIN_REASONING_EFFORT.
+# Hidden reasoning shares the output cap. Override with VIBE_TRADING_DESK_REASONING_EFFORT.
+reasoning_effort: null
 # Share one bounded excerpt allowance across all replies in a handoff.
 handoff_chars: 2400
 # Additional seats per run, including follow-up questions. The original token cap still applies.
