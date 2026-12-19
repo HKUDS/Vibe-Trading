@@ -510,6 +510,13 @@ def test_rest_migration_provenance_is_issued_by_migrator(client, monkeypatch):
     source.write_text("agents: [{id: analyst}]\ntasks: [{id: step, agent_id: analyst, prompt_template: 'Local notes'}]\n")
     monkeypatch.setattr("src.desk.presets.USER_PRESETS_DIR", source.parent)
     migrated, = ensure_user_presets_migrated().presets
+    assert migrated.status == "needs review"
+    assert "user/local-research" not in client.get(f"{BASE}/catalog").json()["definitions"]
+    source.write_text(
+        "agents: [{id: analyst, system_prompt: 'Return valuation_range and sensitivity_grid'}]\n"
+        "tasks: [{id: step, agent_id: analyst, prompt_template: 'Local notes'}]\n"
+    )
+    migrated, = ensure_user_presets_migrated().presets
     assert migrated.definition_id == "user/local-research"
     url = f"{BASE}/definitions/{migrated.definition_id}"
     document = client.get(url).json()

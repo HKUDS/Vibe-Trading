@@ -63,7 +63,7 @@ def _write(directory, name, preset):
     return path
 
 
-def test_all_31_shipped_swarm_presets_compile_to_playbooks(runtime):
+def test_all_31_classic_presets_are_backed_up_and_only_matched_ones_are_published(runtime):
     source = runtime / "swarm" / "presets"
     originals = sorted(PRESETS_DIR.glob("*.yaml"))
     assert len(originals) == 31
@@ -87,6 +87,11 @@ def test_all_31_shipped_swarm_presets_compile_to_playbooks(runtime):
             if match.mode is not None:
                 assert match.mode in {mode.name for mode in card.modes}
             assert match.role_id in markdown and f"({match.score:.3f})" in markdown
+        if any(match.score < 0.30 for match in result.matches):
+            assert result.status == "needs review"
+            assert result.definition_id is None
+            assert any("Migration paused" in finding for finding in result.review)
+            continue
         assert result.status == "migrated", (path.name, result.review)
         definition = load_definition(result.definition_id)
         assert definition.definition_id == f"user/{path.stem}"
@@ -116,8 +121,8 @@ def test_all_31_shipped_swarm_presets_compile_to_playbooks(runtime):
             if "tools" in task:
                 assert {need.tool_name for need in node.data_requirements if need.tool_name} <= set(task["tools"])
         published.append(result.definition_id)
-    assert len(set(published)) == 31
-    assert {path.stem for path in (runtime / "desk" / "definitions").glob("*.yaml")} == {path.stem for path in originals}
+    assert len(set(published)) == 8
+    assert {path.stem for path in (runtime / "desk" / "definitions").glob("*.yaml")} == {ref.split("/")[1] for ref in published}
     research = next(item for item in report.presets if item.source == "research.yaml")
     assert any("'publish'" in item and "'analyze'" in item and '"path": "metrics.json"' in item
                and '"copy_to": "metrics.json"' in item and '"execution": true' in item for item in research.review)
@@ -194,7 +199,7 @@ def test_matching_uses_named_mode_fields_instead_of_legacy_role_label(runtime, v
     assert all(node.mode == mode.name for node in load_definition("user/selection").nodes if node.role_ref)
 
 
-def test_configured_threshold_preserves_agent_and_task_prompts(runtime, valuation_preset):
+def test_low_match_pauses_before_publishing_and_preserves_source(runtime, valuation_preset):
     source = runtime / "swarm" / "presets"
     desk_dir = runtime / "desk"
     desk_dir.mkdir()
@@ -205,8 +210,22 @@ def test_configured_threshold_preserves_agent_and_task_prompts(runtime, valuatio
     report = migrate.ensure_user_presets_migrated()
     result, = report.presets
 
+    assert result.status == "needs review"
+    assert result.matches[0].score == 0
+    assert result.definition_id is None
+    assert not (desk_dir / "definitions" / "custom_flow.yaml").exists()
+    assert Path(result.backup).read_bytes() == preset.read_bytes()
+    report_text = report.report_path.read_text(encoding="utf-8")
+    assert "Minimum role match score: 1.000" in report_text
+    assert "scored below 1.000" in report_text and "Migration paused" in report_text
+    assert "proprietary workflow" not in report_text
+
+
+def test_matched_migration_preserves_agent_and_task_prompts(runtime, valuation_preset):
+    preset = _write(runtime / "swarm" / "presets", "custom_flow", valuation_preset)
+    report = migrate.ensure_user_presets_migrated()
+    result, = report.presets
     assert result.status == "migrated"
-    assert result.matches[0].score < 1
     definition = load_definition(result.definition_id)
     assert definition.migrated_from == preset.name
     _, collect, finish, _ = definition.nodes
@@ -221,10 +240,6 @@ def test_configured_threshold_preserves_agent_and_task_prompts(runtime, valuatio
     assert original in first.instruction and original in second.instruction
     assert second.after == (first.step_id,)
     assert Path(result.backup).read_bytes() == preset.read_bytes()
-    report_text = report.report_path.read_text(encoding="utf-8")
-    assert "Minimum role match score: 1.000" in report_text
-    assert "scored below 1.000" in report_text and "custom instructions" in report_text
-    assert "proprietary workflow" not in report_text
 
 
 def test_explicit_task_tools_cannot_enable_unmatched_or_implicit_compute_tools(runtime, valuation_preset):
@@ -858,8 +873,10 @@ def test_original_instructions_execution_tools_skills_and_files_are_preserved(ru
     assert Path(result.backup).read_bytes() == source.read_bytes()
 
 
-@pytest.mark.parametrize("edited", [False, True])
-def test_v2_receipt_restores_original_settings_once_and_preserves_user_edits(runtime, valuation_preset, edited):
+@pytest.mark.parametrize("edited,strict", [(False, False), (True, False), (False, True)])
+def test_v2_receipt_restores_original_settings_once_and_preserves_user_edits(runtime, valuation_preset, edited, strict):
+    if strict:
+        valuation_preset["agents"][0]["system_prompt"] = "Report the valuation_range."
     valuation_preset["agents"][0].update(model_name="saved-model", max_iterations=9, timeout_seconds=42, max_retries=1)
     _write(runtime / "swarm/presets", "upgrade", valuation_preset)
     original, = migrate.ensure_user_presets_migrated().presets
@@ -880,9 +897,13 @@ def test_v2_receipt_restores_original_settings_once_and_preserves_user_edits(run
     if edited:
         document["display_name"] = "My own title"
         destination.write_text(yaml.safe_dump(document))
+    if strict:
+        (runtime / "desk/migration.yaml").write_text("match_threshold: 1.0\n")
     before = destination.read_bytes()
     restored, = migrate.ensure_user_presets_migrated().presets
-    if edited:
+    if strict:
+        assert any("scored below 1.000" in item for item in restored.review)
+    if edited or strict:
         assert restored.status == "needs review"
         assert destination.read_bytes() == before
     else:
