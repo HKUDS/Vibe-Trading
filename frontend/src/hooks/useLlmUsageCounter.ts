@@ -1,13 +1,14 @@
 /**
- * Live per-attempt LLM token counter, fed by the `run.usage` item delta.
+ * Live per-attempt LLM token counter, fed by the `item.delta` `run.usage`
+ * event.
  *
- * The backend emits one `run.usage` event per agent iteration carrying the
+ * The backend emits one `run.usage` item delta per provider call carrying the
  * provider-reported usage DELTA plus `iter` and `attempt_id`
- * (emitted at agent/src/agent/loop.py; `turn_id` injected at
- * agent/src/session/service.py). useSSE dedups by Last-Event-ID, but a
- * reconnect replay can still deliver an already-applied iteration, so
- * accumulation is keyed idempotently on `(attemptId, iter)` and a new
- * attempt_id resets the running totals to zero.
+ * (emitted at agent/src/product/usage.py; `turn_id` injected at
+ * agent/src/session/event_projection.py). useSSE dedups by Last-Event-ID,
+ * but compaction can issue several calls in one iteration, so accumulation
+ * prefers the cumulative `call_index` when present and falls back to
+ * `(attemptId, iter)` for older events. A new attempt resets the totals.
  */
 
 import { useCallback, useRef, useState } from "react";
@@ -51,7 +52,10 @@ export function useLlmUsageCounter(): LlmUsageCounter {
       seenKeysRef.current.clear();
       totalsRef.current = { ...ZERO };
     }
-    const key = `${attemptId}:${iter}`;
+    const callIndex = delta.call_index;
+    const key = typeof callIndex === "number" && Number.isFinite(callIndex)
+      ? `${attemptId}:call:${callIndex}`
+      : `${attemptId}:${iter}`;
     if (seenKeysRef.current.has(key)) return;
     seenKeysRef.current.add(key);
     const prev = totalsRef.current;
