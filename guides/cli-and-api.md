@@ -526,6 +526,28 @@ loopback development mode. When `API_AUTH_KEY` is configured, `/docs` and
 `/redoc` are disabled; authenticated tooling can fetch `/openapi.json` with an
 `Authorization: Bearer <key>` header.
 
+### Migrating Swarm API clients to Desk
+
+The old Swarm endpoints were removed in v0.1.21. Keep the same API authentication.
+
+| Old request | Desk request |
+|---|---|
+| `GET /swarm/presets` | `GET /api/desk/presets` for summaries. Use `GET /api/desk/catalog` for exact IDs in `templates` and `definitions`. |
+| `POST /swarm/runs` | `POST /api/desk/runs`. Replace `preset_name` with `definition_id` and keep the inputs in `user_vars`. |
+| `GET /swarm/runs/{id}` | `GET /api/desk/runs/{id}`. Poll the returned `id` and read `status`, `tasks` and `final_report`. |
+
+For example, send this JSON to `POST /api/desk/runs` to start the built-in committee.
+
+```json
+{"definition_id":"builtin/investment_committee","user_vars":{"target":"TSLA","market":"US"}}
+```
+
+For a migrated preset, use the exact `user/...` ID from the catalog. Filenames can be normalized.
+If a role falls below the match threshold, migration now pauses for review. Check
+`migration_report` in the catalog or `desk/migration_report.md` under the runtime directory.
+Review the suggested role and outputs, then update the source and run `vibe-trading desk migrate`.
+Previously published definitions remain available. Check their role assignments before reuse.
+
 ### Security defaults
 
 For localhost development, `vibe-trading serve` keeps the browser workflow simple. For any non-local client, sensitive API endpoints require `API_AUTH_KEY`; use `Authorization: Bearer <key>` for JSON/upload requests. Browser EventSource streams are handled by the Web UI after you enter the same key once in Settings.

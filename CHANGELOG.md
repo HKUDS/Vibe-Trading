@@ -5,6 +5,11 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Daily backtest reports leave Sortino blank when downside deviation is undefined. A measured zero still participates in comparisons. Direct Python calls to `calc_metrics` retain their numeric fallback by default (#2524).
+- Compare skips missing values when choosing a winner (#2525). Benchmark beta ignores floating-point noise in constant growth (#2562).
+- Project decay checks and scans use the same 20 observations (#2526).
+- Classic preset migration pauses for review when a role match falls below the configured threshold (#2576).
+
 ## [0.1.21] — 2026-12-19
 
 **A rebuilt research and trading engine.**
@@ -16,6 +21,10 @@ Take a factor ranking through a backtest, inspect the simulated fills, then foll
 - **Paper, Shadow and Portfolio** — Compare Paper reviews, track a forward shadow and investigate portfolio weight changes from the inbox.
 - **Duplex Agent** — Correct a task while it runs, check scheduled work in Automations and receive notifications after closing the browser while the host stays online.
 - **Live trading** — Concurrent confirmations of a proposal can activate only one mandate. IBKR execution history identifies individual fills and corrections. Live orders still require explicit authorization.
+
+### Swarm API migration
+
+Use `GET /api/desk/catalog` to find the exact `builtin/...` or migrated `user/...` ID. Preset summaries moved from `GET /swarm/presets` to `GET /api/desk/presets`. Replace `POST /swarm/runs` with `POST /api/desk/runs`, passing `definition_id` instead of `preset_name` and keeping `user_vars`. Use the response’s `id` to poll `GET /api/desk/runs/{id}` instead of `GET /swarm/runs/{id}`. Read `status`, `tasks` and `final_report`. [Example request](https://github.com/HKUDS/Vibe-Trading/blob/main/guides/cli-and-api.md#migrating-swarm-api-clients-to-desk).
 
 ### Before upgrading
 
