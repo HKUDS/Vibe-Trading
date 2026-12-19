@@ -101,16 +101,14 @@ def _validate_model_configuration() -> ProviderConfig:
             "desk_model_configuration_invalid", "Check the model provider configuration in Settings.",
         ) from exc
 
-    from .lead_budget import _BOUNDED_BACKENDS, _UNBOUNDED_PROVIDERS
-
-    if snapshot.backend not in _BOUNDED_BACKENDS or snapshot.provider in _UNBOUNDED_PROVIDERS:
+    caps = get_provider_capabilities(snapshot.provider, snapshot.model)
+    if not caps.desk_output_cap:
         raise DeskModelConfigurationError(
             "desk_model_provider_unsupported", "Select a provider that supports Desk's output-token limits in Settings.",
         )
     if not snapshot.model.strip():
         raise DeskModelConfigurationError("desk_model_missing", "Select a model in Settings.")
 
-    caps = get_provider_capabilities(snapshot.provider, snapshot.model)
     secret = snapshot.api_key or (snapshot.auth_token if snapshot.backend == "anthropic" else "")
     if provider_requires_key(caps.name) and not is_configured_secret(secret, LLM_API_KEY_PLACEHOLDERS):
         raise DeskModelConfigurationError("desk_model_key_missing", "Add an API key for the model provider in Settings.")
