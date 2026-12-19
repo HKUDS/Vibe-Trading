@@ -140,3 +140,23 @@ def test_undeclared_engine_output_fails_before_a_run_card_is_published(tmp_path,
 def test_empty_metrics_use_declared_daily_defaults():
     assert _empty_metrics(100).keys() == DAILY_METRIC_DEFAULTS.keys()
     assert DAILY_METRIC_DEFAULTS.keys() <= METRIC_KEY_CONDITIONS.keys()
+
+
+def test_flat_cash_run_exports_blank_sortino(tmp_path):
+    from src.api.run_artifacts import load_backtest_metrics
+
+    class StayInCash:
+        def generate(self, data_map):
+            return {code: pd.Series(0.0, index=frame.index) for code, frame in data_map.items()}
+
+    codes = ["AAPL.US"]
+    config = _config(codes)
+    engine = _select_market_engine(config, codes)
+    result = engine.run_backtest(config, _AutoLoader(_frames(codes)), StayInCash(), tmp_path)
+    assert result["sortino"] is None
+    row = pd.read_csv(tmp_path / "artifacts" / "metrics.csv", keep_default_na=False).iloc[0]
+    assert row["sortino"] == ""
+    saved = load_backtest_metrics(tmp_path)
+    assert saved is not None
+    assert saved.model_dump().get("sortino") is None
+    assert saved.total_return == 0.0

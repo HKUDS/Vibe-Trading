@@ -206,6 +206,17 @@ describe("Compare page", () => {
     }
   });
 
+  it.each([null, 0])("distinguishes unavailable Sortino from measured zero (%s)", async (sortino) => {
+    apiMock.getRun.mockImplementation((id: string) => Promise.resolve({
+      status: "success", run_id: id, metrics: { total_return: 0.1, sortino: id === "right" ? 1 : sortino },
+    }));
+    render(<Compare />);
+    const row = (await screen.findByText("Sortino Ratio")).closest("tr")!;
+    expect(row.cells[1].textContent).toBe(sortino === null ? "—" : "0.000");
+    expect(row.cells[3].textContent).toContain(sortino === null ? "—" : "Better:");
+    if (sortino === null) expect(row.querySelector(".sr-only")).toBeNull();
+  });
+
   it("localizes the title and gives metric deltas non-color verdicts", async () => {
     apiMock.getRun.mockImplementation((runId: string) => Promise.resolve({
       status: "success",
