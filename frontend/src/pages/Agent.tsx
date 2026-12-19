@@ -866,7 +866,7 @@ export function Agent() {
       scrollToBottom();
     };
 
-    const onRunEnd = async (eventType: "run.completed" | "run.failed" | "run.cancelled", d: Record<string, unknown>) => {
+    const onRunEnd = async (eventType: "run.completed" | "run.failed" | "run.cancelled" | "run.waiting_user", d: Record<string, unknown>) => {
       touch();
       const turnId = String(d.turn_id || "");
       if (!turnId || settledTurnsRef.current.has(turnId)) return;
@@ -939,6 +939,7 @@ export function Agent() {
       "run.completed": (d) => { void onRunEnd("run.completed", d); },
       "run.failed": (d) => { void onRunEnd("run.failed", d); },
       "run.cancelled": (d) => { void onRunEnd("run.cancelled", d); },
+      "run.waiting_user": (d) => { void onRunEnd("run.waiting_user", d); },
 
       "run.usage": (d) => {
         touch();

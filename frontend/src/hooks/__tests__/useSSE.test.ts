@@ -122,6 +122,21 @@ describe("useSSE — event handling", () => {
     expect(textDeltas[0]).toEqual({ content: "hello" });
   });
 
+  it("dispatches waiting_user run events", () => {
+    const waitingUser = vi.fn();
+    const { result } = renderHook(() => useSSE());
+
+    act(() =>
+      result.current.connect("http://test/events", {
+        "run.waiting_user": waitingUser,
+      }),
+    );
+
+    const payload = { turn_id: "turn-ask", status: "waiting_user" };
+    act(() => MockEventSource.latest.emit("run.waiting_user", payload, "evt-waiting-user"));
+    expect(waitingUser).toHaveBeenCalledExactlyOnceWith(payload);
+  });
+
   it("dispatches reasoning progress events", () => {
     const reasoningEvents: unknown[] = [];
     const { result } = renderHook(() => useSSE());

@@ -87,7 +87,7 @@ export function useSSE(config?: SSEConfig) {
     // Only subscribe to event types the backend actually emits
     const knownTypes = [
       "item.started", "item.delta", "item.completed",
-      "run.started", "run.completed", "run.failed", "run.cancelled",
+      "run.started", "run.completed", "run.failed", "run.cancelled", "run.waiting_user",
       "run.usage",
       "swarm.started", "swarm.event", "desk.started", "desk.finished",
       "background.started", "background.completed",
