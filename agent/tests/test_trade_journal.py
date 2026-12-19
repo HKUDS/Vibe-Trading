@@ -719,6 +719,7 @@ def test_analyze_strategy_is_pending_placeholder(allow_tmp: Path) -> None:
     )
     assert result["status"] == "ok"
     assert result["strategy_features"]["status"] == "pending"
+    assert "shadow-account" in result["strategy_features"]["note"]
     # profile/behavior should not be attached for a strategy-only request.
     assert "profile" not in result
     assert "behavior" not in result

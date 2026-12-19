@@ -1,6 +1,6 @@
 ---
 name: shadow-account
-description: "Learn personal entry habits, validate a frozen strategy or track future shadow performance in Paper Trading."
+description: "Extract a personal strategy from trades, validate a frozen strategy or track future shadow performance in Paper Trading."
 category: analysis
 tools: [paper_account, paper_trade]
 ---
