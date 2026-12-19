@@ -114,6 +114,7 @@ def build_llm(
             timeout=options.timeout_seconds,
             reasoning_effort=effort,
             environment=dict(snapshot.environment),
+            max_output_tokens=options.langchain_max_tokens or None,
         )
 
     if snapshot.backend == "anthropic":
