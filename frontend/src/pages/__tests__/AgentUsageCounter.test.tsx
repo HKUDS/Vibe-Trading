@@ -121,4 +121,28 @@ describe("Agent live usage counter", () => {
 
     expect(await screen.findByText(/↑1,500 ↓150/)).toBeInTheDocument();
   });
+
+  it("counts distinct subagent usage_seq records sharing an iteration and ignores replays", async () => {
+    await startStreamingAttempt("attempt-subagent");
+
+    act(() => {
+      latestHandlers()["item.delta"]({
+        turn_id: "attempt-subagent", attempt_id: "attempt-subagent",
+        kind: "run.usage", iter: 2, purpose: "subagent", usage_seq: 2,
+        input_tokens: 800, output_tokens: 80, total_tokens: 880,
+      });
+      latestHandlers()["item.delta"]({
+        turn_id: "attempt-subagent", attempt_id: "attempt-subagent",
+        kind: "run.usage", iter: 2, purpose: "subagent", usage_seq: 3,
+        input_tokens: 300, output_tokens: 20, total_tokens: 320,
+      });
+      latestHandlers()["item.delta"]({
+        turn_id: "attempt-subagent", attempt_id: "attempt-subagent",
+        kind: "run.usage", iter: 2, purpose: "subagent", usage_seq: 2,
+        input_tokens: 800, output_tokens: 80, total_tokens: 880,
+      });
+    });
+
+    expect(await screen.findByText(/↑1,100 ↓100/)).toBeInTheDocument();
+  });
 });

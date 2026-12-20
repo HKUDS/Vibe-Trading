@@ -29,11 +29,12 @@ is running finishes before the child stops.
 The child's provider usage is charged to the session's current research goal
 as it happens, and the child is stopped once the goal's token budget is
 reached. Its usage events are forwarded to the parent's event stream marked
-``purpose: "subagent"`` and without a parent call index (the parent loop owns
-that sequence): a consumer that keys usage by the parent's call index, such as
-the live decision budget, refuses them instead of mistaking them for a call it
-already counted. The parent run's ``llm_usage.json`` is not updated; the
-child's own sits in its run directory and the totals are in the tool result.
+``purpose: "subagent"`` and without a parent call index or usage sequence (the
+parent loop owns those sequences): a consumer that keys usage by the parent's
+call index, such as the live decision budget, refuses them instead of
+mistaking them for a call it already counted. The parent run's
+``llm_usage.json`` is not updated; the child's own sits in its run directory
+and the totals are in the tool result.
 """
 
 from __future__ import annotations
@@ -592,7 +593,7 @@ class SpawnAgentTool(BaseTool):
             elif event_type == "item.completed" and data.get("kind") in {"tool.completed", "tool.failed"}:
                 progress("subagent_tool", f"{(data.get('item') or {}).get('name')}: {(data.get('item') or {}).get('status')}")
             elif event_type == "item.delta" and data.get("kind") in {"run.usage", "run.usage_unavailable"}:
-                usage = {k: v for k, v in data.items() if k not in ("iter", "call_index")}
+                usage = {k: v for k, v in data.items() if k not in ("iter", "call_index", "usage_seq")}
                 if self._usage_callback is not None:
                     try:
                         exhausted = self._usage_callback(event_type, usage)

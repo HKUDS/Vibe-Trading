@@ -6,8 +6,9 @@
  * provider-reported usage DELTA plus `iter` and `attempt_id`
  * (emitted at agent/src/product/usage.py; `turn_id` injected at
  * agent/src/session/event_projection.py). useSSE dedups by Last-Event-ID,
- * but compaction can issue several calls in one iteration, so accumulation
- * prefers the cumulative `call_index` when present and falls back to
+ * but compaction and subagent calls can issue several calls in one iteration,
+ * so accumulation prefers the cumulative `call_index` when present, then the
+ * parent ledger's `usage_seq` for child calls, and falls back to
  * `(attemptId, iter)` for older events. A new attempt resets the totals.
  */
 
@@ -34,6 +35,16 @@ function toTokenCount(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
 }
 
+function usageEventKey(attemptId: string, iter: number, delta: UsageDelta): string {
+  if (typeof delta.call_index === "number" && Number.isFinite(delta.call_index)) {
+    return `${attemptId}:call:${delta.call_index}`;
+  }
+  if (typeof delta.usage_seq === "number" && Number.isFinite(delta.usage_seq)) {
+    return `${attemptId}:usage:${delta.usage_seq}`;
+  }
+  return `${attemptId}:${iter}`;
+}
+
 export function useLlmUsageCounter(): LlmUsageCounter {
   // The ref owns the truth so records batched before a re-render still
   // accumulate independently; state only mirrors it for rendering.
@@ -52,10 +63,7 @@ export function useLlmUsageCounter(): LlmUsageCounter {
       seenKeysRef.current.clear();
       totalsRef.current = { ...ZERO };
     }
-    const callIndex = delta.call_index;
-    const key = typeof callIndex === "number" && Number.isFinite(callIndex)
-      ? `${attemptId}:call:${callIndex}`
-      : `${attemptId}:${iter}`;
+    const key = usageEventKey(attemptId, iter, delta);
     if (seenKeysRef.current.has(key)) return;
     seenKeysRef.current.add(key);
     const prev = totalsRef.current;
