@@ -74,6 +74,13 @@ describe("MetricsCard", () => {
     expect(screen.queryByText("Calmar")).not.toBeInTheDocument();
   });
 
+  it("skips null risk ratios while keeping available metrics", () => {
+    render(<MetricsCard metrics={{ total_return: 0, sharpe: null, win_rate: 0.55 }} />);
+    expect(screen.getByText("0.00%")).toBeInTheDocument();
+    expect(screen.getByText("Win Rate")).toBeInTheDocument();
+    expect(screen.queryByText("Sharpe")).not.toBeInTheDocument();
+  });
+
   it("ignores metrics not in DISPLAY_ORDER", () => {
     const { container } = render(<MetricsCard metrics={{ unknown_metric: 999 }} />);
     expect(container.innerHTML).toBe("");

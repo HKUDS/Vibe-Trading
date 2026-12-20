@@ -2,7 +2,7 @@ import type { RunPreview } from "@/lib/api";
 import type { AgentMessage } from "@/types/agent";
 
 /** Whether a stored reply already carries backtest metrics, so its card needs no preview. */
-export function hasStoredMetrics(metrics: Record<string, number> | undefined): boolean {
+export function hasStoredMetrics(metrics: Record<string, number | null> | undefined): boolean {
   return !!metrics && Object.keys(metrics).length > 0;
 }
 

@@ -220,7 +220,7 @@ function EquityChartOverlay({ leftCurve, rightCurve, leftLabel, rightLabel, reba
 }
 
 function useComparedRun(runId: string) {
-  const [data, setData] = useState<Record<string, number> | null>(null);
+  const [data, setData] = useState<Record<string, number | null> | null>(null);
   const [curve, setCurve] = useState<EquityPoint[]>([]);
   const [loading, setLoading] = useState(false);
   const requestGeneration = useRef(0);

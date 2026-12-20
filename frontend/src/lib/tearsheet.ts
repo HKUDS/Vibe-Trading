@@ -9,7 +9,7 @@ export function reportNumber(value: unknown): number | null {
 }
 
 /** Display partial legacy rows without making them eligible for paper trading. */
-export function reportMetrics(run: RunData): Record<string, number> | null {
+export function reportMetrics(run: RunData): Record<string, number | null> | null {
   if (run.metrics) return run.metrics;
   const row = run.artifacts_metrics_csv?.[0];
   if (!row) return null;

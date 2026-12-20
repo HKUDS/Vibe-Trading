@@ -2302,13 +2302,13 @@ export interface RunCardArtifact {
 
 export interface BacktestMetrics {
   final_value: number;
-  total_return: number;
-  annual_return: number;
-  max_drawdown: number;
-  sharpe: number;
+  total_return: number | null;
+  annual_return: number | null;
+  max_drawdown: number | null;
+  sharpe: number | null;
   win_rate: number;
   trade_count: number;
-  [key: string]: number;
+  [key: string]: number | null;
 }
 
 
