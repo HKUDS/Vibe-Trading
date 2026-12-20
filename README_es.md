@@ -74,16 +74,18 @@
 </p>
 
 ## 📰 Noticias
+- **2026-12-20** 💬 **Elige un modelo para cada conversación.** Busca un modelo en la nueva página de inicio o cámbialo durante el chat. La barra lateral plegable muestra las conversaciones recientes. Los enlaces respetan el idioma guardado y los gráficos se actualizan al cambiarlo. La hora local o del mercado se sincroniza entre pestañas. La tabla de consumo de tokens se adapta a pantallas pequeñas.
+
 - **2026-12-19** 🚀 **[v0.1.21](https://github.com/HKUDS/Vibe-Trading/releases/tag/v0.1.21) — Renovamos el motor de investigación y negociación.** `pip install -U vibe-trading-ai==0.1.21`
   - [La limpieza ha terminado. Volvemos a aceptar PR externos.](CONTRIBUTING.md)
   - **Revisiones de la cuenta simulada y correcciones de IBKR** — Compara dos [revisiones del proyecto](guides/research.md#check-paper-evidence-and-performance) para ver cuántas sesiones se confirmaron entre ambas. Si cambió el historial, verás las diferencias y cada versión conservará sus datos originales. Al consultar [IBKR](guides/portfolio-and-brokers.md#trading-connectors-fastest-path) con `--include-executions`, una orden ejecutada en tres partes muestra tres identificadores. Cada corrección indica la última versión y los identificadores anteriores. Dos confirmaciones simultáneas de la misma propuesta de negociación real solo activan un mandato.
 
 - **2026-12-18** 📈 **Alpha Zoo V2 y Backtest V2, de la clasificación a la ejecución** — Elige dos factores en [Alpha Zoo](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio), puntúa seis acciones estadounidenses cada semana y conserva las dos mejores. La [simulación diaria](guides/research-lab.md#use-the-paper-ledger-for-a-python-stock-strategy) usa las señales del cierre para enviar órdenes en la apertura siguiente. Limita cada orden al 5% del volumen medio diario de las últimas 20 sesiones y compara las posiciones objetivo con las ejecuciones, comisiones y deslizamiento. Comprueba el rendimiento fuera de muestra en [Research Lab](guides/research-lab.md#train-select-freeze-test) antes de abrir una cuenta simulada con la misma estrategia.
 
-- **2026-12-17** 📊 **Alertas de peso en cartera y pruebas de deslizamiento** — Configura una [alerta de tres puntos porcentuales](guides/portfolio-and-brokers.md#research-a-change-in-portfolio-weight) para AAPL. Si su peso pasa del 10% al 13%, abre la alerta en la bandeja de investigación y [compara las cuentas](guides/portfolio-and-brokers.md#compare-independently-funded-accounts). Repite la prueba en [Research Lab](guides/research-lab.md#reusable-inputs-and-execution-costs) con los mismos precios y cinco puntos básicos más de deslizamiento para comparar el rendimiento neto y la caída máxima. Con `vibe-trading connector list --evidence` puedes [consultar qué datos devolvió cada bróker](guides/portfolio-and-brokers.md#inspect-a-broker-profile) sin conceder permisos para operar.
-
 <details>
 <summary>Noticias anteriores</summary>
+
+- **2026-12-17** 📊 **Alertas de peso en cartera y pruebas de deslizamiento** — Configura una [alerta de tres puntos porcentuales](guides/portfolio-and-brokers.md#research-a-change-in-portfolio-weight) para AAPL. Si su peso pasa del 10% al 13%, abre la alerta en la bandeja de investigación y [compara las cuentas](guides/portfolio-and-brokers.md#compare-independently-funded-accounts). Repite la prueba en [Research Lab](guides/research-lab.md#reusable-inputs-and-execution-costs) con los mismos precios y cinco puntos básicos más de deslizamiento para comparar el rendimiento neto y la caída máxima. Con `vibe-trading connector list --evidence` puedes [consultar qué datos devolvió cada bróker](guides/portfolio-and-brokers.md#inspect-a-broker-profile) sin conceder permisos para operar.
 
 - **2026-12-16** 🔔 **Recibe resultados tras cerrar el navegador y exporta la versión del informe que revisaste**
   - **[Notificaciones](guides/cli-and-api.md#task-notifications)** — Con el servidor en marcha, recibe resultados y avisos de fallos por Telegram, Discord o correo y vuelve a la tarea desde el aviso.
