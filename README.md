@@ -301,6 +301,7 @@ The loader supports **25 market-data sources**. With `source: "auto"`, it infers
 |---|---|
 | A-shares and Hong Kong | Start with Tencent. If it cannot supply the bars, try Eastmoney and then the remaining sources for that market. |
 | US equities | Start with Yahoo. Sina is the next source in the chain. |
+| Indian equities | Try Yahoo, yfinance, `india_broker` and local data in order. With Zerodha, `RELIANCE.BO` and the scrip code `500325.BO` load the same BSE history. |
 | Crypto | Try OKX, Binance and CCXT before falling back to other sources. |
 | Futures | Chinese contracts can use AKShare or local bars. Supply local bars for global contracts. |
 
