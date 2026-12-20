@@ -584,5 +584,26 @@
     ],
     "backend": "claude_cli",
     "automatic_model_list": true
+  },
+  {
+    "name": "agy-cli",
+    "label": "Antigravity CLI (local login)",
+    "api_key_env": null,
+    "base_url_env": "AGY_CLI_BASE_URL",
+    "default_model": "gemini-helium-medium",
+    "default_base_url": "",
+    "api_key_required": false,
+    "auth_type": "agy_cli",
+    "login_command": "agy login",
+    "reasoning_efforts": [
+      "none",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ],
+    "backend": "agy_cli",
+    "automatic_model_list": false
   }
 ]

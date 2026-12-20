@@ -161,7 +161,7 @@ class LLMConfig(_EnvBase):
 
     Sources: ``src/providers/llm.py``, ``src/providers/chat.py``,
     ``src/providers/openai_codex.py``, ``src/providers/claude_cli.py``,
-    ``src/preflight.py``.
+    ``src/providers/agy_cli.py``, ``src/preflight.py``.
     """
 
     langchain_provider: str = Field(alias="LANGCHAIN_PROVIDER", default="openai")
@@ -191,6 +191,7 @@ class LLMConfig(_EnvBase):
         default="https://chatgpt.com/backend-api/codex/responses",
     )
     claude_cli_path: str = Field(alias="CLAUDE_CLI_PATH", default="")
+    agy_cli_path: str = Field(alias="AGY_CLI_PATH", default="")
     vibe_trading_deny_tool_prefixes: str | None = Field(
         alias="VIBE_TRADING_DENY_TOOL_PREFIXES", default=None
     )

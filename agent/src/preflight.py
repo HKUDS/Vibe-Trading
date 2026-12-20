@@ -158,6 +158,25 @@ def _check_llm_provider() -> CheckResult:
             impact="",
         )
 
+    if backend == "agy_cli":
+        from src.providers.agy_cli import get_agy_cli_auth_status
+
+        logged_in, auth_method = get_agy_cli_auth_status()
+        if not logged_in:
+            return CheckResult(
+                name=f"LLM ({provider})",
+                status="not_configured",
+                message=f"Antigravity CLI: {auth_method}",
+                impact="install Antigravity CLI and run `agy login`, or set AGY_CLI_PATH",
+                critical=True,
+            )
+        return CheckResult(
+            name=f"LLM ({provider})",
+            status="ready",
+            message=f"{model} via local agy ({auth_method}) | {diag_hint}",
+            impact="",
+        )
+
     if not base_url:
         return CheckResult(
             name=f"LLM ({provider})",

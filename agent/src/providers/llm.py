@@ -116,6 +116,17 @@ def build_llm(
             environment=dict(snapshot.environment),
         )
 
+    if snapshot.backend == "agy_cli":
+        from src.providers.agy_cli import AgyCliLLM
+
+        return AgyCliLLM(
+            policy=policy,
+            model=name,
+            timeout=options.timeout_seconds,
+            reasoning_effort=effort,
+            environment=dict(snapshot.environment),
+        )
+
     if snapshot.backend == "anthropic":
         return anthropic_adapter._build_anthropic(
             model=name,
