@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { compareBarTimes, formatBarTime, getBarTimeMode, setBarTimeMode } from "../barTime";
 
 describe("formatBarTime", () => {
@@ -44,6 +44,28 @@ describe("compareBarTimes", () => {
 
 describe("bar time mode", () => {
   afterEach(() => setBarTimeMode("local"));
+
+  it("keeps the selected display in memory if the preference cannot be saved", () => {
+    const blocked = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Storage denied", "SecurityError");
+    });
+    try {
+      setBarTimeMode("exchange");
+      expect(getBarTimeMode()).toBe("exchange");
+    } finally {
+      blocked.mockRestore();
+    }
+  });
+
+  it("reads a changed preference from another tab", () => {
+    const key = "vibe-trading.barTimeMode";
+    localStorage.setItem(key, "exchange");
+    window.dispatchEvent(new StorageEvent("storage", { key }));
+    expect(getBarTimeMode()).toBe("exchange");
+    localStorage.removeItem(key);
+    window.dispatchEvent(new StorageEvent("storage", { key }));
+    expect(getBarTimeMode()).toBe("local");
+  });
 
   it("defaults to the viewer's clock and persists a switch", () => {
     expect(getBarTimeMode()).toBe("local");
