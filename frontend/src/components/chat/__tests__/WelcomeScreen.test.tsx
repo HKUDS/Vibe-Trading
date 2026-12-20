@@ -12,23 +12,8 @@ describe("WelcomeScreen", () => {
       "translation",
       {
         welcome: {
-          taskSubtitle: "What would you like to research, test, or understand today?",
           quickActions: "Quick actions",
           browseAllExamples: "Browse all examples",
-          greetings: {
-            morning1: "Good morning.",
-            morning2: "Morning — ready when you are.",
-            morning3: "Good morning. Let's get started.",
-            afternoon1: "Good afternoon.",
-            afternoon2: "Ready for the next question?",
-            afternoon3: "What are we exploring this afternoon?",
-            evening1: "Good evening.",
-            evening2: "Let's make sense of the market.",
-            evening3: "Ready for some focused research?",
-            night1: "Still thinking?",
-            night2: "Let's work through it.",
-            night3: "One more idea before you wrap up?",
-          },
         },
       },
       true,
@@ -42,24 +27,6 @@ describe("WelcomeScreen", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
-  });
-
-  it.each([
-    [5, "Good morning."],
-    [12, "Good afternoon."],
-    [17, "Good evening."],
-    [22, "Still thinking?"],
-  ])("renders the local-hour greeting for %i:00", (hour, greeting) => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date(2026, 6, 29, hour));
-    vi.spyOn(Math, "random").mockReturnValue(0);
-
-    render(<WelcomeScreen onExample={onExample} />);
-
-    expect(screen.getByRole("heading", { name: greeting })).toBeInTheDocument();
-    expect(
-      screen.getByText("What would you like to research, test, or understand today?"),
-    ).toBeInTheDocument();
   });
 
   it("fills the three beginner task prompts without submitting a request", async () => {
@@ -146,7 +113,7 @@ describe("WelcomeScreen", () => {
       "focus-visible:ring-primary/40",
     );
     for (const category of [
-      "A-Share Backtest",
+      "Multi-market backtests",
       "Research & Analysis",
       "Value Investing",
       "Desk",
@@ -155,12 +122,17 @@ describe("WelcomeScreen", () => {
       "Trading Connectors",
       "Shadow Account",
     ]) {
-      expect(within(library!).getByText(category)).toBeInTheDocument();
+      expect(within(library!).getByRole("tab", { name: category })).toBeInTheDocument();
     }
 
-    await user.click(within(library!).getByRole("tab", { name: /Value Investing/ }));
+    const firstTab = within(library!).getAllByRole("tab")[0];
+    expect(within(library!).getByRole("tabpanel")).toHaveAttribute("aria-labelledby", firstTab.id);
+    firstTab.focus();
+    await user.keyboard("{ArrowRight}{ArrowRight}");
+    expect(within(library!).getByRole("tab", { name: /Value Investing/ })).toHaveFocus();
     expect(within(library!).getByRole("tab", { name: /Value Investing/ })).toHaveAttribute("aria-selected", "true");
     expect(within(library!).getAllByRole("button")).toHaveLength(4);
+    expect(within(library!).getByRole("tabpanel")).toHaveAttribute("aria-labelledby", within(library!).getByRole("tab", { name: /Value Investing/ }).id);
     expect(
       within(library!).getByRole("button", { name: /Check if a stock is expensive/ }),
     ).toBeInTheDocument();
@@ -187,19 +159,28 @@ describe("WelcomeScreen", () => {
     const user = userEvent.setup();
     render(<WelcomeScreen onExample={onExample} />);
 
+    expect(screen.queryByRole("region", { name: "Featured examples" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Browse all examples" }));
+    const earnings = screen.getByRole("button", { name: i18n.t("welcome.examples.earningsReport") });
+    await user.click(earnings);
+    expect(onExample).toHaveBeenCalledWith(i18n.t("welcome.examples.earningsReportPrompt"));
+    await user.click(screen.getByRole("button", { name: "Browse all examples" }));
+
     const featured = screen.getByRole("region", { name: "Featured examples" });
     const cards = within(featured).getAllByRole("button");
-    expect(cards).toHaveLength(3);
+    expect(cards).toHaveLength(2);
 
     const expected = [
-      ["earningsReport", "docWebResearch"],
       ["crossMarketPortfolio", "multiMarketBacktest"],
       ["thesisTracker", "valueInvesting"],
     ];
     for (const [index, [example, category]] of expected.entries()) {
+      const trigger = screen.getByRole("button", { name: "Browse all examples" });
+      if (index > 0) await user.click(trigger);
       expect(cards[index]).toHaveTextContent(i18n.t(`welcome.categories.${category}`));
       expect(cards[index]).toHaveTextContent(i18n.t(`welcome.examples.${example}`));
       await user.click(cards[index]);
+      expect(trigger).toHaveAttribute("aria-expanded", "false");
       expect(onExample).toHaveBeenLastCalledWith(i18n.t(`welcome.examples.${example}Prompt`));
     }
     expect(onExample).toHaveBeenCalledTimes(3);
