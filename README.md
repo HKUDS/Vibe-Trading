@@ -81,7 +81,7 @@
 </p>
 
 ## 📰 News
-- **2026-12-20** 💬 **Choose a model for each conversation.** Search for a model in the new home page’s message box or switch models mid-chat. The collapsible sidebar keeps recent conversations close. Direct links open in your saved language, charts refresh when you change languages, and the local or exchange time setting follows you across tabs. Backtest reports now fit token usage tables on narrow screens.
+- **2026-12-20** 🎨 **Web redesign — a new home page, sidebar and chat interface.** Start a research question in the centered message box, try a sample prompt, or find a past conversation in the collapsible sidebar. You can switch models mid-chat without changing your default. Direct links respect your saved language, charts update when you switch languages, and your time zone preference stays in sync across tabs. Token usage tables in backtest reports are easier to read on phones.
 
 - **2026-12-19** 🚀 **[v0.1.21](https://github.com/HKUDS/Vibe-Trading/releases/tag/v0.1.21) — A rebuilt research and trading engine.** `pip install -U vibe-trading-ai==0.1.21`
   - [The cleanup is complete. External pull requests are welcome again.](CONTRIBUTING.md)

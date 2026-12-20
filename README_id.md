@@ -74,7 +74,7 @@
 </p>
 
 ## 📰 Berita
-- **2026-12-20** 💬 **Pilih model untuk setiap percakapan.** Cari model di kolom pesan pada beranda baru atau ganti saat mengobrol. Bilah samping yang dapat dilipat menampilkan percakapan terbaru. Tautan mengikuti bahasa yang tersimpan dan grafik diperbarui saat bahasa berubah. Pilihan waktu lokal atau bursa tersinkron antar tab. Tabel penggunaan token pada laporan backtest kini lebih mudah dibaca di ponsel.
+- **2026-12-20** 🎨 **Tampilan baru untuk beranda, bilah samping, dan obrolan di versi web.** Ketik pertanyaan di kolom tengah, pilih contoh, atau cari percakapan lama di bilah samping yang dapat dilipat. Anda bisa mengganti model saat mengobrol tanpa mengubah model bawaan. Tautan mengikuti bahasa yang tersimpan dan grafik diperbarui saat bahasa berubah. Zona waktu tersinkron antar tab dan tabel penggunaan token dalam laporan backtest lebih mudah dibaca di ponsel.
 
 - **2026-12-19** 🚀 **[v0.1.21](https://github.com/HKUDS/Vibe-Trading/releases/tag/v0.1.21) — Mesin riset dan perdagangan dibangun ulang.** `pip install -U vibe-trading-ai==0.1.21`
   - [Masa penataan selesai. Kami kembali menerima PR eksternal.](CONTRIBUTING.md)
