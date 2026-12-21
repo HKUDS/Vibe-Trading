@@ -1,5 +1,5 @@
 import { app, safeStorage } from "electron";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -75,6 +75,7 @@ export class SecureCredentialStore {
   private migrated: string[] = [];
   private pendingProvider?: string;
   private endpoints: Record<string, string> = {};
+  private writeQueue: Promise<unknown> = Promise.resolve();
 
   constructor(options: SecureCredentialStoreOptions = {}) {
     this.filePath = path.join(
@@ -105,26 +106,35 @@ export class SecureCredentialStore {
 
   async set(name: string, value: string | null): Promise<void> {
     this.assertAllowed(name);
-    const normalized = value?.trim() ?? "";
-    const previous = this.values[name];
-    const previousEndpoint = this.endpoints[name];
-    const bindings = this.endpointBindings(await this.readSettings());
-    if (PLACEHOLDER_VALUES.has(normalized.toLowerCase())) {
-      delete this.values[name];
-      delete this.endpoints[name];
-    } else {
-      this.values[name] = safeStorage.encryptString(normalized).toString("base64");
-      if (bindings[name]) this.endpoints[name] = bindings[name];
-    }
-    try {
-      await this.persist();
-    } catch (error) {
-      if (previous) this.values[name] = previous;
-      else delete this.values[name];
-      if (previousEndpoint) this.endpoints[name] = previousEndpoint;
-      else delete this.endpoints[name];
-      throw error;
-    }
+    // Serialise whole updates so a failed write rolls back only its own change.
+    return this.serialize(async () => {
+      const normalized = value?.trim() ?? "";
+      const previous = this.values[name];
+      const previousEndpoint = this.endpoints[name];
+      const bindings = this.endpointBindings(await this.readSettings());
+      if (PLACEHOLDER_VALUES.has(normalized.toLowerCase())) {
+        delete this.values[name];
+        delete this.endpoints[name];
+      } else {
+        this.values[name] = safeStorage.encryptString(normalized).toString("base64");
+        if (bindings[name]) this.endpoints[name] = bindings[name];
+      }
+      try {
+        await this.persist();
+      } catch (error) {
+        if (previous) this.values[name] = previous;
+        else delete this.values[name];
+        if (previousEndpoint) this.endpoints[name] = previousEndpoint;
+        else delete this.endpoints[name];
+        throw error;
+      }
+    });
+  }
+
+  private serialize<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.writeQueue.then(task);
+    this.writeQueue = run.catch(() => undefined);
+    return run;
   }
 
   environment(): NodeJS.ProcessEnv {
@@ -169,7 +179,7 @@ export class SecureCredentialStore {
       // A provider-only edit must not activate the generic legacy fallback.
       delete output.OPENAI_API_KEY;
     }
-    if (changed) await this.persist();
+    if (changed) await this.serialize(() => this.persist());
     return output;
   }
 
@@ -231,13 +241,17 @@ export class SecureCredentialStore {
 
   private async persist(): Promise<void> {
     await fs.mkdir(path.dirname(this.filePath), { recursive: true });
-    const temporary = `${this.filePath}.${process.pid}.tmp`;
-    await fs.writeFile(
-      temporary,
-      `${JSON.stringify({ version: 1, values: this.values, endpoints: this.endpoints, pendingProvider: this.pendingProvider }, null, 2)}\n`,
-      { encoding: "utf8", mode: 0o600 },
-    );
-    await fs.rename(temporary, this.filePath);
+    const temporary = `${this.filePath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+    try {
+      await fs.writeFile(
+        temporary,
+        `${JSON.stringify({ version: 1, values: this.values, endpoints: this.endpoints, pendingProvider: this.pendingProvider }, null, 2)}\n`,
+        { encoding: "utf8", mode: 0o600 },
+      );
+      await fs.rename(temporary, this.filePath);
+    } finally {
+      await fs.rm(temporary, { force: true });
+    }
   }
 
   private async migrateDotenv(filePath: string): Promise<void> {
@@ -328,7 +342,7 @@ function unquote(value: string): string {
 }
 
 async function atomicTextWrite(filePath: string, content: string): Promise<void> {
-  const temporary = `${filePath}.${process.pid}.tmp`;
+  const temporary = `${filePath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
   await fs.writeFile(temporary, content, { encoding: "utf8", mode: 0o600 });
   await fs.rename(temporary, filePath);
 }
