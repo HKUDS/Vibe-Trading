@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import secrets
 import string
@@ -173,9 +174,10 @@ def _save(data: dict[str, Any]) -> None:
 
 def _expires_at(info: dict[str, Any]) -> float:
     try:
-        return float(info.get("expires_at", 0))
+        ts = float(info.get("expires_at", 0))
     except (TypeError, ValueError):
         return 0.0
+    return ts if math.isfinite(ts) else 0.0
 
 
 def _gc_pending(data: dict[str, Any], *, now: float | None = None) -> int:

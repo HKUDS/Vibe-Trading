@@ -253,6 +253,27 @@ def test_save_succeeds_and_invalidates_cache_when_post_write_stat_fails(
     assert pairing_store._CACHE_DATA is None
 
 
+def test_non_finite_expires_at_is_treated_as_expired_and_pruned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Corrupted NaN/Inf expires_at in pairing.json must never be approved or pin a slot."""
+    monkeypatch.setattr(pairing_store, "_MAX_PENDING_CODES", 1)
+    store_file = tmp_path / "pairing.json"
+    store_file.write_text(
+        '{"approved": {}, "pending": {"BAD1-CODE": {"channel": "telegram", "sender_id": "eve", "expires_at": NaN}}}',
+        encoding="utf-8",
+    )
+
+    assert pairing_store.approve_code("BAD1-CODE") is None
+    assert pairing_store.deny_code("BAD1-CODE") is False
+    assert pairing_store.list_pending() == []
+
+    # NaN entry must be pruned so the single cap slot is reclaimed for a legitimate sender.
+    fresh = pairing_store.generate_code("telegram", "alice")
+    assert fresh is not None
+    assert {item["sender_id"] for item in pairing_store.list_pending()} == {"alice"}
+
+
 def test_base_channel_handles_pairing_cap_gracefully(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
