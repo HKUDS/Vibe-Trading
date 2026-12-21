@@ -459,6 +459,19 @@ class TestReplResumeIntercept:
             main._clear_halt_from_repl(console)
         assert halt_flag_set("robinhood") is False
 
+    def test_resume_keeps_a_new_halt_during_confirmation(self, live_root):
+        from src.live.halt import read_halt, trip_halt
+
+        trip_halt("cli", "first")
+
+        def confirm(_):
+            trip_halt("frontend", "second")
+            return "yes"
+
+        with patch("builtins.input", side_effect=confirm):
+            main._clear_halt_from_repl(main.get_console())
+        assert read_halt()["reason"] == "second"
+
     def test_resume_when_not_halted_is_clean(
         self, live_root: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:

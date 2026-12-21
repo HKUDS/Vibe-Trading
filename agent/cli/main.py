@@ -551,26 +551,25 @@ def _trip_halt_from_repl(console: Any, *, reason: str) -> None:
 
 def _clear_halt_from_repl(console: Any) -> None:
     """Clear the global kill switch from the REPL (``/resume``)."""
-    try:
-        confirmed = input("Clear the global kill switch and re-enable live trading? Type yes to confirm: ") == "yes"
-    except (EOFError, KeyboardInterrupt):
-        confirmed = False
-    if not confirmed:
-        console.print("[dim]Cancelled; kill switch unchanged.[/dim]")
-        return
-    try:
-        from src.live.halt import clear_halt
+    from src.live.halt import clear_halt, halt_path, halt_version
 
-        cleared = clear_halt()
-    except Exception as exc:  # noqa: BLE001 — never let a resume failure kill the loop
-        console.print(f"[bold red]Failed to clear kill switch:[/bold red] {exc}")
-        return
-    if cleared:
-        console.print(
-            "[green]Live trading re-enabled[/green] — the global kill switch is cleared."
-        )
-    else:
-        console.print("[dim]No active global halt to clear.[/dim]")
+    try:
+        try:
+            version = halt_version(halt_path())
+        except FileNotFoundError:
+            console.print("[dim]No active global halt to clear.[/dim]")
+            return
+        if input("Clear the global kill switch and re-enable live trading? Type yes to confirm: ") != "yes":
+            console.print("[dim]Cancelled; kill switch unchanged.[/dim]")
+            return
+        if clear_halt(expected=version):
+            console.print("[green]Global kill switch cleared.[/green]")
+        else:
+            console.print("Halt changed during confirmation. Check status before retrying /resume.")
+    except (EOFError, KeyboardInterrupt):
+        console.print("[dim]Cancelled; kill switch unchanged.[/dim]")
+    except OSError as exc:
+        console.print(f"Failed to clear kill switch: {exc}", markup=False)
 
 
 def _run_connector_command_from_repl(console: Any, args: list[str]) -> None:
