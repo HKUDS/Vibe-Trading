@@ -1,3 +1,4 @@
+import { ResearchObject } from "@/components/ui/ResearchObject";
 import { formatBarTime, useBarTimeMode } from "@/lib/barTime";
 import { useReportStatus } from "@/lib/runReports";
 import { LinkResearch } from "@/components/projects/LinkResearch";
@@ -239,7 +240,7 @@ export function Reports() {
 
         {!loading && !error && page && !page.items.length && !page.errors.length ? (
           <section className="rounded-md border border-dashed p-8 text-center">
-            <FileText className="mx-auto h-8 w-8 text-muted-foreground" />
+            {empty ? <ResearchObject shape="document" /> : <FileText className="mx-auto h-8 w-8 text-muted-foreground" />}
             <h2 className="mt-3 font-medium">{empty ? t("reports.emptyTitle") : t("reports.noMatchesTitle")}</h2>
             <p className="mt-1 text-sm text-muted-foreground">
               {empty ? t("reports.emptyBody") : t("reports.noMatchesBody")}
