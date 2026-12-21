@@ -235,6 +235,24 @@ def test_expired_approve_and_deny_do_not_rewrite_store(
     assert writes == 0
 
 
+def test_save_succeeds_and_invalidates_cache_when_post_write_stat_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If the file vanishes right after atomic write, _save must not fail the mutation."""
+    real_write = pairing_store._write_text_atomic
+
+    def write_then_unlink(path: Path, text: str) -> None:
+        real_write(path, text)
+        path.unlink()
+
+    monkeypatch.setattr(pairing_store, "_write_text_atomic", write_then_unlink)
+
+    code = pairing_store.generate_code("telegram", "alice")
+    assert code is not None
+    assert pairing_store._CACHE_KEY is None
+    assert pairing_store._CACHE_DATA is None
+
+
 def test_base_channel_handles_pairing_cap_gracefully(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

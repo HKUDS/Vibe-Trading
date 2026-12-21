@@ -159,10 +159,14 @@ def _save(data: dict[str, Any]) -> None:
     }
     try:
         _write_text_atomic(path, json.dumps(payload, indent=2, ensure_ascii=False))
-        st = path.stat()
     except Exception:
         _invalidate_cache()
         raise
+    try:
+        st = path.stat()
+    except OSError:
+        _invalidate_cache()
+        return
     _CACHE_KEY = _stat_key(path, st)
     _CACHE_DATA = _clone_store(data)
 

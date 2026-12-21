@@ -303,6 +303,9 @@ class ConversationRef:
     updated_at: float | None = None
 
 
+_PAYLOAD_READ_FAILED = object()
+
+
 def _make_webhook_handler(
     channel: MSTeamsChannel, request_timeout_s: float
 ) -> type[BaseHTTPRequestHandler]:
@@ -337,18 +340,18 @@ def _make_webhook_handler(
                 self.end_headers()
                 self.wfile.write(body)
 
-        def _read_json_payload(self, length: int) -> Any | None:
+        def _read_json_payload(self, length: int) -> Any:
             try:
                 raw = self.rfile.read_exact(length)
                 return json.loads(raw.decode("utf-8"))
             except TimeoutError:
                 channel.logger.warning("Timed out reading inbound MSTeams request body")
                 self._send_early_error(408)
-                return None
+                return _PAYLOAD_READ_FAILED
             except Exception as e:
                 channel.logger.warning("Invalid request body: %s", e)
                 self._send_early_error(400)
-                return None
+                return _PAYLOAD_READ_FAILED
 
         def do_POST(self) -> None:
             if self.path != channel.config.path:
@@ -362,7 +365,7 @@ def _make_webhook_handler(
                 return
 
             payload = self._read_json_payload(length)
-            if payload is None:
+            if payload is _PAYLOAD_READ_FAILED:
                 return
 
             # Restore full write timeout for response delivery after read phase.

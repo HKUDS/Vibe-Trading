@@ -579,23 +579,27 @@ class EmailChannel(BaseChannel):
         if uid:
             skipped_uids.add(uid)
 
-    def _verify_auth_headers(self, parsed_msg: Any, sender: str) -> bool:
-        """Verify SPF/DKIM against Authentication-Results using original failure semantics."""
+    def _auth_failure_mechanism(self, parsed_msg: Any) -> str | None:
+        """Return the failing auth mechanism ('SPF' or 'DKIM'), or None if checks pass."""
         spf_pass, dkim_pass = self._check_authentication_results(
             parsed_msg, self.config.trusted_authserv_id
         )
         if self.config.verify_spf and not spf_pass:
-            self.logger.warning(
-                "From %s rejected: SPF verification failed (no aligned "
-                "'spf=pass' in a trusted Authentication-Results header)",
-                sender,
-            )
-            return False
+            return "SPF"
         if self.config.verify_dkim and not dkim_pass:
+            return "DKIM"
+        return None
+
+    def _verify_auth_headers(self, parsed_msg: Any, sender: str) -> bool:
+        """Verify SPF/DKIM against Authentication-Results using original failure semantics."""
+        failed = self._auth_failure_mechanism(parsed_msg)
+        if failed is not None:
             self.logger.warning(
-                "From %s rejected: DKIM verification failed (no aligned "
-                "'dkim=pass' in a trusted Authentication-Results header)",
+                "From %s rejected: %s verification failed (no aligned "
+                "'%s=pass' in a trusted Authentication-Results header)",
                 sender,
+                failed,
+                failed.lower(),
             )
             return False
         return True
@@ -604,16 +608,6 @@ class EmailChannel(BaseChannel):
         if not uid:
             return False
         return uid in cycle_uids or (dedupe and uid in self._processed_uids)
-
-    def _auth_requirements_pass(self, parsed_msg: Any) -> bool:
-        spf_pass, dkim_pass = self._check_authentication_results(
-            parsed_msg, self.config.trusted_authserv_id
-        )
-        if self.config.verify_spf and not spf_pass:
-            return False
-        if self.config.verify_dkim and not dkim_pass:
-            return False
-        return True
 
     def _reject_oversized_preflight(
         self,
@@ -758,7 +752,9 @@ class EmailChannel(BaseChannel):
                 uid or imap_id,
             )
             return False
-        if (self.config.verify_spf or self.config.verify_dkim) and not self._auth_requirements_pass(parsed):
+        if (
+            self.config.verify_spf or self.config.verify_dkim
+        ) and self._auth_failure_mechanism(parsed) is not None:
             self.logger.warning(
                 "Email UID %s Authentication-Results mismatch on full message; skipping",
                 uid or imap_id,

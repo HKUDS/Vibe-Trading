@@ -418,3 +418,22 @@ def test_chunked_without_content_length_and_oversized_rejected(
             sock.shutdown(socket.SHUT_WR)
             resp_trunc = _read_all(sock, timeout=2.0)
         assert b"400" in resp_trunc
+
+
+def test_json_null_body_still_sends_http_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A JSON 'null' body decodes to None and must not be confused with a read error."""
+    with _running_msteams_channel(
+        monkeypatch, request_timeout_s=1.0, max_concurrent_requests=2
+    ) as (_channel, port):
+        with socket.create_connection(("127.0.0.1", port), timeout=2.0) as sock:
+            sock.sendall(
+                b"POST /api/messages HTTP/1.1\r\n"
+                b"Host: localhost\r\n"
+                b"Content-Length: 4\r\n"
+                b"\r\n"
+                b"null"
+            )
+            resp = _read_all(sock, timeout=2.0)
+        assert b"200" in resp
