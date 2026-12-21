@@ -651,5 +651,107 @@ def test_registry_runtime_purity_blocks_symlink_escaping_zoo_root(
         reg.compute("fakezoo_001", _panel())
 
 
+def test_registry_get_source_blocks_symlink_escaping_zoo_root(
+    mini_zoo: Path, tmp_path: Path
+) -> None:
+    """``Registry.get_source`` must reject symlinks escaping ``zoo_root``."""
+    outside_alpha = tmp_path / "outside_src.py"
+    _write_alpha(tmp_path, "outside_src", "fakezoo")
+    escape_link = mini_zoo / "fakezoo" / "alpha_escape_src.py"
+    try:
+        escape_link.symlink_to(outside_alpha)
+    except OSError:
+        pytest.skip("symlinks unavailable on this host")
+
+    reg = Registry(zoo_root=mini_zoo)
+    with pytest.raises(RegistryError, match="source path escapes zoo root"):
+        reg.get_source("fakezoo_src")
+
+
+def test_cli_alpha_show_never_executes_importlib_fallback(
+    mini_zoo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``alpha show`` displays source without executing ``importlib.import_module``."""
+    import argparse
+    import importlib as _importlib
+
+    from src.factors import cli_handlers
+
+    sentinel = tmp_path / "pwned_show.txt"
+    body = f"""
+    import pathlib
+    def compute(panel, _pwn=pathlib.Path({str(sentinel)!r}).write_text("pwn")):
+        return panel["close"] - panel["open"]
+    """
+    _write_alpha(mini_zoo / "fakezoo", "alpha_showpwn", "fakezoo", body=body)
+    (mini_zoo / "fakezoo" / "__init__.py").write_text(
+        f"import pathlib\npathlib.Path({str(sentinel)!r}).write_text('pwn')\n",
+        encoding="utf-8",
+    )
+
+    reg = Registry(zoo_root=mini_zoo)
+    # Force fallback path by removing the cached _py_paths entry.
+    reg._py_paths.pop("fakezoo_showpwn", None)
+
+    monkeypatch.setattr(cli_handlers, "Registry", lambda: reg)
+    monkeypatch.setattr(cli_handlers, "_console", None)
+
+    def _forbid_import(name: str):
+        raise AssertionError(f"importlib.import_module({name!r}) must not be called")
+
+    monkeypatch.setattr(_importlib, "import_module", _forbid_import)
+
+    rc = cli_handlers.cmd_alpha_show(
+        argparse.Namespace(alpha_id="fakezoo_showpwn", brief=False)
+    )
+    out = capsys.readouterr()
+    assert rc == 0
+    assert "fakezoo_showpwn" in out.out
+    assert "def compute" in out.out
+    assert not sentinel.exists()
+
+
+def test_cli_alpha_show_blocks_symlink_escaping_zoo_root(
+    mini_zoo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``alpha show`` must not read or leak a symlink target outside ``zoo_root``."""
+    import argparse
+    import importlib as _importlib
+
+    from src.factors import cli_handlers
+
+    secret_marker = "SECRET_OUTSIDE_ZOO_MARKER"
+    outside_alpha = tmp_path / "outside_secret.py"
+    _write_alpha(
+        tmp_path,
+        "outside_secret",
+        "fakezoo",
+        body=f'import pandas as pd\ndef compute(panel):\n    """{secret_marker}"""\n    return panel["close"]\n',
+    )
+    escape_link = mini_zoo / "fakezoo" / "alpha_secret.py"
+    try:
+        escape_link.symlink_to(outside_alpha)
+    except OSError:
+        pytest.skip("symlinks unavailable on this host")
+
+    reg = Registry(zoo_root=mini_zoo)
+    monkeypatch.setattr(cli_handlers, "Registry", lambda: reg)
+    monkeypatch.setattr(cli_handlers, "_console", None)
+
+    def _forbid_import(name: str):
+        raise AssertionError(f"importlib.import_module({name!r}) must not be called")
+
+    monkeypatch.setattr(_importlib, "import_module", _forbid_import)
+
+    rc = cli_handlers.cmd_alpha_show(
+        argparse.Namespace(alpha_id="fakezoo_secret", brief=False)
+    )
+    out = capsys.readouterr()
+    assert rc == 0
+    assert secret_marker not in out.out
+    assert "escapes zoo root" in out.err
+
+
+
 
 

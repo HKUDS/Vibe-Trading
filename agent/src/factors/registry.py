@@ -294,8 +294,11 @@ class Registry:
         py_path = self._py_paths.get(alpha_id)
         if py_path is None:
             raise RegistryError(f"{alpha_id}: no source path recorded")
+        resolved = py_path.resolve()
+        if not resolved.is_relative_to(self._zoo_root):
+            raise RegistryError(f"{alpha_id}: source path escapes zoo root")
         try:
-            size = py_path.stat().st_size
+            size = resolved.stat().st_size
         except OSError as exc:
             raise RegistryError(f"{alpha_id}: cannot stat source: {exc}") from exc
         if size > _MAX_PY_BYTES:
@@ -303,7 +306,7 @@ class Registry:
                 f"{alpha_id}: source {size}B exceeds {_MAX_PY_BYTES}B cap"
             )
         try:
-            return py_path.read_text(encoding="utf-8")
+            return resolved.read_text(encoding="utf-8")
         except OSError as exc:
             raise RegistryError(f"{alpha_id}: cannot read source: {exc}") from exc
 
