@@ -45,6 +45,23 @@ class SessionAgentFactory:
     host_tools: dict[str, Any] = field(default_factory=dict)
     wake: Callable[[str], None] | None = None
 
+    closing_clients: set[asyncio.Task] = field(default_factory=set, init=False)
+
+    async def _acquire_client(self, config):
+        """Release a cancelled session while its constructor drains independently."""
+        opening = asyncio.create_task(_open_chat_client(config, self.policy))
+        try:
+            return await asyncio.shield(opening)
+        except asyncio.CancelledError:
+            if opening.cancel():
+                # Keep the owner alive until it has closed the late client.
+                self.closing_clients.add(opening)
+                opening.add_done_callback(self.closing_clients.discard)
+            elif not opening.cancelled() and opening.exception() is None:
+                # Construction won the race, but the caller never received it.
+                await _finish_after_cancel(asyncio.create_task(opening.result().aclose()))
+            raise
+
     def register_tool(self, tool: Any) -> str:
         """Register one explicit host tool for subsequent attempts.
 
@@ -99,7 +116,7 @@ class SessionAgentFactory:
         from src.memory.store import MemoryStore
         from src.config.loader import load_runtime_agent_config, sanitize_session_overrides
 
-        llm = await _open_chat_client(session_config, self.policy)
+        llm = await self._acquire_client(session_config)
         try:
             pm = MemoryStore()
 
@@ -254,7 +271,12 @@ class SessionAgentFactory:
 
             return result
         finally:
-            await llm.aclose()
+            closing = asyncio.create_task(llm.aclose())
+            try:
+                await asyncio.shield(closing)
+            except asyncio.CancelledError:
+                await _finish_after_cancel(closing)
+                raise
 
 
 async def _open_chat_client(config, policy: ToolPolicy):

@@ -180,10 +180,11 @@ class SessionService:
         for task in tasks:
             task.get_loop().call_soon_threadsafe(task.cancel)
         deadline = time.monotonic() + max(0.0, timeout)
-        while any(not task.done() for task in tasks) and time.monotonic() < deadline:
+        while (any(not task.done() for task in tasks) or self._factory.closing_clients) and time.monotonic() < deadline:
             time.sleep(0.01)
         pending = [f"attempt:{session_id}" for session_id, task in list(self._active_tasks.items())
                    if not task.done()]
+        pending.extend("client:opening" for _ in self._factory.closing_clients.copy())
         for background in list(self._background_handles.values()):
             remaining = max(0.0, deadline - time.monotonic())
             # Closing the process-wide task table would stop unrelated sessions.
