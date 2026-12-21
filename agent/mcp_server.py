@@ -20,11 +20,12 @@ etf_holdings / prediction_market / research_papers), read-only finance math and
 market analytics (quantlib_call / cashflow_performance / orderbook_depth /
 sentiment / technical_indicators / get_fundamentals), read-only
 trading-connector reads, Desk orchestration, trade-journal and shadow-account
-analysis, and research projects (project / project_write). Every exposed tool
-is read-only or research-only except project_write, which writes only the
-research-project store and its disposable regime-evidence cache (adapt and
-refresh_evidence); no order-placing or order-cancelling tool is ever surfaced
-via MCP.
+analysis, and research projects (project / project_write). No live broker
+order-placing or order-cancelling tool is ever surfaced via MCP; tools that
+write local state or execute strategy code (such as write_file, backtest,
+paper_trade, research goals, and project_write) stay within configured run
+roots and local research stores, and shell tools stay disabled unless
+explicitly opted in.
 
 Usage:
     python mcp_server.py                    # stdio transport (default)
@@ -36,6 +37,16 @@ The ``http`` (Streamable HTTP) transport is the current MCP spec default
 POSTing an InitializeRequest) require it; the legacy ``sse`` transport is
 deprecated. The single endpoint is served at ``/mcp``, so point HTTP clients
 at ``http://<host>:<port>/mcp`` (NOT ``/sse``, which is a legacy-SSE artifact).
+
+Network transports (``--transport http`` / ``sse``) enforce Host/Origin
+allow-list validation and ``API_AUTH_KEY`` (or ``VIBE_TRADING_API_KEY``)
+Bearer authentication:
+- When ``API_AUTH_KEY`` is configured, every request (including loopback) must
+  supply ``Authorization: Bearer <API_AUTH_KEY>`` or receive ``401``.
+- Binding to a non-loopback ``--host`` (e.g. ``0.0.0.0`` or ``::``) refuses to
+  start unless ``API_AUTH_KEY`` is configured.
+- When ``API_AUTH_KEY`` is unset, only loopback peers are accepted; non-local
+  peers receive ``403``.
 
 OpenClaw config (~/.openclaw/config.yaml):
     skills:
@@ -61,6 +72,7 @@ from src.product.tool_policy import ToolPolicy
 
 # ruff: noqa: E402
 
+import hmac
 import json
 import logging
 import sys
@@ -195,15 +207,17 @@ def _resolve_include_shell_tools(cli_opt_in: bool, *, env_opt_in: bool) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Network-transport DNS-rebinding hardening (GHSA-p3c9)
+# Network-transport hardening: DNS-rebinding (GHSA-p3c9) & API_AUTH_KEY auth
 #
 # The stdio transport is a private parent/child pipe and needs no host guard.
 # The network transports (``--transport sse`` / ``http``) bind a TCP port, so
 # a page in the user's browser could POST to the local MCP endpoint via
-# DNS-rebinding and reach every MCP tool. fastmcp ships NO host/origin
-# protection, so we wrap the ASGI app with a Host allow-list
-# (_HostGuardMiddleware) plus an Origin allow-list before the MCP session is
-# reached. Default = loopback-only, so a local HTTP/SSE MCP still works.
+# DNS-rebinding and reach every MCP tool. fastmcp ships NO host/origin or
+# API-key auth protection, so we wrap the ASGI app with a Host allow-list
+# (_HostGuardMiddleware), an Origin allow-list (_OriginGuardMiddleware), and
+# API_AUTH_KEY / loopback peer auth (_AuthGuardMiddleware) before the MCP
+# session is reached. Default = loopback-only, so a local HTTP/SSE MCP still
+# works.
 # ---------------------------------------------------------------------------
 
 _DEFAULT_MCP_ALLOWED_HOSTS = ("127.0.0.1", "::1", "localhost")
@@ -349,8 +363,97 @@ class _OriginGuardMiddleware:
         await self.app(scope, receive, send)
 
 
+def _extract_bearer_token(scope: Any) -> str | None:
+    """Extract a single ``Authorization: Bearer <token>`` credential from ASGI scope.
+
+    Returns ``None`` when the header is absent, duplicated, uses a scheme other
+    than Bearer, or carries an empty token (fail-closed).
+    """
+    auth_values = [
+        value.decode("latin-1")
+        for key, value in scope.get("headers", [])
+        if key == b"authorization"
+    ]
+    if len(auth_values) != 1:
+        return None
+    scheme, sep, credentials = auth_values[0].strip().partition(" ")
+    if not sep or scheme.lower() != "bearer":
+        return None
+    token = credentials.strip()
+    return token or None
+
+
+def _require_network_bind_auth(host: str) -> None:
+    """Refuse non-loopback MCP network binds when ``API_AUTH_KEY`` is unset.
+
+    Reuses :func:`src.api.security._is_loopback_bind_host` and
+    :func:`src.api.security._configured_api_key` so network MCP transports
+    enforce the same deployment boundary as ``api_server.py``.
+
+    Raises:
+        RuntimeError: When *host* is non-loopback and no API key is configured.
+    """
+    from src.api.security import _configured_api_key, _is_loopback_bind_host
+
+    candidate = host.strip()
+    if candidate.startswith("[") and candidate.endswith("]"):
+        candidate = candidate[1:-1]
+    if _is_loopback_bind_host(candidate.lower()):
+        return
+    if _configured_api_key().strip():
+        return
+    raise RuntimeError(
+        f"Refusing to bind MCP network server to non-loopback host {host!r} "
+        "without API_AUTH_KEY configured. Set API_AUTH_KEY (or "
+        "VIBE_TRADING_API_KEY), or bind to a loopback host such as 127.0.0.1."
+    )
+
+
+class _AuthGuardMiddleware:
+    """ASGI middleware enforcing ``API_AUTH_KEY`` and loopback peer restrictions.
+
+    Mirrors :func:`src.api.security._validate_api_auth` key-first precedence:
+    - When ``API_AUTH_KEY`` (or ``VIBE_TRADING_API_KEY``) is configured, every
+      HTTP peer — loopback included — must send a matching
+      ``Authorization: Bearer <token>`` header; otherwise ``401`` is returned.
+    - When no key is configured, only loopback peers recognized by
+      :func:`src.api.security._is_local_client` are admitted; non-local peers
+      receive ``403``.
+    """
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope.get("type") == "http":
+            from starlette.requests import Request
+            from starlette.responses import JSONResponse
+
+            from src.api.security import _configured_api_key, _is_local_client
+
+            api_key = _configured_api_key().strip()
+            if api_key:
+                token = _extract_bearer_token(scope)
+                if not token or not hmac.compare_digest(
+                    token.encode("utf-8"), api_key.encode("utf-8")
+                ):
+                    await JSONResponse(
+                        {"detail": "Invalid or missing API key"},
+                        status_code=401,
+                        headers={"WWW-Authenticate": "Bearer"},
+                    )(scope, receive, send)
+                    return
+            elif not _is_local_client(Request(scope)):
+                await JSONResponse(
+                    {"detail": "API_AUTH_KEY is required for non-local MCP access"},
+                    status_code=403,
+                )(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
 def _security_middleware(allowed_hosts: list[str]) -> list[Any]:
-    """Build the Host + Origin allow-list middleware for network MCP transports.
+    """Build the Host, Origin, and Auth middleware for network MCP transports.
 
     Args:
         allowed_hosts: Trusted hostnames from ``_parse_allowed_hosts``.
@@ -363,11 +466,12 @@ def _security_middleware(allowed_hosts: list[str]) -> list[Any]:
     return [
         Middleware(_HostGuardMiddleware, allowed_hosts=allowed_hosts),
         Middleware(_OriginGuardMiddleware, allowed_hosts=allowed_hosts),
+        Middleware(_AuthGuardMiddleware),
     ]
 
 
 def _build_network_app(transport: str, allowed_hosts: list[str]):
-    """Build a DNS-rebinding-hardened FastMCP ASGI app for a network transport.
+    """Build a hardened FastMCP ASGI app for a network transport.
 
     Args:
         transport: ``"sse"`` or ``"streamable-http"``.
@@ -3196,9 +3300,14 @@ def main():
         # Network transports bind a TCP port and are therefore reachable by a
         # DNS-rebinding page in the user's browser. fastmcp 3.2.4 has no
         # built-in host/origin guard, so wrap the ASGI app with a Host + Origin
-        # allow-list (default loopback-only) and serve via uvicorn directly.
+        # allow-list (default loopback-only) and API_AUTH_KEY auth guard, and
+        # serve via uvicorn directly.
         # 'http' = Streamable HTTP (single /mcp endpoint, MCP spec 2025-03-26+),
         # replacing the deprecated two-endpoint SSE transport for modern clients.
+        try:
+            _require_network_bind_auth(args.host)
+        except RuntimeError as exc:
+            parser.error(str(exc))
         import uvicorn
 
         allowed_hosts = _parse_allowed_hosts(get_env_config().api.vibe_trading_mcp_allowed_hosts)
