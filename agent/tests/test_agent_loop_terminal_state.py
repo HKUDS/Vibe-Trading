@@ -214,6 +214,18 @@ def test_empty_model_response_returns_specific_reason(
     assert result["max_iterations"] == 3
 
 
+def test_failed_turn_redacts_persisted_reason(tmp_path):
+    llm = _StubLLMNoFinal()
+    llm.model_name = "example?api_key=synthetic-marker"
+    agent = _build_agent(llm, tmp_run_dir=tmp_path / "run")
+    result = agent.run(user_message="test")
+    state = json.loads((Path(result["run_dir"]) / "state.json").read_text())
+    assert state["status"] == "failed"
+    assert state["reason"] == result["reason"]
+    assert "synthetic-marker" not in state["reason"]
+    assert "empty_model_response" in state["reason"]
+
+
 def test_cancelled_terminal_returns_reason(tmp_path: Path) -> None:
     """Cancelled-by-user runs must also surface a meaningful reason."""
     agent_ref: list[AgentRuntime] = []
