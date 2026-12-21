@@ -1217,6 +1217,7 @@
     "projectSummary": "プロジェクト："
   },
   "reports": {
+    "preview": "プレビュー",
     "clearFilters": "絞り込みを解除",
     "invalidDates": "終了日は開始日以降にしてください。",
     "review": "保存時のレビュー",

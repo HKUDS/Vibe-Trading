@@ -1223,6 +1223,7 @@
     "projectSummary": "Proyek:"
   },
   "reports": {
+    "preview": "Pratinjau",
     "clearFilters": "Hapus filter",
     "invalidDates": "Tanggal akhir tidak boleh sebelum tanggal mulai.",
     "review": "Tinjauan yang diarsipkan",

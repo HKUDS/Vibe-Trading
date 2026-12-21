@@ -1217,6 +1217,7 @@
     "projectSummary": "المشروع:"
   },
   "reports": {
+    "preview": "معاينة",
     "clearFilters": "مسح عوامل التصفية",
     "invalidDates": "يجب ألّا يسبق تاريخ الانتهاء تاريخ البدء.",
     "review": "المراجعة المؤرشفة",

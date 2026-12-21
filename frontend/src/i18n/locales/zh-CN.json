@@ -1217,6 +1217,7 @@
     "projectSummary": "课题："
   },
   "reports": {
+    "preview": "预览",
     "clearFilters": "清除筛选",
     "invalidDates": "结束日期不能早于开始日期。",
     "review": "归档时的复盘",

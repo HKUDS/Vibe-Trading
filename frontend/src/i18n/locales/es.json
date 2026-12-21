@@ -1223,6 +1223,7 @@
     "projectSummary": "Proyecto:"
   },
   "reports": {
+    "preview": "Vista previa",
     "clearFilters": "Borrar filtros",
     "invalidDates": "La fecha final no puede ser anterior a la inicial.",
     "review": "Revisión archivada",

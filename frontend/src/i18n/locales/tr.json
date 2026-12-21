@@ -1185,6 +1185,7 @@
     "projectSummary": "Proje:"
   },
   "reports": {
+    "preview": "Önizleme",
     "clearFilters": "Filtreleri temizle",
     "invalidDates": "Bitiş tarihi başlangıç tarihinden önce olamaz.",
     "review": "Arşivlenen değerlendirme",

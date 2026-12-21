@@ -1217,6 +1217,7 @@
     "projectSummary": "프로젝트:"
   },
   "reports": {
+    "preview": "미리 보기",
     "clearFilters": "필터 지우기",
     "invalidDates": "종료일은 시작일과 같거나 이후여야 합니다.",
     "review": "저장 당시 검토 내용",

@@ -951,10 +951,10 @@ export interface SoftwareUpdate {
   recovery?: string;
 }
 
-async function reportFile(row: Pick<PublishedReport, "source" | "run_id" | "variant" | "version">, part: ReportPart) {
+async function reportFile(row: Pick<PublishedReport, "source" | "run_id" | "variant" | "version">, part: ReportPart, signal?: AbortSignal) {
   const params = new URLSearchParams({ version: row.version, part, variant: row.variant });
   const path = `/api/reports/${row.source}/${encodeURIComponent(row.run_id)}/export?${params}`;
-  return performRequest(path, { headers: authHeaders() }, (response) => response.blob());
+  return performRequest(path, { headers: authHeaders(), signal }, (response) => response.blob());
 }
 
 function publishedDeskReport(id: string, version: string) {

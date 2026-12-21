@@ -2,7 +2,7 @@ import { ResearchObject } from "@/components/ui/ResearchObject";
 import { formatBarTime, useBarTimeMode } from "@/lib/barTime";
 import { useReportStatus } from "@/lib/runReports";
 import { LinkResearch } from "@/components/projects/LinkResearch";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate } from "react-router";
 import {
@@ -21,6 +21,7 @@ import { api, type PublishedReport, type ReportPart, type ReportPage, type Repor
 import { formatMetricVal } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
 
+const ReportPreview = lazy(() => import("./ReportPreview"));
 const PAGE = 30;
 const sources = ["", "backtest", "research", "review", "desk", "portfolio", "agent"] as const;
 const extension: Record<ReportPart, string> = {
@@ -265,6 +266,7 @@ function ReportRow({ run }: { run: PublishedReport }) {
   const { t, i18n } = useTranslation();
   const timeMode = useBarTimeMode();
   const reportStatus = useReportStatus();
+  const [preview, setPreview] = useState<"pdf" | "markdown">();
   const [part, setPart] = useState(run.parts[0]);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -327,6 +329,11 @@ function ReportRow({ run }: { run: PublishedReport }) {
           {backtest && !run.variant && success && <LinkResearch evidence={{run_id:run.run_id,report_sha256:pinned}} />}
           {backtest && !run.variant && <Link className="inline-flex items-center gap-1 hover:underline" to="/compare"><GitCompare className="size-3.5" />{t("reports.compare")}</Link>}
           {href && <Link className="inline-flex items-center gap-1 font-medium text-primary hover:underline" to={href}>{t("reports.fullReport")}<ArrowRight className="size-3.5" /></Link>}
+          {(part === "pdf" || part === "markdown") && <button type="button" className="underline"
+            onClick={() => setPreview(part)}>{t("reports.preview")}</button>}
+          {preview && <Suspense fallback={<progress />}>
+            <ReportPreview key={preview} run={run} part={preview} close={() => setPreview(undefined)} />
+          </Suspense>}
           {part && <div className="flex items-center rounded-md border bg-card">
             <select value={part} disabled={busy} aria-label={t("reports.export")} className="max-w-40 bg-transparent px-2 py-2" onChange={(e) => setPart(e.target.value as ReportPart)}>
               {run.parts.map((key) => <option key={key} value={key}>{t(`reports.${key}`)}</option>)}
