@@ -1,5 +1,6 @@
 import { AlphaExecution } from "./AlphaStrategyBuilder";
 import { downloadBlob } from "@/lib/download";
+import { csvText } from "@/lib/exportUtils";
 import i18n from '@/i18n';
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -80,11 +81,9 @@ function downloadCsv(filename: string, csvContent: string) {
 }
 
 function escapeCsvField(value: unknown): string {
-  const str = String(value ?? "");
-  if (str.includes(",") || str.includes('"') || str.includes("\n")) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
+  return typeof value === "number" && Number.isFinite(value)
+    ? String(value)
+    : csvText(String(value ?? ""));
 }
 
 function buildTradesCsv(trades: Array<Record<string, string>>): string {

@@ -737,3 +737,115 @@ describe("RunDetail page", () => {
     await screen.findByText("Plain run");
     expect(screen.queryByRole("tab", { name: "Portfolio Studio" })).not.toBeInTheDocument();
   });
+
+  it("neutralizes CSV formula prefixes and quotes CRs across trades, filtered trades, and metrics downloads", async () => {
+    apiMock.getRun.mockResolvedValue({
+      status: "success",
+      run_id: "csv-sec",
+      prompt: "CSV security check",
+      metrics: {
+        final_value: 1000,
+        total_return: -0.05,
+        annual_return: -0.05,
+        max_drawdown: -0.12,
+        sharpe: 1.1,
+        win_rate: 0.5,
+        trade_count: 2,
+        "=formula_metric": 42,
+        " +spaced_metric": "=HYPERLINK(\"http://evil.test\",\"x\")",
+        "\ttab_metric": "\tfoo",
+        "\rcr_metric": "\rbar",
+        neg_inf: Number.NEGATIVE_INFINITY,
+      },
+      artifacts_trades_csv: [
+        {
+          timestamp: "2026-01-02",
+          code: "=CMD()",
+          side: "BUY",
+          plus: "+1+1",
+          minus: "-2+3",
+          at: "@SUM(A1:A2)",
+          ws: "  =1+1",
+          tab: "\tleading",
+          cr: "\rleading",
+          note: "foo\r=1+1",
+          quoted: 'a, "b"\nc',
+          "=hdr": "SAFE",
+        },
+        {
+          timestamp: "2026-01-03",
+          code: "AAPL",
+          side: "SELL",
+          plus: "ok",
+        },
+      ],
+    });
+    apiMock.getRunCode.mockResolvedValue({});
+
+    const blobs: Blob[] = [];
+    vi.stubGlobal("URL", class extends URL {
+      static createObjectURL(blob: Blob) { blobs.push(blob); return "blob:sec"; }
+      static revokeObjectURL = vi.fn();
+    });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    const readUtf8AfterBom = async (blob: Blob): Promise<string> => {
+      const bytes = await new Promise<Uint8Array>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsArrayBuffer(blob);
+      });
+      // UTF-8 BOM: EF BB BF
+      expect(Array.from(bytes.slice(0, 3))).toEqual([0xef, 0xbb, 0xbf]);
+      return new TextDecoder("utf-8").decode(bytes.slice(3));
+    };
+
+    try {
+      renderRunDetail("/runs/csv-sec");
+      await screen.findByText("CSV security check");
+
+      fireEvent.click(screen.getByRole("button", { name: i18n.t("runDetail.downloadTradesCsv") }));
+      fireEvent.click(screen.getByRole("button", { name: i18n.t("runDetail.downloadMetricsCsv") }));
+
+      // Also exercise the filtered trades CSV download path
+      fireEvent.click(screen.getByRole("tab", { name: i18n.t("runDetail.trades") }));
+      fireEvent.click(screen.getByRole("button", { name: i18n.t("runDetail.sideBuy") }));
+      fireEvent.click(screen.getByRole("button", { name: i18n.t("runDetail.downloadFilteredTrades") }));
+
+      expect(click).toHaveBeenCalledTimes(3);
+
+      const tradesText = await readUtf8AfterBom(blobs[0]);
+      expect(tradesText).toBe([
+        "timestamp,code,side,plus,minus,at,ws,tab,cr,note,quoted,'=hdr",
+        '2026-01-02,\'=CMD(),BUY,\'+1+1,\'-2+3,\'@SUM(A1:A2),\'  =1+1,\'\tleading,"\'\rleading","foo\r=1+1","a, ""b""\nc",SAFE',
+        "2026-01-03,AAPL,SELL,ok,,,,,,,,",
+      ].join("\n"));
+
+      const metricsText = await readUtf8AfterBom(blobs[1]);
+      expect(metricsText).toBe([
+        "metric,value",
+        "final_value,1000",
+        "total_return,-0.05",
+        "annual_return,-0.05",
+        "max_drawdown,-0.12",
+        "sharpe,1.1",
+        "win_rate,0.5",
+        "trade_count,2",
+        "'=formula_metric,42",
+        '\' +spaced_metric,"\'=HYPERLINK(""http://evil.test"",""x"")"',
+        "'\ttab_metric,'\tfoo",
+        "\"'\rcr_metric\",\"'\rbar\"",
+        "neg_inf,'-Infinity",
+      ].join("\n"));
+
+      const filteredTradesText = await readUtf8AfterBom(blobs[2]);
+      expect(filteredTradesText).toBe([
+        "timestamp,code,side,plus,minus,at,ws,tab,cr,note,quoted,'=hdr",
+        '2026-01-02,\'=CMD(),BUY,\'+1+1,\'-2+3,\'@SUM(A1:A2),\'  =1+1,\'\tleading,"\'\rleading","foo\r=1+1","a, ""b""\nc",SAFE',
+      ].join("\n"));
+    } finally {
+      click.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
