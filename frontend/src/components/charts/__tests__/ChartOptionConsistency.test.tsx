@@ -1,3 +1,7 @@
+import { formatBarTime, getBarTimeMode } from "@/lib/barTime";
+import { OptionsScenarioMatrix } from "../OptionsScenarioMatrix";
+import { WalkForwardChart } from "../WalkForwardChart";
+import { EquityChart } from "../EquityChart";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "@testing-library/react";
 import type { Mock } from "vitest";
@@ -125,4 +129,40 @@ describe("legend swatch colors stay in sync with line colors", () => {
     expect(comparisonColor).not.toBe(baseColor);
     expect((option.legend as { data: string[] }).data).toContain("Strategy B");
   });
+});
+
+it("leaves empty equity and drawdown cells as gaps and omits unavailable minima", () => {
+  const blank = { time: "2026-01-01", equity: " ", drawdown: "" };
+  const { rerender } = render(<EquityChart data={[blank, { ...blank, time: "2026-01-02", equity: "0", drawdown: "-0.125" }]} />);
+  expect(lastOption().series).toMatchObject([
+    { data: [null, 0] },
+    { data: [null, -12.5], markLine: { data: [{ yAxis: -12.5 }] } },
+  ]);
+  rerender(<EquityChart data={[blank, { ...blank, time: "2026-01-02", drawdown: "NaN" }]} />);
+  expect(lastOption().series).toMatchObject([{ data: [null, null] }, { markLine: undefined }]);
+});
+
+it("distinguishes a missing payoff from break-even", () => {
+  render(<OptionsPayoffChart curve={{ spot: [80, 90, 100], pnl: [-1, 0] }} entrySpot={90} breakevens={[90]} />);
+  expect((lastOption().series as SeriesSlice[])[0]).toMatchObject({ data: [[80, -1], [90, 0], [100, null]] });
+});
+
+it("keeps sub-cent scenario losses in the heatmap", () => {
+  render(<OptionsScenarioMatrix grid={{ spot: [90], iv_values: [0.2], pnl: [[-0.001]] }} />);
+  expect(lastOption().series).toMatchObject([{ data: [[0, 0, -0.001]] }]);
+});
+
+it("leaves unreported walk-forward statistics blank", () => {
+  const row = { window: 1, start: "2026-01-01", end: "2026-01-02", return: NaN, sharpe: NaN, max_dd: 0, win_rate: 0, trades: 0 };
+  render(<WalkForwardChart windows={[row]} />);
+  expect(lastOption().series).toMatchObject([{ data: [null] }, { data: [null] }]);
+});
+
+it("uses the selected clock for attribution tooltips without moving the source dates", () => {
+  const date = "2026-01-05T09:30:00-05:00";
+  render(<AttributionCumulativeChart data={[{ date, portfolio: 0, benchmark: 0, active: 0 }]} />);
+  const option = lastOption();
+  expect(option.xAxis).toMatchObject({ data: [date] });
+  const tooltip = option.tooltip as { formatter: (items: unknown[]) => string };
+  expect(tooltip.formatter([{ dataIndex: 0 }])).toContain(formatBarTime(date, getBarTimeMode()));
 });

@@ -1,3 +1,4 @@
+import { escapeHtml } from "@/lib/escapeHtml";
 import { useRef } from "react";
 import i18n from "@/i18n";
 import type { ExpiryCurve } from "@/lib/options";
@@ -25,9 +26,9 @@ export function OptionsPayoffChart({ curve, entrySpot, breakevens, comparisonCur
     const spotLabel = i18n.t("options.payoff.entrySpot");
     const beLabel = i18n.t("options.payoff.breakeven");
 
-    const pairs: [number, number][] = curve.spot.map((s, idx) => [s, curve.pnl[idx] ?? 0]);
-    const profitData = pairs.map(([s, v]) => [s, v >= 0 ? v : null]);
-    const lossData = pairs.map(([s, v]) => [s, v <= 0 ? v : null]);
+    const pairs: [number, number | null][] = curve.spot.map((s, idx) => [s, curve.pnl[idx] ?? null]);
+    const profitData = pairs.map(([s, v]) => [s, v !== null && v >= 0 ? v : null]);
+    const lossData = pairs.map(([s, v]) => [s, v !== null && v <= 0 ? v : null]);
     const comparisonSeries = comparisonCurves.map(({ label, curve: alternative }, index) => {
       const pnlBySpot = new Map(
         alternative.spot.map((spot, itemIndex) => [spot, alternative.pnl[itemIndex] ?? null]),
@@ -61,7 +62,7 @@ export function OptionsPayoffChart({ curve, entrySpot, breakevens, comparisonCur
             const pnlText = Number.isFinite(pnlNum)
               ? pnlNum.toLocaleString(undefined, { maximumFractionDigits: 2 })
               : "–";
-            return `${entry.marker} ${entry.seriesName}: <b>${pnlText}</b>`;
+            return `${entry.marker} ${escapeHtml(String(entry.seriesName))}: <b>${pnlText}</b>`;
           });
           return `<b>${Number(spotVal).toLocaleString()}</b><br/>${values.join("<br/>")}`;
         },

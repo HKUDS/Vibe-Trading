@@ -38,10 +38,14 @@ interface ApiFailure {
   message: string;
 }
 
+function httpStatus(detail?: string): string {
+  return typeof detail === "string" ? detail.match(/\bHTTP [1-5]\d{2}\b/i)?.[0].toUpperCase() ?? "" : "";
+}
+
 /** Read a failed request into status/code/message without trusting its shape. */
 function describeApiFailure(error: unknown): ApiFailure {
   const status = error instanceof ApiError ? error.status : null;
-  const message = error instanceof Error ? error.message : "";
+  const message = error instanceof Error ? httpStatus(error.message) : "";
   const code = error instanceof ApiError && error.code ? error.code : null;
   return { status, code, message };
 }
@@ -337,6 +341,7 @@ export function ChannelConfigPanel({
     [t],
   );
 
+  const probeStatus = httpStatus(testResult?.detail);
   const testCodeText = useMemo<Record<ChannelTestResult["code"], string>>(
     () => ({
       ok: t("settings.channels.config.testCodeOk"),
@@ -818,8 +823,8 @@ export function ChannelConfigPanel({
               : <XCircle className="h-4 w-4 shrink-0" />}
             <span className="font-medium">{name === "email" && (smtpTest ? "SMTP · " : "IMAP + SMTP · ")}{testCodeText[testResult.code]}</span>
           </div>
-          {testResult.detail ? (
-            <div className="mt-1 text-xs">{testResult.detail}</div>
+          {probeStatus ? (
+            <div className="mt-1 text-xs">{probeStatus}</div>
           ) : null}
           <div className="mt-1 text-xs">
             {testResult.tested_saved_config

@@ -87,8 +87,8 @@ export function useSSE(config?: SSEConfig) {
     // Only subscribe to event types the backend actually emits
     const knownTypes = [
       "item.started", "item.delta", "item.completed",
-      "run.started", "run.completed", "run.failed", "run.cancelled", "run.waiting_user",
-      "run.usage",
+      "run.started", "run.completed", "run.failed", "run.cancelled",
+      "run.usage", "run.waiting_user",
       "swarm.started", "swarm.event", "desk.started", "desk.finished",
       "background.started", "background.completed",
       "message.received", "session.created", "session.project", "project.attached",
@@ -113,6 +113,9 @@ export function useSSE(config?: SSEConfig) {
         parsed = { raw: raw.data };
       }
 
+      if (raw.lastEventId && eventType === "item.delta" && parsed?.kind === "run.usage") {
+        parsed = { ...parsed, _sseEventId: raw.lastEventId };
+      }
       const handler = handlersRef.current[eventType] ?? handlersRef.current["message"];
       handler?.(parsed);
     };

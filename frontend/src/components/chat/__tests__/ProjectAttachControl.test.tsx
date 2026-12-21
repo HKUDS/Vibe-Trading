@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import i18n from "@/i18n";
 import { ApiError } from "@/lib/api";
@@ -42,6 +42,18 @@ describe("ProjectAttachControl", () => {
 
     await waitFor(() => expect(apiMock.setSessionProject).toHaveBeenCalledWith("s1", null));
     expect(await screen.findByText("No project")).toBeInTheDocument();
+  });
+
+  it("does not reopen a cancelled picker when its list arrives", async () => {
+    let resolve!: (value: { projects: unknown[] }) => void;
+    apiMock.listProjects.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+    apiMock.getSessionProject.mockResolvedValue({ project: null });
+    renderControl();
+    fireEvent.click(await screen.findByRole("button", { name: "Attach a project" }));
+    await waitFor(() => expect(apiMock.listProjects).toHaveBeenCalledOnce());
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await act(async () => resolve({ projects: [pinned] }));
+    expect(screen.queryByRole("combobox")).toBeNull();
   });
 
   it("attaches an active project picked from the list", async () => {

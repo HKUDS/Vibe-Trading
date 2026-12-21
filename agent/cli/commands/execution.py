@@ -394,6 +394,12 @@ def _run_agent(
         llm = chat_llm_for_stored_session(common.SESSIONS_DIR, session_id, policy=policy)
     except ModelSelectionError as exc:
         return unavailable_selection_result(exc)
+    except Exception:
+        # SDK setup can fail before a turn exists. Never echo an SDK request body.
+        return {
+            "status": "failed", "error_code": "model_setup_failed", "content": "",
+            "reason": "Model setup failed. Check the selected model and provider configuration.",
+        }
 
     registry = build_registry(
         policy=policy,
@@ -561,6 +567,9 @@ def _print_result(result: dict, elapsed: float, *, no_rich: bool = False) -> Non
     """Print execution result panel."""
     status = result.get("status", "unknown")
     style = inspection._status_style(status)
+    content = (result.get("content") or "").strip()
+    if status == "failed" and content == result.get("reason"):
+        content = ""
     run_dir = result.get("run_dir")
     m = inspection._read_metrics(common.Path(run_dir) / "artifacts" / "metrics.csv") if run_dir else {}
 
@@ -585,7 +594,6 @@ def _print_result(result: dict, elapsed: float, *, no_rich: bool = False) -> Non
         ) if key in m]
         if metric_parts:
             print(f"Metrics: {', '.join(metric_parts)}")
-        content = result.get("content", "").strip()
         if content:
             print(f"\n{content}")
         return
@@ -606,7 +614,8 @@ def _print_result(result: dict, elapsed: float, *, no_rich: bool = False) -> Non
         summary.add_row("Run dir", f"[dim]{run_dir}[/dim]")
 
     if result.get("reason"):
-        summary.add_row("Reason", f"[red]{result['reason']}[/red]")
+        from rich.text import Text
+        summary.add_row("Reason", Text(str(result["reason"]), style="red"))
 
     panels = [common.Panel(summary, border_style=style, title="Summary", padding=(0, 1))]
 
@@ -656,7 +665,6 @@ def _print_result(result: dict, elapsed: float, *, no_rich: bool = False) -> Non
         ))
     # End benchmark comparison panel.
 
-    content = result.get("content", "").strip()
     if content:
         common.console.print(f"\n{content}")
 

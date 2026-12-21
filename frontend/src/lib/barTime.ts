@@ -16,13 +16,31 @@ const listeners = new Set<() => void>();
 
 const OFFSET_TIME = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/;
 
-export function getBarTimeMode(): BarTimeMode {
+function readBarTimeMode(): BarTimeMode {
   return safeGet(STORAGE_KEY) === "exchange" ? "exchange" : "local";
+}
+
+// Keep the selected clock usable when a private WebView cannot persist it.
+let mode = readBarTimeMode();
+
+export function getBarTimeMode(): BarTimeMode {
+  return mode;
+}
+
+function applyBarTimeMode(next: BarTimeMode) {
+  mode = next;
+  listeners.forEach((listener) => listener());
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (event) => {
+    if (event.key === STORAGE_KEY || event.key === null) applyBarTimeMode(readBarTimeMode());
+  });
 }
 
 export function setBarTimeMode(mode: BarTimeMode): void {
   safeSet(STORAGE_KEY, mode);
-  listeners.forEach((listener) => listener());
+  applyBarTimeMode(mode);
 }
 
 function subscribe(listener: () => void): () => void {
@@ -90,4 +108,10 @@ export function compareBarTimes(a: string, b: string): number {
   const right = barInstant(b);
   if (left !== null && right !== null) return left - right;
   return a.localeCompare(b);
+}
+
+/** Daily reports label sessions, even when a CSV serializes midnight with an offset. */
+export function formatReportTime(value: string, mode: BarTimeMode, daily: boolean): string {
+  const text = value.trim();
+  return daily && /^\d{4}-\d{2}-\d{2}(?:[T ]|$)/.test(text) ? text.slice(0, 10) : formatBarTime(text, mode);
 }

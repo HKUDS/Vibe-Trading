@@ -445,7 +445,9 @@ class RailRunDashboard:
                 step.status = "done"
         content = _collapse_ws(result.get("content"))
         reason = _collapse_ws(result.get("reason"))
-        if content:
+        if self.status == "failed":
+            self.completion_summary = "Failed."
+        elif content:
             self.completion_summary = "Done."
         elif reason:
             self.completion_summary = f"{self.status.title()}. {reason}"

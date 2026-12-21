@@ -6,6 +6,7 @@ export default {
   theme: {
     extend: {
       colors: {
+        accent: "hsl(var(--accent))", focus: "hsl(var(--focus))", ring: "hsl(var(--ring))",
         border: "hsl(var(--border))",
         background: "hsl(var(--background))",
         foreground: "hsl(var(--foreground))",

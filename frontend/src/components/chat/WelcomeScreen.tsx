@@ -1,415 +1,185 @@
+import { Link } from "react-router";
+import { useSessionsStore } from "@/stores/sessions";
+import { FoldMark } from "@/components/ui/FoldMark";
+import { useContentHeight } from "@/hooks/useContentHeight";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowUpRight, ChevronDown, TrendingUp, Globe, Sparkles, Users, UserCircle2, NotebookPen, Landmark, Gem, Search, WalletCards } from "lucide-react";
-import { BrandMark } from "@/components/common/BrandMark";
+import { Search, ChartPie, FileText, History, ArrowUpRight, TrendingUp, Globe, Sparkles, Users, UserCircle2, NotebookPen, Landmark, Gem } from "lucide-react";
 
-interface Example {
-  titleKey: string;
-  descKey: string;
-  promptKey: string;
-}
 
-interface Category {
-  labelKey: string;
-  icon: React.ReactNode;
-  examples: Example[];
-}
-
-const CATEGORIES: Category[] = [
-  {
-    labelKey: "welcome.categories.multiMarketBacktest",
-    icon: <TrendingUp className="h-4 w-4" />,
-    examples: [
-      {
-        titleKey: "welcome.examples.adaptStrategy",
-        descKey: "welcome.examples.adaptStrategyDesc",
-        promptKey: "welcome.examples.adaptStrategyPrompt",
-      },
-      {
-        titleKey: "welcome.examples.crossMarketPortfolio",
-        descKey: "welcome.examples.crossMarketPortfolioDesc",
-        promptKey: "welcome.examples.crossMarketPortfolioPrompt",
-      },
-      {
-        titleKey: "welcome.examples.btcMacd",
-        descKey: "welcome.examples.btcMacdDesc",
-        promptKey: "welcome.examples.btcMacdPrompt",
-      },
-      {
-        titleKey: "welcome.examples.usTechMaxDiv",
-        descKey: "welcome.examples.usTechMaxDivDesc",
-        promptKey: "welcome.examples.usTechMaxDivPrompt",
-      },
-    ],
-  },
-  {
-    labelKey: "welcome.categories.researchAnalysis",
-    icon: <Sparkles className="h-4 w-4" />,
-    examples: [
-      {
-        titleKey: "welcome.examples.multiFactorAlpha",
-        descKey: "welcome.examples.multiFactorAlphaDesc",
-        promptKey: "welcome.examples.multiFactorAlphaPrompt",
-      },
-      {
-        titleKey: "welcome.examples.optionsGreeks",
-        descKey: "welcome.examples.optionsGreeksDesc",
-        promptKey: "welcome.examples.optionsGreeksPrompt",
-      },
-    ],
-  },
-  {
-    labelKey: "welcome.categories.valueInvesting",
-    icon: <Gem className="h-4 w-4" />,
-    examples: [
-      {
-        titleKey: "welcome.examples.valueCommittee",
-        descKey: "welcome.examples.valueCommitteeDesc",
-        promptKey: "welcome.examples.valueCommitteePrompt",
-      },
-      {
-        titleKey: "welcome.examples.bottleneckHunter",
-        descKey: "welcome.examples.bottleneckHunterDesc",
-        promptKey: "welcome.examples.bottleneckHunterPrompt",
-      },
-      {
-        titleKey: "welcome.examples.thesisTracker",
-        descKey: "welcome.examples.thesisTrackerDesc",
-        promptKey: "welcome.examples.thesisTrackerPrompt",
-      },
-      {
-        titleKey: "welcome.examples.valuationCheck",
-        descKey: "welcome.examples.valuationCheckDesc",
-        promptKey: "welcome.examples.valuationCheckPrompt",
-      },
-    ],
-  },
-  {
-    labelKey: "welcome.categories.deskTeams",
-    icon: <Users className="h-4 w-4" />,
-    examples: [
-      {
-        titleKey: "welcome.examples.investmentCommittee",
-        descKey: "welcome.examples.investmentCommitteeDesc",
-        promptKey: "welcome.examples.investmentCommitteePrompt",
-      },
-      {
-        titleKey: "welcome.examples.quantStrategyDesk",
-        descKey: "welcome.examples.quantStrategyDeskDesc",
-        promptKey: "welcome.examples.quantStrategyDeskPrompt",
-      },
-    ],
-  },
-  {
-    labelKey: "welcome.categories.docWebResearch",
-    icon: <Globe className="h-4 w-4" />,
-    examples: [
-      {
-        titleKey: "welcome.examples.earningsReport",
-        descKey: "welcome.examples.earningsReportDesc",
-        promptKey: "welcome.examples.earningsReportPrompt",
-      },
-      {
-        titleKey: "welcome.examples.macroResearch",
-        descKey: "welcome.examples.macroResearchDesc",
-        promptKey: "welcome.examples.macroResearchPrompt",
-      },
-    ],
-  },
-  {
-    labelKey: "welcome.categories.tradeJournal",
-    icon: <NotebookPen className="h-4 w-4" />,
-    examples: [
-      {
-        titleKey: "welcome.examples.analyzeBrokerExport",
-        descKey: "welcome.examples.analyzeBrokerExportDesc",
-        promptKey: "welcome.examples.analyzeBrokerExportPrompt",
-      },
-      {
-        titleKey: "welcome.examples.diagnoseBehavior",
-        descKey: "welcome.examples.diagnoseBehaviorDesc",
-        promptKey: "welcome.examples.diagnoseBehaviorPrompt",
-      },
-    ],
-  },
-  {
-    labelKey: "welcome.categories.tradingConnectors",
-    icon: <Landmark className="h-4 w-4" />,
-    examples: [
-      {
-        titleKey: "welcome.examples.checkConnector",
-        descKey: "welcome.examples.checkConnectorDesc",
-        promptKey: "welcome.examples.checkConnectorPrompt",
-      },
-      {
-        titleKey: "welcome.examples.analyzePortfolio",
-        descKey: "welcome.examples.analyzePortfolioDesc",
-        promptKey: "welcome.examples.analyzePortfolioPrompt",
-      },
-      {
-        titleKey: "welcome.examples.quoteTrend",
-        descKey: "welcome.examples.quoteTrendDesc",
-        promptKey: "welcome.examples.quoteTrendPrompt",
-      },
-    ],
-  },
-  {
-    labelKey: "welcome.categories.shadowAccount",
-    icon: <UserCircle2 className="h-4 w-4" />,
-    examples: [
-      {
-        titleKey: "welcome.examples.trainShadow",
-        descKey: "welcome.examples.trainShadowDesc",
-        promptKey: "welcome.examples.trainShadowPrompt",
-      },
-      {
-        titleKey: "welcome.examples.shadowDelta",
-        descKey: "welcome.examples.shadowDeltaDesc",
-        promptKey: "welcome.examples.shadowDeltaPrompt",
-      },
-      {
-        titleKey: "welcome.examples.shadowReport",
-        descKey: "welcome.examples.shadowReportDesc",
-        promptKey: "welcome.examples.shadowReportPrompt",
-      },
-    ],
-  },
-];
-
-const FEATURED_EXAMPLE_KEYS = [
-  "welcome.examples.earningsReport",
-  "welcome.examples.crossMarketPortfolio",
-  "welcome.examples.thesisTracker",
+const CATEGORIES = [
+  { name: "multiMarketBacktest", icon: TrendingUp, examples: ["adaptStrategy", "crossMarketPortfolio", "btcMacd", "usTechMaxDiv"] },
+  { name: "researchAnalysis", icon: Sparkles, examples: ["multiFactorAlpha", "optionsGreeks"] },
+  { name: "valueInvesting", icon: Gem, examples: ["valueCommittee", "bottleneckHunter", "thesisTracker", "valuationCheck"] },
+  { name: "deskTeams", icon: Users, examples: ["investmentCommittee", "quantStrategyDesk"] },
+  { name: "docWebResearch", icon: Globe, examples: ["earningsReport", "macroResearch"] },
+  { name: "tradeJournal", icon: NotebookPen, examples: ["analyzeBrokerExport", "diagnoseBehavior"] },
+  { name: "tradingConnectors", icon: Landmark, examples: ["checkConnector", "analyzePortfolio", "quoteTrend"] },
+  { name: "shadowAccount", icon: UserCircle2, examples: ["trainShadow", "shadowDelta", "shadowReport"] },
 ] as const;
 
-// Resolved from the library so a featured card always carries its own
-// category label and prompt; a key that drifts out of CATEGORIES fails loudly.
-const FEATURED_EXAMPLES = FEATURED_EXAMPLE_KEYS.map((titleKey) => {
-  const category = CATEGORIES.find((cat) => cat.examples.some((ex) => ex.titleKey === titleKey));
-  const example = category?.examples.find((ex) => ex.titleKey === titleKey);
-  if (!category || !example) {
-    throw new Error(`Featured example ${titleKey} is not in the example library`);
-  }
-  return { category, example };
-});
-
-const GREETING_KEYS = {
-  morning: [
-    "welcome.greetings.morning1",
-    "welcome.greetings.morning2",
-    "welcome.greetings.morning3",
-  ],
-  afternoon: [
-    "welcome.greetings.afternoon1",
-    "welcome.greetings.afternoon2",
-    "welcome.greetings.afternoon3",
-  ],
-  evening: [
-    "welcome.greetings.evening1",
-    "welcome.greetings.evening2",
-    "welcome.greetings.evening3",
-  ],
-  night: [
-    "welcome.greetings.night1",
-    "welcome.greetings.night2",
-    "welcome.greetings.night3",
-  ],
-} as const;
+const FEATURED = [
+  { example: "crossMarketPortfolio", category: "multiMarketBacktest" },
+  { example: "thesisTracker", category: "valueInvesting" },
+] as const;
 
 const QUICK_ACTIONS = [
   {
     titleKey: "welcome.tasks.research",
     promptKey: "welcome.tasks.researchPrompt",
-    icon: <Search className="h-4 w-4" aria-hidden="true" />,
+    icon: <Search aria-hidden />,
   },
   {
     titleKey: "welcome.tasks.backtest",
     promptKey: "welcome.tasks.backtestPrompt",
-    icon: <TrendingUp className="h-4 w-4" aria-hidden="true" />,
+    icon: <TrendingUp aria-hidden />,
   },
   {
     titleKey: "welcome.tasks.portfolio",
     promptKey: "welcome.tasks.portfolioPrompt",
-    icon: <WalletCards className="h-4 w-4" aria-hidden="true" />,
+    icon: <ChartPie aria-hidden />,
   },
 ] as const;
 
-function pickGreetingKey(): string {
-  const hour = new Date().getHours();
-  const bucket =
-    hour >= 5 && hour < 12
-      ? "morning"
-      : hour >= 12 && hour < 17
-        ? "afternoon"
-        : hour >= 17 && hour < 22
-          ? "evening"
-          : "night";
-  const variants = GREETING_KEYS[bucket];
-  return variants[Math.floor(Math.random() * variants.length)] ?? variants[0];
-}
-
 interface Props {
-  onExample: (s: string) => void;
+  onExample: (prompt: string) => void;
+  showWelcome?: boolean;
+  children?: React.ReactNode;
 }
 
-export function WelcomeScreen({ onExample }: Props) {
+export function WelcomeScreen({ onExample, showWelcome = true, children }: Props) {
   const { t } = useTranslation();
-  const [greetingKey] = useState(() => pickGreetingKey());
-  const [isExamplesOpen, setIsExamplesOpen] = useState(false);
-  const [activeCategory, setActiveCategory] = useState(0);
-  const [activeAction, setActiveAction] = useState<string | null>(null);
-  const examplesTriggerRef = useRef<HTMLButtonElement>(null);
+  const [selected, setSelected] = useState<string>();
+  const fillExample = (prompt: string) => {
+    setSelected(prompt);
+    onExample(prompt);
+  };
+  return (
+    <div className={showWelcome ? "chat-column research-desk" : "chat-column"}
+      onInput={selected ? () => setSelected(undefined) : undefined}>
+      {showWelcome && <header className="desk-heading">
+        <h1 className="research-question">{t("home.help")}</h1>
+      </header>}
+      {children}
+      {showWelcome && <>
+        <Suggestions selected={selected} onExample={fillExample} />
+        <div className="mt-10">
+          <RecentWork />
+        </div>
+      </>}
+    </div>
+  );
+}
+
+function RecentWork() {
+  const { t } = useTranslation();
+  const sessions = useSessionsStore(state => state.sessions);
+  const recent = sessions.filter(item => item.title?.trim()).slice(0, 2);
+  if (!recent.length) return null;
+  return <section className="recent-work" aria-label={t("journey.resume")}>
+    <h2><History aria-hidden className="size-4" />{t("journey.resume")}</h2>
+    {recent.map(item => <Link key={item.session_id} to={`/agent?session=${encodeURIComponent(item.session_id)}`}
+      title={item.title} className="min-w-0 truncate rounded-sm hover:underline focus-visible:outline-primary [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:py-3">{item.title}</Link>)}
+    <Link className="rounded-sm text-muted-foreground hover:underline focus-visible:outline-primary [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:py-3" to="/reports">{t("layout.reports")}<ArrowUpRight aria-hidden className="size-4 rtl:-rotate-90" /></Link>
+  </section>;
+}
+
+function Suggestions({ onExample, selected }: Pick<Props, "onExample"> & { selected?: string }) {
+  const { t, i18n } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const library = useContentHeight(open);
+  const [visited, setVisited] = useState(false);
+  const [category, setCategory] = useState(0);
+  const tabs = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const choose = (prompt: string) => {
+    setOpen(false);
+    onExample(prompt);
+  };
+  const selectExample = (key: typeof CATEGORIES[number]["examples"][number]) => {
+    choose(t(`welcome.examples.${key}Prompt`));
+  };
 
   return (
-    <div className="w-full px-4 pb-14 pt-6 text-start">
-      <BrandMark className="mb-8 h-6 w-6" />
-
-      <h1 className="font-serif text-[38px] font-normal leading-[1.08] tracking-[-0.025em] sm:text-[52px]">
-        {t(greetingKey as any)}
-      </h1>
-      <p className="mt-4 text-base leading-7 text-muted-foreground sm:text-lg">
-        {t("welcome.taskSubtitle" as any)}
-      </p>
-
-      <div className="mt-10 border-y border-border/70 py-5">
-        <span className="mb-3 block text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
-          {t("welcome.quickActions" as any)}
-        </span>
-        <div
-          className="grid grid-cols-[repeat(auto-fit,minmax(11rem,1fr))] gap-2"
-          role="group"
-          aria-label={t("welcome.quickActions" as any)}
-        >
-          {QUICK_ACTIONS.map((action) => {
-            const isActive = action.titleKey === activeAction;
-            return (
-              <button
-                key={action.titleKey}
-                type="button"
-                aria-pressed={isActive}
-                onClick={() => {
-                  setActiveAction(action.titleKey);
-                  onExample(t(action.promptKey as any));
-                }}
-                className={
-                  isActive
-                    ? "group flex min-h-24 items-center justify-between rounded-xl border border-primary/35 bg-primary/[0.08] px-4 py-3 text-start text-primary shadow-sm transition-all hover:border-primary/50 hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                    : "group flex min-h-24 items-center justify-between rounded-xl border border-border/70 bg-card/70 px-4 py-3 text-start transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:bg-card hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                }
-              >
-                <span className="flex items-center gap-2 text-sm font-medium">
-                  <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-muted/70 text-muted-foreground transition-colors group-hover:text-primary">
-                    {action.icon}
-                  </span>
-                  {t(action.titleKey as any)}
-                </span>
-                <ArrowUpRight className="h-4 w-4 shrink-0 text-muted-foreground/60 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 rtl:-scale-x-100 rtl:group-hover:-translate-x-0.5" aria-hidden="true" />
-              </button>
-            );
-          })}
-        </div>
-        <p className="mt-3 text-xs leading-5 text-muted-foreground">
-          {t("welcome.tasks.hint")}
-        </p>
-      </div>
-
-      <section aria-labelledby="welcome-featured-heading" className="mt-8">
-        <h2
-          id="welcome-featured-heading"
-          className="mb-3 text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground"
-        >
-          {t("welcome.featured" as any)}
-        </h2>
-        <ul className="grid grid-cols-[repeat(auto-fit,minmax(12rem,1fr))] gap-2">
-          {FEATURED_EXAMPLES.map(({ category, example }) => (
-            <li key={example.titleKey} className="flex">
-              <button
-                type="button"
-                onClick={() => onExample(t(example.promptKey as any))}
-                className="group flex w-full flex-col rounded-xl border border-border/70 bg-card/50 p-4 text-start transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:bg-card hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-              >
-                <span className="text-[11px] uppercase tracking-[0.14em] text-muted-foreground/70">{t(category.labelKey as any)}</span>
-                <span className="mt-1.5 text-sm font-medium leading-6 transition-colors group-hover:text-primary">{t(example.titleKey as any)}</span>
-                <span className="mt-1 text-xs leading-5 text-muted-foreground">{t(example.descKey as any)}</span>
-              </button>
-            </li>
+    <div className="welcome-suggestions mt-3 [container-type:inline-size]" onKeyDown={(event) => {
+      if (open && event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setOpen(false);
+        trigger.current?.focus();
+      }
+    }}>
+      <div className="task-launchers">
+        <div className="contents" role="group" aria-label={t("welcome.quickActions")} aria-describedby="suggestion-hint">
+          {QUICK_ACTIONS.map(({ titleKey, promptKey, icon }) => (
+            <button key={titleKey} type="button" title={t(promptKey)} aria-pressed={selected === t(promptKey)}
+              className={selected === t(promptKey) ? "task-launch text-primary" : "task-launch"}
+              onClick={() => choose(t(promptKey))}>
+              {icon}<span>{t(titleKey)}</span>
+            </button>
           ))}
-        </ul>
-      </section>
-
-      <div className="mt-8">
-        <button
-          ref={examplesTriggerRef}
-          type="button"
-          aria-expanded={isExamplesOpen}
-          aria-controls="welcome-example-library"
-          onClick={() => setIsExamplesOpen((open) => !open)}
-          className="inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
-        >
-          <span>{t("welcome.browseAllExamples" as any)}</span>
-          <ChevronDown
-            className={`h-4 w-4 transition-transform duration-300 ${isExamplesOpen ? "rotate-180" : ""}`}
-            aria-hidden="true"
-          />
+        </div>
+        <button type="button" ref={trigger} aria-expanded={open} aria-controls="welcome-examples"
+          className="desk-examples" onClick={() => { setVisited(true); setOpen(!open); }}>
+          {t("welcome.browseAllExamples")}
+          <FoldMark />
+        </button>
+      </div>
+      <p id="suggestion-hint" className="sr-only">{t("welcome.tasks.hint")}</p>
+      <div id="welcome-examples" inert={!open} aria-hidden={!open} className="overflow-hidden motion-safe:transition-[height,opacity] motion-safe:duration-200 aria-hidden:opacity-0">
+        <div ref={library} className="pt-4">
+        <button type="button"
+          className="task-launch" aria-pressed={selected === t("welcome.examples.earningsReportPrompt")}
+          onClick={() => selectExample("earningsReport")}>
+          <FileText aria-hidden /><span>{t("welcome.examples.earningsReport")}</span>
         </button>
 
-        <div
-          id="welcome-example-library"
-          aria-hidden={!isExamplesOpen}
-          onKeyDown={(event) => {
-            if (event.key !== "Escape" || !isExamplesOpen) return;
-            event.preventDefault();
-            event.stopPropagation();
-            setIsExamplesOpen(false);
-            examplesTriggerRef.current?.focus();
-          }}
-          className={`grid text-start transition-[grid-template-rows,opacity] duration-300 ease-out ${
-            isExamplesOpen
-              ? "mt-5 grid-rows-[1fr] opacity-100"
-              : "grid-rows-[0fr] opacity-0"
-          }`}
-        >
-          <div className="min-h-0 overflow-hidden">
-            <div className="border-t border-border/70 pt-5">
-              <div
-                className="flex flex-wrap gap-1.5"
-                role="tablist"
-                aria-label={t("welcome.browseAllExamples" as any)}
-              >
-                {CATEGORIES.map((cat, index) => (
-                  <button
-                    key={cat.labelKey}
-                    type="button"
-                    role="tab"
-                    aria-selected={index === activeCategory}
-                    tabIndex={isExamplesOpen ? 0 : -1}
-                    onClick={() => setActiveCategory(index)}
-                    className={
-                      index === activeCategory
-                        ? "inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-3 py-1.5 text-xs font-medium text-primary"
-                        : "inline-flex items-center gap-1.5 rounded-full border border-transparent px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:border-border/60 hover:text-foreground"
-                    }
-                  >
-                    {cat.icon}
-                    <span>{t(cat.labelKey as any)}</span>
+          {visited && <section aria-label={t("welcome.featured")} className="desk-featured">
+            {FEATURED.map(({ example, category }) => (
+              <button key={example} type="button" className="inline-flex min-h-11 items-center rounded-sm text-start text-sm hover:underline focus-visible:outline-primary" onClick={() => selectExample(example)}>
+                <span className="sr-only">{t(`welcome.categories.${category}`)} · </span>
+                {t(`welcome.examples.${example}`)}
+              </button>
+            ))}
+          </section>}
+          <div id="welcome-example-library" aria-hidden={!open}>
+            {visited && <>
+              <select className="desk-category" aria-controls="example-list" aria-label={t("welcome.browseAllExamples")} value={category}
+                onChange={e => setCategory(Number(e.currentTarget.value))}>
+                {CATEGORIES.map(({name}, index) => <option key={name} value={index}>{t(`welcome.categories.${name}`)}</option>)}
+              </select>
+              <div ref={tabs} className="desk-tabs flex flex-wrap gap-1" role="tablist" aria-label={t("welcome.browseAllExamples")}
+                onKeyDown={event => {
+                  const forward = i18n.dir() === "rtl" ? "ArrowLeft" : "ArrowRight";
+                  const count = CATEGORIES.length;
+                  let next: number;
+                  if (event.key === "Home") next = 0;
+                  else if (event.key === "End") next = count - 1;
+                  else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+                    next = (category + (event.key === forward ? 1 : -1) + count) % count;
+                  } else return;
+                  event.preventDefault();
+                  setCategory(next);
+                  tabs.current?.querySelectorAll("button")[next]?.focus();
+                }}>
+                {CATEGORIES.map(({ name, icon: Icon }, index) => (
+                  <button key={name} id={`welcome-category-${name}`} type="button" role="tab" tabIndex={index === category ? 0 : -1} aria-selected={index === category} aria-controls="example-list"
+                    onClick={() => setCategory(index)}
+                    className="suggestion-chip border-transparent text-muted-foreground aria-selected:bg-muted aria-selected:text-foreground">
+                    <Icon className="h-4 w-4" aria-hidden />{t(`welcome.categories.${name}`)}
                   </button>
                 ))}
               </div>
-              <div role="tabpanel" className="mt-4 grid gap-2 text-start sm:grid-cols-2">
-                {CATEGORIES[activeCategory].examples.map((ex) => (
-                  <button
-                    key={ex.titleKey}
-                    type="button"
-                    tabIndex={isExamplesOpen ? 0 : -1}
-                    onClick={() => onExample(t(ex.promptKey as any))}
-                    className="block w-full rounded-xl border border-border/60 px-3 py-2.5 text-start transition-colors hover:border-primary/40 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                  >
-                    <span className="text-sm font-medium leading-snug text-foreground">{t(ex.titleKey as any)}</span>
-                    <span className="mt-0.5 block text-xs leading-snug text-muted-foreground">{t(ex.descKey as any)}</span>
+              <div id="example-list" aria-labelledby={`welcome-category-${CATEGORIES[category].name}`} aria-label={t(`welcome.categories.${CATEGORIES[category].name}`)} role="tabpanel" className="mt-3 grid gap-1 sm:grid-cols-2">
+                {CATEGORIES[category].examples.map(example => (
+                  <button key={example} type="button" onClick={() => selectExample(example)}
+                    className="rounded-lg p-3 text-start hover:bg-muted focus-visible:ring-2 focus-visible:ring-primary/40">
+                    <span className="block text-sm font-medium">{t(`welcome.examples.${example}`)}</span>
+                    <span className="block text-xs text-muted-foreground">{t(`welcome.examples.${example}Desc`)}</span>
                   </button>
                 ))}
               </div>
-            </div>
+            </>}
           </div>
         </div>
       </div>

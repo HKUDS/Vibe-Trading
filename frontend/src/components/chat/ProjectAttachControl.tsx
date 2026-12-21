@@ -18,6 +18,7 @@ export function ProjectAttachControl({ sessionId, refreshKey }: { sessionId: str
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const request = useRef(0);
+  const picker = useRef(0);
 
   const load = useCallback(() => {
     const id = ++request.current;
@@ -31,16 +32,23 @@ export function ProjectAttachControl({ sessionId, refreshKey }: { sessionId: str
     setError(null);
     setProjects(null);
     setChoice("");
+    setBusy(false);
     load();
+    return () => { picker.current++; };
   }, [load, refreshKey]);
 
   function openPicker() {
+    const id = ++picker.current;
     setError(null);
     setProjects([]);
     Promise.resolve()
       .then(() => api.listProjects("active"))
-      .then((result) => setProjects(result.projects))
-      .catch((err) => { setProjects(null); setError(errorText(err, t("projects.attach.error"))); });
+      .then((result) => { if (picker.current === id) setProjects(result.projects); })
+      .catch((err) => {
+        if (picker.current !== id) return;
+        setProjects(null);
+        setError(errorText(err, t("projects.attach.error")));
+      });
   }
 
   async function change(projectId: string | null) {
@@ -100,7 +108,7 @@ export function ProjectAttachControl({ sessionId, refreshKey }: { sessionId: str
             className="rounded border px-1.5 py-0.5 hover:bg-muted disabled:opacity-50">
             {busy ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden /> : t("projects.attach.attach")}
           </button>
-          <button type="button" onClick={() => { setProjects(null); setChoice(""); }} className="rounded px-1.5 py-0.5 hover:bg-muted">
+          <button type="button" onClick={() => { picker.current++; setProjects(null); setChoice(""); }} className="rounded px-1.5 py-0.5 hover:bg-muted">
             {t("projects.cancel")}
           </button>
         </span>

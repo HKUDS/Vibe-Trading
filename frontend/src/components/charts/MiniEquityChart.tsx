@@ -1,3 +1,4 @@
+import { reportNumber } from "@/lib/tearsheet";
 import { useRef } from "react";
 import { useChartLifecycle } from "@/hooks/useChartLifecycle";
 import { getChartTheme } from "@/lib/chart-theme";
@@ -14,7 +15,7 @@ export function MiniEquityChart({ data, height = 80, currency }: Props) {
   useChartLifecycle(ref, () => {
     const t = getChartTheme();
 
-    const values = data.map(d => d.equity == null ? null : Number(d.equity));
+    const values = data.map(d => reportNumber(d.equity));
     const gaps = values.includes(null);
     const color = gaps ? t.textColor : Number(values[values.length - 1]) >= Number(values[0]) ? t.upColor : t.downColor;
 
@@ -30,7 +31,7 @@ export function MiniEquityChart({ data, height = 80, currency }: Props) {
       xAxis: { type: "category", data: data.map(d => d.time), show: false },
       yAxis: { type: "value", show: false, scale: true },
       series: [{
-        type: "line", data: values, connectNulls: false, smooth: true,
+        type: "line", data: values, connectNulls: false, smooth: false,
         symbol: gaps ? "circle" : "none", showAllSymbol: gaps, symbolSize: gaps ? 7 : 4, itemStyle: { color },
         lineStyle: { color, width: gaps ? 2 : 1.5 },
         areaStyle: {
