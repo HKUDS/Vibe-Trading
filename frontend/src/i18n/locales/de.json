@@ -3064,6 +3064,9 @@
     "somethingWrong": "Etwas ist schiefgelaufen. Lade die Seite neu, um fortzufahren."
   },
   "toolProgress": {
+    "validate": "Konfiguration prüfen",
+    "simulate": "Simulation läuft",
+    "finalize": "Ergebnisse sammeln",
     "step": "Schritt {{step}} · {{tool}}",
     "toolsRunning": "Bearbeitet {{count}} Dinge gleichzeitig",
     "toolsCompleted": "{{count}} Schritte abgeschlossen",

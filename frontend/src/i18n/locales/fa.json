@@ -3064,6 +3064,9 @@
     "somethingWrong": "خطایی رخ داد. برای ادامه صفحه را بازخوانی کنید."
   },
   "toolProgress": {
+    "validate": "بررسی تنظیمات",
+    "simulate": "اجرای موتور",
+    "finalize": "گردآوری نتایج",
     "step": "گام {{step}} · {{tool}}",
     "toolsRunning": "روی {{count}} کار به‌طور هم‌زمان کار می‌کند",
     "toolsCompleted": "{{count}} گام تمام شد",

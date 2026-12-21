@@ -3026,6 +3026,9 @@
     "somethingWrong": "Bir hata oluştu. Devam etmek için sayfayı yeniden yükleyin."
   },
   "toolProgress": {
+    "validate": "Yapılandırma denetleniyor",
+    "simulate": "Motor çalışıyor",
+    "finalize": "Sonuçlar toplanıyor",
     "step": "Adım {{step}} · {{tool}}",
     "toolsRunning": "Aynı anda {{count}} iş yürütülüyor",
     "toolsCompleted": "{{count}} adım tamamlandı",
