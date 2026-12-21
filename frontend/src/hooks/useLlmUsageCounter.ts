@@ -1,12 +1,11 @@
 /**
  * Live per-attempt LLM token counter, fed by the `run.usage` item delta.
  *
- * The backend emits one `run.usage` event per agent iteration carrying the
- * provider-reported usage DELTA plus `iter` and `attempt_id`
- * (emitted at agent/src/agent/loop.py; `turn_id` injected at
- * agent/src/session/service.py). useSSE dedups by Last-Event-ID, but a
+ * The backend emits a `run.usage` event per agent iteration carrying the
+ * provider-reported usage delta with its iteration and attempt
+ * through item.delta. useSSE dedups by Last-Event-ID, but a
  * reconnect replay can still deliver an already-applied iteration, so
- * accumulation is keyed idempotently on `(attemptId, iter)` and a new
+ * use the event ID or call index before falling back to iteration. A new
  * attempt_id resets the running totals to zero.
  */
 
@@ -51,7 +50,9 @@ export function useLlmUsageCounter(): LlmUsageCounter {
       seenKeysRef.current.clear();
       totalsRef.current = { ...ZERO };
     }
-    const key = `${attemptId}:${iter}`;
+    // Child calls may share their parent's iteration.
+    const key = typeof delta.call_index === "number" ? `call:${delta.call_index}`
+      : delta._sseEventId ? `event:${delta._sseEventId}` : `iter:${iter}`;
     if (seenKeysRef.current.has(key)) return;
     seenKeysRef.current.add(key);
     const prev = totalsRef.current;

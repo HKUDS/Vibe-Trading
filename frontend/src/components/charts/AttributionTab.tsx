@@ -222,12 +222,18 @@ export function AttributionTab({ runId, run, scope }: { runId: string; run: RunD
   const factor = data.factor;
   const brinson = data.brinson;
 
+  const notes = data.notes?.length > 0 && (
+    <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground break-words">
+      {data.notes.map((note, index) => <li key={index}>{note}</li>)}
+    </ul>
+  );
   if (!data.exists || (!factor && !brinson)) {
-    return <div className="p-8 text-muted-foreground text-sm">{i18n.t("runDetail.attrNoData")}</div>;
+    return <div className="p-8 text-muted-foreground text-sm"><p>{i18n.t("runDetail.attrNoData")}</p>{notes}</div>;
   }
 
   return (
     <div className="p-4 space-y-4">
+      {notes}
       <FactorStatCards factor={factor} metrics={run.metrics} />
 
       {brinson ? (
@@ -235,11 +241,6 @@ export function AttributionTab({ runId, run, scope }: { runId: string; run: RunD
           <AttrPanel title={i18n.t("runDetail.attrBrinsonTitle")} icon={BarChart3}>
             <BrinsonTable brinson={brinson} />
             <p className="mt-2 text-xs text-muted-foreground">{modeCaption(brinson.mode)}</p>
-            {data.notes.length > 0 && (
-              <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
-                {data.notes.map((note, index) => <li key={index}>{note}</li>)}
-              </ul>
-            )}
           </AttrPanel>
           <AttrPanel title={i18n.t("runDetail.attrWaterfallTitle")} icon={BarChart3}>
             <AttributionWaterfallChart brinson={brinson} height={300} />

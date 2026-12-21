@@ -59,6 +59,22 @@ describe("RunDetail page", () => {
     apiMock.getRunFactor.mockReset();
   });
 
+  it.each([
+    { entries: ["/runs/old"], destination: "Report index" },
+    { entries: ["/", "/runs/old"], destination: "Prior page" },
+  ])("returns from a missing report to $destination", async ({ entries, destination }) => {
+    apiMock.getRun.mockRejectedValue(new Error("missing"));
+    apiMock.getRunCode.mockResolvedValue({});
+    const router = createMemoryRouter([
+      { path: "/runs/:runId", element: <RunDetail /> },
+      { path: "/reports", element: <p>Report index</p> },
+      { path: "/", element: <p>Prior page</p> },
+    ], { initialEntries: entries });
+    render(<RouterProvider router={router} />);
+    fireEvent.click(await screen.findByRole("button", { name: i18n.t("runDetail.goBack") }));
+    expect(await screen.findByText(destination)).toBeVisible();
+  });
+
   it("passes the project pin to the report and source requests and shows stale evidence", async () => {
     apiMock.getRun.mockRejectedValue(new Error("409"));
     apiMock.getRunCode.mockResolvedValue({});
@@ -737,3 +753,18 @@ describe("RunDetail page", () => {
     await screen.findByText("Plain run");
     expect(screen.queryByRole("tab", { name: "Portfolio Studio" })).not.toBeInTheDocument();
   });
+
+it.each([[" ", false], ["0", true]] as const)("only totals fully reported trade P&L (%s)", async (pnl, complete) => {
+  apiMock.getRun.mockResolvedValue({
+    status: "success", run_id: "sample", prompt: "Mixed fills",
+    artifacts_trades_csv: [
+      { timestamp: "2024-01-01", code: "A", side: "BUY", pnl },
+      { timestamp: "2024-01-02", code: "A", side: "SELL", pnl: "0.0012" },
+    ],
+  });
+  apiMock.getRunCode.mockResolvedValue({});
+  renderRunDetail("/runs/sample");
+  fireEvent.click(await screen.findByRole("tab", { name: "Trades" }));
+  expect(screen.queryByText(/Total P&L/i) !== null).toBe(complete);
+  expect(screen.getAllByText("+0.0012")).toHaveLength(complete ? 2 : 1);
+});

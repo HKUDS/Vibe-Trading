@@ -102,6 +102,11 @@ def test_explicit_warmup_preserves_prefix_and_valid_rolling_calculation(runtime)
     out=json.loads(messages[-1]['content'])
     assert out['_request_window']['analysis_start']=='2026-11-12'
     assert out['_request_window']['acquisition_start']=='2026-11-10'
+    summary = out['_summary']['AAPL.US']
+    assert summary['first_close'] == 10
+    period = summary['analysis_period']
+    assert period['first_date'] == '2026-11-12'
+    assert period['first_to_last_close_change_pct'] == pytest.approx(100 / 3)
     assert out['_csv_file']['rows']==4
     frame=pd.DataFrame(out['AAPL.US']).set_index('trade_date')
     assert frame.close.rolling(3).mean().loc['2026-11-12']==20

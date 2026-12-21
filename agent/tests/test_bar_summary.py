@@ -98,3 +98,17 @@ def test_summary_receipt_keeps_missing_symbol_diagnostics(tmp_path, monkeypatch)
     response = json.loads(persist_calculation_result(json.dumps(raw), tmp_path, roots=FileRoots.from_config(get_env_config().api)))
     assert response["_unresolved"] == ["BHP.AX"]
     assert response["_diagnostics"] == raw["_diagnostics"]
+
+
+@pytest.mark.parametrize("fault", ["duplicate", "invalid", "single", "sampled", "intraday"])
+def test_warmup_change_requires_two_ordered_unsampled_daily_closes(fault):
+    rows = [{"trade_date": f"2026-11-{day}", "close": day} for day in (10, 11, 12)]
+    window = {"warmup_start_date": "2026-11-10", "analysis_start": "2026-11-11", "analysis_end": "2026-11-12"}
+    if fault == "duplicate":
+        rows[-1]["trade_date"] = "2026-11-11"
+    elif fault == "invalid":
+        rows[-1]["close"] = None
+    elif fault == "single":
+        rows.pop()
+    raw = {"A": {"truncated": True, "data": rows} if fault == "sampled" else rows, "_request_window": window}
+    assert "analysis_period" not in summarize_bars(raw, "5m" if fault == "intraday" else "1D")["A"]

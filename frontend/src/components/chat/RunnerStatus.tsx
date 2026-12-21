@@ -1,3 +1,4 @@
+import { formatUsd } from "@/lib/formatters";
 import i18n from '@/i18n';
 import { RunnerBudgetControls } from "./RunnerBudgetControls";
 import { memo, useCallback, useEffect, useState } from "react";
@@ -27,17 +28,10 @@ interface Props {
   /** Shared `GET /live/status` snapshot, polled once by the parent (Agent.tsx).
    * `null` until the first poll resolves. */
   status: LiveStatus | null;
-  /** True when the status endpoint is not wired on this backend (404/501) — hide. */
-  unavailable?: boolean;
   /** When true, every broker's halted banner reflects the global kill switch. */
   halted?: boolean;
   /** Forces the parent to re-poll immediately (e.g. after a runner start/stop). */
   onRefresh: () => void;
-}
-
-function formatUsd(value: number | undefined): string {
-  if (value == null || !Number.isFinite(value)) return "—";
-  return `$${value.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
 }
 
 function formatRelative(value: string | number | null | undefined): string {
@@ -338,7 +332,7 @@ export function isVisibleRuntimeConnector(broker: LiveBrokerStatus): boolean {
   return auth.connection_state === "connected" || auth.connection_state === "ready";
 }
 
-export const RunnerStatus = memo(function RunnerStatus({ status, unavailable, halted, onRefresh }: Props) {
+export const RunnerStatus = memo(function RunnerStatus({ status, halted, onRefresh }: Props) {
   const [open, setOpen] = useState(false);
   const [, setVisibilityRefresh] = useState(0);
   const visibleBrokers = status?.brokers.filter(isVisibleRuntimeConnector) ?? [];
@@ -353,7 +347,6 @@ export const RunnerStatus = memo(function RunnerStatus({ status, unavailable, ha
     return () => document.removeEventListener("visibilitychange", refreshOnTabRestore);
   }, [onRefresh]);
 
-  if (unavailable) return null;
   if (!status || visibleBrokers.length === 0) return null;
 
   const isHalted = halted ?? status.global_halted;

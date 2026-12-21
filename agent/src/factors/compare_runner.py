@@ -19,7 +19,6 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable, Iterable
 
-from src.factors import bench_runner
 from src.factors.registry import Registry
 from src.factors.universes.registry import fundamental_source_note
 
@@ -55,7 +54,7 @@ def _zoo_of(reg: Registry, alpha_id: str) -> str:
         return ""
 
 
-def _zoo_progress_cb(on_progress: ProgressCb | None, base: int, total: int) -> bench_runner.ProgressCb | None:
+def _zoo_progress_cb(on_progress: ProgressCb | None, base: int, total: int) -> ProgressCb | None:
     """Wrap a global progress callback so a per-zoo bench reports global counts."""
     if on_progress is None:
         return None
@@ -118,6 +117,10 @@ def compare_alphas(
         (fewer than two resolvable ids, or no alpha could be evaluated),
         ``status="error"`` with an ``error`` message and the same key set.
     """
+    # Building the chat tool schema only needs SORT_KEYS. Load the
+    # statistical stack when an actual comparison is requested.
+    from src.factors import bench_runner
+
     reg = registry if registry is not None else Registry()
     if sort not in SORT_KEYS:
         sort = "ir"

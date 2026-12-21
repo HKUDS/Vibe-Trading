@@ -59,6 +59,18 @@ afterEach(() => {
 // ── Tests ─────────────────────────────────────────────────
 
 describe("useSSE — connect/disconnect", () => {
+  it("passes transport IDs for usage deltas and subscribes to waiting_user", () => {
+    const { result } = renderHook(() => useSSE());
+    const usage = vi.fn(), waiting = vi.fn();
+    act(() => result.current.connect("http://test/events", { "item.delta": usage, "run.waiting_user": waiting }));
+    act(() => {
+      MockEventSource.latest.emit("item.delta", { kind: "run.usage" }, "evt-1");
+      MockEventSource.latest.emit("run.waiting_user", { turn_id: "t" }, "evt-2");
+    });
+    expect(usage).toHaveBeenCalledWith({ kind: "run.usage", _sseEventId: "evt-1" });
+    expect(waiting).toHaveBeenCalledWith({ turn_id: "t" });
+  });
+
   it("creates an EventSource on connect", () => {
     const { result } = renderHook(() => useSSE());
     act(() => result.current.connect("http://test/events", {}));

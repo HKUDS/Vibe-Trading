@@ -1,3 +1,4 @@
+import { userError } from "@/lib/presentation/errors";
 import { useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { api, personalApi, type PersonalVersion } from "@/lib/api";
@@ -59,21 +60,25 @@ export function JournalImport({ latest, busy, onBusy, onSaved }: {
     const mode = data.get("mode");
     setError("");
     onBusy(true);
+    let fallback = t("paper.journalRows");
     try {
-      const extra = adjustments(data, entries, t("paper.journalRows"));
+      const extra = adjustments(data, entries, fallback);
       if (uploaded.current?.file !== journal) {
+        fallback = t("agent.uploadFileFailed");
         const upload = await api.uploadFile(journal);
         uploaded.current = { file: journal, path: upload.file_path };
       }
+      fallback = t("analysis.failed");
       const result = await personalApi.execute({
         action: "import", journal_path: uploaded.current.path,
         cash: data.get("cash"), through: data.get("through"), ...extra,
         ...(mode === "extend" || mode === "fork" ? { source_id: latest?.source_id } : {}),
         ...(mode === "fork" ? { reconcile_from: latest?.version } : {}),
       });
-      const rows = await personalApi.list();
+      const rows = await personalApi.list().catch(() => []);
       if (!result.version || !rows.some(row => row.version === result.version)) {
-        throw new Error(t("paper.journalRefresh"));
+        setError(t("paper.journalRefresh"));
+        return;
       }
       form.reset();
       setEntries([]);
@@ -81,7 +86,7 @@ export function JournalImport({ latest, busy, onBusy, onSaved }: {
       if (panel.current) panel.current.open = false;
       onSaved(rows, result.version);
     } catch (e) {
-      setError((e as Error).message);
+      setError(userError(e, fallback));
     } finally {
       onBusy(false);
     }
