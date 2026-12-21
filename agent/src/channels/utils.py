@@ -172,6 +172,9 @@ def validate_url_target(url: str, *, allow_loopback: bool = False) -> tuple[bool
             continue
         addrs.append(addr)
 
+    if not addrs:
+        return False, f"Cannot resolve hostname: {hostname}"
+
     if allow_loopback and _is_allowed_loopback_target(hostname, addrs):
         return True, ""
 
@@ -187,16 +190,15 @@ def _is_allowed_loopback_target(
     addrs: list[ipaddress.IPv4Address | ipaddress.IPv6Address],
 ) -> bool:
     """Check that *hostname* is a literal loopback host and every addr is loopback."""
+    if not addrs:
+        return False
     if hostname.lower() not in ("localhost", "localhost."):
-        # Check for literal "127.x.y.z" or "[::1]"
-        is_loopback_literal = False
-        for addr in addrs:
-            if addr.is_loopback:
-                is_loopback_literal = True
-            else:
+        try:
+            if not ipaddress.ip_address(hostname).is_loopback:
                 return False
-        return is_loopback_literal
-    return all(addr.is_loopback for addr in addrs) if addrs else False
+        except ValueError:
+            return False
+    return all(addr.is_loopback for addr in addrs)
 
 
 def _is_private(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
