@@ -144,6 +144,16 @@ describe("abbreviateNum", () => {
   it("handles negative values", () => {
     expect(abbreviateNum(-2_500_000)).toBe("-2.5M");
   });
+  it("moves to the next unit when rounding reaches 1000", () => {
+    expect(abbreviateNum(999_499)).toBe("999K");
+    expect(abbreviateNum(999_999)).toBe("1.0M");
+    expect(abbreviateNum(-999_999)).toBe("-1.0M");
+    expect(abbreviateNum(999_940_000)).toBe("999.9M");
+    expect(abbreviateNum(999_999_999)).toBe("1.0B");
+  });
+  it("leaves NaN unabbreviated", () => {
+    expect(abbreviateNum(Number.NaN)).toBe("NaN");
+  });
 });
 
 describe("DISPLAY_ORDER", () => {
