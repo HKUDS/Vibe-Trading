@@ -12,6 +12,16 @@ interface Props {
 
 const RDBU_STOPS = ["#2166ac", "#4393c3", "#92c5de", "#d1e5f0", "#f7f7f7", "#fddbc7", "#f4a582", "#d6604d", "#b2182b"];
 
+// Avoid displaying weak relationships as zero or near-perfect ones as exact.
+function formatCorrelation(value: number, digits: number): string {
+  for (const precision of [digits, 4]) {
+    const text = value.toFixed(precision);
+    const rounded = Number(text);
+    if (rounded === value || (rounded !== 0 && Math.abs(rounded) !== 1)) return text;
+  }
+  return String(value);
+}
+
 function hexToRgb(hex: string): [number, number, number] {
   const n = parseInt(hex.slice(1), 16);
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
@@ -45,8 +55,7 @@ export function CorrelationMatrix({ labels, matrix, height = 500 }: Props) {
           data.push({ value: [j, i, 0], label: { color: t.textColor }, itemStyle: { color: t.gridColor, opacity: 0.6 } });
           continue;
         }
-        const val = parseFloat(raw.toFixed(4));
-        data.push({ value: [j, i, val], label: { color: cellTextColor(val) } });
+        data.push({ value: [j, i, raw], label: { color: cellTextColor(raw) } });
       }
     }
 
@@ -62,9 +71,9 @@ export function CorrelationMatrix({ labels, matrix, height = 500 }: Props) {
         textStyle: { color: t.tooltipText, fontSize: 12 },
         formatter: (params: unknown) => {
           const p = params as { data: { value: [number, number, number] } };
-          const [x, y, v] = p.data.value;
+          const [x, y] = p.data.value;
           const rawCell = matrix[y]?.[x] ?? null;
-          const rText = rawCell === null ? i18n.t("charts.correlationUndefined") : v.toFixed(4);
+          const rText = rawCell === null ? i18n.t("charts.correlationUndefined") : formatCorrelation(rawCell, 4);
           return `<b>${escapeHtml(labels[x] ?? "")}</b> vs <b>${escapeHtml(labels[y] ?? "")}</b><br/>r = <b>${escapeHtml(rText)}</b>`;
         },
       },
@@ -113,7 +122,7 @@ export function CorrelationMatrix({ labels, matrix, height = 500 }: Props) {
               const p = params as { value: [number, number, number] };
               const [x, y] = p.value;
               const rawCell = matrix[y]?.[x] ?? null;
-              return rawCell === null ? "—" : p.value[2].toFixed(2);
+              return rawCell === null ? "—" : formatCorrelation(rawCell, 2);
             },
           },
           emphasis: {

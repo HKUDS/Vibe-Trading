@@ -8,35 +8,17 @@ const mib = (bytes: number) => (bytes / 1024 ** 2).toFixed(1);
 
 export function HistoryStorageSettings() {
   const { t } = useTranslation();
-  const labels: Record<string, string> = {
-    a_share: t("settings.sourcePriority.markets.a_share"),
-    us_equity: t("settings.sourcePriority.markets.us_equity"),
-    hk_equity: t("settings.sourcePriority.markets.hk_equity"),
-    india_equity: t("settings.sourcePriority.markets.india_equity"),
-    kr_equity: t("settings.sourcePriority.markets.kr_equity"),
-    ca_equity: t("settings.sourcePriority.markets.ca_equity"),
-    vietnam_equity: t("settings.sourcePriority.markets.vietnam_equity"),
-    europe_equity: t("settings.sourcePriority.markets.europe_equity"),
-    ar_equity: t("settings.sourcePriority.markets.ar_equity"),
-    br_equity: t("settings.sourcePriority.markets.br_equity"),
-    uk_equity: t("settings.sourcePriority.markets.uk_equity"),
-    jp_equity: t("settings.sourcePriority.markets.jp_equity"),
-    taiwan_equity: t("settings.sourcePriority.markets.taiwan_equity"),
-    index: t("settings.sourcePriority.markets.index"),
-    crypto: t("settings.sourcePriority.markets.crypto"),
-    futures: t("settings.sourcePriority.markets.futures"),
-    fund: t("settings.sourcePriority.markets.fund"),
-    macro: t("settings.sourcePriority.markets.macro"),
-    forex: t("settings.sourcePriority.markets.forex"),
-  };
+  const labels: Record<string, string> = t("settings.sourcePriority.markets", { returnObjects: true });
   const [capabilities, setCapabilities] = useState<GatewayCapabilities | null>(null);
   const [source, setSource] = useState("auto");
   const [connectionError, setConnectionError] = useState("");
   const [storage, setStorage] = useState<HistoryStorage | null>(null);
   const [scans, setScans] = useState<ScanJob[]>([]);
   const [jobs, setJobs] = useState<HistoryJob[]>([]);
-  const [quota, setQuota] = useState(256);
-  const [days, setDays] = useState(30);
+  const [quotaDraft, setQuota] = useState<number>();
+  const [daysDraft, setDays] = useState<number>();
+  const quota = quotaDraft ?? (storage && storage.quota_bytes / 1024 ** 2);
+  const days = daysDraft ?? storage?.retention_days;
   const [codes, setCodes] = useState("601398.SH, 600519.SH");
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
@@ -44,8 +26,9 @@ export function HistoryStorageSettings() {
   const [plan, setPlan] = useState<{ result: HistoryPlan; spec: HistorySpec } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const refresh = async () => {
+  const refresh = async (active = () => true) => {
     const [nextStorage, nextJobs, nextScans] = await Promise.all([api.historyStorage(), api.historyJobs(), api.dataScans()]);
+    if (!active()) return;
     setStorage(nextStorage);
     setJobs(nextJobs); setScans(nextScans);
   };
@@ -56,12 +39,10 @@ export function HistoryStorageSettings() {
     const poll = async (initial = false) => {
       try {
         if (document.hidden && !initial) return;
-        const [nextStorage, nextJobs, nextScans] = await Promise.all([api.historyStorage(), api.historyJobs(), api.dataScans()]);
+        await refresh(() => alive);
         if (!alive) return;
-        setStorage(nextStorage); setJobs(nextJobs); setScans(nextScans);
         setConnectionError("");
         if (!described) { const description = await api.dataCapabilities(); if (alive) { setCapabilities(description); described = true; } }
-        if (initial) { setQuota(nextStorage.quota_bytes / 1024 ** 2); setDays(nextStorage.retention_days); }
       } catch (e) { if (alive) setConnectionError(String(e)); }
       finally { if (alive) timer = setTimeout(() => void poll(), 5000); }
     };
@@ -88,9 +69,9 @@ export function HistoryStorageSettings() {
       <progress className="w-full h-2" max={storage.quota_bytes} value={storage.used_bytes + storage.reserved_bytes} aria-label={t("history.title")} />
     </div>}
     <div className="flex flex-wrap items-end gap-3">
-      <label className="grid gap-1 text-sm">{t("history.quota")}<input className={field} type="number" min="4" max="10240" value={quota} onChange={e => setQuota(Number(e.target.value))} /></label>
-      <label className="grid gap-1 text-sm">{t("history.retention")}<input className={field} type="number" min="1" max="365" value={days} onChange={e => setDays(Number(e.target.value))} /></label>
-      <button className={button} disabled={busy} onClick={() => void act(() => api.saveHistoryStorage(quota * 1024 ** 2, days))}>{t("history.save")}</button>
+      <label className="grid gap-1 text-sm">{t("history.quota")}<input className={field} type="number" min="4" max="10240" disabled={!storage} value={quota ?? ""} onChange={e => setQuota(Number(e.target.value))} /></label>
+      <label className="grid gap-1 text-sm">{t("history.retention")}<input className={field} type="number" min="1" max="365" disabled={!storage} value={days ?? ""} onChange={e => setDays(Number(e.target.value))} /></label>
+      <button className={button} disabled={busy || !storage} onClick={() => quota != null && days != null && void act(() => api.saveHistoryStorage(quota * 1024 ** 2, days))}>{t("history.save")}</button>
       <button className={button} disabled={busy} onClick={() => void act(api.pruneHistory)}>{t("history.clean")}</button>
     </div>
     <p className="text-xs text-muted-foreground">{t("history.cleanup")}</p>

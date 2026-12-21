@@ -95,6 +95,20 @@ describe("useLlmUsageCounter", () => {
     expect(result.current.calls).toBe(2);
   });
 
+  it("dedups legacy events by SSE event ID before the iteration fallback", () => {
+    const { result } = renderHook(() => useLlmUsageCounter());
+    const first = { ...DELTA_1, _sseEventId: "evt-1" };
+    const second = { ...DELTA_2, _sseEventId: "evt-2" };
+
+    act(() => result.current.record("A", 4, first));
+    act(() => result.current.record("A", 4, second));
+    act(() => result.current.record("A", 4, first));
+
+    expect(result.current.input).toBe(300);
+    expect(result.current.output).toBe(130);
+    expect(result.current.calls).toBe(2);
+  });
+
   it("accumulates two records flushed in one batch without re-render", () => {
     const { result } = renderHook(() => useLlmUsageCounter());
 

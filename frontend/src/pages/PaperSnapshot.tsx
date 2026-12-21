@@ -23,16 +23,16 @@ export function PaperSnapshot({ onCreated }: { onCreated: (id: string) => void }
   const [audit, setAudit] = useState<unknown>();
   const creation = useRef({ key: "", id: "" });
   const create = mode === "create";
-  const clear = () => {
+  const clear = (keepResult = false) => {
     setError("");
-    setResult(undefined);
     setAudit(undefined);
+    if (!keepResult) setResult(undefined);
   };
 
   async function run(check = false) {
     if (busy) return;
     setBusy(true);
-    if (!check) clear();
+    clear(check);
     try {
       const state = JSON.parse(snapshot);
       if (check) {
@@ -66,7 +66,7 @@ export function PaperSnapshot({ onCreated }: { onCreated: (id: string) => void }
   return (
     <details className="rounded-xl border border-border bg-muted/20 px-4 py-3">
       <summary className="cursor-pointer font-medium">{t("paper.snapshot")}</summary>
-      <form onSubmit={e => { e.preventDefault(); void run(); }} onChange={clear}>
+      <form onSubmit={e => { e.preventDefault(); void run(); }} onChange={() => clear()}>
         <fieldset disabled={busy} className="mt-4 grid min-w-0 gap-4 sm:grid-cols-2">
           <div className="flex flex-wrap gap-2 sm:col-span-2">
             {["simulate","create"].map(value => (

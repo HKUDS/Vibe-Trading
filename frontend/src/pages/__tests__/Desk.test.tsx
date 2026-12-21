@@ -68,6 +68,23 @@ it("lists actual plans, uses a namespaced copy, and opens saved workflows and pa
   expect(within(screen.getByRole("link", { name: /Investment Committee/ })).getByText("Completed")).toBeVisible();
 });
 
+it("carries inputs and cutoff to the copied plan only", async () => {
+  render(<Desk />, { wrapper: MemoryRouter });
+  fireEvent.click(await screen.findByRole("button", { name: "Investment Committee" }));
+  fireEvent.change(await screen.findByLabelText("Instrument"), { target: { value: "DEMO" } });
+  fireEvent.change(screen.getByLabelText("Evidence cutoff"), { target: { value: "2026-01-02T08:30" } });
+  fireEvent.change(screen.getByLabelText("Copy ID (letters, numbers, _ or -)"), { target: { value: "local" } });
+  fireEvent.click(screen.getByRole("button", { name: "Copy template" }));
+  await screen.findByRole("link", { name: "Open editor" });
+  expect(desk.plan).toHaveBeenLastCalledWith("user/local", new Date("2026-01-02T08:30").toISOString());
+  expect(screen.getByLabelText("Instrument")).toHaveValue("DEMO");
+  expect(screen.getByLabelText("Evidence cutoff")).toHaveValue("2026-01-02T08:30");
+  fireEvent.click(screen.getByRole("button", { name: "Investment Committee" }));
+  await screen.findByRole("button", { name: "Copy template" });
+  expect(screen.getByLabelText("Instrument")).toHaveValue("");
+  expect(screen.getByLabelText("Evidence cutoff")).toHaveValue("");
+});
+
 it("launches the displayed revision with the entered target and opens its run page", async () => {
   function Destination() {
     return <p>{useLocation().pathname}</p>;
@@ -426,6 +443,7 @@ it.each(["/other", "/desk?definition=user%2Fsecond"])("keeps %s open when an ear
   fireEvent.change(await screen.findByLabelText("Copy ID (letters, numbers, _ or -)"), { target: { value: "local" } });
   fireEvent.click(screen.getByRole("button", { name: "Copy template" }));
   expect(desk.copy).toHaveBeenCalledOnce();
+  expect(screen.getByRole("button", { name: "Preview plan" })).toBeDisabled();
   fireEvent.click(screen.getByRole("link", { name: "Leave plan" }));
   await act(async () => pending.resolve({ definition_id: "user/local" }));
   expect(screen.getByLabelText("Current route")).toHaveTextContent(destination);

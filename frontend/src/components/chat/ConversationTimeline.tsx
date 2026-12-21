@@ -50,7 +50,10 @@ export const ConversationTimeline = memo(function ConversationTimeline({ message
     const container = containerRef.current;
     if (!container) return;
     const el = container.querySelector(`[data-msg-idx="${idx}"]`);
-    if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (el) el.scrollIntoView({
+      behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+      block: "center",
+    });
   }, [containerRef]);
 
   if (userIndices.length < 2) return null;

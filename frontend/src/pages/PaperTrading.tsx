@@ -1,3 +1,5 @@
+import { reportNumber } from "@/lib/tearsheet";
+import i18n from "@/i18n";
 import { ShadowEvidence } from "@/components/portfolio/ShadowEvidence";
 import { shadowFigure, shadowWarning } from "@/lib/shadowComparison";
 import { DividendBalance } from "@/components/portfolio/AccountHistory";
@@ -29,8 +31,12 @@ const primary =
 const table =
   "w-full whitespace-nowrap text-start text-sm tabular-nums [&_td]:p-2 [&_th]:p-2 [&_th]:text-start [&_th]:font-normal [&_th]:text-muted-foreground [&_tr]:border-b [&_tr]:border-border";
 const currencies = { us: "USD", hk: "HKD", cn_a: "CNY" };
-const fmt = (n: number | string) =>
-  Number(n).toLocaleString(undefined, { maximumFractionDigits: 4 });
+function fmt(value: unknown) {
+  const n = reportNumber(value);
+  if (n === null) return "—";
+  const tiny = n !== 0 && Math.abs(n) < 1e-8;
+  return n.toLocaleString(i18n.language, tiny ? { maximumSignificantDigits: 8 } : { maximumFractionDigits: 8 });
+}
 const percent = (n: number | null) =>
   n == null
     ? "—"

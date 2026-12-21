@@ -1,3 +1,4 @@
+import { formatUsd } from "@/lib/formatters";
 import i18n from '@/i18n';
 import { memo, useCallback, useEffect, useState } from "react";
 import { ShieldCheck, ShieldAlert, Wallet, OctagonX, SlidersHorizontal, Check, X, Loader2 } from "lucide-react";
@@ -20,11 +21,6 @@ interface Props {
    * which re-invokes propose_mandate_profiles and returns a fresh proposal.
    */
   onAdjust: (message: string) => void;
-}
-
-function formatUsd(value?: number): string {
-  if (value == null || !Number.isFinite(value)) return "—";
-  return `$${value.toLocaleString("en-US", { maximumSignificantDigits: 17 })}`;
 }
 
 function translateManifestKey(key: string, values: Record<string, string | number>): string {
@@ -157,6 +153,7 @@ function ProfileTile({
             aria-label={i18n.t("mandate.adjustInputLabel")}
             onChange={(e) => setAdjustText(e.target.value)}
             onKeyDown={(e) => {
+              if (e.defaultPrevented || e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === "Enter") {
                 e.preventDefault();
                 submit();

@@ -22,6 +22,14 @@ describe("runCardFields", () => {
   });
 });
 
+it("preserves zero and leaves gaps for missing or invalid equity", () => {
+  const equity_curve = ["0", " ", "NaN", "Infinity"].map((equity, i) => ({
+    time: String(i), equity, drawdown: "0",
+  }));
+  const card = runCardFields({ metrics: null, equity_curve, report_worthy: true });
+  expect(card?.equityCurve?.map(row => row.equity)).toEqual([0, null, null, null]);
+});
+
 describe("hasStoredMetrics", () => {
   it("treats a missing or empty object as no metrics", () => {
     expect(hasStoredMetrics(undefined)).toBe(false);

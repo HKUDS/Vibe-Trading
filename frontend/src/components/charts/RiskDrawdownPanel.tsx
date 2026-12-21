@@ -1,3 +1,4 @@
+import { formatBarTime, useBarTimeMode } from "@/lib/barTime";
 import i18n from "@/i18n";
 import type { RiskDrawdownEpisodes } from "@/lib/api";
 
@@ -9,6 +10,8 @@ const unavailableReasons = {
 } as const;
 
 export function RiskDrawdownPanel({ episodes }: { episodes?: RiskDrawdownEpisodes }) {
+  const timeMode = useBarTimeMode();
+  const label = (date?: string | null) => date ? formatBarTime(date, timeMode) : "-";
   if (!episodes) return null;
   const title = i18n.t("runDetail.riskDrawdownTitle");
   const current = episodes.current;
@@ -49,9 +52,9 @@ export function RiskDrawdownPanel({ episodes }: { episodes?: RiskDrawdownEpisode
                   <tr key={`${item.peak}-${index}`} className="border-b last:border-0 hover:bg-muted/40">
                     <td className="py-2 ps-4 pr-4 font-mono tabular-nums text-muted-foreground">{index + 1}</td>
                     <td className="py-2 pr-4 font-mono tabular-nums text-danger">{(item.depth * 100).toFixed(2)}%</td>
-                    <td className="py-2 pr-4 font-mono text-xs">{item.peak ?? "-"}</td>
-                    <td className="py-2 pr-4 font-mono text-xs">{item.trough ?? "-"}</td>
-                    <td className="py-2 pr-4 font-mono text-xs">{item.recovery ?? i18n.t("runDetail.ddNotRecovered")}</td>
+                    <td className="py-2 pr-4 font-mono text-xs">{label(item.peak)}</td>
+                    <td className="py-2 pr-4 font-mono text-xs">{label(item.trough)}</td>
+                    <td className="py-2 pr-4 font-mono text-xs">{item.recovery ? label(item.recovery) : i18n.t("runDetail.ddNotRecovered")}</td>
                     <td className="py-2 font-mono tabular-nums">{item.duration_bars}</td>
                   </tr>
                 ))}
@@ -62,7 +65,7 @@ export function RiskDrawdownPanel({ episodes }: { episodes?: RiskDrawdownEpisode
             <div className="space-y-1 text-xs">
               <p>{i18n.t("runDetail.riskDrawdownCurrent", { depth: `${(current.depth * 100).toFixed(2)}%`, bars: current.duration_bars })}</p>
               <p className="text-muted-foreground">
-                {i18n.t("runDetail.ddPeak")}: {current.peak ?? "-"}; {i18n.t("runDetail.ddTrough")}: {current.trough ?? "-"}
+                {i18n.t("runDetail.ddPeak")}: {label(current.peak)}; {i18n.t("runDetail.ddTrough")}: {label(current.trough)}
               </p>
             </div>
           )}

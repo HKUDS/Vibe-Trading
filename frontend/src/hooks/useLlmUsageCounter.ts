@@ -8,8 +8,9 @@
  * agent/src/session/event_projection.py). useSSE dedups by Last-Event-ID,
  * but compaction and subagent calls can issue several calls in one iteration,
  * so accumulation prefers the cumulative `call_index` when present, then the
- * parent ledger's `usage_seq` for child calls, and falls back to
- * `(attemptId, iter)` for older events. A new attempt resets the totals.
+ * parent ledger's `usage_seq` for child calls, then the SSE event ID, and
+ * falls back to `(attemptId, iter)` for older events. A new attempt resets
+ * the totals.
  */
 
 import { useCallback, useRef, useState } from "react";
@@ -41,6 +42,9 @@ function usageEventKey(attemptId: string, iter: number, delta: UsageDelta): stri
   }
   if (typeof delta.usage_seq === "number" && Number.isFinite(delta.usage_seq)) {
     return `${attemptId}:usage:${delta.usage_seq}`;
+  }
+  if (typeof delta._sseEventId === "string" && delta._sseEventId) {
+    return `${attemptId}:event:${delta._sseEventId}`;
   }
   return `${attemptId}:${iter}`;
 }

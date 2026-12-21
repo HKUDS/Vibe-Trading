@@ -146,6 +146,12 @@ describe("Scheduled page", () => {
     expect(screen.getByRole("listitem")).not.toHaveAttribute("tabindex");
   });
 
+  it("does not announce another run for a cancelled job", async () => {
+    mocked.listScheduledRuns.mockResolvedValue([run({ status: "cancelled", paused: false })]);
+    render(<Scheduled />, { wrapper: MemoryRouter });
+    expect(await screen.findByText("No further runs")).toBeVisible();
+  });
+
   it("renders the stored local cadence and timezone without UTC conversion", async () => {
     mocked.listScheduledRuns.mockResolvedValue([run()]);
     render(<Scheduled />, { wrapper: MemoryRouter });

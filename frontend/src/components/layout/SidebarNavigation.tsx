@@ -1,90 +1,108 @@
-import { useEffect, useRef, useState } from "react";
-import { Menu, Workflow, X } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { Grid2X2, Info, Languages, Moon, PanelLeftClose, PanelLeftOpen, Search, SquarePen, Sun, X } from "lucide-react";
 import { Link, useLocation } from "react-router";
 import { useTranslation } from "react-i18next";
-import { cn } from "@/lib/utils";
-import { isNavigationActive, NAVIGATION_GROUPS } from "./navigation";
+import { SUPPORTED_LANGUAGES } from "@/i18n";
+import { useDarkMode } from "@/hooks/useDarkMode";
+import { BrandMark } from "@/components/common/BrandMark";
+import { FoldMark } from "@/components/ui/FoldMark";
+import { isNavigationActive, NAVIGATION_ITEMS, type NavigationItem } from "./navigation";
 
-export function SidebarNavigation({ collapsed }: { collapsed: boolean }) {
-  const { t } = useTranslation();
+interface Props {
+  children?: ReactNode;
+  help?: ReactNode;
+  onClose?: () => void;
+  expanded: boolean;
+  drawerOpen: boolean;
+  onToggleColumn: () => void;
+  onSearch: () => void;
+}
+
+export function SidebarNavigation({ expanded, drawerOpen, onToggleColumn, onSearch, onClose, children, help }: Props) {
+  const { t, i18n } = useTranslation();
   const { pathname } = useLocation();
-  const [menuOpen, setMenuOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLElement>(null);
-
-  useEffect(() => { setMenuOpen(false); }, [pathname, collapsed]);
-  useEffect(() => {
-    if (!menuOpen) return;
-    panelRef.current?.querySelector<HTMLElement>("a")?.focus();
-    const close = () => setMenuOpen(false);
-    const dismiss = (event: MouseEvent) => {
-      if (!panelRef.current?.contains(event.target as Node)
-        && !triggerRef.current?.contains(event.target as Node)) close();
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        close();
-        triggerRef.current?.focus();
-      }
-    };
-    document.addEventListener("mousedown", dismiss);
-    document.addEventListener("keydown", onKey);
-    window.addEventListener("resize", close);
-    return () => {
-      document.removeEventListener("mousedown", dismiss);
-      document.removeEventListener("keydown", onKey);
-      window.removeEventListener("resize", close);
-    };
-  }, [menuOpen]);
-
-  const groups = (compact: boolean, drawer = false) => NAVIGATION_GROUPS.map(({ id, items }) => (
-    <section key={id} aria-label={t(`navigation.groups.${id}`)} className={cn(id !== "research" && "border-t border-border/60 pt-2")}>
-      {!compact && <p className={cn("mb-1 px-3 text-[10px] font-medium text-muted-foreground/70", !drawer && "max-md:hidden")}>{t(`navigation.groups.${id}`)}</p>}
-      <div className="space-y-0.5">
-        {(id === "research" ? [items[0], { id: "desk", to: "/desk", icon: Workflow } as const, ...items.slice(1)] : items)
-          .map(({ id: itemId, to, icon: Icon }) => {
-          const label = itemId === "desk" ? t("desk.title") : t(`layout.${itemId}`);
-          const active = isNavigationActive(to, pathname);
-          return (
-            <Link key={to} to={to} aria-label={label} aria-current={active ? "page" : undefined}
-              title={`${label} — ${itemId === "desk" ? t("desk.description") : t(`navigation.descriptions.${itemId}`)}`}
-              onClick={() => setMenuOpen(false)}
-              className={cn("flex items-center rounded-md text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
-                compact ? "justify-center px-2 py-1.5" : "gap-3 px-3 py-1.5",
-                !compact && !drawer && "max-md:justify-center max-md:px-2",
-                active ? "bg-primary/10 text-primary font-medium" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground")}
-            >
-              <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-              {!compact && <span className={cn(!drawer && "max-md:hidden")}>{label}</span>}
-            </Link>
-          );
-        })}
-      </div>
-    </section>
-  ));
-
-  return (
-    <>
-      <nav aria-label={t("layout.mainNavigation")}
-        className={cn("max-h-[60vh] shrink-0 overflow-y-auto space-y-3", collapsed ? "p-1" : "p-2 max-md:p-1")}
-      >
-        <button ref={triggerRef} type="button" aria-label={t("navigation.menu")} title={t("navigation.menu")}
-          aria-expanded={menuOpen} aria-controls="sidebar-feature-menu" onClick={() => setMenuOpen((open) => !open)}
-          className={cn("flex w-full justify-center rounded-md border border-border/60 p-2 text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40", !collapsed && "md:hidden")}
-        ><Menu className="h-4 w-4" aria-hidden="true" /></button>
-        {groups(collapsed)}
-      </nav>
-      {menuOpen && (
-        <nav ref={panelRef} id="sidebar-feature-menu" aria-label={t("navigation.menu")}
-          className="fixed inset-y-0 start-12 z-40 w-[min(18rem,calc(100vw-3rem))] space-y-3 overflow-y-auto border-e bg-card p-3 shadow-xl"
-        >
-          <div className="flex items-center justify-between px-3 py-1 text-sm font-medium">
-            {t("navigation.menu")}
-            <button type="button" aria-label={t("navigation.close")} onClick={() => { setMenuOpen(false); triggerRef.current?.focus(); }} className="rounded p-1.5 hover:bg-muted"><X className="h-4 w-4" aria-hidden="true" /></button>
-          </div>
-          {groups(false, true)}
-        </nav>
-      )}
-    </>
+  const { dark, toggle } = useDarkMode();
+  const railPath = pathname.startsWith("/runs/") || pathname === "/compare" ? "/reports"
+    : pathname === "/history-storage" ? "/settings" : pathname;
+  const [hint, setHint] = useState<{ text:string; x:number; y:number; rtl:boolean }>();
+  function explain(item: HTMLElement) {
+    if (expanded && !item.closest("footer")) return;
+    const box = item.getBoundingClientRect();
+    const rtl = document.dir === "rtl";
+    setHint({text:item.getAttribute("aria-label") ?? "", rtl,
+      x:rtl ? window.innerWidth - box.left + 8 : box.right + 8,
+      y:Math.max(24,Math.min(window.innerHeight-24,box.top+box.height/2))});
+  }
+  useEffect(()=>setHint(undefined),[expanded,pathname]);
+  const link = ({ id, to, icon: Icon }: NavigationItem) => (
+    <Link key={id} data-tool={id} to={to} className="rail-control" aria-label={t(id === "desk" ? "desk.title" : `layout.${id}`)}
+      onMouseEnter={e => {explain(e.currentTarget);}} onMouseLeave={()=>{setHint(undefined);}}
+      onFocus={e => {if(e.currentTarget.matches(":focus-visible")) explain(e.currentTarget);}}
+      onBlur={()=>{setHint(undefined);}} onKeyDown={e=>{if(e.key==="Escape") setHint(undefined);}}
+      aria-description={t(id === "desk" ? "desk.description" : `navigation.descriptions.${id}`)}
+      title={hint?.text !== t(id === "desk" ? "desk.title" : `layout.${id}`) ? `${t(id === "desk" ? "desk.title" : `layout.${id}`)} — ${t(id === "desk" ? "desk.description" : `navigation.descriptions.${id}`)}` : undefined}
+      aria-current={isNavigationActive(to, railPath) ? "page" : undefined}>
+      <Icon aria-hidden="true" />
+      <span className="rail-name">{t(id === "desk" ? "desk.title" : `layout.${id}`)}</span>
+    </Link>
   );
+  const toggleLabel = t(expanded ? "layout.collapse" : "layout.expand");
+  const primary = NAVIGATION_ITEMS.filter(item => ["projects", "portfolio", "scheduled"].includes(item.id));
+  const extra = NAVIGATION_ITEMS.filter(item => !primary.includes(item) && item.id !== "settings");
+  const [showFeatures, setShowFeatures] = useState(false);
+  const inFeatures = extra.some(item => isNavigationActive(item.to, railPath));
+  useEffect(() => { if (inFeatures && pathname !== "/" && pathname !== "/agent") setShowFeatures(true); }, [inFeatures, pathname]);
+  return <nav aria-label={t("layout.mainNavigation")} className="feature-rail desktop-sidebar"
+    data-expanded={expanded} data-drawer={drawerOpen} onScrollCapture={()=>setHint(undefined)}>
+    {hint && createPortal(<div aria-hidden className="rail-hint" style={{top:hint.y, [hint.rtl?"right":"left"]:hint.x}}>{hint.text}</div>,document.body)}
+    <header>
+      {expanded && <>
+        <Link to="/" aria-label="Vibe-Trading" className="sidebar-brand flex items-center gap-2 text-sm font-semibold">
+          <BrandMark className="size-5" /><span className="sr-only">Vibe-Trading</span>
+        </Link>
+      </>}
+      {drawerOpen ? <button type="button" aria-label={t("shell.close")} onClick={onClose} className="rail-control"><X /></button>
+        : <button type="button" onClick={onToggleColumn} className="rail-control"
+          aria-expanded={expanded} aria-controls={expanded ? "sidebar-sessions" : undefined}
+          aria-label={toggleLabel} title={toggleLabel + " (⌘B / Ctrl+B)"} aria-keyshortcuts="Meta+B Control+B">
+          {expanded ? <PanelLeftClose /> : <PanelLeftOpen />}
+        </button>}
+    </header>
+    <div className="rail-actions">
+      <Link to="/agent" className="rail-control new-chat-pill" title={t("layout.newChat")} aria-label={t("layout.newChat")}>
+        <SquarePen />{expanded && t("layout.newChat")}
+      </Link>
+      <button type="button" onClick={onSearch} className="rail-control" aria-label={t("shell.palette")}
+        title={t("shell.palette") + " (⌘K / Ctrl+K)"} aria-keyshortcuts="Meta+K Control+K"><Search /></button>
+    </div>
+    <div className="rail-body sidebar-scroll">
+      <div className="rail-links" role="group" aria-label={t("layout.mainNavigation")}>
+        {primary.map(link)}
+      </div>
+      {expanded && <button type="button" className="rail-group sidebar-browse" aria-controls="rail-features"
+        aria-expanded={showFeatures} onClick={() => setShowFeatures(!showFeatures)}>
+        <Grid2X2 aria-hidden="true" size={16} />{t("navigation.menu")}
+        <FoldMark className="ms-auto" />
+      </button>}
+      <div id="rail-features" className="rail-links sidebar-features" hidden={expanded && !showFeatures}>{extra.map(link)}</div>
+      {children}
+    </div>
+    <footer>
+      {NAVIGATION_ITEMS.filter(item => item.id === "settings").map(link)}
+      <label className="rail-control relative focus-within:ring-2 focus-within:ring-primary/40" title={t("layout.language")}>
+        <Languages aria-hidden="true" />
+        <select aria-label={t("layout.language")} value={i18n.resolvedLanguage || i18n.language}
+          onChange={event => { void i18n.changeLanguage(event.target.value).catch(console.error); }}
+          className="absolute inset-0 w-full cursor-pointer opacity-0">
+          {SUPPORTED_LANGUAGES.map(lang => <option key={lang.code} value={lang.code}>{lang.label}</option>)}
+        </select>
+      </label>
+      <button type="button" onClick={toggle} className="rail-control" title={t(dark ? "layout.light" : "layout.dark")}>
+        {dark ? <Sun /> : <Moon />}
+      </button>
+      <Link to="/about" className="rail-control" title={t("layout.about")} aria-label={t("layout.about")}><Info aria-hidden="true" /></Link>
+      {help}
+    </footer>
+  </nav>;
 }

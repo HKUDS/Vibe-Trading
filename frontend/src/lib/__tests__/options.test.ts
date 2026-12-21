@@ -230,6 +230,9 @@ describe("bidAskSpreadPct", () => {
   it("returns null for missing or non-positive mid", () => {
     expect(bidAskSpreadPct(null, 2)).toBeNull();
     expect(bidAskSpreadPct(1, null)).toBeNull();
+    expect(bidAskSpreadPct(-1, 2)).toBeNull();
+    expect(bidAskSpreadPct(2, 1)).toBeNull();
+    expect(bidAskSpreadPct(1, 1)).toBe(0);
     expect(bidAskSpreadPct(-1, 1)).toBeNull();
     expect(bidAskSpreadPct(NaN, 1)).toBeNull();
   });

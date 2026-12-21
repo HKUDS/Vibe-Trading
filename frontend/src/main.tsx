@@ -1,5 +1,5 @@
-import './i18n';
-import { StrictMode } from "react";
+import { initialLocaleReady } from "./i18n";
+import { StrictMode, Suspense, use } from "react";
 import { createRoot } from "react-dom/client";
 import { RouterProvider } from "react-router";
 import { Toaster } from "sonner";
@@ -25,10 +25,17 @@ if (typeof idleWindow.requestIdleCallback === "function") {
   window.setTimeout(prefetchMiniEquityChart, 0);
 }
 
+function LocalizedRouter() {
+  if (initialLocaleReady) use(initialLocaleReady);
+  return <RouterProvider router={router} />;
+}
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <ErrorBoundary>
-      <RouterProvider router={router} />
+      <Suspense fallback={<div role="status" aria-busy="true" className="m-6 h-12 rounded-xl bg-muted motion-safe:animate-pulse" />}>
+        <LocalizedRouter />
+      </Suspense>
       <Toaster position="bottom-right" richColors closeButton duration={3500} />
     </ErrorBoundary>
   </StrictMode>

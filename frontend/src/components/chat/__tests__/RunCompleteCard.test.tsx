@@ -27,6 +27,18 @@ describe("RunCompleteCard", () => {
       .toHaveAttribute("href", "/runs/strategy-run?view=dashboard");
   });
 
+  it("resets the preview and Pine script when the run changes", async () => {
+    apiMock.getRunPine.mockResolvedValueOnce({ exists: true, content: "old script" });
+    const card = (runId: string) => (
+      <MemoryRouter><RunCompleteCard msg={makeMessage({ type: "run_complete", runId })} /></MemoryRouter>
+    );
+    const { rerender } = render(card("first"));
+    expect(await screen.findByRole("button", { name: "Pine Script" })).toBeVisible();
+    rerender(card("second"));
+    expect(screen.queryByRole("button", { name: "Pine Script" })).toBeNull();
+    expect(apiMock.getRunPreview).toHaveBeenLastCalledWith("second");
+  });
+
   it("does not render a dashboard link without a run id", () => {
     render(
       <MemoryRouter>

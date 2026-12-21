@@ -74,16 +74,20 @@
 </p>
 
 ## 📰 ニュース
+- **2026-12-21** 📈 **長期のバックテストでも、プレビューで全期間の資産推移を確認できます。** グラフには最初と最後のデータ点が残ります。異なる市場の戦略を比較するときは、両市場の取引日を表示します。ペーパートレードでは小さな値をより細かく表示し、欠損値はダッシュで示します。
+
+- **2026-12-20** 🎨 **Web 版のホーム画面、サイドバー、チャット画面を一新。** 中央の入力欄に質問を入力するか、例文を選んで調査を始められます。折りたたみ式のサイドバーから過去の会話を検索でき、既定のモデルを変えずに会話中のモデルを切り替えられます。リンクは保存した言語で開き、言語を切り替えるとチャートも更新されます。時刻表示の設定はタブ間で同期され、スマートフォンでもバックテストのトークン使用量を確認しやすくなりました。
+
 - **2026-12-19** 🚀 **[v0.1.21](https://github.com/HKUDS/Vibe-Trading/releases/tag/v0.1.21) — リサーチと取引のエンジンを刷新しました。** `pip install -U vibe-trading-ai==0.1.21`
   - [整理期間が終了し、外部からの PR 受付を再開しました。](CONTRIBUTING.md)
   - **ペーパー口座の振り返りと IBKR の約定訂正** — [プロジェクトレビュー](guides/research.md#check-paper-evidence-and-performance)で2つの版を選ぶと、その間に新たに確定した取引日数が分かります。過去の記録に変更があれば差分を示し、保存時の証拠は両方の版に残ります。[IBKR](guides/portfolio-and-brokers.md#trading-connectors-fastest-path) の照会に `--include-executions` を付けると、3回に分けて約定した注文には3つの ID が表示されます。訂正時には最新版と訂正前の ID を確認できます。実取引の同じ提案を同時に2回承認しても、有効になるのは1回だけです。
 
 - **2026-12-18** 📈 **Alpha Zoo V2 と Backtest V2 で順位から約定まで追跡** — [Alpha Zoo](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio) で2つのファクターを選び、米国株6銘柄を毎週採点して上位2銘柄を保有します。[日足バックテスト](guides/research-lab.md#use-the-paper-ledger-for-a-python-stock-strategy)では終値のシグナルで翌営業日の寄り付きに発注します。1注文の上限を過去20営業日の平均出来高の5%に設定し、目標保有量と約定数量、手数料、スリッページを比較できます。[Research Lab](guides/research-lab.md#train-select-freeze-test) でサンプル外の収益率を確認し、同じ戦略でペーパー取引を始められます。
 
-- **2026-12-17** 📊 **保有比率の通知とスリッページの検証** — AAPL の[通知幅](guides/portfolio-and-brokers.md#research-a-change-in-portfolio-weight)を3ポイントに設定すると、保有比率が10%から13%に上がったときに調査用受信箱から[口座別の保有状況](guides/portfolio-and-brokers.md#compare-independently-funded-accounts)を比較できます。[Research Lab](guides/research-lab.md#reusable-inputs-and-execution-costs) で同じ価格データにスリッページを5ベーシスポイント上乗せし、純収益率と最大ドローダウンの変化を確認できます。`vibe-trading connector list --evidence` では発注権限を付与せずに[証券会社ごとのデータ取得実績](guides/portfolio-and-brokers.md#inspect-a-broker-profile)を確認できます。
-
 <details>
 <summary>過去のニュース</summary>
+
+- **2026-12-17** 📊 **保有比率の通知とスリッページの検証** — AAPL の[通知幅](guides/portfolio-and-brokers.md#research-a-change-in-portfolio-weight)を3ポイントに設定すると、保有比率が10%から13%に上がったときに調査用受信箱から[口座別の保有状況](guides/portfolio-and-brokers.md#compare-independently-funded-accounts)を比較できます。[Research Lab](guides/research-lab.md#reusable-inputs-and-execution-costs) で同じ価格データにスリッページを5ベーシスポイント上乗せし、純収益率と最大ドローダウンの変化を確認できます。`vibe-trading connector list --evidence` では発注権限を付与せずに[証券会社ごとのデータ取得実績](guides/portfolio-and-brokers.md#inspect-a-broker-profile)を確認できます。
 
 - **2026-12-16** 🔔 **ブラウザを閉じても結果を受信し、確認した版のレポートを出力**
   - **[通知](guides/cli-and-api.md#task-notifications)** — サーバーの稼働中は Telegram、Discord、メールで結果や失敗の通知を受け取り、元のタスクに戻れます。
