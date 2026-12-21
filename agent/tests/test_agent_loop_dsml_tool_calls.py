@@ -195,6 +195,37 @@ def test_agent_loop_never_releases_tool_call_syntax_as_a_final_answer(
     )
 
 
+def test_final_iteration_definitions_keep_only_completion_writes() -> None:
+    from src.agent.loop_driver import _final_iteration_definitions
+    from src.agent.tools import BaseTool
+
+    class _WriteProbe(BaseTool):
+        name = "write_file"
+        description = "test write"
+        parameters = {"type": "object", "properties": {}, "required": []}
+
+        def execute(self, **kwargs):
+            return "{}"
+
+    class _ReadProbe(BaseTool):
+        name = "read_file"
+        description = "test read"
+        parameters = {"type": "object", "properties": {}, "required": []}
+
+        def execute(self, **kwargs):
+            return "{}"
+
+    registry = ToolRegistry(policy=ToolPolicy.from_config(get_env_config()))
+    registry.register(_ReadProbe())
+    registry.register(_WriteProbe())
+
+    names = [
+        definition["function"]["name"]
+        for definition in _final_iteration_definitions(registry)
+    ]
+    assert names == ["write_file"]
+
+
 def test_closing_dsml_tags_alone_are_tool_call_syntax() -> None:
     """A DeepSeek draft once ended in closing tags only, inside its figures block;
     the opening-tag pattern missed them and the gate got three unreadable lines."""
