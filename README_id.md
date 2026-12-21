@@ -74,6 +74,8 @@
 </p>
 
 ## 📰 Berita
+- **2026-12-21** 📈 **Pratinjau backtest kini mencakup seluruh periode.** Kurva ekuitas tetap menampilkan titik awal dan akhir meski periode pengujian panjang. Saat membandingkan strategi lintas pasar, grafik memuat hari perdagangan dari kedua pasar. Simulasi trading menampilkan angka kecil dengan lebih presisi dan menandai data yang tidak tersedia dengan tanda pisah.
+
 - **2026-12-20** 🎨 **Tampilan baru untuk beranda, bilah samping, dan obrolan di versi web.** Ketik pertanyaan di kolom tengah, pilih contoh, atau cari percakapan lama di bilah samping yang dapat dilipat. Anda bisa mengganti model saat mengobrol tanpa mengubah model bawaan. Tautan mengikuti bahasa yang tersimpan dan grafik diperbarui saat bahasa berubah. Zona waktu tersinkron antar tab dan tabel penggunaan token dalam laporan backtest lebih mudah dibaca di ponsel.
 
 - **2026-12-19** 🚀 **[v0.1.21](https://github.com/HKUDS/Vibe-Trading/releases/tag/v0.1.21) — Mesin riset dan perdagangan dibangun ulang.** `pip install -U vibe-trading-ai==0.1.21`

@@ -74,6 +74,8 @@
 </p>
 
 ## 📰 Noticias
+- **2026-12-21** 📈 **La vista previa del backtest ahora abarca todo el período.** La curva de capital conserva el primer y el último dato incluso en pruebas largas. Al comparar estrategias de distintos mercados, el gráfico incluye las sesiones de ambos. En la simulación de operaciones, los valores pequeños se muestran con mayor precisión y los datos ausentes se indican con una raya.
+
 - **2026-12-20** 🎨 **Rediseñamos la página de inicio, la barra lateral y el chat de la versión web.** Escribe tu pregunta en el cuadro central, elige un ejemplo o busca una conversación anterior en la barra lateral plegable. Puedes cambiar de modelo durante el chat sin modificar el predeterminado. Los enlaces respetan el idioma guardado y los gráficos se actualizan al cambiarlo. La zona horaria se sincroniza entre pestañas y las tablas de consumo de tokens de los informes de backtest se leen mejor en el móvil.
 
 - **2026-12-19** 🚀 **[v0.1.21](https://github.com/HKUDS/Vibe-Trading/releases/tag/v0.1.21) — Renovamos el motor de investigación y negociación.** `pip install -U vibe-trading-ai==0.1.21`
