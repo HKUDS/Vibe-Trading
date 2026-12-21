@@ -268,3 +268,49 @@ class TestNoqaSuppression:
         source = 'import os\nx = os.getenv("FOO")  # noqa\n'
         violations, _ = _run_visitor(source)
         assert len(violations) == 1
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'from os import environ\nx = environ.get("FOO")\n',
+        'from os import environ as e\nx = e["FOO"]\n',
+        'from os import getenv\nx = getenv("FOO")\n',
+        'from os import *\nx = getenv("FOO")\n',
+        'import os as o\nx = o.environ.get("FOO")\n',
+        'x = common.os.getenv("FOO")\n',
+        'def f():\n    from os import environ\n    return environ.get("FOO")\n',
+    ],
+)
+def test_aliased_reads_are_flagged(source: str) -> None:
+    violations, _ = _run_visitor(source)
+    assert len(violations) == 1
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'x = environ.get("PATH_INFO")\n',
+        'from os import environ\nenviron["FOO"] = "1"\n',
+        'from os import environ\nx = environ.copy()\n',
+    ],
+)
+def test_non_reads_stay_clean(source: str) -> None:
+    violations, _ = _run_visitor(source)
+    assert violations == []
+
+
+def test_unparseable_file_fails_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import ci_env_var_gate
+
+    bad = tmp_path / "agent" / "src" / "bad.py"
+    bad.parent.mkdir(parents=True)
+    bad.write_text("def broken(:\n", encoding="utf-8")
+    monkeypatch.setattr(ci_env_var_gate, "__file__", str(tmp_path / "tools" / "gate.py"))
+    assert ci_env_var_gate.main([]) == 1
+
+
+def test_sdk_package_is_scanned() -> None:
+    import ci_env_var_gate
+
+    assert "agent/vibe_trading/" in ci_env_var_gate.SCAN_TARGETS

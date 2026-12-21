@@ -90,3 +90,32 @@ def test_untracking_keeps_local_content_and_clears_failure(repo: Path) -> None:
 def test_missing_git_repository_fails_closed(tmp_path: Path, capsys) -> None:
     assert main(tmp_path) == 2
     assert "check did not run" in capsys.readouterr().out
+
+
+def _force_add(repo: Path, name: str) -> None:
+    path = repo / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("dummy", encoding="utf-8")
+    _git(repo, "add", "-f", "--", name)
+
+
+@pytest.mark.parametrize("name", [
+    ".env", "agent/.env", ".env.local", "frontend/.ENV.production",
+    "certs/server.pem", "id.key", "cert.p12", "cert.pfx",
+    "agent.json", "connectors/binance.json", "auth/openai-codex.json",
+    "credentials.json", "client_secret_123.json", "service-account.json",
+])
+def test_force_added_secret_files_fail(repo: Path, name: str) -> None:
+    _force_add(repo, name)
+
+    assert main(repo) == 1
+
+
+@pytest.mark.parametrize("name", [
+    ".env.example", "agent/.env.example", "src/trading/credentials.py",
+    "cases/monthly_token.json", "frontend/package.json",
+])
+def test_lookalike_files_pass(repo: Path, name: str) -> None:
+    _force_add(repo, name)
+
+    assert main(repo) == 0

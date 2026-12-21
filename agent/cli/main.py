@@ -81,19 +81,19 @@ _SESSION_STORE_CACHE: Any = None
 
 def _configured_chat_model() -> str:
     """Read the same model setting as the runtime, including active custom profiles."""
-    from os import environ
+    from src.config.accessor import get_env_value
     from src.config.dotenv import _read_env_values
 
     path = _first_existing_env_path()
     saved = _read_env_values(path) if path else {}
-    if environ.get("LANGCHAIN_PROVIDER", saved.get("LANGCHAIN_PROVIDER", "")).strip().lower() == "custom":
+    if get_env_value("LANGCHAIN_PROVIDER", saved.get("LANGCHAIN_PROVIDER", "")).strip().lower() == "custom":
         from src.providers.settings import resolve_config
 
         try:
             return resolve_config().model
         except (RuntimeError, ValueError):
             return ""
-    return environ.get("LANGCHAIN_MODEL_NAME", saved.get("LANGCHAIN_MODEL_NAME", "")).strip()
+    return get_env_value("LANGCHAIN_MODEL_NAME", saved.get("LANGCHAIN_MODEL_NAME", "")).strip()
 
 
 def _probe_model_name() -> str:
