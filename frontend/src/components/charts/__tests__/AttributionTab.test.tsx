@@ -116,6 +116,15 @@ describe("AttributionTab", () => {
     expect(
       await screen.findByText("No attribution data is available for this run."),
     ).toBeInTheDocument();
+    expect(screen.getByText("equity.csv missing")).toBeInTheDocument();
+  });
+
+  it("keeps backend caveats with only factor results", async () => {
+    vi.spyOn(api, "getRunAttribution").mockResolvedValue({
+      ...fullPayload, brinson: null, notes: ["Incomplete positions"],
+    });
+    render(<AttributionTab runId="run-attr" run={makeRun()} />);
+    expect(await screen.findByText("Incomplete positions")).toBeInTheDocument();
   });
 
   it("renders the Brinson table and factor stat cards for a full payload", async () => {

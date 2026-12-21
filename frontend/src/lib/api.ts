@@ -488,10 +488,10 @@ export interface UploadResult {
   filename: string;
 }
 
-async function uploadFile(file: File): Promise<UploadResult> {
+async function uploadFile(file: File, signal?: AbortSignal): Promise<UploadResult> {
   const form = new FormData();
   form.append("file", file);
-  return performRequest("/upload", { method: "POST", headers: authHeaders(), body: form }, (res) => res.json());
+  return performRequest("/upload", { method: "POST", headers: authHeaders(), body: form, signal }, (res) => res.json());
 }
 
 function appendQueryParam(url: string, key: string, value: string): string {
@@ -1099,7 +1099,7 @@ export const api = {
   getRunPine: (id: string) => request<PineScriptResult>(`/runs/${id}/pine`),
   listSessions: () => request<SessionItem[]>("/sessions", undefined, METADATA_TIMEOUT_MS),
   // Web chat attaches to a research project on the first research save (#2518).
-  createSession: (title?: string) => request<SessionItem>("/sessions", { method: "POST", body: JSON.stringify({ title: title || "", config: { attach_policy: "auto" } }) }),
+  createSession: (title?: string, modelSelection?: ModelChoice) => request<SessionItem>("/sessions", { method: "POST", body: JSON.stringify({ title: title || "", config: { attach_policy: "auto", model_selection: modelSelection } }) }),
   getSessionProject: (sid: string) =>
     request<{ project: SessionProject | null }>(`/sessions/${encodeURIComponent(sid)}/project`),
   /** Pin a project to an idle session, or detach it with null; 409 while a turn runs or input waits. */
@@ -2339,6 +2339,15 @@ export interface SessionItem {
   last_attempt_id?: string;
   forked_from_session_id?: string | null;
   forked_from_turn_id?: string | null;
+}
+
+export type ModelChoice = { provider: string; model: string; reasoning_effort: string };
+export interface LLMReadiness {
+  ready: boolean;
+  provider: string;
+  model: string;
+  source: "saved_settings" | "process_environment" | "session" | "server_default";
+  reason: "missing_provider" | "missing_model" | "missing_key" | "missing_login" | "unavailable" | null;
 }
 
 export interface SessionModelSelection {

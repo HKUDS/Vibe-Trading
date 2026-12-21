@@ -1,6 +1,6 @@
 """Compact observations from returned bars, without another read or retained cache."""
 
-from datetime import datetime
+from datetime import date, datetime
 import math
 
 
@@ -59,6 +59,11 @@ def summarize_bars(payload, interval):
                 "first_to_last_close_change_pct": change if numeric(change) else None,
                 "basis": "calculated_from_returned_rows; not_total_return; volume_unit_in_provenance",
             }
+            window = payload.get("_request_window")
+            if interval == "1D" and isinstance(window, dict) and window.get("warmup_start_date"):
+                period = _analysis_period(rows, window)
+                if period:
+                    summary["analysis_period"] = period
         if not sampled and seconds:
             previous = None
             non_increasing = irregular = 0
@@ -82,3 +87,31 @@ def summarize_bars(payload, interval):
             }
         summaries[symbol] = summary
     return summaries
+
+
+def _analysis_period(rows, window):
+    """Keep the requested close change separate from the full indicator history."""
+    try:
+        start = date.fromisoformat(window["analysis_start"])
+        end = date.fromisoformat(window["analysis_end"])
+        previous = None
+        first = last = None
+        for row in rows:
+            day = date.fromisoformat(row["trade_date"][:10])
+            if previous is not None and day <= previous:
+                return None
+            previous = day
+            if start <= day <= end:
+                close = row["close"]
+                if type(close) not in (int, float) or not math.isfinite(close) or close <= 0:
+                    return None
+                last = (day, close)
+                first = first or last
+        if not first or first == last:
+            return None
+        change = (last[1] / first[1] - 1) * 100
+        if math.isfinite(change):
+            return {"first_date": first[0].isoformat(), "last_date": last[0].isoformat(),
+                    "first_close": first[1], "last_close": last[1], "first_to_last_close_change_pct": change}
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None

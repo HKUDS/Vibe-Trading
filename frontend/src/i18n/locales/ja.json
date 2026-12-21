@@ -1268,7 +1268,8 @@
     "sharpe": "Sharpe",
     "fullReport": "完全なレポート",
     "compare": "比較",
-    "unknown": "不明"
+    "unknown": "不明",
+    "chooseDate": "日付を選択"
   },
   "connection": {
     "reconnecting": "再接続しています…",
@@ -1290,7 +1291,7 @@
       "portfolioPrompt": "接続済み口座の保有資産、集中度、ポートフォリオのリスクをまとめてください。口座未接続なら設定方法を先に説明してください。注文の発注や変更はしないでください。"
     },
     "categories": {
-      "multiMarketBacktest": "A株バックテスト",
+      "multiMarketBacktest": "複数市場のバックテスト",
       "researchAnalysis": "リサーチ & 分析",
       "deskTeams": "リサーチデスク",
       "docWebResearch": "ドキュメント & Web リサーチ",
@@ -2089,7 +2090,8 @@
       "description": "日中足の時刻には取引所のタイムゾーンが含まれます。自分のタイムゾーンか取引所の時刻で表示できます。日足は常に取引日の日付を表示します。",
       "local": "自分のタイムゾーン（{{zone}}）",
       "exchange": "取引所時間"
-    }
+    },
+    "customProvider": "カスタムプロバイダー"
   },
   "agent": {
     "reasoningStrength": "推論強度",
@@ -2229,7 +2231,12 @@
       "send": "待機列に追加"
     },
     "submitUnconfirmed": "注文の送信結果は未確認です",
-    "cancelUnconfirmed": "注文の取消結果は未確認です"
+    "cancelUnconfirmed": "注文の取消結果は未確認です",
+    "modelSearch": "モデルまたはプロバイダーを検索",
+    "modelScope": "この会話の次のメッセージから適用",
+    "modelNoMatch": "一致するモデルがありません",
+    "modelRejected": "このモデルは利用できません。別のモデルを選ぶか、設定を確認してください。",
+    "uploadFileFailed": "アップロードできませんでした。再試行するか別のファイルを選択してください。"
   },
   "runDetail": {
     "title": "実行詳細",
@@ -3044,7 +3051,8 @@
     "step3Title": "3. 結果を確認する",
     "step3Desc": "パフォーマンス指標、エクイティカーブ、エクスポート可能な Pine Script を確認できます。",
     "step4Title": "4. 準備ができたら本番へ",
-    "step4Desc": "上限を明示したトレーディングマンデートを任意で承認 — 確認なしに注文が入ることはありません。"
+    "step4Desc": "上限を明示したトレーディングマンデートを任意で承認 — 確認なしに注文が入ることはありません。",
+    "help": "今日は何を調べますか？"
   },
   "errorBoundary": {
     "somethingWrong": "問題が発生しました。ページを再読み込みして続行してください。"
@@ -3228,7 +3236,8 @@
     "colPrice": "価格",
     "colQty": "数量",
     "colPnl": "損益",
-    "colReason": "理由"
+    "colReason": "理由",
+    "earlierReply": "以前の回答"
   },
   "factor": {
     "title": "ファクター分析",
@@ -4272,5 +4281,73 @@
     "fxPnl": "為替損益",
     "verified": "固定データで再現済み",
     "mismatch": "再実行で差異あり"
+  },
+  "pulse": {
+    "title": "市場概況"
+  },
+  "turn": {
+    "followUp": "追加の質問を入力…",
+    "backtestFollowUp": "この検証について質問…"
+  },
+  "shell": {
+    "runtimeModel": "使用中：{{provider}} / {{model}}（{{source}}）",
+    "modelSource": {
+      "process_environment": "プロセスの環境変数",
+      "saved_settings": "保存済みの設定",
+      "session": "この会話の設定",
+      "server_default": "サーバーの既定値"
+    },
+    "environmentOverride": "プロセスの環境変数が保存済みの設定より優先されています。ここで保存すると、サーバーは次のターンから新しい設定を使用します。",
+    "readiness": {
+      "missing_provider": "プロバイダーが未選択です",
+      "missing_model": "{{provider}} のモデルが未選択です",
+      "missing_key": "{{provider}} の API キーが未設定です",
+      "missing_login": "{{provider}} のログイン情報がありません",
+      "unavailable": "モデル設定を取得できません"
+    },
+    "testConnection": "接続をテストしてモデルを読み込む",
+    "catalogFallback": "既定のモデルを表示しています。プロバイダーへの接続は未確認です。",
+    "today": "今日",
+    "yesterday": "昨日",
+    "previous7Days": "過去7日間",
+    "earlier": "以前",
+    "untitled": "無題の会話",
+    "searchSessions": "会話を検索",
+    "searching": "検索中…",
+    "searchFailed": "検索できません。再試行してください。",
+    "noResults": "一致する会話やコマンドはありません。",
+    "palette": "クイック移動",
+    "paletteSearch": "ページ・設定・会話を検索",
+    "clearSearch": "検索をクリア",
+    "paletteHint": "↑ ↓ 選択 · Enter 開く · Esc 閉じる",
+    "close": "閉じる",
+    "openNavigation": "ナビゲーションを開く",
+    "settingsSections": "設定のセクション",
+    "channelsSummary": "有効 {{enabled}} / {{total}}",
+    "sections": {
+      "llm": "モデル",
+      "data": "データソース",
+      "channels": "チャネル",
+      "trading": "ブローカーと実取引",
+      "system": "システム"
+    },
+    "status": {
+      "running": "実行中",
+      "failed": "失敗",
+      "waiting": "入力待ち"
+    }
+  },
+  "topbar": {
+    "ready": "モデル準備完了",
+    "notReady": "モデル未準備",
+    "actions": "会話の操作",
+    "deleteFailed": "会話を削除できませんでした。もう一度お試しください。",
+    "renameFailed": "会話名を変更できませんでした。もう一度お試しください。"
+  },
+  "live": {
+    "stop": "停止"
+  },
+  "journey": {
+    "resume": "調査を再開"
   }
 }

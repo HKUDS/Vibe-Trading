@@ -35,22 +35,31 @@ def cmd_sessions() -> None:
     common.console.print(table)
 
 
-def cmd_session_chat(session_id: str, max_iter: int, project: common.Optional[str] = None) -> None:
+def cmd_session_chat(session_id: str, max_iter: int, project: common.Optional[str] = None) -> int:
     """Continue a session through the canonical interactive loop.
 
     Args:
         session_id: ID of the session to resume.
         max_iter: Maximum agent iterations per turn in the interactive loop.
         project: Research project to attach first, pinned (``--project``), or None.
+
+    Returns:
+        The interactive exit status, or a nonzero code if the session cannot be opened.
     """
+    from src.session.input_rules import check_session_id
     from src.session.store import SessionStore
 
+    try:
+        check_session_id(session_id)
+    except ValueError:
+        common.console.print("Invalid session ID.")
+        return common.EXIT_USAGE_ERROR
     store = SessionStore(base_dir=common.SESSIONS_DIR)
     session = store.get_session(session_id)
 
     if session is None:
         common.console.print(f"[red]Session {session_id} not found[/red]")
-        return
+        return 1
     if project:
         from src.projects import ProjectRefused
         from src.projects.session import pin_offline
@@ -59,7 +68,7 @@ def cmd_session_chat(session_id: str, max_iter: int, project: common.Optional[st
             pin_offline(session_id, project, common.SESSIONS_DIR)
         except (ValueError, ProjectRefused) as exc:
             common.console.print(f"[red]{exc}[/red]")
-            return
+            return 1
 
     messages = store.get_messages(session_id, limit=None)
     common.console.print(
@@ -72,7 +81,7 @@ def cmd_session_chat(session_id: str, max_iter: int, project: common.Optional[st
 
     from cli.main import _interactive_loop
 
-    _interactive_loop(max_iter, resume_session_id=session_id, session_store=store)
+    return _interactive_loop(max_iter, resume_session_id=session_id, session_store=store)
 
 
 def cmd_upload(file_path: str) -> None:

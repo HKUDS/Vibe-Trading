@@ -462,6 +462,14 @@ def _print_interactive_result(console: Any, result: Dict[str, Any], elapsed: flo
     if content:
         console.print(render_answer(content))
         console.print()
+    if result.get("status") == "failed":
+        reason = result.get("reason")
+        if reason and reason != content:
+            console.print(reason, markup=False)
+        if result.get("run_id"):
+            console.print(f"/show {result['run_id']}", markup=False)
+        console.print(render_elapsed_status(elapsed))
+        return
     run_id = result.get("run_id")
     run_dir = result.get("run_dir")
     metrics = (
