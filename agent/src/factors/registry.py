@@ -37,6 +37,7 @@ import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from src.factors.base import Alpha
+from src.factors.purity import verify_alpha_files
 
 logger = logging.getLogger(__name__)
 
@@ -337,6 +338,8 @@ class Registry:
 
         try:
             module = self._load_module(alpha)
+        except RegistryError:
+            raise
         except Exception as exc:  # noqa: BLE001 — isolate import failure
             raise RegistryError(f"{alpha_id}: import failed: {exc}") from exc
 
@@ -377,10 +380,37 @@ class Registry:
                 result.iloc[: max(0, meta.get("min_warmup_bars", 1) - 1)] = np.nan
         return self._validate_output(alpha_id, result, panel)
 
+    def _verify_runtime_purity(self, alpha: Alpha) -> tuple[Path, Path]:
+        """Enforce the AST purity gate on ancestor ``__init__.py`` files and the alpha."""
+        py_file = self._py_paths.get(alpha.id)
+        if py_file is None:
+            raise RegistryError(f"{alpha.id}: no source path recorded")
+        try:
+            resolved_py = verify_alpha_files(
+                self._zoo_root, py_file, alpha.zoo, max_bytes=_MAX_PY_BYTES
+            )
+        except ValueError as exc:
+            raise RegistryError(f"{alpha.id}: {exc}") from exc
+        return py_file, resolved_py
+
+    @staticmethod
+    def _verify_import_spec_origin(alpha: Alpha, resolved_py: Path) -> None:
+        """Confirm ``importlib.import_module`` resolves to the verified ``.py`` file."""
+        spec = importlib.util.find_spec(alpha.module_path)
+        if spec is None or not spec.origin:
+            raise RegistryError(
+                f"{alpha.id}: purity check failed: import spec has no source origin"
+            )
+        if Path(spec.origin).resolve() != resolved_py:
+            raise RegistryError(
+                f"{alpha.id}: purity check failed: import spec origin does not match verified source"
+            )
+
     def _load_module(self, alpha: Alpha) -> ModuleType:
+        py_file, resolved_py = self._verify_runtime_purity(alpha)
         if not self._use_filesystem_loader:
+            self._verify_import_spec_origin(alpha, resolved_py)
             return importlib.import_module(alpha.module_path)
-        py_file = self._py_paths[alpha.id]
         # A custom zoo_root reuses the bundled module names, so the import cache
         # is keyed by root as well as by module path: under the bare module path
         # this module replaced the bundled one process-wide, and the bundled

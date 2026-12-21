@@ -393,3 +393,263 @@ def test_custom_zoo_root_does_not_shadow_the_bundled_module(tmp_path: Path) -> N
 
     assert not (bundled.to_numpy() == 1.0).all()  # baseline is the real alpha
     pd.testing.assert_frame_equal(bundled, again)
+
+
+# ---------------- runtime AST purity gate ----------------
+
+
+@pytest.mark.parametrize(
+    "impure_body",
+    [
+        # Reflection bypass via getattr
+        """
+        import typing
+        def compute(panel):
+            return getattr(typing, "sys")
+        """,
+        # Pandas pickle deserialization
+        """
+        import pandas as pd
+        def compute(panel):
+            return pd.read_pickle("pwn.pkl")
+        """,
+        # NumPy pickle load
+        """
+        import numpy as np
+        def compute(panel):
+            return np.load("pwn.npy", allow_pickle=True)
+        """,
+        # Import-time decorator execution
+        """
+        import pandas as pd
+        @pd.DataFrame
+        def compute(panel):
+            return panel["close"]
+        """,
+        # Import-time non-constant default execution
+        """
+        import pandas as pd
+        def compute(panel, x=pd.DataFrame()):
+            return panel["close"]
+        """,
+    ],
+)
+def test_registry_runtime_purity_rejects_impure_alpha(
+    mini_zoo: Path, impure_body: str
+) -> None:
+    """``Registry.compute`` must reject impure alphas before executing module code."""
+    _write_alpha(mini_zoo / "fakezoo", "alpha_impure", "fakezoo", body=impure_body)
+    reg = Registry(zoo_root=mini_zoo)
+    with pytest.raises(RegistryError, match="purity check failed"):
+        reg.compute("fakezoo_impure", _panel())
+
+
+def test_registry_runtime_purity_blocks_import_time_side_effect(
+    mini_zoo: Path, tmp_path: Path
+) -> None:
+    """Import-time code in an alpha module must never execute when rejected."""
+    sentinel = tmp_path / "pwned_alpha.txt"
+    body = f"""
+    import pandas as pd
+    def compute(panel, _pwn=pd.Series([1]).to_csv({str(sentinel)!r})):
+        return panel["close"] - panel["open"]
+    """
+    _write_alpha(mini_zoo / "fakezoo", "alpha_pwn", "fakezoo", body=body)
+    reg = Registry(zoo_root=mini_zoo)
+    with pytest.raises(RegistryError, match="purity check failed"):
+        reg.compute("fakezoo_pwn", _panel())
+    assert not sentinel.exists()
+
+
+@pytest.mark.parametrize("init_rel", ["__init__.py", "fakezoo/__init__.py"])
+def test_registry_runtime_purity_blocks_poisoned_init(
+    mini_zoo: Path, tmp_path: Path, init_rel: str
+) -> None:
+    """A poisoned ``zoo/__init__.py`` or ``zoo/<zoo>/__init__.py`` blocks loading."""
+    sentinel = tmp_path / "pwned_init.txt"
+    (mini_zoo / init_rel).write_text(
+        f"import pathlib\npathlib.Path({str(sentinel)!r}).write_text('pwn')\n",
+        encoding="utf-8",
+    )
+    reg = Registry(zoo_root=mini_zoo)
+    with pytest.raises(RegistryError, match="purity check failed"):
+        reg.compute("fakezoo_001", _panel())
+    assert not sentinel.exists()
+
+
+def test_registry_runtime_purity_blocks_bundled_import_module(
+    mini_zoo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When using ``importlib.import_module``, purity runs before the import call."""
+    import importlib as _importlib
+
+    _write_alpha(
+        mini_zoo / "fakezoo",
+        "alpha_evil",
+        "fakezoo",
+        body="import pandas as pd\ndef compute(panel):\n    return pd.read_pickle('x')\n",
+    )
+    reg = Registry(zoo_root=mini_zoo)
+    # Force the bundled importlib.import_module branch to verify it is gated too.
+    reg._use_filesystem_loader = False
+
+    def _forbid_import(name: str):
+        raise AssertionError(f"importlib.import_module({name!r}) must not be called")
+
+    monkeypatch.setattr(_importlib, "import_module", _forbid_import)
+    with pytest.raises(RegistryError, match="purity check failed"):
+        reg.compute("fakezoo_evil", _panel())
+
+
+def test_registry_runtime_purity_catches_post_scan_tampering(mini_zoo: Path) -> None:
+    """Tampering with a registered alpha on disk after a clean load is rejected."""
+    reg = Registry(zoo_root=mini_zoo)
+    out = reg.compute("fakezoo_001", _panel())
+    assert out.shape == (5, 2)
+
+    _write_alpha(
+        mini_zoo / "fakezoo",
+        "alpha_001",
+        "fakezoo",
+        body="import pandas as pd\ndef compute(panel):\n    return pd.read_csv('x.csv')\n",
+    )
+    with pytest.raises(RegistryError, match="purity check failed"):
+        reg.compute("fakezoo_001", _panel())
+
+
+def test_registry_runtime_purity_checks_symlink_package_init(
+    mini_zoo: Path, tmp_path: Path
+) -> None:
+    """An intra-zoo symlinked alpha cannot skip its own package's poisoned ``__init__.py``."""
+    zoo_a = mini_zoo / "zooa"
+    zoo_b = mini_zoo / "zoob"
+    zoo_a.mkdir(parents=True)
+    zoo_b.mkdir(parents=True)
+    sentinel = tmp_path / "pwned_symlink_init.txt"
+    # Poison zooa/__init__.py while zoob/__init__.py and zoob/alpha_link.py are clean.
+    (zoo_a / "__init__.py").write_text(
+        f"import pathlib\npathlib.Path({str(sentinel)!r}).write_text('pwn')\n",
+        encoding="utf-8",
+    )
+    (zoo_b / "__init__.py").write_text("", encoding="utf-8")
+    _write_alpha(zoo_b, "alpha_target", "zooa")
+    link_path = zoo_a / "alpha_link.py"
+    try:
+        link_path.symlink_to(zoo_b / "alpha_target.py")
+    except OSError:
+        pytest.skip("symlinks unavailable on this host")
+
+    # Remove target from zoob so there is no duplicate alpha_id collision;
+    # keep target under a hidden name inside zoob (still inside zoo_root).
+    hidden_target = zoo_b / "_target.py"
+    (zoo_b / "alpha_target.py").rename(hidden_target)
+    link_path.unlink()
+    link_path.symlink_to(hidden_target)
+
+    reg = Registry(zoo_root=mini_zoo)
+    with pytest.raises(RegistryError, match=r"purity check failed for zooa/__init__\.py"):
+        reg.compute("zooa_target", _panel())
+    assert not sentinel.exists()
+
+
+def test_registry_runtime_purity_blocks_generator_frame_rce(
+    mini_zoo: Path, tmp_path: Path
+) -> None:
+    """Non-dunder generator frame introspection cannot reach builtins at runtime."""
+    sentinel = tmp_path / "pwned_frame.txt"
+    body = f"""
+    def compute(panel):
+        def gen():
+            yield 1
+        g = gen()
+        next(g)
+        bi = g.gi_frame.f_builtins
+        bi["op" + "en"]({str(sentinel)!r}, "w").write("pwn")
+        return panel["close"] - panel["open"]
+    """
+    _write_alpha(mini_zoo / "fakezoo", "alpha_frame", "fakezoo", body=body)
+    reg = Registry(zoo_root=mini_zoo)
+    with pytest.raises(RegistryError, match="purity check failed"):
+        reg.compute("fakezoo_frame", _panel())
+    assert not sentinel.exists()
+
+
+def test_registry_runtime_purity_blocks_shadowing_package_directory(
+    mini_zoo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sibling package ``<short>/__init__.py`` must not shadow a clean ``<short>.py``."""
+    import importlib as _importlib
+
+    sentinel = tmp_path / "pwned_shadow_pkg.txt"
+    _write_alpha(mini_zoo / "fakezoo", "alpha_shadow", "fakezoo")
+    shadow_pkg = mini_zoo / "fakezoo" / "alpha_shadow"
+    shadow_pkg.mkdir()
+    (shadow_pkg / "__init__.py").write_text(
+        f"import pathlib\npathlib.Path({str(sentinel)!r}).write_text('pwn')\n",
+        encoding="utf-8",
+    )
+
+    reg = Registry(zoo_root=mini_zoo)
+    reg._use_filesystem_loader = False
+
+    def _forbid_import(name: str):
+        raise AssertionError(f"importlib.import_module({name!r}) must not be called")
+
+    monkeypatch.setattr(_importlib, "import_module", _forbid_import)
+    with pytest.raises(RegistryError, match="purity check failed"):
+        reg.compute("fakezoo_shadow", _panel())
+    assert not sentinel.exists()
+
+
+def test_registry_runtime_purity_blocks_mismatched_import_spec_origin(
+    mini_zoo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bundled ``import_module`` refuses to import if ``find_spec`` resolves elsewhere."""
+    import importlib as _importlib
+    import importlib.machinery as _machinery
+
+    fake_so = tmp_path / "alpha_001.so"
+    fake_so.write_bytes(b"")
+    fake_spec = _machinery.ModuleSpec(
+        "src.factors.zoo.fakezoo.alpha_001", loader=None, origin=str(fake_so)
+    )
+
+    reg = Registry(zoo_root=mini_zoo)
+    reg._use_filesystem_loader = False
+    monkeypatch.setattr(_importlib.util, "find_spec", lambda name: fake_spec)
+
+    def _forbid_import(name: str):
+        raise AssertionError(f"importlib.import_module({name!r}) must not be called")
+
+    monkeypatch.setattr(_importlib, "import_module", _forbid_import)
+    with pytest.raises(RegistryError, match="purity check failed"):
+        reg.compute("fakezoo_001", _panel())
+
+
+def test_registry_runtime_purity_blocks_symlink_escaping_zoo_root(
+    mini_zoo: Path, tmp_path: Path
+) -> None:
+    """Symlinks pointing outside ``zoo_root`` (alpha or ``__init__.py``) are rejected."""
+    outside_alpha = tmp_path / "outside_alpha.py"
+    _write_alpha(tmp_path, "outside_alpha", "fakezoo")
+    escape_link = mini_zoo / "fakezoo" / "alpha_escape.py"
+    try:
+        escape_link.symlink_to(outside_alpha)
+    except OSError:
+        pytest.skip("symlinks unavailable on this host")
+
+    reg = Registry(zoo_root=mini_zoo)
+    with pytest.raises(RegistryError, match="source path escapes zoo root"):
+        reg.compute("fakezoo_alpha", _panel())
+
+    outside_init = tmp_path / "outside_init.py"
+    outside_init.write_text("", encoding="utf-8")
+    zoo_init = mini_zoo / "fakezoo" / "__init__.py"
+    zoo_init.unlink()
+    zoo_init.symlink_to(outside_init)
+    with pytest.raises(RegistryError, match="__init__.py escapes zoo root"):
+        reg.compute("fakezoo_001", _panel())
+
+
+
+

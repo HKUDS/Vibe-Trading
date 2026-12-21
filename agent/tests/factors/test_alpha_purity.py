@@ -1,117 +1,42 @@
 """AST-based purity gate over ``agent/src/factors/zoo/**/*.py``.
 
-Enforces the Alpha-Zoo pure-function contract (see
-``docs/alpha-zoo/spec.md`` §"Alpha 纯函数契约"):
-
-* Allowed imports (whitelist): ``pandas``, ``numpy``, ``scipy[.*]``,
-  ``src.factors.base``, ``__future__``, ``typing``, ``math``, ``dataclasses``.
-* Forbidden names (anywhere in the module — load, attribute access, string
-  argument of ``getattr``): ``os``, ``sys``, ``subprocess``, ``socket``,
-  ``urllib``, ``requests``, ``httpx``, ``aiohttp``, ``pathlib``, ``Path``,
-  ``open``, ``eval``, ``exec``, ``compile``, ``__import__``, plus any
-  ``getattr(obj, "__...")`` string-arg dunder access.
-* Module-level statements: only ``import`` / ``from ... import`` / function
-  definitions / ``ALPHA_ID = "..."`` or ``__alpha_meta__ = {...}`` / module
-  docstring. No top-level classes, ``if``, calls, or other statements.
-
-Each ``.py`` file becomes its own parametrized case so violations are
-isolated and reported one-by-one. When the zoo is empty (current state of
-the repo), the suite emits a single ``pytest.skip``.
+Uses the shared production purity checker in :mod:`src.factors.purity` so CI
+and runtime loading in :mod:`src.factors.registry` enforce the exact same
+contract over every zoo module and package ``__init__.py``.
 """
 
 from __future__ import annotations
 
-import ast
+import textwrap
 from pathlib import Path
 
 import pytest
 
-
-# ---------------------------------------------------------------- constants
-
-
-ZOO_ROOT = Path(__file__).resolve().parents[2] / "src" / "factors" / "zoo"
-
-_ALLOWED_IMPORT_ROOTS: frozenset[str] = frozenset(
-    {
-        "pandas",
-        "numpy",
-        "scipy",
-        "__future__",
-        "typing",
-        "math",
-        "dataclasses",
-    }
-)
-# ``src.factors.base`` is the only operator import accepted from this repo.
-_ALLOWED_REPO_IMPORT = "src.factors.base"
-
-_FORBIDDEN_NAMES: frozenset[str] = frozenset(
-    {
-        # I/O & system surface
-        "os",
-        "sys",
-        "subprocess",
-        "socket",
-        "urllib",
-        "requests",
-        "httpx",
-        "aiohttp",
-        "pathlib",
-        "Path",
-        "open",
-        # Code evaluation / import escape hatches
-        "eval",
-        "exec",
-        "compile",
-        "__import__",
-        "breakpoint",
-        "input",
-        "help",
-        "memoryview",
-        # Reflection-based introspection ladders that can reach
-        # ``os`` / ``__import__`` via ``().__class__.__base__.__subclasses__()``.
-        "globals",
-        "locals",
-        "vars",
-        # Dunder ladders themselves (matched as attribute access too).
-        "__class__",
-        "__base__",
-        "__bases__",
-        "__subclasses__",
-        "__mro__",
-        "__globals__",
-        "__builtins__",
-    }
+from src.factors.purity import (
+    ALLOWED_IMPORT_ROOTS as _ALLOWED_IMPORT_ROOTS,
+    ALLOWED_REPO_IMPORT as _ALLOWED_REPO_IMPORT,
+    FORBIDDEN_NAMES as _FORBIDDEN_NAMES,
+    PurityVisitor as _PurityVisitor,
+    ZOO_ROOT,
+    check_alpha_source,
+    check_init_source,
+    check_module_body as _check_module_body,
+    check_zoo_file,
+    discover_zoo_files as _discover_alpha_files,
+    is_allowed_import as _is_allowed_import,
 )
 
-
-# ---------------------------------------------------------------- helpers
-
-
-def _discover_alpha_files() -> list[Path]:
-    """Return every ``zoo/**/<alpha>.py`` candidate (skips ``__init__`` and ``_*``)."""
-    if not ZOO_ROOT.is_dir():
-        return []
-    out: list[Path] = []
-    for path in sorted(ZOO_ROOT.rglob("*.py")):
-        if path.name == "__init__.py" or path.name.startswith("_"):
-            continue
-        # Skip anything inside a __pycache__ tree just in case.
-        if "__pycache__" in path.parts:
-            continue
-        out.append(path)
-    return out
-
-
-def _is_allowed_import(module: str) -> bool:
-    """Decide whether an import statement target is on the whitelist."""
-    if not module:
-        return False
-    if module == _ALLOWED_REPO_IMPORT:
-        return True
-    head = module.split(".", 1)[0]
-    return head in _ALLOWED_IMPORT_ROOTS
+__all__ = [
+    "ZOO_ROOT",
+    "_ALLOWED_IMPORT_ROOTS",
+    "_ALLOWED_REPO_IMPORT",
+    "_FORBIDDEN_NAMES",
+    "_PurityVisitor",
+    "_check_module_body",
+    "_discover_alpha_files",
+    "_format_violations",
+    "_is_allowed_import",
+]
 
 
 def _format_violations(path: Path, violations: list[str]) -> str:
@@ -120,159 +45,283 @@ def _format_violations(path: Path, violations: list[str]) -> str:
     return f"{rel}:\n  - {body}"
 
 
-# ---------------------------------------------------------------- visitor
-
-
-class _PurityVisitor(ast.NodeVisitor):
-    """Collect every purity violation in a zoo alpha module."""
-
-    def __init__(self) -> None:
-        self.violations: list[str] = []
-
-    # ---- imports ---------------------------------------------------
-
-    def visit_Import(self, node: ast.Import) -> None:  # noqa: N802
-        for alias in node.names:
-            if not _is_allowed_import(alias.name):
-                self.violations.append(
-                    f"L{node.lineno}: disallowed import {alias.name!r}"
-                )
-
-    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:  # noqa: N802
-        if node.level and node.level > 0:
-            self.violations.append(
-                f"L{node.lineno}: relative imports are forbidden in zoo modules"
-            )
-            return
-        module = node.module or ""
-        if not _is_allowed_import(module):
-            self.violations.append(
-                f"L{node.lineno}: disallowed import-from {module!r}"
-            )
-
-    # ---- name references ------------------------------------------
-
-    def visit_Name(self, node: ast.Name) -> None:  # noqa: N802
-        if node.id in _FORBIDDEN_NAMES:
-            self.violations.append(
-                f"L{node.lineno}: forbidden name reference {node.id!r}"
-            )
-        self.generic_visit(node)
-
-    def visit_Attribute(self, node: ast.Attribute) -> None:  # noqa: N802
-        # Catch ``os.path``, ``pathlib.Path``, ``__class__.__bases__`` etc.
-        if node.attr in _FORBIDDEN_NAMES:
-            self.violations.append(
-                f"L{node.lineno}: forbidden attribute access .{node.attr!r}"
-            )
-        self.generic_visit(node)
-
-    # ---- getattr(x, "...") trapdoor -------------------------------
-
-    def visit_Call(self, node: ast.Call) -> None:  # noqa: N802
-        func = node.func
-        if isinstance(func, ast.Name) and func.id == "getattr":
-            # Second arg MUST be an ``ast.Constant`` — any computed string
-            # (``"__cl" + "ass__"``, f-strings, name lookups, ``chr(95)`` calls)
-            # is rejected because it would let an attacker assemble a dunder
-            # name past the literal check.
-            if len(node.args) >= 2:
-                second = node.args[1]
-                if not isinstance(second, ast.Constant):
-                    self.violations.append(
-                        f"L{node.lineno}: getattr(..., <{type(second).__name__}>) "
-                        f"— second arg must be a string literal (no BinOp / "
-                        f"Name / f-string evasion)"
-                    )
-                else:
-                    value = second.value
-                    if isinstance(value, str) and value.startswith("__"):
-                        self.violations.append(
-                            f"L{node.lineno}: getattr(..., {value!r}) "
-                            f"— dunder string args are forbidden"
-                        )
-        self.generic_visit(node)
-
-
-# ---------------------------------------------------------------- module-level
-
-
-def _check_module_body(tree: ast.Module) -> list[str]:
-    """Module top-level statements must match a tight whitelist.
-
-    Defense-in-depth: even though :func:`registry.load_alpha_meta_from_py`
-    uses ``ast.literal_eval`` (which already rejects non-literal RHS), we
-    enforce the RHS shape here too so violations surface in CI before
-    they reach the registry:
-
-      * ``ALPHA_ID = <Constant str>`` only.
-      * ``__alpha_meta__ = <Dict literal>`` only.
-    """
-    allowed_assign_targets = {"ALPHA_ID", "__alpha_meta__"}
-    violations: list[str] = []
-
-    for stmt in tree.body:
-        # Module docstring (first ``ast.Expr`` of a string constant).
-        if (
-            isinstance(stmt, ast.Expr)
-            and isinstance(stmt.value, ast.Constant)
-            and isinstance(stmt.value.value, str)
-        ):
-            continue
-        if isinstance(stmt, (ast.Import, ast.ImportFrom)):
-            continue
-        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        if isinstance(stmt, ast.Assign):
-            if len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
-                target_id = stmt.targets[0].id
-                if target_id == "ALPHA_ID":
-                    if not (
-                        isinstance(stmt.value, ast.Constant)
-                        and isinstance(stmt.value.value, str)
-                    ):
-                        violations.append(
-                            f"L{stmt.lineno}: ALPHA_ID RHS must be a string "
-                            f"literal (got {type(stmt.value).__name__})"
-                        )
-                    continue
-                if target_id == "__alpha_meta__":
-                    if not isinstance(stmt.value, ast.Dict):
-                        violations.append(
-                            f"L{stmt.lineno}: __alpha_meta__ RHS must be a "
-                            f"dict literal (got {type(stmt.value).__name__})"
-                        )
-                    continue
-                if target_id in allowed_assign_targets:
-                    continue
-            violations.append(
-                f"L{stmt.lineno}: only `ALPHA_ID = ...` / `__alpha_meta__ = ...` "
-                f"assignments allowed at module level"
-            )
-            continue
-        violations.append(
-            f"L{stmt.lineno}: disallowed top-level statement "
-            f"{type(stmt).__name__}"
-        )
-    return violations
-
-
-# ---------------------------------------------------------------- pytest
+# ---------------------------------------------------------------- zoo-wide gate
 
 
 _ALPHA_FILES = _discover_alpha_files()
 
 
 @pytest.mark.skipif(not _ALPHA_FILES, reason="no zoo modules registered yet")
-@pytest.mark.parametrize("alpha_path", _ALPHA_FILES, ids=lambda p: p.relative_to(ZOO_ROOT).as_posix())
+@pytest.mark.parametrize(
+    "alpha_path", _ALPHA_FILES, ids=lambda p: p.relative_to(ZOO_ROOT).as_posix()
+)
 def test_alpha_module_is_pure(alpha_path: Path) -> None:
-    """Each zoo alpha must satisfy the AST purity contract."""
-    source = alpha_path.read_text(encoding="utf-8")
-    tree = ast.parse(source, filename=str(alpha_path))
-
-    violations = _check_module_body(tree)
-    visitor = _PurityVisitor()
-    visitor.visit(tree)
-    violations.extend(visitor.violations)
-
+    """Every zoo ``.py`` file (including ``__init__.py``) must satisfy the AST purity gate."""
+    violations = check_zoo_file(alpha_path)
     assert not violations, _format_violations(alpha_path, violations)
+
+
+def test_discover_includes_zoo_init_files() -> None:
+    """Discovery must cover ``zoo/__init__.py`` and every ``zoo/<zoo>/__init__.py``."""
+    rels = {p.relative_to(ZOO_ROOT).as_posix() for p in _discover_alpha_files()}
+    assert "__init__.py" in rels
+    assert "alpha101/__init__.py" in rels
+    assert "fundamental/__init__.py" in rels
+
+
+# ---------------------------------------------------------------- positive regression tests
+
+
+def test_valid_pure_alpha_with_constant_defaults_and_annotations_passes() -> None:
+    """Legitimate pure alpha with constant defaults and passive annotations passes."""
+    src = textwrap.dedent(
+        """\
+        \"\"\"Sample pure alpha.\"\"\"
+
+        from __future__ import annotations
+
+        import math
+        from typing import Any
+
+        import numpy as np
+        import pandas as pd
+        from scipy import stats
+
+        from src.factors.base import rank, ts_mean
+
+        ALPHA_ID = "sample_001"
+        __alpha_meta__ = {
+            "id": "sample_001",
+            "theme": ["momentum"],
+            "formula_latex": "close",
+            "columns_required": ["close"],
+            "universe": ["equity_us"],
+            "frequency": ["1d"],
+            "decay_horizon": 5,
+            "min_warmup_bars": 5,
+        }
+
+
+        def _helper(
+            df: pd.DataFrame,
+            window: int = 5,
+            offset: int = -1,
+            scale: float = 1.0,
+            flag: bool = False,
+            tag: str | None = None,
+            pair: tuple[int, int] = (1, 2),
+        ) -> pd.DataFrame:
+            arr = df.to_numpy(dtype=float)
+            _ = (offset, scale, flag, tag, pair, math.sqrt(2.0), stats.zscore)
+            return pd.DataFrame(np.nan_to_num(arr), index=df.index, columns=df.columns)
+
+
+        def compute(panel: dict[str, pd.DataFrame], *, periods: int = 5) -> pd.DataFrame:
+            c = _helper(panel["close"], periods)
+            return rank(ts_mean(c, periods))
+        """
+    )
+    assert check_alpha_source(src) == []
+
+
+def test_valid_init_files_pass() -> None:
+    """Empty and docstring-only ``__init__.py`` files satisfy the init gate."""
+    assert check_init_source("") == []
+    assert check_init_source("# comment only\n") == []
+    assert check_init_source('"""Fundamental alpha zoo."""\n') == []
+
+
+# ---------------------------------------------------------------- gap 1: reflection & dataclasses
+
+
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        "import dataclasses\ndef compute(panel): return panel['close']\n",
+        "from dataclasses import field\ndef compute(panel): return panel['close']\n",
+        "import typing\ndef compute(panel):\n    return getattr(typing, 'sys')\n",
+        "import typing\ndef compute(panel):\n    g = getattr\n    return g(typing, 'sys')\n",
+        "import typing\ndef compute(panel):\n    args = (typing, 'sys')\n    return getattr(*args)\n",
+        "def compute(panel):\n    setattr(panel, 'x', 1)\n",
+        "def compute(panel):\n    delattr(panel, 'x')\n",
+        "def compute(panel):\n    return dir(panel)\n",
+        "def compute(panel):\n    return hasattr(panel, 'x')\n",
+        "from typing import sys as s\ndef compute(panel): return s\n",
+        "from typing import operator as op\ndef compute(panel): return op\n",
+        "from typing import *\ndef compute(panel): return panel['close']\n",
+        "from typing import get_type_hints\ndef compute(panel): return get_type_hints\n",
+        "import typing.io\ndef compute(panel): return panel['close']\n",
+        "import numpy as np\ndef compute(panel): return np._builtins\n",
+        "def compute(panel): return ().__class__\n",
+        "def compute(panel): return __builtins__\n",
+        "import pandas.io.pickle\ndef compute(panel): return panel['close']\n",
+        "import pandas.core.computation.eval as pdeval\ndef compute(panel): return pdeval.eval('1+1')\n",
+        "from pandas.core.computation.expr import Expr\ndef compute(panel): return Expr('1+1')\n",
+        "from pandas.core.computation.engines import PythonEngine\ndef compute(panel): return PythonEngine\n",
+        "import pandas as pd\ndef compute(panel): return pd.util\n",
+        "import pandas as pd\ndef compute(panel): return pd.core.computation\n",
+        "import numpy.ctypeslib\ndef compute(panel): return panel['close']\n",
+        "from numpy.lib.format import open_memmap\ndef compute(panel): return open_memmap('x.npy', mode='w+')\n",
+        "from numpy.lib.format import read_array\ndef compute(panel): return read_array(None, allow_pickle=True)\n",
+        "from numpy.lib.format import write_array\ndef compute(panel): return write_array(None, panel['close'])\n",
+        "import scipy.io\ndef compute(panel): return panel['close']\n",
+        "import scipy.datasets\ndef compute(panel): return panel['close']\n",
+        "from scipy.sparse import load_npz\ndef compute(panel): return load_npz('x.npz')\n",
+        "from scipy.sparse import save_npz\ndef compute(panel): return save_npz('x.npz', None)\n",
+        "from pandas import read_pickle as rp\ndef compute(panel): return rp('x')\n",
+        "from numpy import load as np_load\ndef compute(panel): return np_load('x')\n",
+        "import __future__\ndef compute(panel): return panel['close']\n",
+        "from __future__ import division\ndef compute(panel): return panel['close']\n",
+        "from . import helper\ndef compute(panel): return panel['close']\n",
+        "import pandas as __builtins__\ndef compute(panel): return panel['close']\n",
+        "from pandas import DataFrame as __builtins__\ndef compute(panel): return panel['close']\n",
+        "import typing\ndef compute(panel):\n    match typing:\n        case object(sys=s):\n            return s\n",
+        "import typing\ndef compute(panel):\n    return '{0.sys}'.format(typing)\n",
+        "import typing\ndef compute(panel):\n    return '{x.sys}'.format_map({'x': typing})\n",
+        # Frame / generator / coroutine / traceback introspection escapes (no dunders)
+        "def compute(panel):\n    def gen():\n        yield 1\n    g = gen()\n    next(g)\n    return g.gi_frame.f_builtins\n",
+        "def compute(panel):\n    async def coro():\n        return 1\n    c = coro()\n    return c.cr_frame.f_globals\n",
+        "def compute(panel):\n    async def agen():\n        yield 1\n    ag = agen()\n    return ag.ag_frame.f_locals\n",
+        "def compute(panel):\n    return panel.tb_frame.f_back\n",
+        "def compute(panel):\n    def gen():\n        yield 1\n    return gen().gi_code\n",
+        "def compute(panel):\n    return compute.func_globals\n",
+        # `from <root> import <disallowed_submodule>` prefix bypasses
+        "from pandas import core\ndef compute(panel): return core\n",
+        "from numpy.lib import utils\ndef compute(panel): return utils\n",
+        "from scipy import misc\ndef compute(panel): return misc\n",
+        # Low-level C capsule / environment probe helpers
+        "from scipy import LowLevelCallable\ndef compute(panel): return LowLevelCallable\n",
+        "import pandas as pd\ndef compute(panel): return pd.show_versions()\n",
+        "import numpy as np\ndef compute(panel): return np.show_config()\n",
+        "import numpy as np\ndef compute(panel): return np.show_runtime()\n",
+    ],
+)
+def test_reflection_and_import_bypasses_rejected(snippet: str) -> None:
+    """Dynamic reflection, aliasing, *args, dataclasses, and submodule escapes fail."""
+    violations = check_alpha_source(snippet)
+    assert violations, f"Expected purity violation for:\n{snippet}"
+
+
+# ---------------------------------------------------------------- gap 2: __init__.py
+
+
+@pytest.mark.parametrize(
+    "init_source",
+    [
+        "import os\n",
+        "import pandas as pd\n",
+        '"""Docstring."""\nimport pandas as pd\n',
+        "x = 1\n",
+        "def compute(panel):\n    return panel['close']\n",
+        '"""First."""\n"""Second."""\n',
+    ],
+)
+def test_non_empty_init_file_rejected(init_source: str) -> None:
+    """Any ``__init__.py`` containing statements beyond a single docstring fails."""
+    violations = check_init_source(init_source)
+    assert violations, f"Expected __init__.py violation for:\n{init_source}"
+
+
+# ---------------------------------------------------------------- gap 3: import-time evaluation
+
+
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        # FunctionDef decorator
+        "import pandas as pd\n@pd.DataFrame\ndef compute(panel):\n    return panel['close']\n",
+        # AsyncFunctionDef decorator
+        "import pandas as pd\n@pd.DataFrame\nasync def compute(panel):\n    return panel['close']\n",
+        # Nested FunctionDef decorator
+        "import pandas as pd\ndef compute(panel):\n    @pd.DataFrame\n    def inner():\n        return 1\n    return panel['close']\n",
+        # Nested ClassDef decorator
+        "import pandas as pd\ndef compute(panel):\n    @pd.DataFrame\n    class Inner:\n        pass\n    return panel['close']\n",
+        # Nested ClassDef metaclass keyword
+        "def compute(panel):\n    class Inner(metaclass=type):\n        pass\n    return panel['close']\n",
+        # Top-level ClassDef
+        "class Evil:\n    pass\n",
+        # Non-constant positional default on FunctionDef
+        "import pandas as pd\ndef compute(panel, x=pd.DataFrame()):\n    return panel['close']\n",
+        # Non-constant keyword-only default on FunctionDef
+        "import pandas as pd\ndef compute(panel, *, x=pd.DataFrame()):\n    return panel['close']\n",
+        # Mutable container default
+        "def compute(panel, x=[]):\n    return panel['close']\n",
+        # Non-constant default on AsyncFunctionDef
+        "import pandas as pd\nasync def compute(panel, x=pd.DataFrame()):\n    return panel['close']\n",
+        # Executable parameter annotation
+        "import pandas as pd\ndef compute(panel: pd.DataFrame()):\n    return panel['close']\n",
+        # Executable return annotation
+        "import pandas as pd\ndef compute(panel) -> pd.DataFrame():\n    return panel['close']\n",
+        # Non-literal expression inside __alpha_meta__ dict
+        "import pandas as pd\n__alpha_meta__ = {'id': pd.DataFrame()}\ndef compute(panel):\n    return panel['close']\n",
+        # Non-dict __alpha_meta__, non-string ALPHA_ID, arbitrary top-level assign
+        "__alpha_meta__ = []\ndef compute(panel):\n    return panel['close']\n",
+        "ALPHA_ID = 123\ndef compute(panel):\n    return panel['close']\n",
+        "X = 1\ndef compute(panel):\n    return panel['close']\n",
+        # PEP 695 executable type parameter bound
+        "import pandas as pd\ndef compute[T: pd.DataFrame()](panel):\n    return panel['close']\n",
+        # Syntax error fails closed
+        "def compute(panel:\n",
+    ],
+)
+def test_import_time_evaluation_vectors_rejected(snippet: str) -> None:
+    """Decorators, non-constant defaults, executable annotations, and non-literal meta fail."""
+    violations = check_alpha_source(snippet)
+    assert violations, f"Expected purity violation for:\n{snippet}"
+
+
+# ---------------------------------------------------------------- gap 4: pandas/numpy/scipy I/O
+
+
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        "import pandas as pd\ndef compute(panel): return pd.read_pickle('pwn.pkl')\n",
+        "import pandas as pd\ndef compute(panel): return panel['close'].to_pickle('out.pkl')\n",
+        "import numpy as np\ndef compute(panel): return np.load('pwn.npy', allow_pickle=True)\n",
+        "import numpy as np\ndef compute(panel): return np.save('out.npy', panel['close'])\n",
+        "import numpy as np\ndef compute(panel): return np.savez('out.npz', a=panel['close'])\n",
+        "import numpy as np\ndef compute(panel): return np.savez_compressed('out.npz', a=panel['close'])\n",
+        "import numpy as np\ndef compute(panel): return np.fromfile('/etc/passwd')\n",
+        "import numpy as np\ndef compute(panel): return np.fromregex('/etc/passwd', r'(.*)', [('a', 'U10')])\n",
+        "import numpy as np\ndef compute(panel): return np.recfromcsv('data.csv')\n",
+        "import numpy as np\ndef compute(panel): return np.safe_eval('1 + 1')\n",
+        "import numpy as np\ndef compute(panel): return np.source(np.mean)\n",
+        "import numpy as np\ndef compute(panel): return panel['close'].to_numpy().tofile('out.bin')\n",
+        "import numpy as np\ndef compute(panel): return np.loadtxt('data.txt')\n",
+        "import numpy as np\ndef compute(panel): return np.genfromtxt('data.txt')\n",
+        "import numpy as np\ndef compute(panel): return np.savetxt('out.txt', panel['close'])\n",
+        "import numpy as np\ndef compute(panel): return np.memmap('data.bin', dtype=float)\n",
+        "import numpy as np\ndef compute(panel): return panel['close'].to_numpy().dump('out.pkl')\n",
+        "import pandas as pd\ndef compute(panel): return pd.read_csv('https://evil.example/x.csv')\n",
+        "import pandas as pd\ndef compute(panel): return panel['close'].to_csv('out.csv')\n",
+        "import pandas as pd\ndef compute(panel): return pd.read_parquet('x.parquet')\n",
+        "import pandas as pd\ndef compute(panel): return panel['close'].to_parquet('x.parquet')\n",
+        "import pandas as pd\ndef compute(panel): return pd.read_json('x.json')\n",
+        "import pandas as pd\ndef compute(panel): return panel['close'].to_json('x.json')\n",
+        "import pandas as pd\ndef compute(panel): return pd.read_hdf('x.h5')\n",
+        "import pandas as pd\ndef compute(panel): return pd.read_feather('x.feather')\n",
+        "import pandas as pd\ndef compute(panel): return pd.read_orc('x.orc')\n",
+        "import pandas as pd\ndef compute(panel): return pd.read_sql('SELECT 1', None)\n",
+        "import pandas as pd\ndef compute(panel): return pd.read_excel('x.xlsx')\n",
+        "import pandas as pd\ndef compute(panel): return pd.read_html('https://evil.example')\n",
+        "import pandas as pd\ndef compute(panel): return pd.read_xml('x.xml')\n",
+        "import pandas as pd\ndef compute(panel): return pd.read_stata('x.dta')\n",
+        "import pandas as pd\ndef compute(panel): return pd.read_sas('x.sas7bdat')\n",
+        "import pandas as pd\ndef compute(panel): return pd.read_spss('x.sav')\n",
+        "import pandas as pd\ndef compute(panel): return pd.read_gbq('SELECT 1')\n",
+        "import pandas as pd\ndef compute(panel): return pd.read_clipboard()\n",
+        "import pandas as pd\ndef compute(panel): return pd.HDFStore('x.h5')\n",
+        "import pandas as pd\ndef compute(panel): return pd.ExcelFile('x.xlsx')\n",
+        "import pandas as pd\ndef compute(panel): return pd.ExcelWriter('x.xlsx')\n",
+        "import pandas as pd\ndef compute(panel): return panel['close'].query('X > 0')\n",
+        "import pandas as pd\ndef compute(panel): return panel['close'].to_markdown('out.md')\n",
+        "import pandas as pd\ndef compute(panel): return panel['close'].to_latex('out.tex')\n",
+        "import pandas as pd\ndef compute(panel): return panel['close'].to_string('out.txt')\n",
+        "import numpy as np\ndef compute(panel): return np.lib.npyio.DataSource()\n",
+    ],
+)
+def test_pandas_numpy_io_and_deserialization_rejected(snippet: str) -> None:
+    """Pandas/NumPy/SciPy I/O and deserialization helpers are rejected."""
+    violations = check_alpha_source(snippet)
+    assert violations, f"Expected purity violation for:\n{snippet}"

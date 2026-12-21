@@ -224,13 +224,20 @@ This checklist applies to any PR adding or modifying files under
 `agent/src/factors/zoo/**/*.py`. Reviewers MUST verify every box before
 merging. Authors are strongly encouraged to self-check first.
 
-- [ ] **Purity gate**: file passes `pytest agent/tests/factors/test_alpha_purity.py`.
+- [ ] **Purity gate**: file passes `pytest agent/tests/factors/test_alpha_purity.py`
+  (and the same AST gate enforced at runtime by `src.factors.registry.Registry`).
   The AST scan rejects any imports outside the allowlist
-  (`pandas`, `numpy`, `scipy.*`, `src.factors.base`, `__future__`, `typing`,
-  `math`, `dataclasses`) and any reference to forbidden names: `os`,
+  (`pandas`, `numpy`, `scipy` excluding I/O/datasets/testing, `src.factors.base`,
+  `__future__` annotations, bare `typing`, `math`), non-empty/non-docstring
+  `zoo/**/__init__.py` files, function/class decorators, non-constant defaults,
+  executable annotations, pandas/numpy/scipy I/O & deserialization helpers
+  (`read_pickle`, `to_pickle`, `np.load`, `read_csv`, `to_csv`, etc.), private
+  or dunder attribute access, frame/generator/coroutine introspection
+  (`gi_frame`, `cr_frame`, `ag_frame`, `tb_frame`, `f_builtins`, `f_globals`),
+  and any reference to forbidden names (`os`, `sys`,
   `subprocess`, `socket`, `urllib`, `requests`, `httpx`, `pathlib`, `Path`,
-  `eval`, `exec`, `compile`, `__import__`, bare `open`, or `getattr` with a
-  second argument beginning with `"__"`.
+  `eval`, `exec`, `compile`, `__import__`, `open`, `getattr`, `setattr`,
+  `delattr`, `dir`, `hasattr`, `globals`, `locals`, `vars`).
 - [ ] **Lookahead gate**: file passes `pytest agent/tests/factors/test_lookahead.py`.
   No negative shifts, no forward leakage. `delta(df, d)` must have `d >= 1`.
 - [ ] **`__alpha_meta__` present** with all required pydantic-validated fields:
