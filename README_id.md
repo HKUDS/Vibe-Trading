@@ -74,7 +74,7 @@
 </p>
 
 ## 📰 Berita
-- **2026-12-21** 📈 **Pratinjau backtest kini mencakup seluruh periode.** Kurva ekuitas tetap menampilkan titik awal dan akhir meski periode pengujian panjang. Saat membandingkan strategi lintas pasar, grafik memuat hari perdagangan dari kedua pasar. Simulasi trading menampilkan angka kecil dengan lebih presisi dan menandai data yang tidak tersedia dengan tanda pisah.
+- **2026-12-21** 📊 **Penyempurnaan antarmuka web untuk riset dan trading.** Kami menyempurnakan laporan backtest, grafik interaktif, perbandingan strategi, simulasi trading, pengelolaan portofolio, dan pengaturan. Grafik mempertahankan tingkat zoom saat Anda beralih indikator. Kurva ekuitas mencakup seluruh periode meski backtest berlangsung lama, dan data keuangan ditampilkan dengan lebih presisi. Kami juga memperbaiki masalah pengelolaan sesi obrolan dan pelaporan kesalahan di CLI serta mengurangi beban saat backend dijalankan.
 
 - **2026-12-20** 🎨 **Tampilan baru untuk beranda, bilah samping, dan obrolan di versi web.** Ketik pertanyaan di kolom tengah, pilih contoh, atau cari percakapan lama di bilah samping yang dapat dilipat. Anda bisa mengganti model saat mengobrol tanpa mengubah model bawaan. Tautan mengikuti bahasa yang tersimpan dan grafik diperbarui saat bahasa berubah. Zona waktu tersinkron antar tab dan tabel penggunaan token dalam laporan backtest lebih mudah dibaca di ponsel.
 
