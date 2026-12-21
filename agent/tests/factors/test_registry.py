@@ -771,6 +771,25 @@ def test_registry_runtime_purity_rejects_symlinked_init_to_non_init_name(
         reg.compute("fakezoo_001", _panel())
 
 
+def test_registry_symlink_loop_fails_closed_as_registry_error(
+    mini_zoo: Path,
+) -> None:
+    """A symlink loop on a registered alpha fails closed with ``RegistryError``."""
+    reg = Registry(zoo_root=mini_zoo)
+    alpha_path = mini_zoo / "fakezoo" / "alpha_001.py"
+    alpha_path.unlink()
+    try:
+        alpha_path.symlink_to(alpha_path)
+    except OSError:
+        pytest.skip("symlinks unavailable on this host")
+
+    with pytest.raises(RegistryError, match="cannot resolve source"):
+        reg.get_source("fakezoo_001")
+    with pytest.raises(RegistryError, match="purity check failed"):
+        reg.compute("fakezoo_001", _panel())
+
+
+
 
 
 

@@ -789,6 +789,19 @@ def _collect_init_candidates(
     return out
 
 
+def _resolve_confined(path: Path, resolved_root: Path, label: str) -> Path:
+    """Resolve ``path`` and verify it stays inside ``resolved_root``."""
+    try:
+        resolved = path.resolve()
+    except (OSError, RuntimeError) as exc:
+        raise ValueError(
+            f"purity check failed: cannot resolve {label}: {exc}"
+        ) from exc
+    if not resolved.is_relative_to(resolved_root):
+        raise ValueError(f"purity check failed: {label} escapes zoo root")
+    return resolved
+
+
 def verify_alpha_files(
     zoo_root: Path,
     py_file: Path,
@@ -816,18 +829,14 @@ def verify_alpha_files(
             if any confinement, shadow, or AST purity check fails.
     """
     resolved_root = zoo_root.resolve()
-    resolved_py = py_file.resolve()
-    if not resolved_py.is_relative_to(resolved_root):
-        raise ValueError("purity check failed: source path escapes zoo root")
+    resolved_py = _resolve_confined(py_file, resolved_root, "source path")
     if py_file.with_suffix("").is_dir():
         raise ValueError(
             f"purity check failed: package directory shadows {py_file.name}"
         )
 
     for init_path in _collect_init_candidates(resolved_root, py_file, resolved_py, zoo_id):
-        resolved_init = init_path.resolve()
-        if not resolved_init.is_relative_to(resolved_root):
-            raise ValueError("purity check failed: __init__.py escapes zoo root")
+        resolved_init = _resolve_confined(init_path, resolved_root, "__init__.py")
         violations = check_zoo_file(resolved_init, max_bytes=max_bytes, is_init=True)
         if violations:
             rel = resolved_init.relative_to(resolved_root).as_posix()

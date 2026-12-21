@@ -294,7 +294,10 @@ class Registry:
         py_path = self._py_paths.get(alpha_id)
         if py_path is None:
             raise RegistryError(f"{alpha_id}: no source path recorded")
-        resolved = py_path.resolve()
+        try:
+            resolved = py_path.resolve()
+        except (OSError, RuntimeError) as exc:
+            raise RegistryError(f"{alpha_id}: cannot resolve source: {exc}") from exc
         if not resolved.is_relative_to(self._zoo_root):
             raise RegistryError(f"{alpha_id}: source path escapes zoo root")
         try:
