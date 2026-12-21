@@ -132,6 +132,18 @@ def test_slack_markdown_dependency_uses_a_published_version_range() -> None:
     assert expected in extras["channels"]
 
 
+def test_mcp_requirement_matches_the_core_install() -> None:
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    core = pyproject["project"]["dependencies"]
+    standalone = (ROOT / "agent" / "requirements.txt").read_text().splitlines()
+
+    def mcp_requirements(entries: list[str]) -> list[str]:
+        return [entry for entry in entries if _normalized_requirement_name(entry) == "mcp"]
+
+    expected = mcp_requirements(core)
+    assert expected and mcp_requirements(standalone) == expected
+
+
 def test_baostock_is_a_base_install_dependency() -> None:
     """Install BaoStock with the core wheel and both hashed runtime locks."""
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text())
