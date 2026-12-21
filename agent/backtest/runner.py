@@ -550,6 +550,14 @@ _FORBIDDEN_OS_ATTRS = frozenset(
         "chown",
         "symlink",
         "link",
+        # Low-level file descriptor writes / duplication must not reach parent IPC fds.
+        "write",
+        "pwrite",
+        "writev",
+        "pwritev",
+        "dup",
+        "dup2",
+        "fdopen",
     }
 )
 # The object graph is the last structural route to a module the import checks

@@ -288,6 +288,10 @@ _BLOCKED_BODIES = [
     ("broker_service", ["        from src.trading.service import place_order", "        return []"]),
     ("broker_connector", ["        import src.trading.connectors.okx.sdk", "        return []"]),
     ("dunder_import", ["        return __import__('os').getcwd()"]),
+    ("os_write_fd1", ["        import os", "        os.write(1, b'injected')", "        return []"]),
+    ("from_os_write", ["        from os import write", "        write(1, b'injected')", "        return []"]),
+    ("os_fdopen", ["        import os", "        os.fdopen(1, 'wb').write(b'injected')", "        return []"]),
+    ("os_dup2", ["        import os", "        os.dup2(2, 1)", "        return []"]),
 ]
 
 
@@ -668,3 +672,66 @@ class SignalEngine:
     assert outcome.error is None
     assert [f.qty for f in outcome.fills] == [3, 3, 3]
     assert outcome.end_state.positions[0].qty == 9
+
+
+def test_nonfinite_historical_bars_round_trip_over_json_ipc() -> None:
+    frame = _fixture_frame().copy()
+    prior_day = frame.index[frame.index < pd.Timestamp(_DAY)][-1]
+    frame.loc[prior_day, "volume"] = float("nan")
+    frame.loc[prior_day, "high"] = float("inf")
+    frame.loc[prior_day, "low"] = float("-inf")
+    source = '''"""Check NaN/+inf/-inf survive JSON IPC intact."""
+import math
+class SignalEngine:
+    def generate_signals(self, ctx, trade_date):
+        hist = ctx.history(ctx.symbols[0])
+        last = hist.iloc[-1]
+        assert math.isnan(float(last["volume"]))
+        assert math.isinf(float(last["high"])) and float(last["high"]) > 0
+        assert math.isinf(float(last["low"])) and float(last["low"]) < 0
+        return [{"symbol": ctx.symbols[0], "side": "buy", "qty": 1, "reason": "nonfinite-ok"}]
+'''
+    path = _install_strategy("nonfinite_ipc.py", source)
+    outcome = strategy_exec.run_strategy_path(
+        request=_request(path), market_data=_fetch(_DAY, _DAY, frame=frame))
+    assert outcome.error is None
+    assert [(f.side, f.qty, f.reason) for f in outcome.fills] == [("buy", 1, "nonfinite-ok")]
+
+
+@pytest.mark.parametrize(
+    "bad_wire_bytes",
+    [
+        b"\x80\x05\x95\x05\x00\x00\x00\x00\x00\x00\x00\x8c\x01x\x94.",
+        b"123",
+        b'["error","2026-02-27","Bad\\nInjectedClass"]',
+        b'["day","2026-02-27","not-a-list"]',
+    ],
+    ids=["raw_pickle", "non_array_json", "invalid_error_ident", "non_list_orders"],
+)
+def test_malformed_child_protocol_messages_fail_closed(monkeypatch, bad_wire_bytes) -> None:
+    import io
+    import struct
+    from src.paper.matching.strategy_process import StrategyConnection, encode_frame
+
+    class FakeProc:
+        def poll(self):
+            return 0
+
+        def wait(self, timeout=None):
+            return 0
+
+    framed = (
+        bad_wire_bytes
+        if bad_wire_bytes.startswith(b"\x80")
+        else struct.pack("!I", len(bad_wire_bytes)) + bad_wire_bytes
+    )
+    stream = io.BytesIO(encode_frame(("ready",)) + framed)
+    monkeypatch.setattr(
+        strategy_exec,
+        "start_strategy_process",
+        lambda payload: (FakeProc(), StrategyConnection(stream, io.BytesIO(), background=True)),
+    )
+    path = _install_golden()
+    request = _request(path)
+    outcome = strategy_exec.run_strategy_path(request=request, market_data=_fetch(_DAY, _DAY))
+    _assert_whole_call_failure(outcome, f"strategy_execution_error:{_DAY}:StrategyProcessError", request)
