@@ -552,6 +552,13 @@ def _trip_halt_from_repl(console: Any, *, reason: str) -> None:
 def _clear_halt_from_repl(console: Any) -> None:
     """Clear the global kill switch from the REPL (``/resume``)."""
     try:
+        confirmed = input("Clear the global kill switch and re-enable live trading? Type yes to confirm: ") == "yes"
+    except (EOFError, KeyboardInterrupt):
+        confirmed = False
+    if not confirmed:
+        console.print("[dim]Cancelled; kill switch unchanged.[/dim]")
+        return
+    try:
         from src.live.halt import clear_halt
 
         cleared = clear_halt()
@@ -960,6 +967,9 @@ def _interactive_loop(
                 ctx.pending_proposal = None
                 continue
             if slash_name == "resume":
+                if len(slash_tokens) != 1:
+                    console.print("Kill switch unchanged. To reopen a chat, run vibe-trading resume <session-id>.")
+                    continue
                 _clear_halt_from_repl(console)
                 continue
             if slash_name == "connector":
