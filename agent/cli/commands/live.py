@@ -347,6 +347,35 @@ def cmd_live_resume(broker: common.Optional[str] = None) -> int:
     return common.EXIT_SUCCESS
 
 
+def _cache_dir_error(cache_dir: common.Path, base: common.Path) -> common.Optional[str]:
+    """Return an error message if ``cache_dir`` is not a safe non-symlink subdir of ``base``."""
+    if base.is_symlink():
+        return f"Refusing to revoke through symlinked broker directory ({base})."
+    if cache_dir.is_symlink():
+        return f"Refusing to remove symlinked OAuth token cache ({cache_dir})."
+    try:
+        base_resolved = base.resolve(strict=False)
+        cache_resolved = cache_dir.resolve(strict=False)
+    except OSError as exc:
+        return f"Could not resolve OAuth token cache path ({cache_dir}): {exc}"
+    if cache_resolved == base_resolved or not cache_resolved.is_relative_to(base_resolved):
+        return f"Refusing to remove OAuth token cache outside broker directory ({cache_dir})."
+    base_abs = base.expanduser().absolute()
+    cache_abs = cache_dir.expanduser().absolute()
+    try:
+        rel = cache_abs.relative_to(base_abs)
+    except ValueError:
+        return f"Refusing to remove OAuth token cache outside broker directory ({cache_dir})."
+    if not rel.parts or ".." in rel.parts:
+        return f"Refusing to remove OAuth token cache outside broker directory ({cache_dir})."
+    current = base_abs
+    for part in rel.parts:
+        current = current / part
+        if current.is_symlink():
+            return f"Refusing to remove OAuth token cache containing symlink ({current})."
+    return None
+
+
 def cmd_live_revoke(broker: str) -> int:
     """Remove locally cached OAuth credentials and the committed mandate.
 
@@ -355,7 +384,7 @@ def cmd_live_revoke(broker: str) -> int:
 
     Returns:
         Success after cleanup or if there is nothing to remove, a usage error for an invalid broker
-        key, or failure if mandate deletion fails.
+        key, or failure if path validation or mandate deletion fails.
     """
     from src.live.paths import broker_dir
 
@@ -366,20 +395,36 @@ def cmd_live_revoke(broker: str) -> int:
         common.console.print(f"[red]{exc}[/red]")
         return common.EXIT_USAGE_ERROR
 
+    if base.is_symlink():
+        common.console.print(f"[red]Refusing to revoke through symlinked broker directory ({base}).[/red]")
+        return common.EXIT_RUN_FAILED
+
     removed: list[str] = []
 
     # OAuth token cache. Prefer the configured cache_dir; fall back to the
     # canonical per-broker oauth/ subtree.
     server_config = _live_server_config(key)
-    cache_dir: common.Optional[common.Path] = None
+    configured_cache_dir: common.Optional[common.Path] = None
     auth = getattr(server_config, "auth", None) if server_config is not None else None
-    if auth is not None and getattr(auth, "cache_dir", None):
-        cache_dir = common.Path(auth.cache_dir).expanduser()
-    if cache_dir is None or not cache_dir.exists():
+    raw_cache_dir = getattr(auth, "cache_dir", None) if auth is not None else None
+    if isinstance(raw_cache_dir, common.Path):
+        configured_cache_dir = raw_cache_dir.expanduser()
+    elif isinstance(raw_cache_dir, str) and raw_cache_dir.strip():
+        configured_cache_dir = common.Path(raw_cache_dir.strip()).expanduser()
+
+    if configured_cache_dir is not None and (configured_cache_dir.is_symlink() or configured_cache_dir.exists()):
+        cache_dir = configured_cache_dir
+    else:
         cache_dir = base / "oauth"
-    if cache_dir.exists():
-        common.shutil.rmtree(cache_dir, ignore_errors=True)
-        removed.append(f"OAuth token cache ({cache_dir})")
+
+    if cache_dir.is_symlink() or cache_dir.exists():
+        error = _cache_dir_error(cache_dir, base)
+        if error:
+            common.console.print(f"[red]{error}[/red]")
+            return common.EXIT_RUN_FAILED
+        if cache_dir.is_dir():
+            common.shutil.rmtree(cache_dir, ignore_errors=True)
+            removed.append(f"OAuth token cache ({cache_dir})")
 
     mandate_path = base / "mandate.json"
     if mandate_path.exists():

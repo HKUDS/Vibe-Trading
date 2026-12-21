@@ -153,16 +153,32 @@ def cmd_list(limit: int = 20) -> None:
     common.console.print("[dim]Use /show <run_id>, /code <run_id>, or /continue <run_id> <prompt>.[/dim]")
 
 
-def cmd_show(run_id: str) -> None:
+def _safe_run_id(run_id: str) -> bool:
+    """Return True when ``run_id`` is safe to join under RUNS_DIR or SESSIONS_DIR."""
+    from src.session.input_rules import SAFE_ID_RE
+
+    return isinstance(run_id, str) and bool(SAFE_ID_RE.fullmatch(run_id))
+
+
+def _reject_invalid_run_id(message: str = "Invalid run ID.") -> int:
+    common.console.print(f"[red]{message}[/red]")
+    return common.EXIT_USAGE_ERROR
+
+
+def cmd_show(run_id: str) -> common.Optional[int]:
     """Show a run's status, prompt, metrics, and available answer preview.
 
     Args:
         run_id: ID of the run directory under the runs root.
     """
+    if not _safe_run_id(run_id):
+        return _reject_invalid_run_id()
     run_dir = common.RUNS_DIR / run_id
+    if run_dir.is_symlink():
+        return _reject_invalid_run_id("Invalid run path.")
     if not run_dir.exists():
         common.console.print(f"[red]{run_id} not found[/red]")
-        return
+        return None
 
     state = _read_json(run_dir / "state.json")
     req = _read_json(run_dir / "req.json")
@@ -190,22 +206,28 @@ def cmd_show(run_id: str) -> None:
     common.console.print(f"[dim]{run_dir}[/dim]")
 
 
-def cmd_code(run_id: str) -> None:
+def cmd_code(run_id: str) -> common.Optional[int]:
     """Show the run's generated signal engine code when present.
 
     Args:
         run_id: ID of the run directory containing the generated code.
     """
-    code_dir = common.RUNS_DIR / run_id / "code"
+    if not _safe_run_id(run_id):
+        return _reject_invalid_run_id()
+    run_dir = common.RUNS_DIR / run_id
+    code_dir = run_dir / "code"
+    if run_dir.is_symlink() or code_dir.is_symlink():
+        return _reject_invalid_run_id("Invalid run path.")
     if not code_dir.exists():
         common.console.print(f"[red]{run_id}/code not found[/red]")
-        return
+        return None
     for name in ("signal_engine.py",):
         path = code_dir / name
-        if path.exists():
+        if path.exists() and not path.is_symlink():
             code = path.read_text(encoding="utf-8")
             common.console.print(common.Syntax(code, "python", theme="monokai", line_numbers=True), width=120)
             common.console.print()
+    return None
 
 
 def cmd_pine(run_id: str) -> int:
@@ -215,9 +237,15 @@ def cmd_pine(run_id: str) -> int:
         run_id: ID of the run whose strategy.pine artifact should be printed.
 
     Returns:
-        Zero on success or one if the file is missing.
+        Zero on success, a usage error for an invalid run ID or path, or one if the file is missing.
     """
-    pine_path = common.RUNS_DIR / run_id / "artifacts" / "strategy.pine"
+    if not _safe_run_id(run_id):
+        return _reject_invalid_run_id()
+    run_dir = common.RUNS_DIR / run_id
+    artifacts_dir = run_dir / "artifacts"
+    pine_path = artifacts_dir / "strategy.pine"
+    if run_dir.is_symlink() or artifacts_dir.is_symlink() or pine_path.is_symlink():
+        return _reject_invalid_run_id("Invalid run path.")
     if not pine_path.is_file():
         common.console.print(f"[red]{run_id}/artifacts/strategy.pine not found[/red]")
         common.console.print("[dim]Ask the agent: \"export this strategy to Pine Script\"[/dim]")
@@ -244,16 +272,20 @@ def cmd_skills() -> None:
     common.console.print(table)
 
 
-def cmd_trace(run_id: str) -> None:
+def cmd_trace(run_id: str) -> common.Optional[int]:
     """Replay a run's recorded execution events in the terminal.
 
     Args:
         run_id: ID of the run whose thread should be displayed.
     """
+    if not _safe_run_id(run_id):
+        return _reject_invalid_run_id()
+    if (common.SESSIONS_DIR / run_id).is_symlink() or (common.RUNS_DIR / run_id).is_symlink():
+        return _reject_invalid_run_id("Invalid run path.")
     entries = _thread_entries_for_run(run_id)
     if not entries:
         common.console.print(f"[red]{run_id}/thread.jsonl is empty or missing[/red]")
-        return
+        return None
 
     common.console.print(common.Panel(f"[bold]Thread replay: {run_id}[/bold]  ({len(entries)} entries)", border_style="cyan"))
 
@@ -307,10 +339,19 @@ def cmd_trace(run_id: str) -> None:
 
 def _thread_entries_for_run(run_id: str) -> list[dict[str, common.Any]]:
     """Project thread items into the CLI's diagnostic display vocabulary."""
+    if not _safe_run_id(run_id):
+        return []
     from src.session.thread import ThreadLog
 
     candidates = [common.SESSIONS_DIR / run_id / "thread.jsonl", common.RUNS_DIR / run_id / "thread.jsonl"]
-    path = next((candidate for candidate in candidates if candidate.is_file()), None)
+    path = next(
+        (
+            candidate
+            for candidate in candidates
+            if not candidate.parent.is_symlink() and not candidate.is_symlink() and candidate.is_file()
+        ),
+        None,
+    )
     if path is None:
         return []
     from src.session.replay import diagnostic_records

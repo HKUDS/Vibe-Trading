@@ -796,8 +796,22 @@ def cmd_continue(
         Run result exit code, a usage error for an unknown run, or failure if execution produces no
         result.
     """
+    from src.session.input_rules import SAFE_ID_RE
+
+    if not isinstance(run_id, str) or not SAFE_ID_RE.fullmatch(run_id):
+        if no_rich:
+            print("Invalid run ID.")
+        else:
+            common.console.print("[red]Invalid run ID.[/red]")
+        return common.EXIT_USAGE_ERROR
     run_dir = common.RUNS_DIR / run_id
     session_trace_dir = common.SESSIONS_DIR / run_id
+    if run_dir.is_symlink() or session_trace_dir.is_symlink():
+        if no_rich:
+            print("Invalid run path.")
+        else:
+            common.console.print("[red]Invalid run path.[/red]")
+        return common.EXIT_USAGE_ERROR
     if not run_dir.exists() and not session_trace_dir.exists():
         if no_rich:
             print(f"Run {run_id} not found")
