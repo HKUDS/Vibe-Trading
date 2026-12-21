@@ -752,6 +752,26 @@ def test_cli_alpha_show_blocks_symlink_escaping_zoo_root(
     assert "escapes zoo root" in out.err
 
 
+def test_registry_runtime_purity_rejects_symlinked_init_to_non_init_name(
+    mini_zoo: Path,
+) -> None:
+    """An intra-zoo symlinked ``__init__.py`` must still be checked as an init file."""
+    target = mini_zoo / "fakezoo" / "_init_target.py"
+    # Valid alpha-module statements, but forbidden inside zoo/**/__init__.py.
+    target.write_text("import pandas as pd\ndef helper():\n    return 1\n", encoding="utf-8")
+    init_link = mini_zoo / "fakezoo" / "__init__.py"
+    init_link.unlink()
+    try:
+        init_link.symlink_to(target)
+    except OSError:
+        pytest.skip("symlinks unavailable on this host")
+
+    reg = Registry(zoo_root=mini_zoo)
+    with pytest.raises(RegistryError, match="purity check failed"):
+        reg.compute("fakezoo_001", _panel())
+
+
+
 
 
 

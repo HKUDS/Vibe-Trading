@@ -294,7 +294,8 @@ def _resolve_alpha_source_path(reg: Registry, alpha: Any) -> Path | None:
     prefix = "src.factors.zoo."
     if zoo_root is not None and alpha.module_path.startswith(prefix):
         rel_parts = alpha.module_path.removeprefix(prefix).split(".")
-        return zoo_root.joinpath(*rel_parts).with_suffix(".py")
+        if rel_parts and all(rel_parts):
+            return zoo_root.joinpath(*rel_parts).with_suffix(".py")
     return None
 
 
@@ -304,7 +305,7 @@ def _read_alpha_source_for_display(reg: Registry, alpha: Any) -> str | None:
     py_path = _resolve_alpha_source_path(reg, alpha)
     if py_path is not None and py_path.is_file():
         resolved = py_path.resolve()
-        if zoo_root is not None and not resolved.is_relative_to(zoo_root):
+        if zoo_root is not None and not resolved.is_relative_to(zoo_root.resolve()):
             _err(f"warning: source path escapes zoo root: {py_path}")
             return None
         try:

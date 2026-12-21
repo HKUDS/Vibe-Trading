@@ -723,15 +723,20 @@ def check_alpha_source(source: str, filename: str = "<alpha.py>") -> list[str]:
     return violations
 
 
-def check_zoo_file(path: Path, *, max_bytes: int = MAX_PY_BYTES) -> list[str]:
+def check_zoo_file(
+    path: Path, *, max_bytes: int = MAX_PY_BYTES, is_init: bool | None = None
+) -> list[str]:
     """Read and purity-check a single Python file under a zoo directory.
 
     Dispatches ``__init__.py`` files to :func:`check_init_source` and all other
-    ``.py`` files to :func:`check_alpha_source`.
+    ``.py`` files to :func:`check_alpha_source`, unless ``is_init`` is explicitly
+    specified (e.g., when ``path`` has already been symlink-resolved).
 
     Args:
         path: Path to the Python file.
         max_bytes: Maximum allowed file size in bytes.
+        is_init: Explicit override for init-file dispatch. When ``None``,
+            dispatches based on ``path.name == "__init__.py"``.
 
     Returns:
         List of violation strings (empty if pure).
@@ -746,7 +751,8 @@ def check_zoo_file(path: Path, *, max_bytes: int = MAX_PY_BYTES) -> list[str]:
         source = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         return [f"cannot read {path.name}: {exc}"]
-    if path.name == "__init__.py":
+    treat_as_init = (path.name == "__init__.py") if is_init is None else is_init
+    if treat_as_init:
         return check_init_source(source, filename=str(path))
     return check_alpha_source(source, filename=str(path))
 
@@ -809,27 +815,28 @@ def verify_alpha_files(
         ValueError: With a human-readable ``purity check failed...`` diagnostic
             if any confinement, shadow, or AST purity check fails.
     """
+    resolved_root = zoo_root.resolve()
     resolved_py = py_file.resolve()
-    if not resolved_py.is_relative_to(zoo_root):
+    if not resolved_py.is_relative_to(resolved_root):
         raise ValueError("purity check failed: source path escapes zoo root")
     if py_file.with_suffix("").is_dir():
         raise ValueError(
             f"purity check failed: package directory shadows {py_file.name}"
         )
 
-    for init_path in _collect_init_candidates(zoo_root, py_file, resolved_py, zoo_id):
+    for init_path in _collect_init_candidates(resolved_root, py_file, resolved_py, zoo_id):
         resolved_init = init_path.resolve()
-        if not resolved_init.is_relative_to(zoo_root):
+        if not resolved_init.is_relative_to(resolved_root):
             raise ValueError("purity check failed: __init__.py escapes zoo root")
-        violations = check_zoo_file(resolved_init, max_bytes=max_bytes)
+        violations = check_zoo_file(resolved_init, max_bytes=max_bytes, is_init=True)
         if violations:
-            rel = resolved_init.relative_to(zoo_root).as_posix()
+            rel = resolved_init.relative_to(resolved_root).as_posix()
             raise ValueError(
                 f"purity check failed for {rel}: {'; '.join(violations)}"
             )
 
-    violations = check_zoo_file(resolved_py, max_bytes=max_bytes)
+    violations = check_zoo_file(resolved_py, max_bytes=max_bytes, is_init=False)
     if violations:
-        rel = resolved_py.relative_to(zoo_root).as_posix()
+        rel = resolved_py.relative_to(resolved_root).as_posix()
         raise ValueError(f"purity check failed for {rel}: {'; '.join(violations)}")
     return resolved_py
