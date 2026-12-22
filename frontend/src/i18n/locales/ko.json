@@ -4296,6 +4296,9 @@
     "title": "시장 동향"
   },
   "turn": {
+    "jumpToPrompt": "질문으로 이동",
+    "findQuestion": "질문 검색",
+    "noQuestions": "일치하는 질문 없음",
     "followUp": "이어서 질문하세요…",
     "backtestFollowUp": "백테스트에 대해 질문…"
   },

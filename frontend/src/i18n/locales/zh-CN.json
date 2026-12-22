@@ -4296,6 +4296,9 @@
     "title": "市场动态"
   },
   "turn": {
+    "jumpToPrompt": "跳转到问题",
+    "findQuestion": "搜索本次对话中的问题",
+    "noQuestions": "没有匹配的问题",
     "followUp": "继续追问…",
     "backtestFollowUp": "追问本次回测…"
   },

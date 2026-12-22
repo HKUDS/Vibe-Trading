@@ -4296,6 +4296,9 @@
     "title": "Panorama do mercado"
   },
   "turn": {
+    "jumpToPrompt": "Ir para uma pergunta",
+    "findQuestion": "Buscar uma pergunta",
+    "noQuestions": "Nenhuma pergunta encontrada",
     "followUp": "Faça uma pergunta de acompanhamento…",
     "backtestFollowUp": "Pergunte sobre o backtest…"
   },
