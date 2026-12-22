@@ -4,6 +4,7 @@ from collections import OrderedDict
 from contextlib import contextmanager
 import json
 import os
+from pathlib import Path
 import threading
 import time
 from typing import Any
@@ -62,10 +63,14 @@ class Cache:
             self.last_access.pop(removed, None)
             self.memory_size -= len(value)
 
-    def _prune(self, reserve: int = 0):
+    def _prune(self, reserve: int = 0, *, replacing: Path | None = None) -> None:
         now = time.time()
         files = []
         for path in self.directory.glob("*.json"):
+            # The reservation already accounts for the replacement. Keep the
+            # old version visible to lock-free readers until os.replace succeeds.
+            if path == replacing:
+                continue
             stat = path.stat()
             # Expiry is based on write time, never extended by a cache read.
             if now - stat.st_mtime > self.config.stale_ttl or stat.st_size > self.config.entry_bytes:
@@ -135,13 +140,21 @@ class Cache:
         with self.lock, self.disk_lock():
             self._remember(key, raw)
             destination = self.directory / (key + ".json")
-            destination.unlink(missing_ok=True)
-            self._prune(len(raw))
-            if len(raw) <= self.config.disk_bytes:
-                temporary = self.directory / (key + ".tmp")
+            if len(raw) > self.config.disk_bytes:
+                # Retire this key's obsolete disk entry without reserving space
+                # for a memory-only response or evicting other symbols for it.
+                destination.unlink(missing_ok=True)
+                self._prune()
+                return
+
+            self._prune(len(raw), replacing=destination)
+            temporary = self.directory / (key + ".tmp")
+            try:
                 with temporary.open("wb") as handle:
                     handle.write(raw)
                 os.replace(temporary, destination)
+            finally:
+                temporary.unlink(missing_ok=True)
 
     def stats(self):
         """Report actual disk and RAM occupancy without quote contents."""
