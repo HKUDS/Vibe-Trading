@@ -3068,6 +3068,7 @@
     "validate": "Checking configuration",
     "simulate": "Running engine",
     "finalize": "Collecting results",
+    "closes": "Closing prices",
     "step": "Step {{step}} · {{tool}}",
     "toolsRunning": "Working on {{count}} things at once",
     "toolsCompleted": "Finished {{count}} steps",

@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import re
+from dataclasses import replace
 from typing import Any, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, Query, Request
@@ -19,6 +20,7 @@ from src.api.session_http import (
     model_selection_response,
     session_service,
 )
+from src.api.session_prices import observed_prices
 from src.session.thread_display import display_page
 
 
@@ -352,7 +354,13 @@ def register_session_reads(app: FastAPI, host) -> None:
         svc, _session = existing_session(host, session_id)
         items = await asyncio.to_thread(svc.store.thread_log(session_id).read)
         page = display_page(items, after=after, before=before, limit=limit)
-        for view in page["items"]:
+        remaining = 8
+        for view in reversed(page["items"]):
+            if remaining and view.get("name") == "get_market_data" and view.get("status") == "ok":
+                remaining -= 1
+                prices = await asyncio.to_thread(observed_prices, svc, session_id, view)
+                if prices:
+                    view["observed_prices"] = prices
             change = project_change_from_tool_item(view)
             if change is not None:
                 view["project_change"] = change
@@ -397,6 +405,12 @@ def register_session_reads(app: FastAPI, host) -> None:
             ):
                 if await request.is_disconnected():
                     break
+                if event.event_type == "item.completed":
+                    item = event.data.get("item")
+                    if isinstance(item, dict) and item.get("name") == "get_market_data":
+                        prices = await asyncio.to_thread(observed_prices, svc, session_id, item)
+                        if prices:
+                            event = replace(event, data={**event.data, "item": {**item, "observed_prices": prices}})
                 yield event.to_sse()
                 relayed = _mandate_proposal_frame_from_tool_result(event)
                 if relayed is not None:

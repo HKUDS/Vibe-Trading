@@ -2913,6 +2913,7 @@ export interface BackgroundTask {
 }
 
 export interface ThreadDisplayItem {
+  observed_prices?: import("@/types/agent").ObservedPrices[];
   origin?: "background";
   seq: number;
   /** Epoch seconds. */

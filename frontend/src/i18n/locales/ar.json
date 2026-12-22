@@ -3068,6 +3068,7 @@
     "validate": "التحقق من الإعدادات",
     "simulate": "تشغيل المحرك",
     "finalize": "جمع النتائج",
+    "closes": "أسعار الإغلاق",
     "step": "الخطوة {{step}} · {{tool}}",
     "toolsRunning": "جارٍ العمل على {{count}} مهام في آن واحد",
     "toolsCompleted": "اكتملت {{count}} خطوات",

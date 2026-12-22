@@ -3068,6 +3068,7 @@
     "validate": "校验配置",
     "simulate": "运行回测引擎",
     "finalize": "汇总结果",
+    "closes": "收盘价",
     "step": "步骤 {{step}} · {{tool}}",
     "toolsRunning": "同时在做 {{count}} 件事",
     "toolsCompleted": "已完成 {{count}} 步",

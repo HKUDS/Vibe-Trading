@@ -3068,6 +3068,7 @@
     "validate": "Konfiguration prüfen",
     "simulate": "Simulation läuft",
     "finalize": "Ergebnisse sammeln",
+    "closes": "Schlusskurse",
     "step": "Schritt {{step}} · {{tool}}",
     "toolsRunning": "Bearbeitet {{count}} Dinge gleichzeitig",
     "toolsCompleted": "{{count}} Schritte abgeschlossen",

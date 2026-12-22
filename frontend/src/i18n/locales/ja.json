@@ -3068,6 +3068,7 @@
     "validate": "設定を検証中",
     "simulate": "エンジンを実行中",
     "finalize": "結果を集計中",
+    "closes": "終値",
     "step": "ステップ {{step}} · {{tool}}",
     "toolsRunning": "{{count}} 件を同時に処理中",
     "toolsCompleted": "{{count}} ステップ完了",

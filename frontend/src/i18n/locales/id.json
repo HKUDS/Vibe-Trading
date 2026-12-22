@@ -3068,6 +3068,7 @@
     "validate": "Memeriksa konfigurasi",
     "simulate": "Menjalankan mesin",
     "finalize": "Mengumpulkan hasil",
+    "closes": "Harga penutupan",
     "step": "Langkah {{step}} · {{tool}}",
     "toolsRunning": "Mengerjakan {{count}} hal sekaligus",
     "toolsCompleted": "Selesai {{count}} langkah",

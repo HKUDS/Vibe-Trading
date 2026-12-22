@@ -3068,6 +3068,7 @@
     "validate": "بررسی تنظیمات",
     "simulate": "اجرای موتور",
     "finalize": "گردآوری نتایج",
+    "closes": "قیمت‌های پایانی",
     "step": "گام {{step}} · {{tool}}",
     "toolsRunning": "روی {{count}} کار به‌طور هم‌زمان کار می‌کند",
     "toolsCompleted": "{{count}} گام تمام شد",
