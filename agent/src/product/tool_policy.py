@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import re
 import shlex
 import os
-import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Optional, TYPE_CHECKING
 
 from src.config.env_schema import EnvConfig, LLMConfig
@@ -20,6 +20,10 @@ _PYTHON_COMMANDS = frozenset({"python", "python3"})
 _READONLY_COMMANDS = frozenset({"ls", "cat", "head", "tail", "wc", "pwd"})
 _SHELL_PROCESS_TOOLS = frozenset({"background_run", "cancel_background"})
 _SHELL_OPERATOR_CHARS = set("();<>|&")
+_CMD_BARE_ARG = re.compile(r"[\w./\\:=+@-]+", re.ASCII)
+_CMD_ARG = re.compile(r'[\w./\\:=+@-]+|"(?:[^"]|"")*"', re.ASCII)
+# Quoted text, or a backslash outside quotes that is a path separator.
+_QUOTED_OR_BACKSLASH = re.compile(r"""'[^']*'|"(?:\\.|[^"\\])*"|\\(?!["'])""")
 
 
 def _policy_value(config: LLMConfig, generic: str, legacy: str, default: str, legacy_defaults: bool) -> tuple[str, str]:
@@ -200,7 +204,49 @@ def tool_name(definition: dict[str, Any]) -> str:
     return str((definition.get("function") or definition).get("name") or "")
 
 
+def _cmd_quote(arg: str) -> str:
+    """Quote an argument so cmd.exe and the C runtime both read it literally.
+
+    An embedded quote becomes ``""``: unlike the backslash form that
+    ``list2cmdline`` writes, it never takes cmd.exe out of its quoted state,
+    where ``&`` and ``|`` would start another command.
+    """
+    if _CMD_BARE_ARG.fullmatch(arg):
+        return arg
+    body = re.sub(r'(\\*)"', r'\1\1""', arg)
+    return '"' + re.sub(r"(\\+)$", r"\1\1", body) + '"'
+
+
+def _join_cmd(tokens: list[str]) -> str:
+    """Join screened tokens for cmd.exe, always quoting the host interpreter path."""
+    program = f'"{tokens[0]}"' if tokens[0] == sys.executable else _cmd_quote(tokens[0])
+    return " ".join([program, *map(_cmd_quote, tokens[1:])])
+
+
+def _split_rewritten_cmd(command: str) -> Optional[list[str]]:
+    """Recover the tokens of a command already rewritten by ``_join_cmd``.
+
+    Args:
+        command: Command that may have been screened before.
+
+    Returns:
+        Its tokens, or None unless they rebuild exactly the same command.
+    """
+    prefix = f'"{sys.executable}" '
+    if not command.startswith(prefix):
+        return None
+    tokens = [sys.executable]
+    for arg in _CMD_ARG.findall(command[len(prefix):]):
+        if arg.startswith('"'):
+            arg = re.sub(r"(\\+)$", lambda m: m[1][: len(m[1]) // 2], arg[1:-1])
+            arg = re.sub(r'(\\*)""', lambda m: m[1][: len(m[1]) // 2] + '"', arg)
+        tokens.append(arg)
+    return tokens if _join_cmd(tokens) == command else None
+
+
 def _relative_path(token: str) -> bool:
+    if os.name == "nt" and PureWindowsPath(token).anchor:
+        return False
     return not token.startswith(("/", "~")) and ".." not in Path(token).parts
 
 
@@ -221,18 +267,26 @@ def check_bash_command(command: str) -> tuple[Optional[str], Optional[str]]:
     """
     if "\n" in command or "`" in command or "$(" in command:
         return None, "newlines, backticks and $( ) are not allowed"
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    try:
-        tokens = list(lexer)
-    except ValueError as exc:
-        return None, f"unparseable command: {exc}"
+    windows = os.name == "nt"
+    tokens = _split_rewritten_cmd(command) if windows else None
+    if tokens is None:
+        if windows:
+            command = _QUOTED_OR_BACKSLASH.sub(lambda m: "\\\\" if m[0] == "\\" else m[0], command)
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        try:
+            tokens = list(lexer)
+        except ValueError as exc:
+            return None, f"unparseable command: {exc}"
     if not tokens:
         return None, "empty command"
     if any(tok and set(tok) <= _SHELL_OPERATOR_CHARS for tok in tokens):
         return None, "shell operators (; && || | redirection) are not allowed"
     program, args = tokens[0], tokens[1:]
-    join = subprocess.list2cmdline if os.name == "nt" else shlex.join
+    # cmd.exe expands %NAME% even inside quotes, and the value could end the quoting.
+    if windows and command.count("%") > 1:
+        return None, "more than one % is not allowed on Windows; put the code in a script file"
+    join = _join_cmd if windows else shlex.join
     if program in _PYTHON_COMMANDS or program == sys.executable:
         if args[:1] == ["-c"] and len(args) >= 2:
             return join([sys.executable, *args]), None
