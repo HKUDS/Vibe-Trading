@@ -109,3 +109,9 @@ export function compareBarTimes(a: string, b: string): number {
   if (left !== null && right !== null) return left - right;
   return a.localeCompare(b);
 }
+
+/** Daily reports label sessions, even when a CSV serializes midnight with an offset. */
+export function formatReportTime(value: string, mode: BarTimeMode, daily: boolean): string {
+  const text = value.trim();
+  return daily && /^\d{4}-\d{2}-\d{2}(?:[T ]|$)/.test(text) ? text.slice(0, 10) : formatBarTime(text, mode);
+}

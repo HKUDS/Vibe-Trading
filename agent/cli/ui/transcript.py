@@ -117,7 +117,8 @@ def render_answer(content: str) -> Group:
             flush_pending()
             table_lines = [lines[index], lines[index + 1]]
             index += 2
-            while index < len(lines) and _is_pipe_row(lines[index]):
+            width = len(split_pipe_row(table_lines[0]))
+            while index < len(lines) and _is_pipe_row(lines[index], width):
                 table_lines.append(lines[index])
                 index += 1
             table = _parse_table(table_lines)
@@ -141,21 +142,20 @@ def render_answer(content: str) -> Group:
 def _is_table_start(lines: list[str], index: int) -> bool:
     return (
         index + 1 < len(lines)
-        and _is_pipe_row(lines[index])
         and bool(_PIPE_SEPARATOR.match(lines[index + 1]))
+        and _is_pipe_row(lines[index], len(split_pipe_row(lines[index + 1])))
     )
 
 
-def _is_pipe_row(line: str) -> bool:
-    stripped = line.strip()
-    return stripped.startswith("|") and stripped.endswith("|") and stripped.count("|") >= 2
+def _is_pipe_row(line: str, width: int) -> bool:
+    return "|" in line and len(split_pipe_row(line)) == width
 
 
 def _parse_table(lines: list[str]) -> Table | None:
     if len(lines) < 2:
         return None
     headers = split_pipe_row(lines[0])
-    rows = [split_pipe_row(line) for line in lines[2:] if _is_pipe_row(line)]
+    rows = [split_pipe_row(line) for line in lines[2:]]
     if not headers or not rows:
         return None
 

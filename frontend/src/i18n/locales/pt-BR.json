@@ -3064,6 +3064,9 @@
     "somethingWrong": "Algo deu errado. Atualize a página para continuar."
   },
   "toolProgress": {
+    "validate": "Validando a configuração",
+    "simulate": "Executando o motor",
+    "finalize": "Coletando resultados",
     "step": "Etapa {{step}} · {{tool}}",
     "toolsRunning": "Trabalhando em coisas {{count}} de uma só vez",
     "toolsCompleted": "Etapas {{count}} concluídas",

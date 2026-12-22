@@ -41,8 +41,11 @@ export function PortfolioSourceEditor({ open, hasRate, displayCurrencies = ["USD
   }, [open, settings]);
 
   useEffect(() => {
-    if (!open) return;
-    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape") {
+    if (!open) {
+      setConnectionCenterOpen(false);
+      return;
+    }
+    const closeOnEscape = (event: KeyboardEvent) => { if (!event.defaultPrevented && event.key === "Escape") {
       if (connectionCenterOpen) setConnectionCenterOpen(false);
       else onClose();
     } };

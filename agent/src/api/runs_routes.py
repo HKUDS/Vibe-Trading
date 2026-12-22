@@ -24,7 +24,7 @@ from fastapi.responses import JSONResponse, Response
 from src.api._compat import _api_host, _host_validate_path_param
 from src.utils.json_values import finite_float, finite_json
 from src.api.run_artifacts import (
-    EQUITY_CURVE_MAX_POINTS,
+    preview_rows,
     build_run_preview,
     equity_curve_from_rows,
     load_backtest_metrics,
@@ -693,7 +693,7 @@ def _check_personal_report(root: Path) -> dict | None:
 def _render_run_preview(run_dir: Path) -> JSONResponse:
     """Build and encode a run preview off the event loop."""
     if _check_personal_report(run_dir):
-        rows = load_csv_records(run_dir / "artifacts/equity.csv", limit=EQUITY_CURVE_MAX_POINTS)
+        rows = preview_rows(run_dir / "artifacts/equity.csv")
         return JSONResponse(dict(metrics=None, equity_curve=equity_curve_from_rows(rows), report_worthy=True))
     return JSONResponse(build_run_preview(run_dir))
 
@@ -715,7 +715,7 @@ def _personal_result(root, card, response, artifact_type):
                 name=path.name, path=str(path), type=path.suffix[1:], size=path.stat().st_size, exists=True,
             ))
     response.artifacts_equity_csv = load_csv_records(root / "artifacts/equity.csv")
-    response.equity_curve = equity_curve_from_rows(response.artifacts_equity_csv[:EQUITY_CURVE_MAX_POINTS])
+    response.equity_curve = equity_curve_from_rows(response.artifacts_equity_csv)
     trades = []
     with (root / "artifacts/fills.jsonl").open(encoding="utf-8") as stream:
         for line in stream:
@@ -831,7 +831,7 @@ def _build_response_from_run_dir(
 
     if response.artifacts_equity_csv:
         response.equity_curve = equity_curve_from_rows(
-            response.artifacts_equity_csv[:EQUITY_CURVE_MAX_POINTS]
+            response.artifacts_equity_csv
         )
 
     if response.artifacts_trades_csv:

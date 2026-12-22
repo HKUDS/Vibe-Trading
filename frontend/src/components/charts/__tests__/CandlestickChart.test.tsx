@@ -1,0 +1,25 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { CandlestickChart } from "../CandlestickChart";
+
+const chart = vi.hoisted(() => ({ setOption: vi.fn(), getOption: vi.fn() }));
+vi.mock("@/lib/chart-lifecycle", () => ({ mountChart: () => ({ chart, dispose: vi.fn() }) }));
+
+it("preserves zoom, MACD warmup gaps and the original OHLC values", () => {
+  const data = Array.from({ length: 40 }, (_, i) => ({
+    time: String(i), open: 10, close: 12, low: 9, high: 13, volume: 2,
+  }));
+  render(<CandlestickChart data={data} />);
+  chart.getOption.mockReturnValue({ dataZoom: [{ start: 20, end: 80 }] });
+  fireEvent.click(screen.getByRole("button", { name: /macd/i }));
+  const option = chart.setOption.mock.calls.at(-1)![0];
+  expect(option.dataZoom[0]).toMatchObject({ start: 20, end: 80 });
+  expect(option.series.find((s: {name: string}) => s.name === "MACD").data[0].value).toBeNull();
+  const tooltip = option.tooltip.formatter([
+    { axisValue: "1", dataIndex: 1, seriesName: "K", value: [1, 10, 12, 9, 13] },
+    { seriesName: "<custom>", value: "-" },
+  ]);
+  expect(tooltip).toContain("O: 10.00");
+  expect(tooltip).not.toMatch(/NaN|<custom>/);
+  fireEvent.click(screen.getByRole("button", { name: "1M" }));
+  expect(chart.setOption.mock.calls.at(-1)![0].dataZoom[0].end).toBe(100);
+});

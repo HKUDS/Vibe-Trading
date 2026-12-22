@@ -3064,6 +3064,9 @@
     "somethingWrong": "Something went wrong. Reload the page to continue."
   },
   "toolProgress": {
+    "validate": "Checking configuration",
+    "simulate": "Running engine",
+    "finalize": "Collecting results",
     "step": "Step {{step}} · {{tool}}",
     "toolsRunning": "Working on {{count}} things at once",
     "toolsCompleted": "Finished {{count}} steps",

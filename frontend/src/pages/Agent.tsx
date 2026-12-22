@@ -562,7 +562,7 @@ export function Agent() {
     setHistoryError(null);
     try {
       const [thread, pending] = await Promise.all([
-        readThread((after, limit) => api.getSessionThread(sid, { after, limit })),
+        readThread((after, limit) => api.getSessionThread(sid, { after, limit }), () => genRef.current !== gen),
         api.listPendingInputs(sid).catch(() => null),
       ]);
       if (genRef.current !== gen) return false;
@@ -766,6 +766,10 @@ export function Agent() {
       const recorded = typeof d.seq === "number";
 
       if (eventType === "item.delta") {
+        if (kind === "run.usage") {
+          if (turnId && !turnIsOver(turnId)) recordLlmUsage(turnId, Number(d.iter || 0), d);
+          return;
+        }
         if (kind === "text.delta" || kind === "reasoning.delta") {
           if (!identifyActivity(turnId, kind === "text.delta" ? "responding" : "thinking")) return;
           markStreaming();
@@ -859,7 +863,7 @@ export function Agent() {
       scrollToBottom();
     };
 
-    const onRunEnd = async (eventType: "run.completed" | "run.failed" | "run.cancelled", d: Record<string, unknown>) => {
+    const onRunEnd = async (eventType: "run.completed" | "run.failed" | "run.cancelled" | "run.waiting_user", d: Record<string, unknown>) => {
       touch();
       const turnId = String(d.turn_id || "");
       if (!turnId || settledTurnsRef.current.has(turnId)) return;
@@ -926,9 +930,11 @@ export function Agent() {
       "run.started": (d) => {
         touch();
         replayAttemptSeenRef.current = true;
+        if (act().activity?.attemptId !== d.turn_id && !turnIsOver(String(d.turn_id || ""))) resetLlmUsage();
         applyItem("run.started", d);
         if (identifyActivity(String(d.turn_id || ""), "thinking", d.started_at)) markStreaming();
       },
+      "run.waiting_user": (d) => { void onRunEnd("run.waiting_user", d); },
       "run.completed": (d) => { void onRunEnd("run.completed", d); },
       "run.failed": (d) => { void onRunEnd("run.failed", d); },
       "run.cancelled": (d) => { void onRunEnd("run.cancelled", d); },
@@ -1104,6 +1110,7 @@ export function Agent() {
     markBackgroundCompletion,
     queueStreamUpdate,
     recordLlmUsage,
+    resetLlmUsage,
     scrollToBottom,
     t,
   ]);

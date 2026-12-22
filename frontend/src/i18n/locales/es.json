@@ -3064,6 +3064,9 @@
     "somethingWrong": "Algo salió mal. Recarga la página para continuar."
   },
   "toolProgress": {
+    "validate": "Validando la configuración",
+    "simulate": "Ejecutando el motor",
+    "finalize": "Recopilando resultados",
     "step": "Paso {{step}} · {{tool}}",
     "toolsRunning": "Trabajando en {{count}} cosas a la vez",
     "toolsCompleted": "Terminados {{count}} pasos",

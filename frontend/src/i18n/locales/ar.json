@@ -3064,6 +3064,9 @@
     "correlationUndefined": "غير معرّفة (لا يوجد تغير في السعر خلال النافذة)"
   },
   "toolProgress": {
+    "validate": "التحقق من الإعدادات",
+    "simulate": "تشغيل المحرك",
+    "finalize": "جمع النتائج",
     "step": "الخطوة {{step}} · {{tool}}",
     "toolsRunning": "جارٍ العمل على {{count}} مهام في آن واحد",
     "toolsCompleted": "اكتملت {{count}} خطوات",

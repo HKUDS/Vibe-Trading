@@ -3064,6 +3064,9 @@
     "correlationUndefined": "未定義（期間内の価格変動なし）"
   },
   "toolProgress": {
+    "validate": "設定を検証中",
+    "simulate": "エンジンを実行中",
+    "finalize": "結果を集計中",
     "step": "ステップ {{step}} · {{tool}}",
     "toolsRunning": "{{count}} 件を同時に処理中",
     "toolsCompleted": "{{count}} ステップ完了",

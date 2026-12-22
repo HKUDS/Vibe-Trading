@@ -3,8 +3,8 @@ import { downloadBlob } from "@/lib/download";
 import i18n from '@/i18n';
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { compareBarTimes, formatBarTime, useBarTimeMode } from "@/lib/barTime";
-import { useParams, useNavigate, useSearchParams } from "react-router";
+import { compareBarTimes, formatBarTime, formatReportTime, useBarTimeMode } from "@/lib/barTime";
+import { useLocation, useParams, useNavigate, useSearchParams } from "react-router";
 import {
   AlertTriangle,
   ArrowDown,
@@ -43,6 +43,7 @@ import {
   initialCapital,
   normalizeEquitySeries,
   reportMetrics,
+  reportNumber,
   toDrawdownZones,
 } from "@/lib/tearsheet";
 import ReactMarkdown from "react-markdown";
@@ -137,6 +138,11 @@ export function RunDetail() {
   );
   const requestedInitialTab: Tab = searchParams.get("view") === "dashboard" ? "dashboard" : "chart";
   const navigate = useNavigate();
+  const { key } = useLocation();
+  function goBack() {
+    if (key === "default") void navigate("/reports", { replace: true });
+    else void navigate(-1);
+  }
   const { t } = useTranslation();
   const reportStatus = useReportStatus();
   const [run, setRun] = useState<RunData | null>(null);
@@ -256,7 +262,7 @@ export function RunDetail() {
         {i18n.t("runDetail.runNotFoundDesc")}
       </p>
       <button
-        onClick={() => navigate(-1)}
+        onClick={goBack}
         className="text-sm text-primary hover:underline inline-flex items-center gap-1.5"
       >
         <ArrowLeft className="h-3.5 w-3.5" /> {i18n.t("runDetail.goBack")}
@@ -365,7 +371,7 @@ export function RunDetail() {
       <div className="border-b border-border/60 p-4 space-y-3">
         <div className="flex items-center gap-3">
           <button
-            onClick={() => navigate(-1)}
+            onClick={goBack}
             className="p-1 rounded-md hover:bg-muted/60 transition-colors text-muted-foreground hover:text-foreground"
             title={i18n.t("runDetail.goBack")}
           >
@@ -1031,19 +1037,15 @@ function normalizeSide(value?: string): "BUY" | "SELL" | "" {
   return "";
 }
 
-function parseTradeNumber(value?: string): number | null {
-  if (value == null || value === "") return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
 function signedNumberClass(value: number | null): string {
   if (value == null || value === 0) return "text-muted-foreground";
   return value > 0 ? "text-success" : "text-danger";
 }
 
 function formatSigned(value: number, suffix = ""): string {
-  return `${value > 0 ? "+" : ""}${value.toFixed(2)}${suffix}`;
+  const magnitude = Math.abs(value);
+  const text = magnitude > 0 && magnitude < 0.005 ? String(Number(value.toPrecision(6))) : value.toFixed(2);
+  return `${value > 0 ? "+" : ""}${text}${suffix}`;
 }
 
 // Personal ledgers settle each fill to cents in one market currency.
@@ -1077,10 +1079,10 @@ function TradesTab({ run }: { run: RunData }) {
   const symbols = [...new Set(trades.map((tr) => tr.code).filter(Boolean))].sort();
   const personal = run.run_card?.schema_version === "personal-v1";
   const market = personalMarketLabel(run);
-  const hasFee = trades.some(tr => parseTradeNumber(tr.fee) != null);
+  const hasFee = trades.some(tr => reportNumber(tr.fee) != null);
   const hasReason = !personal || trades.some(tr => tr.reason);
-  const hasPnl = trades.some((tr) => parseTradeNumber(tr.pnl) != null);
-  const hasReturnPct = trades.some((tr) => parseTradeNumber(tr.return_pct) != null);
+  const hasPnl = trades.some((tr) => reportNumber(tr.pnl) != null);
+  const hasReturnPct = trades.some((tr) => reportNumber(tr.return_pct) != null);
   const hasHoldingDays = trades.some((tr) => (tr.holding_days ?? "") !== "");
 
   const filtered = trades.filter((tr) => (
@@ -1089,8 +1091,11 @@ function TradesTab({ run }: { run: RunData }) {
   ));
   const buys = filtered.filter((tr) => normalizeSide(tr.side) === "BUY").length;
   const sells = filtered.filter((tr) => normalizeSide(tr.side) === "SELL").length;
-  const totalPnl = hasPnl
-    ? filtered.reduce((sum, tr) => sum + (parseTradeNumber(tr.pnl) ?? 0), 0)
+  const totalPnl = hasPnl && filtered.length
+    ? filtered.reduce<number | null>((sum, tr) => {
+        const pnl = reportNumber(tr.pnl);
+        return sum == null || pnl == null ? null : sum + pnl;
+      }, 0)
     : null;
   const totalFees = personal && filtered.length ? personalFeeTotal(filtered) : null;
   const visible = filtered.slice(0, visibleCount);
@@ -1197,11 +1202,11 @@ function TradesTab({ run }: { run: RunData }) {
           <tbody>
             {visible.map((tr, i) => {
               const side = normalizeSide(tr.side);
-              const pnl = parseTradeNumber(tr.pnl);
-              const returnPct = parseTradeNumber(tr.return_pct);
+              const pnl = reportNumber(tr.pnl);
+              const returnPct = reportNumber(tr.return_pct);
               return (
                 <tr key={i} className={cn("border-b last:border-0 hover:bg-muted/40", i % 2 === 1 && "bg-muted/10")}>
-                  <td className="py-2 ps-4 pr-4 font-mono text-xs">{formatBarTime(tradeTime(tr), timeMode)}</td>
+                  <td className="py-2 ps-4 pr-4 font-mono text-xs">{formatReportTime(tradeTime(tr), timeMode, run.run_card?.backtest?.interval === "1D")}</td>
                   <td className="py-2 pr-4 font-mono text-xs">{tr.code}</td>
                   <td className="py-2 pr-4">
                     <span className={cn(

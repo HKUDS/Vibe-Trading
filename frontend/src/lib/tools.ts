@@ -40,6 +40,13 @@ function humanizeToolName(tool: string): string {
   return humanized.charAt(0).toUpperCase() + humanized.slice(1);
 }
 
+export const backtestStages = ["validate", "simulate", "finalize"] as const;
+
+export function backtestStage(tool: string, stage?: string) {
+  const phase = backtestStages.find(value => value === stage);
+  return tool === "backtest" && phase ? i18n.t(`toolProgress.${phase}`) : "";
+}
+
 export function localizeToolName(tool: string, fallback?: string): string {
   const defaultValue = TOOL_LABELS[tool] ?? fallback ?? humanizeToolName(tool);
   return i18n.t(`tools.${tool}` as never, { defaultValue });
