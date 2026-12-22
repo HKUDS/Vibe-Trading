@@ -65,7 +65,7 @@ def run_loop(
             if decision is Continue.NEXT:
                 ports.poll_inputs()
                 if count == limits.max_iterations and all(
-                    getattr(call, "name", "") in {"write_file", "edit_file", "bash"}
+                    call.name in {"write_file", "edit_file", "bash"}
                     for call in response.tool_calls
                 ):
                     final_retry = True
