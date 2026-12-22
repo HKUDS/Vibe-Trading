@@ -25,6 +25,12 @@ from src.session.thread_display import display_page
 logger = logging.getLogger(__name__)
 
 
+class SessionSearchRequest(BaseModel):
+    """Bound the indexed query and the number of navigation results."""
+    q: str = Field(min_length=1, max_length=500)
+    limit: int = Field(default=20, ge=1, le=50)
+
+
 class MessageResponse(BaseModel):
     """Stored chat message."""
     message_id: str
@@ -260,6 +266,24 @@ def register_session_reads(app: FastAPI, host) -> None:
         svc = session_service(host)
         sessions = svc.list_sessions(limit=limit)
         return [SessionResponse.model_validate(session) for session in sessions]
+
+    @app.post("/api/sessions/search", dependencies=[Depends(host.require_auth)])
+    def search_sessions(request: SessionSearchRequest):
+        """Search indexed messages without exposing their contents.
+
+        Args:
+            request: Search phrase and maximum distinct sessions.
+
+        Returns:
+            Navigation fields only, in relevance order.
+        """
+        from src.session.search import get_shared_index
+
+        query = request.q.strip()
+        if not query:
+            return []
+        matches = get_shared_index().search(query, max_sessions=request.limit)
+        return [{"session_id": match.session_id, "title": match.title} for match in matches]
 
     @app.get("/sessions/{session_id}", response_model=SessionResponse, dependencies=[Depends(host.require_auth)])
     async def get_session(session_id: str):

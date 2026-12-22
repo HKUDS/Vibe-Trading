@@ -1097,6 +1097,10 @@ export const api = {
   getRunAttribution: (id: string, scope?: RunDetailParams) =>
     reportPart<AttributionResponse>(id, "attribution", scope),
   getRunPine: (id: string) => request<PineScriptResult>(`/runs/${id}/pine`),
+  searchSessions: (q: string, signal?: AbortSignal) =>
+    request<Pick<SessionItem, "session_id" | "title">[]>("/api/sessions/search", {
+      method: "POST", body: JSON.stringify({ q }), signal,
+    }, METADATA_TIMEOUT_MS),
   listSessions: () => request<SessionItem[]>("/sessions", undefined, METADATA_TIMEOUT_MS),
   // Web chat attaches to a research project on the first research save (#2518).
   createSession: (title?: string, modelSelection?: ModelChoice) => request<SessionItem>("/sessions", { method: "POST", body: JSON.stringify({ title: title || "", config: { attach_policy: "auto", model_selection: modelSelection } }) }),
