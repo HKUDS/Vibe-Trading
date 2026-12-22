@@ -74,16 +74,20 @@
 </p>
 
 ## 📰 Noticias
+- **2026-12-23** 🔎 **Recupera una conversación por lo que hablaste.** Busca en el texto de los mensajes desde la barra lateral o con Ctrl+K (⌘K en Mac). Abre un resultado para retomar el análisis.
+  - **Gráficos e informes.** El chat muestra los precios de cierre diarios verificados del periodo solicitado. Durante el backtest puedes ver cuántos instrumentos ya tienen datos y cuándo cambia la fuente. Lee la versión elegida del informe en Markdown o abre el PDF en otra pestaña.
+  - **Modelos y operaciones simuladas.** El selector comprueba la configuración del modelo. La CLI explica errores como los límites de solicitudes sin mostrar la respuesta original del proveedor. El precio de ejecución de cada operación simulada incluye la moneda.
+
 - **2026-12-22** 🧭 **Sigue el backtest en el chat y ve directamente a los resultados.** El chat destaca la fase actual del backtest (validación de la configuración, simulación o recopilación de resultados) en los 11 idiomas disponibles. Si la respuesta tiene al menos tres encabezados, abre el índice para ir a una sección como los costes de negociación o la caída máxima.
   - **Espacio de análisis.** Los informes, la comparación de estrategias, la cartera y los análisis programados tienen ilustraciones propias cuando aún no hay datos. Si cancelas una solicitud mientras se inicia el modelo, puedes volver a preguntar de inmediato en el mismo chat.
   - **Errores y protección de las operaciones.** El agente oculta los datos sensibles antes de guardar el motivo de un fallo. En la [CLI interactiva](guides/cli-and-api.md), escribe `yes` para confirmar `/resume`. Si se activa otra pausa global de operaciones mientras decides, esa nueva pausa sigue vigente.
 
 - **2026-12-21** 📊 **Mejoras en la interfaz web de análisis y negociación.** Mejoramos los informes de backtest, los gráficos interactivos, la comparación de estrategias, la simulación de operaciones, la gestión de carteras y la configuración. Los gráficos conservan el zoom al cambiar de indicador, la curva de capital abarca todo el período incluso en backtests largos y los datos financieros se muestran con mayor precisión. También corregimos problemas en la gestión de sesiones de chat y en los mensajes de error de la CLI, y redujimos el consumo de recursos al iniciar el backend.
 
-- **2026-12-20** 🎨 **Rediseñamos la página de inicio, la barra lateral y el chat de la versión web.** Escribe tu pregunta en el cuadro central, elige un ejemplo o busca una conversación anterior en la barra lateral plegable. Puedes cambiar de modelo durante el chat sin modificar el predeterminado. Los enlaces respetan el idioma guardado y los gráficos se actualizan al cambiarlo. La zona horaria se sincroniza entre pestañas y las tablas de consumo de tokens de los informes de backtest se leen mejor en el móvil.
-
 <details>
 <summary>Noticias anteriores</summary>
+
+- **2026-12-20** 🎨 **Rediseñamos la página de inicio, la barra lateral y el chat de la versión web.** Escribe tu pregunta en el cuadro central, elige un ejemplo o busca una conversación anterior en la barra lateral plegable. Puedes cambiar de modelo durante el chat sin modificar el predeterminado. Los enlaces respetan el idioma guardado y los gráficos se actualizan al cambiarlo. La zona horaria se sincroniza entre pestañas y las tablas de consumo de tokens de los informes de backtest se leen mejor en el móvil.
 
 - **2026-12-19** 🚀 **[v0.1.21](https://github.com/HKUDS/Vibe-Trading/releases/tag/v0.1.21) — Renovamos el motor de investigación y negociación.** `pip install -U vibe-trading-ai==0.1.21`
   - [La limpieza ha terminado. Volvemos a aceptar PR externos.](CONTRIBUTING.md)

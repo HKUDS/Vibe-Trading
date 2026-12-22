@@ -81,16 +81,20 @@
 </p>
 
 ## 📰 News
+- **2026-12-23** 🔎 **Find a past conversation by what you discussed.** Search message text from the sidebar or press Ctrl+K (⌘K on Mac). Open a match to pick up the research where you left off.
+  - **Charts and reports.** Chat shows verified daily closing prices for the dates you requested. Backtests show how many symbols have data and when the data source changes. In Reports, read the selected Markdown version in place or open its PDF in a new tab.
+  - **Models and paper trading.** The model picker checks the selected configuration. The CLI explains failures such as rate limits without printing the provider’s raw response. Paper fills show the currency next to the execution price.
+
 - **2026-12-22** 🧭 **Follow a backtest in chat and jump straight to the results.** Chat highlights each stage as the engine checks your configuration, runs the simulation and collects results. Stage labels are available in all 11 languages. When the answer has at least three headings, open the table of contents to jump straight to a section such as trading costs or drawdown.
   - **Research workspace.** New illustrations mark empty views in Reports, Compare, Portfolio and Scheduled Research. If you cancel while the model is starting, you can ask another question in the same chat immediately.
   - **Error messages and trading safeguards.** The agent masks sensitive details before saving failure reasons. In the [interactive CLI](guides/cli-and-api.md), type `yes` to confirm `/resume`. If another global trading halt takes effect while you’re deciding, your confirmation leaves it in place.
 
 - **2026-12-21** 📊 **Web UI improvements across research and trading.** Improved backtest reports, interactive charts, strategy comparisons, paper trading, portfolio management and settings. Charts preserve zoom when switching indicators, long backtests show the full equity curve period, and financial data displays with greater precision. Also fixed chat session handling, CLI error reporting and backend startup overhead.
 
-- **2026-12-20** 🎨 **Web redesign — a new home page, sidebar and chat interface.** Start a research question in the centered message box, try a sample prompt, or find a past conversation in the collapsible sidebar. You can switch models mid-chat without changing your default. Direct links respect your saved language, charts update when you switch languages, and your time zone preference stays in sync across tabs. Token usage tables in backtest reports are easier to read on phones.
-
 <details>
 <summary>Earlier news</summary>
+
+- **2026-12-20** 🎨 **Web redesign — a new home page, sidebar and chat interface.** Start a research question in the centered message box, try a sample prompt, or find a past conversation in the collapsible sidebar. You can switch models mid-chat without changing your default. Direct links respect your saved language, charts update when you switch languages, and your time zone preference stays in sync across tabs. Token usage tables in backtest reports are easier to read on phones.
 
 - **2026-12-19** 🚀 **[v0.1.21](https://github.com/HKUDS/Vibe-Trading/releases/tag/v0.1.21) — A rebuilt research and trading engine.** `pip install -U vibe-trading-ai==0.1.21`
   - [The cleanup is complete. External pull requests are welcome again.](CONTRIBUTING.md)
