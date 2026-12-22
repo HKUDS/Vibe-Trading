@@ -74,6 +74,8 @@
 </p>
 
 ## 📰 新闻
+- **2026-12-22** 🧭 **长回答新增目录，聊天中可查看回测进度。** 点击目录即可跳转到对应章节。回测时，聊天窗口会标出当前阶段，包括校验配置、运行回测和汇总结果。模型启动期间取消请求后，可以立即在同一对话中继续提问。Agent 会对报错中的敏感信息脱敏，CLI 的 `/resume` 命令也会在解除全局交易暂停前要求确认。
+
 - **2026-12-21** 📊 **全面优化研究与交易的 Web 界面。** 改进了回测报告、交互式图表、策略对比、模拟交易、持仓管理和设置页面。切换技术指标时，图表会保留当前缩放范围。长周期回测的净值曲线覆盖整个回测区间，财务数据的显示精度也更高。还修复了聊天会话管理和 CLI 错误提示中的问题，降低了后端启动开销。
 
 - **2026-12-20** 🎨 **Web 前端重构，重新设计首页、侧栏和对话界面。** 在首页中央的输入框里直接提问，或选一条研究示例开始。展开侧栏就能搜索历史对话，继续上次的研究。对话中可以随时切换模型，不影响默认设置。直接打开链接时会沿用已保存的语言，图表随语言切换而更新，时区偏好在标签页间同步。手机上也更容易查看回测报告里的用量明细。
@@ -82,10 +84,10 @@
   - [清理期已结束，重新接受外部 PR。](CONTRIBUTING.md)
   - **模拟账户复盘与 IBKR 成交更正** — 对比同一模拟账户的两次[项目复盘](guides/research.md#check-paper-evidence-and-performance)，可以看到这段时间又确认了几个交易日。若历史记录有变，页面会提示变化，并保留两次归档的原始证据。查询 [IBKR 成交](guides/portfolio-and-brokers.md#trading-connectors-fastest-path)时加上 `--include-executions`。比如一笔订单分三次成交，每次都有独立编号。券商更正其中一笔时，结果会列出最新版本和被替换的编号。同一份实盘授权提案即使被同时确认两次，也只会生效一次。
 
-- **2026-12-18** 📈 **Alpha Zoo V2 与 Backtest V2，从因子排名到逐笔成交** — 在 [Alpha Zoo](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio) 选两个因子，给 6 只美股打分，每周只持有排名前两位的股票。[日线回测](guides/research-lab.md#use-the-paper-ledger-for-a-python-stock-strategy)用收盘信号在下一交易日开盘下单。把单笔委托上限设为过去 20 个交易日日均成交量的 5%，再对照目标仓位和模拟成交量，查看成交比例、手续费和滑点。再到 [Research Lab](guides/research-lab.md#train-select-freeze-test) 检查样本外收益，用同一策略开一个模拟账户。
-
 <details>
 <summary>更早的新闻</summary>
+
+- **2026-12-18** 📈 **Alpha Zoo V2 与 Backtest V2，从因子排名到逐笔成交** — 在 [Alpha Zoo](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio) 选两个因子，给 6 只美股打分，每周只持有排名前两位的股票。[日线回测](guides/research-lab.md#use-the-paper-ledger-for-a-python-stock-strategy)用收盘信号在下一交易日开盘下单。把单笔委托上限设为过去 20 个交易日日均成交量的 5%，再对照目标仓位和模拟成交量，查看成交比例、手续费和滑点。再到 [Research Lab](guides/research-lab.md#train-select-freeze-test) 检查样本外收益，用同一策略开一个模拟账户。
 
 - **2026-12-17** 📊 **持仓权重提醒与滑点压力测试** — 把苹果（AAPL）的[权重提醒](guides/portfolio-and-brokers.md#research-a-change-in-portfolio-weight)设为 3 个百分点。持仓占比从 10% 升到 13% 时，打开研究收件箱里的提醒，即可[对比各账户持仓](guides/portfolio-and-brokers.md#compare-independently-funded-accounts)。想知道交易成本会吃掉多少收益，可以在 [Research Lab](guides/research-lab.md#reusable-inputs-and-execution-costs) 用原来的行情把滑点调高 5 个基点，重跑后比较净收益和最大回撤。运行 `vibe-trading connector list --evidence` 可查看[各券商实际返回过的行情](guides/portfolio-and-brokers.md#inspect-a-broker-profile)，不授予下单权限。
 
