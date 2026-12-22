@@ -1185,6 +1185,9 @@
     "projectSummary": "Proje:"
   },
   "reports": {
+    "dataPeriod": "Veri dönemi: {{period}}",
+    "evaluation": "Değerlendirme dönemi {{period}}",
+    "observedPeriod": "Değerlendirilen veriler: {{period}}",
     "preview": "Önizleme",
     "clearFilters": "Filtreleri temizle",
     "invalidDates": "Bitiş tarihi başlangıç tarihinden önce olamaz.",

@@ -1833,6 +1833,8 @@ export type ReportSource = "review" | "research" | "backtest" | "desk" | "portfo
 export type ReportPart = "metrics" | "trades" | "equity" | "positions" | "targets" | "pdf" | "markdown" | "analysis";
 export interface PublishedReport extends RunListItem {
   source: ReportSource;
+  evaluation_start_date?: string;
+  observed_period?: [string, string];
   project_id?: string;
   project_revision?: string;
   study_action?: LabAction;

@@ -1223,6 +1223,9 @@
     "projectSummary": "Proyek:"
   },
   "reports": {
+    "dataPeriod": "Periode data: {{period}}",
+    "evaluation": "Periode evaluasi {{period}}",
+    "observedPeriod": "Data yang dievaluasi: {{period}}",
     "preview": "Pratinjau",
     "clearFilters": "Hapus filter",
     "invalidDates": "Tanggal akhir tidak boleh sebelum tanggal mulai.",

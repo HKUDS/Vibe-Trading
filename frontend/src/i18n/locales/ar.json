@@ -1217,6 +1217,9 @@
     "projectSummary": "المشروع:"
   },
   "reports": {
+    "dataPeriod": "فترة البيانات: {{period}}",
+    "evaluation": "فترة التقييم {{period}}",
+    "observedPeriod": "البيانات المُقيَّمة: {{period}}",
     "preview": "معاينة",
     "clearFilters": "مسح عوامل التصفية",
     "invalidDates": "يجب ألّا يسبق تاريخ الانتهاء تاريخ البدء.",

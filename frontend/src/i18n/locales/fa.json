@@ -1223,6 +1223,9 @@
     "projectSummary": "پروژه:"
   },
   "reports": {
+    "dataPeriod": "دوره داده‌ها: {{period}}",
+    "evaluation": "دوره ارزیابی {{period}}",
+    "observedPeriod": "داده‌های ارزیابی‌شده: {{period}}",
     "preview": "پیش‌نمایش",
     "clearFilters": "پاک کردن فیلترها",
     "invalidDates": "تاریخ پایان نباید پیش از تاریخ شروع باشد.",

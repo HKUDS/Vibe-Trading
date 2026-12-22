@@ -1223,6 +1223,9 @@
     "projectSummary": "Projekt:"
   },
   "reports": {
+    "dataPeriod": "Datenzeitraum: {{period}}",
+    "evaluation": "Auswertungszeitraum {{period}}",
+    "observedPeriod": "Ausgewertete Daten: {{period}}",
     "preview": "Vorschau",
     "clearFilters": "Filter löschen",
     "invalidDates": "Das Enddatum darf nicht vor dem Startdatum liegen.",

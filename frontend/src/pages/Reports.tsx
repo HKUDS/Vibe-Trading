@@ -266,6 +266,8 @@ function ReportRow({ run }: { run: PublishedReport }) {
   const { t, i18n } = useTranslation();
   const timeMode = useBarTimeMode();
   const reportStatus = useReportStatus();
+  const period = (start?: string, end = run.end_date) =>
+    [start, end].map(day => formatBarTime(day || "?", timeMode)).join(" – ");
   const [preview, setPreview] = useState<"pdf" | "markdown">();
   const [part, setPart] = useState(run.parts[0]);
   const [busy, setBusy] = useState(false);
@@ -317,7 +319,9 @@ function ReportRow({ run }: { run: PublishedReport }) {
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           {href ? <Link className="break-all font-mono hover:underline" to={href}>{title}</Link> : <span className="break-all font-mono">{title}</span>}
           {run.codes?.slice(0,6).join(" ")}
-          {(run.start_date || run.end_date) && <span>{formatBarTime(run.start_date || "?", timeMode)} {t("reports.to")} {formatBarTime(run.end_date || "?", timeMode)}</span>}
+          {(run.start_date || run.end_date) && <bdi>{t("reports.dataPeriod", { period: period(run.start_date) })}</bdi>}
+          {run.evaluation_start_date && <bdi>{t("reports.evaluation", { period: period(run.evaluation_start_date) })}</bdi>}
+          {run.observed_period && <bdi>{t("reports.observedPeriod", { period: period(...run.observed_period) })}</bdi>}
         </div>
       </div>
       <div className="flex flex-col items-start gap-2 lg:items-end">

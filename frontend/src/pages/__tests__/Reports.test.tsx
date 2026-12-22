@@ -46,6 +46,17 @@ describe("Reports page", () => {
     return {items, total: items.length, statuses: ["unknown"], errors: []};
   }
 
+  it("distinguishes warmup, evaluation and actual observations", async () => {
+    apiMock.reports.mockResolvedValue(page([{ ...row,
+      start_date: "2024-11-01", evaluation_start_date: "2025-01-01", end_date: "2025-01-05",
+      observed_period: ["2025-01-02", "2025-01-03"],
+    }]));
+    render(<Reports />, { wrapper: MemoryRouter });
+    expect(await screen.findByText("Data period: 2024-11-01 – 2025-01-05")).toBeVisible();
+    expect(screen.getByText("Evaluation window: 2025-01-01 – 2025-01-05")).toBeVisible();
+    expect(screen.getByText("Evaluated observations: 2025-01-02 – 2025-01-03")).toBeVisible();
+  });
+
   it("uses the selected clock for intraday ranges and leaves daily dates intact", async () => {
     setBarTimeMode("exchange");
     apiMock.reports.mockResolvedValue(page([{ ...row,

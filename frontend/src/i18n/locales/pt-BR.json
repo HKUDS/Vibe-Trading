@@ -1223,6 +1223,9 @@
     "projectSummary": "Projeto:"
   },
   "reports": {
+    "dataPeriod": "Período dos dados: {{period}}",
+    "evaluation": "Período avaliado {{period}}",
+    "observedPeriod": "Dados avaliados: {{period}}",
     "preview": "Prévia",
     "clearFilters": "Limpar filtros",
     "invalidDates": "A data final não pode ser anterior à data inicial.",

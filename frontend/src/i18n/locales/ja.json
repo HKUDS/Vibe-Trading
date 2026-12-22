@@ -1217,6 +1217,9 @@
     "projectSummary": "プロジェクト："
   },
   "reports": {
+    "dataPeriod": "データ期間：{{period}}",
+    "evaluation": "評価期間 {{period}}",
+    "observedPeriod": "評価対象データ：{{period}}",
     "preview": "プレビュー",
     "clearFilters": "絞り込みを解除",
     "invalidDates": "終了日は開始日以降にしてください。",

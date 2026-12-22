@@ -1217,6 +1217,9 @@
     "projectSummary": "课题："
   },
   "reports": {
+    "dataPeriod": "数据区间：{{period}}",
+    "evaluation": "评估区间 {{period}}",
+    "observedPeriod": "实际评估数据：{{period}}",
     "preview": "预览",
     "clearFilters": "清除筛选",
     "invalidDates": "结束日期不能早于开始日期。",
