@@ -3013,7 +3013,7 @@ export interface PaperAccount extends PaperSummary {
     gap?: { date: string; reason: "pending" | "invalid" | "excluded" | "nonpositive_base" };
   };
   orders: {id: string; symbol: string; side: string; qty: number; status: string; reason_code?: string}[];
-  fills: {id: string; fill_instant?: string; session_date: string; symbol: string; side: string; qty: number; price: string; fee: string}[];
+  fills: {id: string; currency?: string | null; fill_instant?: string; session_date: string; symbol: string; side: string; qty: number; price: string; fee: string}[];
   events: {id: number; instant: string; code: string; detail: Record<string,unknown>}[];
   versions: {binding_id: string; sha256: string; stored_at_utc: string}[];
 }

@@ -121,6 +121,9 @@ def test_import_into_daily_ledger_is_read_only_and_idempotent(tmp_path):
         assert [tuple(r) for r in db.execute("SELECT qty,fee,hindsight FROM fills")] == [(10, "0.99", 1)]
         assert db.execute("SELECT count(*) FROM orders").fetchone()[0] == 1
         assert db.execute("SELECT isolation_level FROM nav").fetchone()[0] == "legacy"
+        from src.paper.service import _detail
+
+        assert _detail(ledger, aid)["fills"][0]["currency"] == "USD"
         assert not db.execute("SELECT * FROM events WHERE code='legacy_reconciliation'").fetchall()
     assert path.read_bytes() == original
 

@@ -319,7 +319,8 @@ def _detail(ledger, aid):
     account["fills"] = [
         dict(r)
         for r in db.execute(
-            """SELECT f.*,o.symbol,o.side FROM fills f JOIN orders o ON o.id=f.order_id
+            """SELECT f.*,o.symbol,o.side,s.currency FROM fills f JOIN orders o ON o.id=f.order_id
+           LEFT JOIN symbols s ON s.symbol=o.symbol
            WHERE f.account_id=? ORDER BY fill_instant DESC LIMIT 50""",
             (aid,),
         )

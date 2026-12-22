@@ -45,6 +45,14 @@ it("keeps a small cash balance distinct from zero", async () => {
   expect(await screen.findByText("0.00000001")).toBeVisible();
 });
 
+it("labels the fill price in the instrument currency rather than the account currency", async () => {
+  vi.mocked(paperApi.get).mockResolvedValue({ ...account, fills: [
+    { id: "trade", session_date: "2026-01-06", symbol: "0700.HK", side: "buy", qty: 100, price: "512", fee: "2", currency: "HKD" },
+  ] });
+  renderPage();
+  expect(await screen.findByText("512 HKD")).toBeVisible();
+});
+
 function Draft() {
   const location = useLocation();
   return <p>{location.state.paperDraft}</p>;

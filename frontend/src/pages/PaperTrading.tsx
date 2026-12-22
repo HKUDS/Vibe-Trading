@@ -495,7 +495,7 @@ export function PaperTrading() {
                           {t(f.side === "buy" ? "paper.buy" : "paper.sell")}
                         </td>
                         <td>{fmt(f.qty)}</td>
-                        <td>{fmt(f.price)}</td>
+                        <td><bdi>{fmt(f.price)} {f.currency}</bdi></td>
                         <td>{fmt(f.fee)}</td>
                       </tr>
                     ))}
