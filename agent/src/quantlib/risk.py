@@ -543,17 +543,24 @@ def monte_carlo_gbm(
         return over the whole simulation.
 
     Raises:
-        ValueError: If ``s0`` is not positive, ``sigma`` is negative, or any of
+        ValueError: If price, drift, volatility or annualization is non-finite,
+            ``s0`` is not positive, ``sigma`` is negative, or any of
             ``n_steps`` / ``n_paths`` / ``steps_per_year`` is below 1.
     """
-    if s0 <= 0.0:
-        raise ValueError(f"s0 must be > 0, got {s0}")
-    if sigma < 0.0:
-        raise ValueError(f"sigma must be >= 0, got {sigma}")
+    if not math.isfinite(s0) or s0 <= 0.0:
+        raise ValueError(f"s0 must be finite and > 0, got {s0}")
+    if not math.isfinite(mu):
+        raise ValueError(f"mu must be finite, got {mu}")
+    if not math.isfinite(sigma) or sigma < 0.0:
+        raise ValueError(f"sigma must be finite and >= 0, got {sigma}")
     if n_steps < 1 or n_paths < 1:
-        raise ValueError(f"n_steps and n_paths must be >= 1, got {n_steps} and {n_paths}")
-    if steps_per_year < 1:
-        raise ValueError(f"steps_per_year must be >= 1, got {steps_per_year}")
+        raise ValueError(
+            f"n_steps and n_paths must be >= 1, got {n_steps} and {n_paths}"
+        )
+    if not math.isfinite(steps_per_year) or steps_per_year < 1:
+        raise ValueError(
+            f"steps_per_year must be finite and >= 1, got {steps_per_year}"
+        )
 
     dt = 1.0 / steps_per_year
     rng = np.random.default_rng(seed)
@@ -585,18 +592,28 @@ def analyze_mc_results(paths: np.ndarray, confidence: float = 0.95) -> dict:
                 percentiles of the terminal return (linear interpolation).
 
     Raises:
-        ValueError: If ``paths`` is not 2-D with at least two columns, holds a
-            non-positive starting price, or ``confidence`` is outside (0, 1).
+        ValueError: If ``paths`` is not a nonempty 2-D matrix with at least two
+            columns, a starting price is not finite and positive, a terminal
+            return is not finite, or ``confidence`` is outside (0, 1).
     """
     _validate_confidence(confidence)
     matrix = np.asarray(paths, dtype=float)
     if matrix.ndim != 2 or matrix.shape[1] < 2:
-        raise ValueError(f"paths must be 2-D with >= 2 columns, got shape {matrix.shape}")
+        raise ValueError(
+            f"paths must be 2-D with >= 2 columns, got shape {matrix.shape}"
+        )
+    if matrix.shape[0] == 0:
+        raise ValueError("paths must contain at least one path")
     start = matrix[:, 0]
-    if (start <= 0.0).any():
-        raise ValueError("paths column 0 (the starting price) must be strictly positive")
+    if not np.isfinite(start).all() or (start <= 0.0).any():
+        raise ValueError("starting prices must be finite and strictly positive")
 
-    returns = matrix[:, -1] / start - 1.0
+    # The historical tail functions drop non-finite returns, whereas a missing
+    # return counts as a non-loss in the probability below. Never mix samples.
+    with np.errstate(over="ignore"):
+        returns = matrix[:, -1] / start - 1.0
+    if not np.isfinite(returns).all():
+        raise ValueError("terminal returns must be finite")
     return {
         "mean_return": float(np.mean(returns)),
         "median_return": float(np.median(returns)),
