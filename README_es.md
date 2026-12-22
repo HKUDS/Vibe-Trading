@@ -74,9 +74,9 @@
 </p>
 
 ## 📰 Noticias
-- **2026-12-23** 🔎 **Recupera una conversación por lo que hablaste.** Busca en el texto de los mensajes desde la barra lateral o con Ctrl+K (⌘K en Mac). Abre un resultado para retomar el análisis.
-  - **Gráficos e informes.** El chat muestra los precios de cierre diarios verificados del periodo solicitado. Durante el backtest puedes ver cuántos instrumentos ya tienen datos y cuándo cambia la fuente. Lee la versión elegida del informe en Markdown o abre el PDF en otra pestaña.
-  - **Modelos y operaciones simuladas.** El selector comprueba la configuración del modelo. La CLI explica errores como los límites de solicitudes sin mostrar la respuesta original del proveedor. El precio de ejecución de cada operación simulada incluye la moneda.
+- **2026-12-23** 🔎 **Recupera una conversación por lo que hablaste.** Busca en el texto de los mensajes desde la barra lateral o con Ctrl+K (⌘K en Mac). Abre un resultado para retomar el análisis. En una conversación larga, busca tus preguntas y salta al mensaje original.
+  - **Gráficos e informes.** El chat muestra los precios de cierre diarios verificados del periodo solicitado. Durante el backtest puedes ver cuántos instrumentos ya tienen datos y cuándo cambia la fuente. Lee la versión elegida del informe en Markdown o abre el PDF en otra pestaña. Los informes de backtest distinguen el periodo de los datos de entrada, el de evaluación y el que cubre la curva de capital.
+  - **Modelos y operaciones simuladas.** El selector comprueba la configuración del modelo. La CLI explica errores como los límites de solicitudes sin mostrar la respuesta original del proveedor. El precio de ejecución de cada operación simulada incluye la moneda. El historial de la cuenta simulada muestra la caída diaria desde el máximo, ajustada por depósitos y retiradas.
 
 - **2026-12-22** 🧭 **Sigue el backtest en el chat y ve directamente a los resultados.** El chat destaca la fase actual del backtest (validación de la configuración, simulación o recopilación de resultados) en los 11 idiomas disponibles. Si la respuesta tiene al menos tres encabezados, abre el índice para ir a una sección como los costes de negociación o la caída máxima.
   - **Espacio de análisis.** Los informes, la comparación de estrategias, la cartera y los análisis programados tienen ilustraciones propias cuando aún no hay datos. Si cancelas una solicitud mientras se inicia el modelo, puedes volver a preguntar de inmediato en el mismo chat.

@@ -74,9 +74,9 @@
 </p>
 
 ## 📰 Berita
-- **2026-12-23** 🔎 **Temukan percakapan lama dari isi pesan.** Cari lewat bilah sisi atau tekan Ctrl+K (⌘K di Mac). Buka hasilnya untuk melanjutkan riset dari percakapan semula.
-  - **Grafik dan laporan.** Obrolan menampilkan harga penutupan harian yang telah diverifikasi untuk periode yang diminta. Saat backtest berjalan, Anda dapat melihat jumlah instrumen yang datanya sudah tersedia dan kapan sumber data berganti. Baca laporan Markdown versi pilihan Anda langsung di halaman laporan atau buka PDF di tab baru.
-  - **Model dan simulasi perdagangan.** Pemilih model memeriksa konfigurasi yang dipilih. CLI menjelaskan kegagalan seperti batas permintaan tanpa menampilkan respons mentah penyedia. Mata uang tercantum di samping harga eksekusi dalam simulasi perdagangan.
+- **2026-12-23** 🔎 **Temukan percakapan lama dari isi pesan.** Cari lewat bilah sisi atau tekan Ctrl+K (⌘K di Mac). Buka hasilnya untuk melanjutkan riset dari percakapan semula. Dalam percakapan panjang, cari pertanyaan Anda untuk langsung membuka pesan aslinya.
+  - **Grafik dan laporan.** Obrolan menampilkan harga penutupan harian yang telah diverifikasi untuk periode yang diminta. Saat backtest berjalan, Anda dapat melihat jumlah instrumen yang datanya sudah tersedia dan kapan sumber data berganti. Baca laporan Markdown versi pilihan Anda langsung di halaman laporan atau buka PDF di tab baru. Laporan backtest membedakan periode data masukan, periode evaluasi, dan rentang tanggal aktual kurva ekuitas.
+  - **Model dan simulasi perdagangan.** Pemilih model memeriksa konfigurasi yang dipilih. CLI menjelaskan kegagalan seperti batas permintaan tanpa menampilkan respons mentah penyedia. Mata uang tercantum di samping harga eksekusi dalam simulasi perdagangan. Riwayat akun simulasi menampilkan penurunan harian dari puncak setelah memperhitungkan setoran dan penarikan.
 
 - **2026-12-22** 🧭 **Pantau backtest di obrolan dan langsung buka bagian hasil yang Anda perlukan.** Obrolan menyoroti tahap yang sedang berjalan, dari pemeriksaan konfigurasi hingga simulasi dan pengumpulan hasil. Fitur ini tersedia dalam 11 bahasa. Jika jawaban memiliki setidaknya tiga judul bagian, buka daftar isi untuk langsung menuju analisis biaya transaksi atau drawdown maksimum.
   - **Ruang kerja riset.** Halaman laporan, perbandingan strategi, portofolio, dan riset terjadwal kini menampilkan ilustrasi masing-masing saat belum ada data. Jika Anda membatalkan permintaan saat model mulai dimuat, Anda bisa langsung bertanya lagi di obrolan yang sama.

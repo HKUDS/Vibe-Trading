@@ -81,9 +81,9 @@
 </p>
 
 ## 📰 News
-- **2026-12-23** 🔎 **Find a past conversation by what you discussed.** Search message text from the sidebar or press Ctrl+K (⌘K on Mac). Open a match to pick up the research where you left off.
-  - **Charts and reports.** Chat shows verified daily closing prices for the dates you requested. Backtests show how many symbols have data and when the data source changes. In Reports, read the selected Markdown version in place or open its PDF in a new tab.
-  - **Models and paper trading.** The model picker checks the selected configuration. The CLI explains failures such as rate limits without printing the provider’s raw response. Paper fills show the currency next to the execution price.
+- **2026-12-23** 🔎 **Find a past conversation by what you discussed.** Search message text from the sidebar or press Ctrl+K (⌘K on Mac). Open a match to pick up the research where you left off. In a long chat, search your questions and jump to the original message.
+  - **Charts and reports.** Chat shows verified daily closing prices for the dates you requested. Backtests show how many symbols have data and when the data source changes. In Reports, read the selected Markdown version in place or open its PDF in a new tab. Backtest reports distinguish the input dates, the evaluation window and the dates covered by the equity curve.
+  - **Models and paper trading.** The model picker checks the selected configuration. The CLI explains failures such as rate limits without printing the provider’s raw response. Paper fills show the currency next to the execution price. Account history shows daily drawdown adjusted for deposits and withdrawals.
 
 - **2026-12-22** 🧭 **Follow a backtest in chat and jump straight to the results.** Chat highlights each stage as the engine checks your configuration, runs the simulation and collects results. Stage labels are available in all 11 languages. When the answer has at least three headings, open the table of contents to jump straight to a section such as trading costs or drawdown.
   - **Research workspace.** New illustrations mark empty views in Reports, Compare, Portfolio and Scheduled Research. If you cancel while the model is starting, you can ask another question in the same chat immediately.
