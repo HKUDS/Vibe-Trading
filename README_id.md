@@ -74,18 +74,20 @@
 </p>
 
 ## 📰 Berita
-- **2026-12-22** 🧭 **Telusuri jawaban panjang dan pantau backtest di obrolan.** Pilih bagian yang ingin Anda baca dari daftar isi. Saat backtest berjalan, Anda bisa melihat tahap yang sedang berlangsung, mulai dari validasi pengaturan hingga simulasi dan perangkuman hasil. Jika Anda membatalkan permintaan saat model mulai dimuat, Anda bisa langsung bertanya lagi di obrolan yang sama. Agen menyamarkan informasi sensitif dalam pesan kesalahan, dan CLI meminta konfirmasi sebelum `/resume` mencabut penghentian sementara seluruh aktivitas trading.
+- **2026-12-22** 🧭 **Pantau backtest di obrolan dan langsung buka bagian hasil yang Anda perlukan.** Obrolan menyoroti tahap yang sedang berjalan, dari pemeriksaan konfigurasi hingga simulasi dan pengumpulan hasil. Fitur ini tersedia dalam 11 bahasa. Jika jawaban memiliki setidaknya tiga judul bagian, buka daftar isi untuk langsung menuju analisis biaya transaksi atau drawdown maksimum.
+  - **Ruang kerja riset.** Halaman laporan, perbandingan strategi, portofolio, dan riset terjadwal kini menampilkan ilustrasi masing-masing saat belum ada data. Jika Anda membatalkan permintaan saat model mulai dimuat, Anda bisa langsung bertanya lagi di obrolan yang sama.
+  - **Catatan kesalahan dan pengamanan trading.** Agen menyamarkan informasi sensitif sebelum menyimpan alasan kegagalan. Di [CLI interaktif](guides/cli-and-api.md), ketik `yes` untuk mengonfirmasi `/resume`. Jika seluruh aktivitas trading kembali dihentikan selama Anda mempertimbangkan konfirmasi, penghentian terbaru tetap berlaku.
 
 - **2026-12-21** 📊 **Penyempurnaan antarmuka web untuk riset dan trading.** Kami menyempurnakan laporan backtest, grafik interaktif, perbandingan strategi, simulasi trading, pengelolaan portofolio, dan pengaturan. Grafik mempertahankan tingkat zoom saat Anda beralih indikator. Kurva ekuitas mencakup seluruh periode meski backtest berlangsung lama, dan data keuangan ditampilkan dengan lebih presisi. Kami juga memperbaiki masalah pengelolaan sesi obrolan dan pelaporan kesalahan di CLI serta mengurangi beban saat backend dijalankan.
 
 - **2026-12-20** 🎨 **Tampilan baru untuk beranda, bilah samping, dan obrolan di versi web.** Ketik pertanyaan di kolom tengah, pilih contoh, atau cari percakapan lama di bilah samping yang dapat dilipat. Anda bisa mengganti model saat mengobrol tanpa mengubah model bawaan. Tautan mengikuti bahasa yang tersimpan dan grafik diperbarui saat bahasa berubah. Zona waktu tersinkron antar tab dan tabel penggunaan token dalam laporan backtest lebih mudah dibaca di ponsel.
 
+<details>
+<summary>Berita sebelumnya</summary>
+
 - **2026-12-19** 🚀 **[v0.1.21](https://github.com/HKUDS/Vibe-Trading/releases/tag/v0.1.21) — Mesin riset dan perdagangan dibangun ulang.** `pip install -U vibe-trading-ai==0.1.21`
   - [Masa penataan selesai. Kami kembali menerima PR eksternal.](CONTRIBUTING.md)
   - **Tinjauan akun simulasi dan koreksi eksekusi IBKR** — Bandingkan dua [tinjauan proyek](guides/research.md#check-paper-evidence-and-performance) untuk melihat jumlah sesi perdagangan yang dikonfirmasi di antara keduanya. Perubahan riwayat ditandai dan setiap versi menyimpan bukti aslinya. Saat Anda memeriksa [IBKR](guides/portfolio-and-brokers.md#trading-connectors-fastest-path) dengan `--include-executions`, pesanan yang terpenuhi dalam tiga tahap memiliki tiga ID. Koreksi menampilkan revisi terbaru beserta ID yang digantikan. Dua konfirmasi bersamaan untuk usulan perdagangan riil yang sama hanya mengaktifkan satu mandat.
-
-<details>
-<summary>Berita sebelumnya</summary>
 
 - **2026-12-18** 📈 **Alpha Zoo V2 dan Backtest V2, dari peringkat hingga eksekusi** — Pilih dua faktor di [Alpha Zoo](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio) untuk menentukan peringkat enam saham AS setiap minggu dan miliki dua saham teratas. [Simulasi harian](guides/research-lab.md#use-the-paper-ledger-for-a-python-stock-strategy) memakai sinyal penutupan untuk mengirim pesanan pada pembukaan berikutnya. Batasi tiap pesanan hingga 5% dari rata-rata volume harian selama 20 sesi terakhir, lalu bandingkan target posisi dengan hasil eksekusi, biaya dan slippage. Periksa imbal hasil di luar sampel di [Research Lab](guides/research-lab.md#train-select-freeze-test) sebelum membuka akun simulasi dengan strategi yang sama.
 
