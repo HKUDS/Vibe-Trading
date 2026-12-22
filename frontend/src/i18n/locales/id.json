@@ -3066,6 +3066,8 @@
   },
   "toolProgress": {
     "validate": "Memeriksa konfigurasi",
+    "fetch": "Ambil data",
+    "fallback": "Peralihan sumber data",
     "simulate": "Menjalankan mesin",
     "finalize": "Mengumpulkan hasil",
     "closes": "Harga penutupan",

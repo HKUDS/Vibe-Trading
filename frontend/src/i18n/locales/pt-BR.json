@@ -3066,6 +3066,8 @@
   },
   "toolProgress": {
     "validate": "Validando a configuração",
+    "fetch": "Buscar dados",
+    "fallback": "Troca de fonte",
     "simulate": "Executando o motor",
     "finalize": "Coletando resultados",
     "closes": "Preços de fechamento",

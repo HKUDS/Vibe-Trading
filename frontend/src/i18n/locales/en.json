@@ -3066,6 +3066,8 @@
   },
   "toolProgress": {
     "validate": "Checking configuration",
+    "fetch": "Fetch data",
+    "fallback": "Data source switch",
     "simulate": "Running engine",
     "finalize": "Collecting results",
     "closes": "Closing prices",

@@ -3028,6 +3028,8 @@
   },
   "toolProgress": {
     "validate": "Yapılandırma denetleniyor",
+    "fetch": "Veri al",
+    "fallback": "Veri kaynağı değişimi",
     "simulate": "Motor çalışıyor",
     "finalize": "Sonuçlar toplanıyor",
     "closes": "Kapanış fiyatları",

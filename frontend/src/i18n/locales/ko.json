@@ -3066,6 +3066,8 @@
   },
   "toolProgress": {
     "validate": "설정 확인 중",
+    "fetch": "데이터 조회",
+    "fallback": "데이터 출처 변경",
     "simulate": "엔진 실행 중",
     "finalize": "결과 수집 중",
     "closes": "종가",

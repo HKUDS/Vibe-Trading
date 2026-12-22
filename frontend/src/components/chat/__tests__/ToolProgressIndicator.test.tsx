@@ -31,6 +31,12 @@ describe("ToolProgressIndicator", () => {
     const { container, rerender } = render(<ToolProgressIndicator toolCalls={[makeTc({ progress: { stage: "simulate" } })]} />);
     expect(container.querySelector('[aria-current="step"]')).toHaveTextContent("Running engine");
     expect(screen.queryByRole("progressbar")).toBeNull();
+    rerender(<ToolProgressIndicator toolCalls={[makeTc({ progress: { stage: "fetch", current: 1, total: 2, message: "SPY" } })]} />);
+    expect(container.querySelector('[aria-current="step"]')).toHaveTextContent("Fetch data");
+    expect(screen.getByText("SPY")).toBeVisible();
+    rerender(<ToolProgressIndicator toolCalls={[makeTc({ progress: { stage: "fallback", message: "QQQ" } })]} />);
+    expect(container.querySelector('[aria-current="step"]')).toHaveTextContent("Data source switch");
+    expect(screen.getByText("QQQ")).toBeVisible();
     rerender(<ToolProgressIndicator toolCalls={[makeTc({ progress: { stage: "finalize" } })]} />);
     expect(container.querySelector('[aria-current="step"]')).toHaveTextContent("Collecting results");
     rerender(<ToolProgressIndicator toolCalls={[makeTc({ tool: "other", progress: { stage: "validate" } })]} />);

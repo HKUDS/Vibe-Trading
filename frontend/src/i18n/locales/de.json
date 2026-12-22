@@ -3066,6 +3066,8 @@
   },
   "toolProgress": {
     "validate": "Konfiguration prüfen",
+    "fetch": "Daten abrufen",
+    "fallback": "Datenquellenwechsel",
     "simulate": "Simulation läuft",
     "finalize": "Ergebnisse sammeln",
     "closes": "Schlusskurse",

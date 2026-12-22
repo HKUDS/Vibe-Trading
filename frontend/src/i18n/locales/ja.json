@@ -3066,6 +3066,8 @@
   },
   "toolProgress": {
     "validate": "設定を検証中",
+    "fetch": "データ取得",
+    "fallback": "データソースの切り替え",
     "simulate": "エンジンを実行中",
     "finalize": "結果を集計中",
     "closes": "終値",

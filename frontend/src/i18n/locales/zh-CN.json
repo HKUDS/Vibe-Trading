@@ -3066,6 +3066,8 @@
   },
   "toolProgress": {
     "validate": "校验配置",
+    "fetch": "取数",
+    "fallback": "切换数据源",
     "simulate": "运行回测引擎",
     "finalize": "汇总结果",
     "closes": "收盘价",

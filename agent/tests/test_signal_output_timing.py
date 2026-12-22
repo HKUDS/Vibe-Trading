@@ -360,7 +360,8 @@ class SignalEngine:
     dates = pd.date_range("2024-05-01", periods=4)
     frames = {"A": pd.DataFrame({"close": [10, 11, 12, 13]}, index=dates)}
 
-    def check(config, run_dir, roots, factory):
+    def check(config, run_dir, roots, factory, *, writer):
+        assert writer is None
         engine = factory()
         for _ in range(2):
             assert causal_daily_signals(engine, frames)["A"].tolist() == [0.3] * 4
