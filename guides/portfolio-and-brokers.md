@@ -2662,6 +2662,14 @@ real key server-side, then forwards upstream.
 | `TAP_ALPACA_CREDENTIAL` | No | TAP credential name for Alpaca (default `alpaca`) |
 | `TAP_APPROVAL_TIMEOUT` | No | Seconds to wait for a human decision (default `300`) |
 
+`TAP_PROXY_URL` must use `https://`. Plain `http://` is accepted only for
+`localhost`, `127.0.0.1` and `[::1]`; any other value stops TAP requests instead
+of falling back to the direct broker path. Set these in `~/.vibe-trading/.env`,
+`agent/.env` or the process environment. TAP's own lookup skips a `.env` in the
+working directory, but the app's startup loader still reads that file when
+neither of the other two exists, so do not run Vibe-Trading from a folder you do
+not trust.
+
 Approve or deny writes in your TAP channel. A confirmed denial records a
 rejection and releases the pending live order only after the audit is saved.
 The gate checks the Alpaca credential route before reading open orders,

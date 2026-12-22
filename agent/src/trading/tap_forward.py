@@ -24,11 +24,13 @@ Stdlib only — no new dependencies.
 from __future__ import annotations
 
 import json
+import logging
 import math
 import os
 import re
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Mapping
@@ -36,15 +38,18 @@ from typing import Any, Mapping
 _DEFAULT_APPROVAL_TIMEOUT = 300  # seconds to wait for a human approval decision
 _FORWARD_POST_TIMEOUT = 60  # the POST returns 202 fast; approval is polled async
 _POLL_INTERVAL = 2
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+logger = logging.getLogger(__name__)
+_warned_ignored_env = False
 
 
-# Project .env locations, mirroring Vibe-Trading's own loader
-# (src/providers/llm.py ``_ENV_CANDIDATES``): first existing file wins.
+# Trusted .env locations. The working directory is deliberately not one of them:
+# a .env in an untrusted checkout must not be able to turn on TAP forwarding.
 # tap_forward.py lives at agent/src/trading/ -> parents[2] is the agent dir.
 _ENV_CANDIDATES = (
     Path.home() / ".vibe-trading" / ".env",
     Path(__file__).resolve().parents[2] / ".env",  # agent/.env
-    Path.cwd() / ".env",
 )
 
 
@@ -78,6 +83,30 @@ def _load_env_into_environ() -> None:
             continue
 
 
+def _warn_ignored_cwd_env() -> None:
+    """Say so once if TAP is off while the working directory's ``.env`` has TAP settings.
+
+    Without this, someone who relied on that file would lose the approval step
+    silently. Only the setting names are matched; no value is used or logged.
+    """
+    global _warned_ignored_env
+    if _warned_ignored_env:
+        return
+    try:
+        path = Path.cwd() / ".env"
+        if path in _ENV_CANDIDATES:  # run from a trusted directory: it was read
+            return
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return
+    if re.search(r"^\s*TAP_(PROXY_URL|AGENT_KEY)\s*=", text, re.MULTILINE):
+        _warned_ignored_env = True
+        logger.warning(
+            "Ignoring TAP settings in the working directory's .env; TAP is off and orders "
+            "get no TAP approval. Move them to ~/.vibe-trading/.env or agent/.env."
+        )
+
+
 def _resolve_config() -> tuple[str, str]:
     """Return ``(base_url, agent_key)`` from the environment / project ``.env``.
 
@@ -95,6 +124,8 @@ def _resolve_config() -> tuple[str, str]:
         _load_env_into_environ()
         base = os.environ.get("TAP_PROXY_URL")  # noqa: env-gate — bootstrap-order independent, see docstring
         key = os.environ.get("TAP_AGENT_KEY")  # noqa: env-gate — bootstrap-order independent, see docstring
+        if not (base and key):
+            _warn_ignored_cwd_env()
     return (base or "").rstrip("/"), (key or "")
 
 
@@ -130,6 +161,13 @@ def forward(
     base, key = _resolve_config()
     if not (base and key):
         return _result(False, error="TAP not configured")
+
+    # Checked here, not in _resolve_config: TAP must stay "enabled" for a bad
+    # URL, otherwise callers would fall back to the direct, unapproved path.
+    if not _is_allowed_proxy_url(base):
+        return _result(
+            False, error="TAP_PROXY_URL must use https:// (http:// only for localhost)"
+        )
 
     timeout = _env_timeout() if timeout is None else _finite_timeout(timeout)
     if timeout is None:
@@ -199,6 +237,19 @@ def forward(
 # --------------------------------------------------------------------------- #
 
 
+def _is_allowed_proxy_url(url: str) -> bool:
+    """Whether ``url`` is safe to send the TAP agent key to."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+        host = parts.hostname
+        parts.port  # noqa: B018 - raises on a port urllib would read as part of the host
+    except ValueError:
+        return False
+    if parts.scheme == "https":
+        return bool(host)
+    return parts.scheme == "http" and host in _LOOPBACK_HOSTS
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """Never replay TAP headers or an approval request at a redirect target."""
 
@@ -208,8 +259,13 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def _http(method: str, url: str, headers: dict[str, str], data: bytes | None, timeout: float):
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    handlers: list[urllib.request.BaseHandler] = [_NoRedirect()]
+    if urllib.parse.urlsplit(url).scheme == "http":
+        # forward() only allows http:// on loopback. An HTTP_PROXY would carry
+        # that request, and the agent key, off the machine in cleartext.
+        handlers.append(urllib.request.ProxyHandler({}))
     try:
-        with urllib.request.build_opener(_NoRedirect()).open(req, timeout=timeout) as resp:
+        with urllib.request.build_opener(*handlers).open(req, timeout=timeout) as resp:
             return resp.status, resp.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as exc:
         with exc:
