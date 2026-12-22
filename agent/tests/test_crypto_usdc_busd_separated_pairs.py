@@ -29,6 +29,41 @@ def test_separated_usdc_busd_pairs_use_the_crypto_source_chain(code: str) -> Non
     assert detect_source(code) == "okx"
 
 
+@pytest.mark.parametrize("quote", ["USDC", "BUSD"])
+def test_correlation_rejects_two_spellings_before_fetch(
+    quote: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from backtest import correlation
+
+    monkeypatch.setattr(
+        correlation, "_fetch_price_series", lambda *_: pytest.fail("unexpected fetch")
+    )
+    with pytest.raises(ValueError, match="distinct assets"):
+        correlation.compute_correlation_analysis([f"BTC/{quote}", f"BTC-{quote}"])
+
+
+def test_correlation_keeps_slash_label_for_okx_cache_hit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import pandas as pd
+    from backtest.correlation import compute_correlation_analysis
+    from backtest.loaders import okx, registry
+
+    bars = pd.DataFrame(
+        {"close": [100.0, 110.0, 99.0]}, index=pd.date_range("2026-01-01", periods=3)
+    )
+    monkeypatch.setattr(registry, "get_source_order_override", lambda _: ["okx"])
+    monkeypatch.setattr(okx.DataLoader, "is_available", lambda self: True)
+    monkeypatch.setattr(okx, "_okx_session", lambda: None)
+    monkeypatch.setattr(okx, "cached_loader_fetch", lambda **kwargs: bars.copy())
+
+    report = compute_correlation_analysis(["BTC/USDC", "BTC-USDT"])
+
+    assert report["coverage"]["missing"] == []
+    assert report["coverage"]["diagnostics"]["BTC/USDC"]["symbol"] == "BTC-USDC"
+    assert report["correlation"]["labels"] == ["BTC-USDT", "BTC/USDC"]
+
+
 @pytest.mark.parametrize(
     ("code", "market"),
     [
