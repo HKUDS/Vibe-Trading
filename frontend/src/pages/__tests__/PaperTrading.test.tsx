@@ -556,3 +556,17 @@ test("keeps the project and hypothesis for explicit linking after creation", asy
   expect(paperApi.write).toHaveBeenCalledTimes(1);
   expect(vi.mocked(paperApi.write).mock.calls[0][0]).not.toHaveProperty("project");
 });
+
+test("shows the funded drawdown for each date and keeps missing values distinct from zero", async () => {
+  const point = { cash_base: "100", provisional: 0, hindsight: 0, isolation_level: "builtin" };
+  vi.mocked(paperApi.get).mockResolvedValue({
+    ...account,
+    nav: ["01", "02", "03"].map(day => ({ ...point, date: "2026-12-" + day, nav_base: "100" })),
+    drawdowns: { "2026-12-02": 0, "2026-12-03": -0.25 },
+  });
+  renderPage();
+  fireEvent.click(await screen.findByText("paper.history"));
+  for (const [day, value] of [["01", "—"], ["02", "0%"], ["03", "-25%"]]) {
+    expect(screen.getByText("2026-12-" + day).closest("p")).toHaveTextContent("runDashboard.seriesDrawdown " + value);
+  }
+});

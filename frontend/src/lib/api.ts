@@ -3005,7 +3005,7 @@ export interface PaperAccount extends PaperSummary {
   };
   comparison?:Comparison|null;
   fx_orders?:{id:string;from_ccy:string;to_ccy:string;from_amount:string;to_amount:string|null;status:string}[];
-  cash: Record<string, string>; positions: PaperPosition[]; nav: PaperPoint[];
+  cash: Record<string, string>; positions: PaperPosition[]; nav: PaperPoint[]; drawdowns?: Record<string, number>;
   report: {
     periods?: ReturnPeriod[];
     total_return: number | null;
