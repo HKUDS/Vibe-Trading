@@ -1,6 +1,6 @@
 import { ResearchObject } from "@/components/ui/ResearchObject";
 import i18n from '@/i18n';
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { GitCompare, ArrowLeftRight } from "lucide-react";
@@ -60,14 +60,32 @@ function diffStr(a: unknown, b: unknown, type: "pct" | "num" | "int" | "days"): 
 
 function truncatePrompt(prompt: string | undefined, maxLen = 40): string {
   if (!prompt) return "";
-  const trimmed = prompt.replace(/\n/g, " ").trim();
+  // Match the whitespace that native options collapse before comparing labels.
+  const trimmed = prompt.replace(/[ \t\n\f\r]+/g, " ").trim();
   return trimmed.length > maxLen ? trimmed.slice(0, maxLen) + "\u2026" : trimmed;
 }
 
-function runLabel(r: RunListItem): string {
-  const summary = truncatePrompt(r.prompt);
-  if (summary) return summary;
-  return r.run_id;
+function runOptions(runs: RunListItem[]) {
+  const labels = runs.map(r => truncatePrompt(r.prompt) || r.run_id);
+  // Reserve even the later prompts, which may already look like "[abc123] Alpha".
+  const reserved = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const label of labels) {
+    if (reserved.has(label)) duplicates.add(label);
+    reserved.add(label);
+  }
+  return runs.map(({ run_id, status }, i) => {
+    const base = labels[i];
+    let label = base;
+    if (duplicates.has(base)) {
+      // Run IDs begin with a timestamp. Keep the random suffix visible at narrow widths.
+      const tag = run_id.slice(-6);
+      label = `[${tag}] ${base}`;
+      for (let n = 2; reserved.has(label); n++) label = `[${tag}-${n}] ${base}`;
+      reserved.add(label);
+    }
+    return <option key={run_id} value={run_id}>{label} ({status})</option>;
+  });
 }
 
 const METRICS: MetricDef[] = [
@@ -257,6 +275,11 @@ export function Compare() {
 
   const leftRun = runs.find((r) => r.run_id === leftId);
   const rightRun = runs.find((r) => r.run_id === rightId);
+  const options = useMemo(() => runOptions(runs), [runs]);
+  // ECharts uses series names as legend keys. Its shorter labels can collide
+  // even when the two dropdown options are distinct.
+  const leftLabel = truncatePrompt(leftRun?.prompt, 20) || t("compare.baseline");
+  const rightLabel = truncatePrompt(rightRun?.prompt, 20) || t("compare.compare");
   const loading = leftLoading || rightLoading;
   const hasData = Boolean(leftData || rightData);
 
@@ -272,7 +295,7 @@ export function Compare() {
           <label className="text-xs text-muted-foreground block mb-1">{i18n.t("compare.baseline")}</label>
           <select value={leftId} onChange={(e) => setLeftId(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-border/60 bg-background text-sm focus:outline-none focus:ring-2 focus:ring-primary/30" title={leftRun?.prompt || leftId}>
             <option value="">{i18n.t("compare.select")}</option>
-            {runs.map((r) => <option key={r.run_id} value={r.run_id}>{runLabel(r)} ({r.status})</option>)}
+            {options}
           </select>
         </div>
         <button
@@ -288,7 +311,7 @@ export function Compare() {
           <label className="text-xs text-muted-foreground block mb-1">{i18n.t("compare.compare")}</label>
           <select value={rightId} onChange={(e) => setRightId(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-border/60 bg-background text-sm focus:outline-none focus:ring-2 focus:ring-primary/30" title={rightRun?.prompt || rightId}>
             <option value="">{i18n.t("compare.select")}</option>
-            {runs.map((r) => <option key={r.run_id} value={r.run_id}>{runLabel(r)} ({r.status})</option>)}
+            {options}
           </select>
         </div>
       </div>
@@ -335,8 +358,8 @@ export function Compare() {
           <EquityChartOverlay
             leftCurve={leftCurve}
             rightCurve={rightCurve}
-            leftLabel={leftRun ? truncatePrompt(leftRun.prompt, 20) || t("compare.baseline") : t("compare.baseline")}
-            rightLabel={rightRun ? truncatePrompt(rightRun.prompt, 20) || t("compare.compare") : t("compare.compare")}
+            leftLabel={leftLabel === rightLabel ? t("compare.baseline") : leftLabel}
+            rightLabel={leftLabel === rightLabel ? t("compare.compare") : rightLabel}
             rebase={rebase}
           />
         </div>

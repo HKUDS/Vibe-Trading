@@ -275,6 +275,8 @@ vibe-trading alpha bench --zoo gtja191 --universe csi300 --period 2018-2025 --to
 
 Open **Run Detail** to compare the crossover with buy-and-hold, inspect the trades behind a drawdown and check the data source on the run card. In **Strategy Comparison**, drawdown is shown as a signed loss: a run at −10% fares better on this metric than one at −30%.
 
+When shortened prompts match, **Strategy Comparison** puts the last six characters of each run ID first in the dropdowns and adds a number if needed. The chart uses shorter labels. If those match, the legend identifies the curves as **Baseline** and **Compare**.
+
 In backtests with `allow_nonpositive_prices: true`, a separately loaded benchmark uses the same price policy as the strategy. Local benchmark data still comes only from the configured local source.
 
 ### Portfolio drawdown periods
