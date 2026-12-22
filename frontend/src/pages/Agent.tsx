@@ -15,7 +15,7 @@ import { useSessionsStore } from "@/stores/sessions";
 import { BackgroundTasks } from "@/components/chat/BackgroundTasks";
 import { useSSE } from "@/hooks/useSSE";
 import { useLlmUsageCounter } from "@/hooks/useLlmUsageCounter";
-import { ApiError, AUTH_REQUIRED_MESSAGE, api, isAuthRequiredError, isQueuedMessage, type GoalSnapshot, type MandateProposal, type MandateCommitted, type ScheduledResearchProposal, type LiveAction, type LiveHalted, type ModelChoice, type LLMSettings, type SessionModelSelection } from "@/lib/api";
+import { ApiError, AUTH_REQUIRED_MESSAGE, api, isAuthRequiredError, isQueuedMessage, type GoalSnapshot, type MandateProposal, type MandateCommitted, type ScheduledResearchProposal, type LiveAction, type LiveHalted, type ModelChoice, type LLMSettings, type LLMReadiness, type SessionModelSelection } from "@/lib/api";
 import {
   addQueuedInput,
   applyThreadEvent,
@@ -659,6 +659,26 @@ export function Agent() {
   }, [loadSessionMessages]);
 
   const [draftModel, setDraftModel] = useState<ModelChoice>();
+  const currentSelection = sessionModel?.session_id === sessionId ? sessionModel : null;
+  const override = sessionId ? (currentSelection?.source === "session" ? currentSelection : null) : draftModel ?? null;
+  const [readiness, setReadiness] = useState<LLMReadiness | null>(null);
+  const [checkingModel, setCheckingModel] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    setCheckingModel(true);
+    async function check() {
+      try {
+        const result = await api.getLLMReadiness(override, controller.signal);
+        if (!controller.signal.aborted) setReadiness(result);
+      } catch {
+        if (!controller.signal.aborted) setReadiness(null);
+      } finally {
+        if (!controller.signal.aborted) setCheckingModel(false);
+      }
+    }
+    void check();
+    return () => controller.abort();
+  }, [override, sessionId]);
   useEffect(() => { if (sessionId) setDraftModel(undefined); }, [sessionId]);
   const changeSessionModel = async (selection: ModelChoice) => {
     if (!sessionId) return setDraftModel(selection);
@@ -1685,7 +1705,9 @@ export function Agent() {
         runtimeProvider={visibleRuntimeIdentity.provider}
         runtimeModel={visibleRuntimeIdentity.model}
         runtimeReasoningEffort={visibleRuntimeIdentity.reasoningEffort}
-        sessionModel={sessionModel?.session_id === sessionId ? sessionModel : null}
+        sessionModel={currentSelection}
+        readiness={readiness}
+        checking={checkingModel}
         onSelectionChange={changeSessionModel}
         onClearSelection={clearSessionModel}
       />;
