@@ -1,3 +1,4 @@
+import { AnswerReader } from "./AnswerReader";
 import { useCopyText } from "@/lib/clipboard";
 import i18n from '@/i18n';
 import { Component, lazy, memo, Suspense, type ReactNode } from "react";
@@ -221,7 +222,7 @@ export const MessageBubble = memo(function MessageBubble({ msg, onRetry }: Props
         <AgentAvatar />
         <div className="flex-1 min-w-0 space-y-1.5">
           <CopyButton text={msg.content} />
-          <MarkdownContent content={msg.content} />
+          <AnswerReader><MarkdownContent content={msg.content} /></AnswerReader>
           {msg.elapsed_ms != null && (
             <div className="mt-1 flex items-center gap-2 text-[10px] text-muted-foreground/55">
               <span className="inline-flex items-center gap-1 tabular-nums" title={i18n.t("messageBubble.elapsedTime")}>

@@ -93,8 +93,18 @@ export interface AgentMessage {
   images?: Array<{ path: string; mime_type?: string; alt?: string; download_url?: string }>;
 }
 
+export interface ObservedPrices {
+  symbol: string;
+  source: string;
+  currency: string | null;
+  start: string;
+  end: string;
+  closes: number[];
+}
+
 /** Tool call tracking entry */
 export interface ToolCallEntry {
+  prices?: ObservedPrices[];
   id: string;
   tool: string;
   arguments: Record<string, string>;

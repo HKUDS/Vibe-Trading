@@ -1223,6 +1223,10 @@
     "projectSummary": "Projekt:"
   },
   "reports": {
+    "dataPeriod": "Datenzeitraum: {{period}}",
+    "evaluation": "Auswertungszeitraum {{period}}",
+    "observedPeriod": "Ausgewertete Daten: {{period}}",
+    "preview": "Vorschau",
     "clearFilters": "Filter löschen",
     "invalidDates": "Das Enddatum darf nicht vor dem Startdatum liegen.",
     "review": "Archivierte Auswertung",
@@ -3064,6 +3068,12 @@
     "somethingWrong": "Etwas ist schiefgelaufen. Lade die Seite neu, um fortzufahren."
   },
   "toolProgress": {
+    "validate": "Konfiguration prüfen",
+    "fetch": "Daten abrufen",
+    "fallback": "Datenquellenwechsel",
+    "simulate": "Simulation läuft",
+    "finalize": "Ergebnisse sammeln",
+    "closes": "Schlusskurse",
     "step": "Schritt {{step}} · {{tool}}",
     "toolsRunning": "Bearbeitet {{count}} Dinge gleichzeitig",
     "toolsCompleted": "{{count}} Schritte abgeschlossen",
@@ -4286,6 +4296,9 @@
     "title": "Marktüberblick"
   },
   "turn": {
+    "jumpToPrompt": "Zu einer Frage springen",
+    "findQuestion": "Frage suchen",
+    "noQuestions": "Keine passenden Fragen",
     "followUp": "Eine Anschlussfrage stellen…",
     "backtestFollowUp": "Zum Backtest fragen…"
   },

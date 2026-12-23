@@ -33,7 +33,7 @@ function Palette({ open, onClose }: { open: boolean; onClose: () => void }) {
   const panel = useRef<HTMLDivElement>(null);
   useDialogFocus(open, panel, onClose);
   const streamingSessionId = useAgentStore(state => state.streamingSessionId);
-  const matches = useSessionSearch(query);
+  const { results: matches, failed, loading } = useSessionSearch(query);
   const term = query.trim().toLocaleLowerCase();
   const pages = [
     { id: "new", icon: SquarePen, label: t("layout.newChat"), to: "/agent" },
@@ -107,7 +107,7 @@ function Palette({ open, onClose }: { open: boolean; onClose: () => void }) {
         </div>
       </div>
       <div role="status" className="shrink-0 border-t px-5 py-3 text-xs text-muted-foreground">
-        {count === 0 ? t("shell.noResults") :
+        {failed ? t("shell.searchFailed") : loading ? t("shell.searching") : count === 0 ? t("shell.noResults") :
           t("shell.paletteHint").split(/(↑|↓|Enter|Esc)/).map((part, i) =>
             /^(↑|↓|Enter|Esc)$/.test(part) ? <kbd key={i} dir="ltr">{part}</kbd> : part)}
       </div>

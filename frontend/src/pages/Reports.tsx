@@ -1,7 +1,8 @@
+import { ResearchObject } from "@/components/ui/ResearchObject";
 import { formatBarTime, useBarTimeMode } from "@/lib/barTime";
 import { useReportStatus } from "@/lib/runReports";
 import { LinkResearch } from "@/components/projects/LinkResearch";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate } from "react-router";
 import {
@@ -20,6 +21,7 @@ import { api, type PublishedReport, type ReportPart, type ReportPage, type Repor
 import { formatMetricVal } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
 
+const ReportPreview = lazy(() => import("./ReportPreview"));
 const PAGE = 30;
 const sources = ["", "backtest", "research", "review", "desk", "portfolio", "agent"] as const;
 const extension: Record<ReportPart, string> = {
@@ -239,7 +241,7 @@ export function Reports() {
 
         {!loading && !error && page && !page.items.length && !page.errors.length ? (
           <section className="rounded-md border border-dashed p-8 text-center">
-            <FileText className="mx-auto h-8 w-8 text-muted-foreground" />
+            {empty ? <ResearchObject shape="document" /> : <FileText className="mx-auto h-8 w-8 text-muted-foreground" />}
             <h2 className="mt-3 font-medium">{empty ? t("reports.emptyTitle") : t("reports.noMatchesTitle")}</h2>
             <p className="mt-1 text-sm text-muted-foreground">
               {empty ? t("reports.emptyBody") : t("reports.noMatchesBody")}
@@ -264,6 +266,9 @@ function ReportRow({ run }: { run: PublishedReport }) {
   const { t, i18n } = useTranslation();
   const timeMode = useBarTimeMode();
   const reportStatus = useReportStatus();
+  const period = (start?: string, end = run.end_date) =>
+    [start, end].map(day => formatBarTime(day || "?", timeMode)).join(" – ");
+  const [preview, setPreview] = useState<"pdf" | "markdown">();
   const [part, setPart] = useState(run.parts[0]);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -314,7 +319,9 @@ function ReportRow({ run }: { run: PublishedReport }) {
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           {href ? <Link className="break-all font-mono hover:underline" to={href}>{title}</Link> : <span className="break-all font-mono">{title}</span>}
           {run.codes?.slice(0,6).join(" ")}
-          {(run.start_date || run.end_date) && <span>{formatBarTime(run.start_date || "?", timeMode)} {t("reports.to")} {formatBarTime(run.end_date || "?", timeMode)}</span>}
+          {(run.start_date || run.end_date) && <bdi>{t("reports.dataPeriod", { period: period(run.start_date) })}</bdi>}
+          {run.evaluation_start_date && <bdi>{t("reports.evaluation", { period: period(run.evaluation_start_date) })}</bdi>}
+          {run.observed_period && <bdi>{t("reports.observedPeriod", { period: period(...run.observed_period) })}</bdi>}
         </div>
       </div>
       <div className="flex flex-col items-start gap-2 lg:items-end">
@@ -326,6 +333,11 @@ function ReportRow({ run }: { run: PublishedReport }) {
           {backtest && !run.variant && success && <LinkResearch evidence={{run_id:run.run_id,report_sha256:pinned}} />}
           {backtest && !run.variant && <Link className="inline-flex items-center gap-1 hover:underline" to="/compare"><GitCompare className="size-3.5" />{t("reports.compare")}</Link>}
           {href && <Link className="inline-flex items-center gap-1 font-medium text-primary hover:underline" to={href}>{t("reports.fullReport")}<ArrowRight className="size-3.5" /></Link>}
+          {(part === "pdf" || part === "markdown") && <button type="button" className="underline"
+            onClick={() => setPreview(part)}>{t("reports.preview")}</button>}
+          {preview && <Suspense fallback={<progress />}>
+            <ReportPreview key={preview} run={run} part={preview} close={() => setPreview(undefined)} />
+          </Suspense>}
           {part && <div className="flex items-center rounded-md border bg-card">
             <select value={part} disabled={busy} aria-label={t("reports.export")} className="max-w-40 bg-transparent px-2 py-2" onChange={(e) => setPart(e.target.value as ReportPart)}>
               {run.parts.map((key) => <option key={key} value={key}>{t(`reports.${key}`)}</option>)}

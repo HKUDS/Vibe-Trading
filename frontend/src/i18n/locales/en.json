@@ -1223,6 +1223,10 @@
     "projectSummary": "Project:"
   },
   "reports": {
+    "dataPeriod": "Data period: {{period}}",
+    "evaluation": "Evaluation window: {{period}}",
+    "observedPeriod": "Evaluated observations: {{period}}",
+    "preview": "Preview",
     "clearFilters": "Clear filters",
     "invalidDates": "Choose an end date on or after the start date.",
     "review": "Filed review",
@@ -3064,6 +3068,12 @@
     "somethingWrong": "Something went wrong. Reload the page to continue."
   },
   "toolProgress": {
+    "validate": "Checking configuration",
+    "fetch": "Fetch data",
+    "fallback": "Data source switch",
+    "simulate": "Running engine",
+    "finalize": "Collecting results",
+    "closes": "Closing prices",
     "step": "Step {{step}} · {{tool}}",
     "toolsRunning": "Working on {{count}} things at once",
     "toolsCompleted": "Finished {{count}} steps",
@@ -4286,6 +4296,9 @@
     "title": "Market pulse"
   },
   "turn": {
+    "jumpToPrompt": "Jump to a question",
+    "findQuestion": "Find a question",
+    "noQuestions": "No matching questions",
     "followUp": "Ask a follow-up question…",
     "backtestFollowUp": "Ask about this backtest…"
   },

@@ -47,7 +47,7 @@ vibe-trading provider list    # shared provider catalog as JSON (no credentials)
 | `/playbook` | Scheduled research templates (list / run / schedule) |
 | `/connector` | Trading connector profiles (status / start / halt) |
 | `/halt` | Kill switch — halt ALL live trading now |
-| `/resume` | Clear the kill switch (re-enable live trading) |
+| `/resume` | Clear the global kill switch after typing `yes` to re-enable live trading. To reopen a conversation, use `vibe-trading resume <session-id>` in your shell. |
 | `/data` | Data partner settings |
 | `/quit` | Exit (also: q, exit, :q) |
 
@@ -470,6 +470,8 @@ vibe-trading serve --port 8899
 | `GET` | `/runs/{run_id}/positions/sectors` | Sector classification for the selected holdings |
 | `GET` | `/runs/{run_id}/pine` | Multi-platform indicator export |
 | `POST` | `/sessions` | Create session |
+| `POST` | `/api/sessions/search` | Search indexed messages with `{"q":"valuation","limit":20}`. Returns session IDs and titles only. The query is limited to 500 characters and the result count to 50. |
+| `GET` | `/api/system/llm-readiness` | Check model configuration without sending a prompt. Omit both parameters for the server default or pass `provider` and `model` for a conversation override. |
 | `POST` | `/sessions/{id}/messages` | Send message |
 | `GET` | `/sessions/{id}/background` | List active tasks in this session without arguments or results |
 | `POST` | `/sessions/{id}/background/{task_id}/cancel` | Stop waiting for one task |

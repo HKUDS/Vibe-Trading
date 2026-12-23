@@ -73,6 +73,11 @@ class JournalReturns:
         period.update(twr=float(self._wealth - 1), max_drawdown=float(self._drawdown))
         return None if len(self._periods) > 1 else period["twr"]
 
+    @property
+    def current_drawdown(self) -> float:
+        """Return the drawdown from the high in the current funded period."""
+        return float(self._wealth / self._peak - 1)
+
     def summary(self, *, include_periods=False):
         """Expose the full chain or the independently measurable intervals.
 

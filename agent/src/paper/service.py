@@ -171,7 +171,7 @@ def _closing_series(db, aid, flows, base, *, page=None):
     return [rows[day] for day in sorted(rows, reverse=page is not None)]
 
 
-def _performance(rows, flows):
+def _performance(rows, flows, *, drawdowns=None):
     from src.portfolio.journal_returns import JournalReturns
 
     returns = JournalReturns()
@@ -180,13 +180,15 @@ def _performance(rows, flows):
     for row in rows:
         if row["hindsight"] and previous is None:
             continue
-        reason = row.get("gap")
+        reason = row.get("gap") or ("pending" if row.get("provisional") else None)
         if row["hindsight"]:
             reason = "excluded"
         if not reason and previous is not None:
             previous += decimal(flows.get(row["date"], 0))
             try:
                 returns.append(row["date"], previous, Decimal(row["nav_base"]))
+                if previous and drawdowns is not None:
+                    drawdowns[row["date"]] = returns.current_drawdown
             except ValueError:
                 reason = "nonpositive_base"
             count += 1
@@ -319,7 +321,8 @@ def _detail(ledger, aid):
     account["fills"] = [
         dict(r)
         for r in db.execute(
-            """SELECT f.*,o.symbol,o.side FROM fills f JOIN orders o ON o.id=f.order_id
+            """SELECT f.*,o.symbol,o.side,s.currency FROM fills f JOIN orders o ON o.id=f.order_id
+           LEFT JOIN symbols s ON s.symbol=o.symbol
            WHERE f.account_id=? ORDER BY fill_instant DESC LIMIT 50""",
             (aid,),
         )
@@ -344,8 +347,12 @@ def _detail(ledger, aid):
             account["daily"] = json.loads(daily[0])
     flows = applied_flows(db, aid)
     nav = _closing_series(db, aid, flows, account["base_currency"])
-    account["report"] = _performance(nav, flows)
+    # History pages cannot infer the peak before their first observation.
+    # Keep NAV rows identical across views and expose the full-run calculation separately.
+    drawdowns = {}
+    account["report"] = _performance(nav, flows, drawdowns=drawdowns)
     account["nav"] = nav[-250:]
+    account["drawdowns"] = {r["date"]: drawdowns[r["date"]] for r in account["nav"] if r["date"] in drawdowns}
     return account
 
 

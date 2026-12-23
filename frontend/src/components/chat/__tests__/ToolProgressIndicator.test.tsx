@@ -27,6 +27,23 @@ function makeTc(overrides: Partial<ToolCallEntry> = {}): ToolCallEntry {
 }
 
 describe("ToolProgressIndicator", () => {
+  it("marks only the stage actually reported by the backtest engine", () => {
+    const { container, rerender } = render(<ToolProgressIndicator toolCalls={[makeTc({ progress: { stage: "simulate" } })]} />);
+    expect(container.querySelector('[aria-current="step"]')).toHaveTextContent("Running engine");
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    rerender(<ToolProgressIndicator toolCalls={[makeTc({ progress: { stage: "fetch", current: 1, total: 2, message: "SPY" } })]} />);
+    expect(container.querySelector('[aria-current="step"]')).toHaveTextContent("Fetch data");
+    expect(screen.getByText("SPY")).toBeVisible();
+    rerender(<ToolProgressIndicator toolCalls={[makeTc({ progress: { stage: "fallback", message: "QQQ" } })]} />);
+    expect(container.querySelector('[aria-current="step"]')).toHaveTextContent("Data source switch");
+    expect(screen.getByText("QQQ")).toBeVisible();
+    rerender(<ToolProgressIndicator toolCalls={[makeTc({ progress: { stage: "finalize" } })]} />);
+    expect(container.querySelector('[aria-current="step"]')).toHaveTextContent("Collecting results");
+    rerender(<ToolProgressIndicator toolCalls={[makeTc({ tool: "other", progress: { stage: "validate" } })]} />);
+    expect(container.querySelector('[aria-current="step"]')).toBeNull();
+    expect(screen.getByText("validate")).toBeVisible();
+  });
+
   it("keeps completed tools visible for the remainder of the attempt", () => {
     const tcs = [makeTc({ status: "ok" }), makeTc({ id: "tc-2", status: "error" })];
     render(<ToolProgressIndicator toolCalls={tcs} />);

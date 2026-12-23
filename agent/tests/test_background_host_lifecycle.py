@@ -187,6 +187,7 @@ def test_session_shutdown_stops_new_work_and_reaps_tasks():
     from src.session.service import SessionService
 
     service = SessionService.__new__(SessionService)
+    service._factory = SimpleNamespace(closing_clients=set())
     service._background_handles = {"s1": bg.BackgroundManager(bg.BackgroundScope("session:s1"))}
     service._active_tasks = {}
     service._active_loops = {}
@@ -290,6 +291,7 @@ def test_shutdown_off_event_loop_cancels_real_async_attempt():
         task = asyncio.create_task(work())
         await asyncio.sleep(0)
         service = SessionService.__new__(SessionService)
+        service._factory = SimpleNamespace(closing_clients=set())
         service._inflight_lock = threading.Lock()
         service._active_loops = {}
         service._active_tasks = {"s1": task}

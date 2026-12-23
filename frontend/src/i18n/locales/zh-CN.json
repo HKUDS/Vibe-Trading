@@ -1217,6 +1217,10 @@
     "projectSummary": "课题："
   },
   "reports": {
+    "dataPeriod": "数据区间：{{period}}",
+    "evaluation": "评估区间 {{period}}",
+    "observedPeriod": "实际评估数据：{{period}}",
+    "preview": "预览",
     "clearFilters": "清除筛选",
     "invalidDates": "结束日期不能早于开始日期。",
     "review": "归档时的复盘",
@@ -3064,6 +3068,12 @@
     "noEquityData": "还没有净值曲线——先跑一次回测"
   },
   "toolProgress": {
+    "validate": "校验配置",
+    "fetch": "取数",
+    "fallback": "切换数据源",
+    "simulate": "运行回测引擎",
+    "finalize": "汇总结果",
+    "closes": "收盘价",
     "step": "步骤 {{step}} · {{tool}}",
     "toolsRunning": "同时在做 {{count}} 件事",
     "toolsCompleted": "已完成 {{count}} 步",
@@ -4286,6 +4296,9 @@
     "title": "市场动态"
   },
   "turn": {
+    "jumpToPrompt": "跳转到问题",
+    "findQuestion": "搜索本次对话中的问题",
+    "noQuestions": "没有匹配的问题",
     "followUp": "继续追问…",
     "backtestFollowUp": "追问本次回测…"
   },
