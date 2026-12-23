@@ -153,7 +153,7 @@ describe("Settings with the claude-cli provider", () => {
     const field = await screen.findByRole("combobox", { name: "Model" });
     const search = screen.getByRole("searchbox", { name: "Find a setting" });
     fireEvent.change(search, { target: { value: "claude-opus-5-5" } });
-    expect(screen.queryByRole("button", { name: "claude-opus-5-5" })).toBeNull();
+    expect(await screen.findByText("No matching settings")).toBeVisible();
     fireEvent.change(search, { target: { value: "model" } });
     fireEvent.click(await screen.findByRole("button", { name: "Model" }));
     expect(field).toHaveFocus();

@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { StoredAgentMessage } from "@/stores/agent";
 import { createPortal } from "react-dom";
 import { useDialogFocus } from "@/components/command/useDialogFocus";
-import { paperContext } from "./paperContext";
+import { paperContext } from "@/lib/presentation/paperDraft";
 
 interface Props {
   messages: StoredAgentMessage[];

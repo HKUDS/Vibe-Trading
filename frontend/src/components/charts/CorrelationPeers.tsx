@@ -3,19 +3,21 @@ import { useTranslation } from "react-i18next";
 import { useState } from "react";
 import type { CorrelationResponse } from "@/lib/api";
 
-export type AssetPair = [string, string];
+type AssetPair = [string, string];
 
-export function focusedPair({ labels, matrix }: CorrelationResponse, selected: AssetPair | null): AssetPair {
+function focusedPair({ labels, matrix }: CorrelationResponse, selected: AssetPair | null): AssetPair {
   if (selected && selected[0] !== selected[1] && selected.every(code => labels.includes(code))) return selected;
   let best = -1;
   let pair: AssetPair = [labels[0], labels[1]];
-  labels.forEach((a, i) => labels.slice(i + 1).forEach((b, j) => {
-    const v = matrix[i]?.[i + j + 1];
-    if (v != null && Number.isFinite(v) && Math.abs(v) > best) {
-      best = Math.abs(v);
-      pair = [a, b];
+  for (let i = 0; i < labels.length; i++) {
+    for (let j = i + 1; j < labels.length; j++) {
+      const v = matrix[i]?.[j];
+      if (v != null && Number.isFinite(v) && Math.abs(v) > best) {
+        best = Math.abs(v);
+        pair = [labels[i], labels[j]];
+      }
     }
-  }));
+  }
   return pair;
 }
 

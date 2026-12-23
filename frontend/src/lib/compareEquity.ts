@@ -30,7 +30,14 @@ export function compareEquity(left: EquityPoint[], right: EquityPoint[], rebase:
       return Number.isFinite(indexed) ? indexed : null;
     });
   }
+  // The interval uses raw common closes, even when the chart is indexed.
+  const pairs: PairedEquity[] = [];
+  for (const [key, time] of axis) {
+    const leftValue = a.get(key), rightValue = b.get(key);
+    if (leftValue != null && rightValue != null) pairs.push({ time, a: leftValue, b: rightValue });
+  }
   return {
+    pairs,
     dates: axis.map(([, time]) => time),
     leftData: series(a), rightData: series(b),
     // Bridge dates unique to the other calendar only if our own samples are complete.
@@ -43,15 +50,6 @@ export interface PairedEquity {
   time: string;
   a: number;
   b: number;
-}
-
-/** A change needs two comparable observations. The chart retains all sessions. */
-export function alignEquity(left: EquityPoint[], right: EquityPoint[]) {
-  const { dates, leftData, rightData } = compareEquity(left, right, false);
-  return dates.flatMap((time, index) => {
-    const a = leftData[index], b = rightData[index];
-    return a === null || b === null ? [] : [{ time, a, b }];
-  });
 }
 
 export function windowChange(start: PairedEquity, end: PairedEquity) {

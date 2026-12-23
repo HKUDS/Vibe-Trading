@@ -253,6 +253,7 @@ it("uses only common closes for interval changes and keeps the full-run metrics"
   fireEvent.change(start, { target: { value: "1" } });
   expect(start).toHaveAttribute("aria-valuetext", "2026-01-03");
   expect(screen.getByText("+10.00%")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Raw" }));
   expect(screen.getByText("+10.00")).toBeVisible();
   expect(screen.getAllByText("41.00%")).toHaveLength(2);
   fireEvent.click(screen.getByRole("button", { name: "Full period" }));

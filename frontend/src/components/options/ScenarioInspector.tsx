@@ -9,8 +9,10 @@ export function ScenarioInspector({ grid }: { grid: ScenarioGrid }) {
   const [price, setPrice] = useState<number>();
   const [vol, setVol] = useState<number>();
   if (!spot.length || !iv.length || !pnl.length) return null;
-  const index = (axis: number[], selected?: number) =>
-    selected != null && axis.includes(selected) ? axis.indexOf(selected) : Math.floor(axis.length / 2);
+  function index(axis: number[], selected?: number) {
+    const found = selected == null ? -1 : axis.indexOf(selected);
+    return found < 0 ? Math.floor(axis.length / 2) : found;
+  }
   const col = index(spot, price), row = index(iv, vol);
   const number = (value?: number, style: "decimal" | "percent" = "decimal") =>
     value != null && Number.isFinite(value)

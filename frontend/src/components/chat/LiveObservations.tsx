@@ -40,7 +40,8 @@ function CloseWindow({ series, price }: { series: ObservedPrices[]; price: Intl.
   const prices = series.map(s => new Map(s.dates!.map((date, i) => [date, s.closes[i]])));
   const dates = series[0].dates!.filter(day => prices.every(row => row.has(day)));
   if (dates.length < 2) return <p>{t("compare.noOverlap")}</p>;
-  const index = end && dates.includes(end) ? dates.indexOf(end) : dates.length - 1;
+  const selected = end ? dates.indexOf(end) : -1;
+  const index = selected < 0 ? dates.length - 1 : selected;
   const percent = new Intl.NumberFormat(i18n.language, { style: "percent", maximumFractionDigits: 2, signDisplay: "exceptZero" });
   return <div className="space-y-2 rounded-md bg-muted/40 p-3">
     <label className="block">

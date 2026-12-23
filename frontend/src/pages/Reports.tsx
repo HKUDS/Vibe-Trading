@@ -291,8 +291,8 @@ function ReportRow({ run }: { run: PublishedReport }) {
     setFailed(false);
     try {
       const file = await api.reportFile(run, part);
-      const name = [run.source, run.codes?.slice(0, 3).join("-"), run.run_id, run.variant, run.version.slice(0, 12), part]
-        .filter(Boolean).map(value => value!.replace(/[^\p{L}\p{N}._-]+/gu, "_").slice(0, 48)).join("-");
+      const name = [run.source, run.codes?.slice(0, 3).join("-") ?? "", run.run_id, run.variant, run.version.slice(0, 12), part]
+        .filter(Boolean).map(value => value.replace(/[^\p{L}\p{N}._-]+/gu, "_").slice(0, 48)).join("-");
       downloadBlob(file, name + "." + extension[part], 1000);
     } catch {
       setFailed(true);

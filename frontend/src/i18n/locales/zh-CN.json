@@ -2486,7 +2486,7 @@
   "compare": {
     "fullPeriod": "完整区间",
     "periodChange": "区间涨跌",
-    "noOverlap": "两份报告的重叠数据太少，无法计算这段时间的收益。",
+    "noOverlap": "共同观测点不足，无法计算区间涨跌。",
     "title": "策略对比",
     "baseline": "基准",
     "compare": "对比",

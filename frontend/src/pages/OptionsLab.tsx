@@ -298,7 +298,7 @@ export function OptionsLab() {
       {/* Spot x IV scenario matrix */}
       <section className="rounded-xl border border-border/60 bg-card p-4 shadow-sm">
         <div className="mb-2 text-sm font-semibold">{t("options.scenario.title")}</div>
-        {result && <ScenarioInspector grid={result.scenario_grid} />}
+        {result?.scenario_grid && <ScenarioInspector grid={result.scenario_grid} />}
         <OptionsScenarioMatrix
           grid={result?.scenario_grid ?? { iv_values: [], spot: [], pnl: [] }}
         />

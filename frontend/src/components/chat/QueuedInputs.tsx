@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Clock3, Loader2, Paperclip, X } from "lucide-react";
 import type { QueuedInput } from "@/lib/threadItems";
 import type { AgentMessageMeta } from "@/stores/agent";
-import { paperContext } from "./paperContext";
+import { paperContext } from "@/lib/presentation/paperDraft";
 
 interface Props {
   inputs: readonly QueuedInput[];

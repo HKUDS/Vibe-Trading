@@ -9,7 +9,7 @@ import { api, type RunListItem, type RunData, type EquityPoint } from "@/lib/api
 import { useChartLifecycle } from "@/hooks/useChartLifecycle";
 import { crosshairTooltip, getChartTheme } from "@/lib/chart-theme";
 import { escapeHtml } from "@/lib/escapeHtml";
-import { alignEquity, compareEquity, windowChange } from "@/lib/compareEquity";
+import { compareEquity, windowChange, type PairedEquity } from "@/lib/compareEquity";
 import { formatBarTime, useBarTimeMode } from "@/lib/barTime";
 import { SkeletonChart, SkeletonMetrics } from "@/components/common/Skeleton";
 
@@ -110,8 +110,7 @@ function resolveMetric(metrics: Record<string, number | null | undefined> | null
 }
 
 interface EquityChartOverlayProps {
-  leftCurve: EquityPoint[];
-  rightCurve: EquityPoint[];
+  chart: ReturnType<typeof compareEquity>;
   leftLabel: string;
   rightLabel: string;
   /** Rebase both curves to 100 at their first bar — runs with different
@@ -119,14 +118,14 @@ interface EquityChartOverlayProps {
   rebase: boolean;
 }
 
-function EquityChartOverlay({ leftCurve, rightCurve, leftLabel, rightLabel, rebase }: EquityChartOverlayProps) {
+function EquityChartOverlay({ chart, leftLabel, rightLabel, rebase }: EquityChartOverlayProps) {
   const ref = useRef<HTMLDivElement>(null);
   const timeMode = useBarTimeMode();
 
   useChartLifecycle(ref, () => {
     const t = getChartTheme();
 
-    const { dates, leftData, rightData, connectLeft, connectRight } = compareEquity(leftCurve, rightCurve, rebase);
+    const { dates, leftData, rightData, connectLeft, connectRight } = chart;
     const barLabel = (value: string) => formatBarTime(String(value), timeMode);
 
     const PRIMARY_COLOR = getComputedStyle(document.documentElement).getPropertyValue("--chart-compare-a").trim() || "#3b82f6";
@@ -189,17 +188,14 @@ function EquityChartOverlay({ leftCurve, rightCurve, leftLabel, rightLabel, reba
         },
       ],
     };
-  }, [leftCurve, rightCurve, leftLabel, rightLabel, rebase, timeMode]);
-
-  if (leftCurve.length === 0 && rightCurve.length === 0) return null;
+  }, [chart, leftLabel, rightLabel, rebase, timeMode]);
 
   return <div ref={ref} style={{ height: 320 }} />;
 }
 
-function SharedWindow({ leftCurve, rightCurve }: Pick<EquityChartOverlayProps, "leftCurve" | "rightCurve">) {
+function SharedWindow({ pairs }: { pairs: PairedEquity[] }) {
   const { t, i18n } = useTranslation();
   const mode = useBarTimeMode();
-  const pairs = useMemo(() => alignEquity(leftCurve, rightCurve), [leftCurve, rightCurve]);
   const [from, setFrom] = useState(0);
   const [to, setTo] = useState(pairs.length - 1);
   if (pairs.length < 2) return <p className="text-sm text-muted-foreground">{t("compare.noOverlap")}</p>;
@@ -285,6 +281,7 @@ export function Compare() {
   const { data: leftData, curve: leftCurve, loading: leftLoading } = useComparedRun(leftId);
   const { data: rightData, curve: rightCurve, loading: rightLoading } = useComparedRun(rightId);
   const [rebase, setRebase] = useState(true);
+  const chart = useMemo(() => compareEquity(leftCurve, rightCurve, rebase), [leftCurve, rightCurve, rebase]);
 
   useEffect(() => {
     api.listRuns().then((items) => {
@@ -374,14 +371,13 @@ export function Compare() {
             </div>
           </div>
           <EquityChartOverlay
-            leftCurve={leftCurve}
-            rightCurve={rightCurve}
+            chart={chart}
             leftLabel={leftRun ? truncatePrompt(leftRun.prompt, 20) || t("compare.baseline") : t("compare.baseline")}
             rightLabel={rightRun ? truncatePrompt(rightRun.prompt, 20) || t("compare.compare") : t("compare.compare")}
             rebase={rebase}
           />
           {!loading && leftCurve.length > 0 && rightCurve.length > 0 &&
-            <SharedWindow key={JSON.stringify([leftId, rightId])} leftCurve={leftCurve} rightCurve={rightCurve} />}
+            <SharedWindow key={JSON.stringify([leftId, rightId])} pairs={chart.pairs} />}
         </div>
       )}
 

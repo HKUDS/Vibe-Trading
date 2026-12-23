@@ -12,7 +12,10 @@ export function SettingsSearch() {
   // Read translated headings and explicit labels only. Never index form values.
   useEffect(() => {
     const root = input.current?.closest("[data-settings]");
-    if (!root || !term) return;
+    if (!root || !term) {
+      setMatches([]);
+      return;
+    }
     const collect = () => {
       const labels = root.querySelectorAll<HTMLElement>("h2, [data-setting-label]");
       setMatches(Array.from(labels).filter(el => el.textContent?.toLocaleLowerCase().includes(term)));
@@ -38,7 +41,10 @@ export function SettingsSearch() {
   return <div className="relative mt-3 max-w-lg" onKeyDown={event => {
     if (event.nativeEvent.isComposing) return;
     if (event.key === "Escape") { setQuery(""); input.current?.focus(); }
-    if (event.key === "Enter" && event.target === input.current && matches[0] && term) select(matches[0]);
+    if (event.key === "Enter" && event.target === input.current && matches[0]) {
+      event.preventDefault();
+      select(matches[0]);
+    }
   }}>
     <Search aria-hidden className="pointer-events-none absolute start-3 top-3 size-4 text-muted-foreground" />
     <input ref={input} type="search" className="h-10 w-full rounded-lg border bg-background ps-9 pe-3 text-sm"
