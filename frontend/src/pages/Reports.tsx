@@ -4,6 +4,7 @@ import { useReportStatus } from "@/lib/runReports";
 import { LinkResearch } from "@/components/projects/LinkResearch";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { MAX_ISO_DATE } from "@/lib/dateInput";
 import { Link, useLocation, useNavigate } from "react-router";
 import {
   AlertTriangle,
@@ -169,7 +170,7 @@ export function Reports() {
             <input
               type="date"
               value={startDate}
-              max={endDate || undefined}
+              max={endDate || MAX_ISO_DATE}
               aria-invalid={invalidDates}
               onChange={(event) => change({ startDate: event.target.value })}
               className="min-w-0 flex-1 bg-transparent py-2"
@@ -180,6 +181,7 @@ export function Reports() {
               type="date"
               value={endDate}
               min={startDate || undefined}
+              max={MAX_ISO_DATE}
               aria-invalid={invalidDates}
               onChange={(event) => change({ endDate: event.target.value })}
               className="min-w-0 flex-1 bg-transparent py-2"

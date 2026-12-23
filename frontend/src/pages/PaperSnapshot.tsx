@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { MAX_ISO_DATE } from "@/lib/dateInput";
 import { paperApi } from "@/lib/api";
 
 const currency = { cn_a: "CNY", us: "USD", hk: "HKD" };
@@ -101,7 +102,7 @@ export function PaperSnapshot({ onCreated }: { onCreated: (id: string) => void }
             <label>{t("paper.label")}<input required className={input} value={label} onChange={e => setLabel(e.target.value)}/></label>
             <label className="flex items-center gap-2"><input type="checkbox" checked={automatic} onChange={e => setAutomatic(e.target.checked)}/>{t("paper.daily")}</label>
           </> : <>
-            <label>{t("paper.date")}<input className={input} required type="date" value={day} onChange={e => setDay(e.target.value)}/></label>
+            <label>{t("paper.date")}<input className={input} required type="date" max={MAX_ISO_DATE} value={day} onChange={e => setDay(e.target.value)}/></label>
             <label>{t("paper.orders")} (JSON)
               <textarea className={input+" font-mono text-xs"} dir="ltr" required value={orders} onChange={e => setOrders(e.target.value)} />
               <code dir="ltr" className="break-all text-xs text-muted-foreground">{JSON.stringify([{symbol:market==="cn_a"?"600000.SH":market==="hk"?"00700.HK":"AAPL.US", side:"buy", qty:100}])}</code>

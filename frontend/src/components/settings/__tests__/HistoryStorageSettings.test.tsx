@@ -97,3 +97,20 @@ it("does not save defaults before the first storage read succeeds", async () => 
   expect(screen.getByRole("button", { name: i18n.t("history.save") })).toBeDisabled();
   expect(api.saveHistoryStorage).not.toHaveBeenCalled();
 });
+
+it("bounds date inputs to four-digit years and links start/end limits", () => {
+  render(<HistoryStorageSettings />);
+  const from = screen.getByLabelText("From");
+  const to = screen.getByLabelText("To");
+  expect(from).toHaveAttribute("max", "9999-12-31");
+  expect(to).toHaveAttribute("max", "9999-12-31");
+
+  fireEvent.change(from, { target: { value: "2026-01-01" } });
+  fireEvent.change(to, { target: { value: "2026-12-22" } });
+  expect(from).toHaveAttribute("max", "2026-12-22");
+  expect(to).toHaveAttribute("min", "2026-01-01");
+  expect(to).toHaveAttribute("max", "9999-12-31");
+
+  fireEvent.change(to, { target: { value: "" } });
+  expect(from).toHaveAttribute("max", "9999-12-31");
+});

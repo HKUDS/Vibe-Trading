@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
+import { MAX_ISO_DATETIME } from "@/lib/dateInput";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api, type ApiError } from "@/lib/api";
@@ -315,7 +316,7 @@ export function Desk() {
               </label>)}
               <label className="grid min-w-0 gap-1 text-sm">
                 {t("desk.asOf")}
-                <input type="datetime-local" className={deskField} value={asOf}
+                <input type="datetime-local" max={MAX_ISO_DATETIME} className={deskField} value={asOf}
                   disabled={busy} onChange={(event) => setAsOf(event.target.value)} />
               </label>
               <button type="submit" className={`${deskButton} self-end justify-self-start`}

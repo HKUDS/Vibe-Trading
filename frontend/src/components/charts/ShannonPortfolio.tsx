@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { MAX_ISO_DATE } from "@/lib/dateInput";
 import { ArrowRight, RefreshCw } from "lucide-react";
 import {
   shannon, parseHoldings, finite, percent, styleFactors,
@@ -94,7 +95,7 @@ export function ShannonPortfolio() {
       <div><label htmlFor="shannon-holdings" className="text-sm font-medium">{t("shannon.holdingsLabel")}</label><textarea id="shannon-holdings" className="mt-2 min-h-36 w-full rounded-lg border bg-background p-3 font-mono text-sm" value={text} onChange={e => { invalidate(); setText(e.target.value); }} placeholder={"600519.SH 40%\n300750.SZ 30%\n600036.SH 30%"} />
         <p className="mt-2 text-xs leading-relaxed text-muted-foreground">{t("shannon.holdingsHint")}</p>
         {text && !holdings && <p role="alert" className="mt-2 text-sm text-warning">{t("shannon.holdingsInvalid")}</p>}</div>
-      <div className="flex flex-col items-start gap-3"><label htmlFor="shannon-date" className="text-sm font-medium">{t("shannon.dateLabel")}</label><input id="shannon-date" type="date" max={latest || undefined} value={date} onChange={e => { invalidate(); setDate(e.target.value); }} className="w-full rounded-lg border bg-background px-3 py-2 text-sm" />
+      <div className="flex flex-col items-start gap-3"><label htmlFor="shannon-date" className="text-sm font-medium">{t("shannon.dateLabel")}</label><input id="shannon-date" type="date" max={latest || MAX_ISO_DATE} value={date} onChange={e => { invalidate(); setDate(e.target.value); }} className="w-full rounded-lg border bg-background px-3 py-2 text-sm" />
         <p className="text-xs leading-relaxed text-muted-foreground">{date ? t("shannon.dateHint") : t("shannon.dateLatestHint")}{latest && <span className="block mt-1">{t("shannon.publishedThrough", { date: latest })}</span>}</p>
         {latest && date !== latest && <button className="text-xs underline underline-offset-4" onClick={() => { invalidate(); setDate(latest); }}>{t("shannon.useLatest")}</button>}
         <button onClick={diagnose} disabled={loading || !holdings || !configured} className="mt-auto inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground disabled:opacity-50">{loading ? <RefreshCw className="h-4 w-4 animate-spin" /> : <ArrowRight className="h-4 w-4" />}{loading ? t("shannon.analyzing") : t("shannon.analyze")}</button>
