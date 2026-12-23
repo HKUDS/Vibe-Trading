@@ -397,6 +397,32 @@ describe("RunDetail page", () => {
     expect(firstRowTime()).toBe(allTrades[0].timestamp);
   });
 
+  it("combines reason, symbol and side without inventing missing P&L and clears empty results", async () => {
+    apiMock.getRun.mockResolvedValue({
+      status: "success", run_id: "filters", prompt: "Filtered run",
+      trade_log: [
+        { code: "AA", side: "BUY", reason: "signal", pnl: "5" },
+        { code: "BB", side: "SELL", reason: "end_of_backtest", pnl: "" },
+      ],
+    });
+    apiMock.getRunCode.mockResolvedValue({});
+    renderRunDetail("/runs/filters");
+    await screen.findByText("Filtered run");
+    fireEvent.click(screen.getByRole("tab", { name: "Trades" }));
+    expect(screen.queryByText("Total P&L")).toBeNull();
+    const reason = screen.getByRole("combobox", { name: "Reason" });
+    fireEvent.change(reason, { target: { value: "end_of_backtest" } });
+    expect(within(screen.getByRole("table")).getByText("End of backtest")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Download filtered CSV" })).toBeVisible();
+    fireEvent.change(screen.getByRole("combobox", { name: i18n.t("runDetail.symbol") }), { target: { value: "AA" } });
+    fireEvent.click(screen.getByRole("button", { name: "Buy" }));
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Download filtered CSV" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(reason).toHaveValue("");
+    expect(screen.getAllByRole("row")).toHaveLength(3);
+  });
+
   it("reconciles simulated fees and exports all matching fills beyond both preview limits", async () => {
     const trades = Array.from({ length: 603 }, (_, i) => ({
       timestamp: new Date(Date.UTC(2024, 0, 1 + i)).toISOString().slice(0, 10),

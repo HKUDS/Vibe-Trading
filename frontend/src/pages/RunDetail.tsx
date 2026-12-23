@@ -1,3 +1,4 @@
+import { NoMatchingRecords } from "@/components/NoMatchingRecords";
 import { AlphaExecution } from "./AlphaStrategyBuilder";
 import { downloadBlob } from "@/lib/download";
 import i18n from '@/i18n';
@@ -507,7 +508,7 @@ export function RunDetail() {
             />
           )}
           {tab === "tearsheet" && hasTearsheet && <TearsheetTab run={run} />}
-          {tab === "trades" && <TradesTab run={run} />}
+          {tab === "trades" && <TradesTab key={run.run_id} run={run} />}
           {tab === "positions" && hasPositions && <PositionsTab run={run} scope={tabScope} />}
           {tab === "attribution" && hasAttribution && runId && <AttributionTab scope={tabScope} runId={runId} run={run} />}
           {tab === "factor" && run.has_factor_artifacts && runId && <FactorTab scope={tabScope} runId={runId} />}
@@ -1061,9 +1062,16 @@ function personalFeeTotal(trades: Array<Record<string, string>>): number | null 
   return cents / 100;
 }
 
+function tradeReason(reason?: string) {
+  if (reason === "signal") return i18n.t("runDetail.signal");
+  if (reason === "end_of_backtest") return i18n.t("runDetail.endOfTest");
+  return reason || "—";
+}
+
 function TradesTab({ run }: { run: RunData }) {
   const [sideFilter, setSideFilter] = useState<"" | "BUY" | "SELL">("");
   const [symbolFilter, setSymbolFilter] = useState("");
+  const [reasonFilter, setReasonFilter] = useState("");
   const [visibleCount, setVisibleCount] = useState(TRADES_PAGE_SIZE);
   const [sortDesc, setSortDesc] = useState(true);
   const timeMode = useBarTimeMode();
@@ -1080,7 +1088,8 @@ function TradesTab({ run }: { run: RunData }) {
   const personal = run.run_card?.schema_version === "personal-v1";
   const market = personalMarketLabel(run);
   const hasFee = trades.some(tr => reportNumber(tr.fee) != null);
-  const hasReason = !personal || trades.some(tr => tr.reason);
+  const reasons = [...new Set(trades.map(tr => tr.reason).filter(Boolean))].sort();
+  const hasReason = !personal || reasons.length > 0;
   const hasPnl = trades.some((tr) => reportNumber(tr.pnl) != null);
   const hasReturnPct = trades.some((tr) => reportNumber(tr.return_pct) != null);
   const hasHoldingDays = trades.some((tr) => (tr.holding_days ?? "") !== "");
@@ -1088,6 +1097,7 @@ function TradesTab({ run }: { run: RunData }) {
   const filtered = trades.filter((tr) => (
     (!sideFilter || normalizeSide(tr.side) === sideFilter)
     && (!symbolFilter || tr.code === symbolFilter)
+    && (!reasonFilter || tr.reason === reasonFilter)
   ));
   const buys = filtered.filter((tr) => normalizeSide(tr.side) === "BUY").length;
   const sells = filtered.filter((tr) => normalizeSide(tr.side) === "SELL").length;
@@ -1128,7 +1138,7 @@ function TradesTab({ run }: { run: RunData }) {
           </span>
         )}
         <div className="ms-auto flex flex-wrap items-center gap-1.5">
-          {(sideFilter || symbolFilter) && filtered.length > 0 && (
+          {(sideFilter || symbolFilter || reasonFilter) && filtered.length > 0 && (
             <button
               type="button"
               className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-primary hover:bg-muted/60"
@@ -1156,23 +1166,27 @@ function TradesTab({ run }: { run: RunData }) {
               </button>
             ))}
           </div>
-          {symbols.length > 1 && (
-            <select
-              value={symbolFilter}
-              onChange={(event) => { setSymbolFilter(event.target.value); setVisibleCount(TRADES_PAGE_SIZE); }}
-              className="h-7 rounded-md border border-border/60 bg-background px-2 text-xs"
-              aria-label={i18n.t("runDetail.symbol")}
-            >
-              <option value="">{i18n.t("runDetail.allSymbols")}</option>
-              {symbols.map((symbol) => (
-                <option key={symbol} value={symbol}>{symbol}</option>
-              ))}
+          {[
+            { items: symbols, value: symbolFilter, set: setSymbolFilter, label: i18n.t("runDetail.symbol"), all: i18n.t("runDetail.allSymbols"), format: String },
+            { items: reasons, value: reasonFilter, set: setReasonFilter, label: i18n.t("runDetail.reason"), all: i18n.t("runDetail.reason") + " · " + i18n.t("runDetail.sideAll"), format: tradeReason },
+          ].map(({ items, value, set, label, all, format }) => items.length > 1 && (
+            <select key={label} value={value} aria-label={label}
+              onChange={event => { set(event.target.value); setVisibleCount(TRADES_PAGE_SIZE); }}
+              className="min-h-9 max-w-48 rounded-md border border-border/60 bg-background px-2 text-xs">
+              <option value="">{all}</option>
+              {items.map(item => <option key={item} value={item}>{format(item)}</option>)}
             </select>
-          )}
+          ))}
         </div>
       </div>
 
-      <div className="overflow-x-auto rounded-xl border border-border/60 bg-card shadow-sm">
+      {!filtered.length ? <NoMatchingRecords onClear={() => {
+        setSideFilter("");
+        setSymbolFilter("");
+        setReasonFilter("");
+        setVisibleCount(TRADES_PAGE_SIZE);
+      }} /> : <div role="region" aria-label={i18n.t("runDetail.trades")} tabIndex={0}
+        className="overflow-x-auto rounded-xl border border-border/60 bg-card shadow-sm">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b bg-muted/40 text-left text-[11px] uppercase tracking-wide text-muted-foreground [&_th]:font-medium">
@@ -1234,13 +1248,13 @@ function TradesTab({ run }: { run: RunData }) {
                   {hasHoldingDays && (
                     <td className="py-2 pr-4 text-right font-mono tabular-nums text-muted-foreground">{tr.holding_days ?? "—"}</td>
                   )}
-                  {hasReason && <td className="py-2 text-xs text-muted-foreground">{tr.reason}</td>}
+                  {hasReason && <td className="py-2 text-xs text-muted-foreground">{tradeReason(tr.reason)}</td>}
                 </tr>
               );
             })}
           </tbody>
         </table>
-      </div>
+      </div>}
 
       {remaining > 0 && (
         <div className="flex justify-center">

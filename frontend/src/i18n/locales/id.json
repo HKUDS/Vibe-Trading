@@ -1223,6 +1223,7 @@
     "projectSummary": "Proyek:"
   },
   "reports": {
+    "noMatchingRecords": "Tidak ada catatan yang cocok di tampilan ini.",
     "dataPeriod": "Periode data: {{period}}",
     "evaluation": "Periode evaluasi {{period}}",
     "observedPeriod": "Data yang dievaluasi: {{period}}",
@@ -2251,6 +2252,8 @@
     "uploadFileFailed": "File gagal diunggah. Coba lagi atau pilih file lain."
   },
   "runDetail": {
+    "endOfTest": "Akhir uji balik",
+    "signal": "Sinyal",
     "title": "Detail Run",
     "runNotFound": "Run tidak ditemukan",
     "runNotFoundDesc": "Direktori run mungkin telah dihapus, atau browser Anda belum memiliki akses API yang dikonfigurasi. Jika mengakses secara remote, pastikan API authentication key telah diatur di Pengaturan.",

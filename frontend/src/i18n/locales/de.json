@@ -1223,6 +1223,7 @@
     "projectSummary": "Projekt:"
   },
   "reports": {
+    "noMatchingRecords": "Keine passenden Einträge in dieser Ansicht.",
     "dataPeriod": "Datenzeitraum: {{period}}",
     "evaluation": "Auswertungszeitraum {{period}}",
     "observedPeriod": "Ausgewertete Daten: {{period}}",
@@ -2251,6 +2252,8 @@
     "uploadFileFailed": "Upload fehlgeschlagen. Versuchen Sie es erneut oder wählen Sie eine andere Datei."
   },
   "runDetail": {
+    "endOfTest": "Ende des Backtests",
+    "signal": "Signal",
     "title": "Durchlauf-Details",
     "runNotFound": "Durchlauf nicht gefunden",
     "runNotFoundDesc": "Das Durchlauf-Verzeichnis wurde möglicherweise entfernt oder Ihrem Browser fehlt die API-Zugriffskonfiguration. Prüfen Sie, ob der API-Authentifizierungsschlüssel in den Einstellungen gesetzt ist, falls Sie remote zugreifen.",

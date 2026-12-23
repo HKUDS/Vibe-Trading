@@ -1185,6 +1185,7 @@
     "projectSummary": "Proje:"
   },
   "reports": {
+    "noMatchingRecords": "Bu görünümde eşleşen kayıt yok.",
     "dataPeriod": "Veri dönemi: {{period}}",
     "evaluation": "Değerlendirme dönemi {{period}}",
     "observedPeriod": "Değerlendirilen veriler: {{period}}",
@@ -2213,6 +2214,8 @@
     "uploadFileFailed": "Dosya yüklenemedi. Tekrar deneyin veya başka bir dosya seçin."
   },
   "runDetail": {
+    "endOfTest": "Geri test sonu",
+    "signal": "Sinyal",
     "title": "Çalışma ayrıntıları",
     "runNotFound": "Çalışma bulunamadı",
     "runNotFoundDesc": "Çalışma dizini kaldırılmış veya tarayıcınızın API erişimi ayarlanmamış olabilir. Uzaktan erişiyorsanız ayarlardaki API doğrulama anahtarını kontrol edin.",

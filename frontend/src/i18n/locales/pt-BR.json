@@ -1223,6 +1223,7 @@
     "projectSummary": "Projeto:"
   },
   "reports": {
+    "noMatchingRecords": "Nenhum registro correspondente nesta visualização.",
     "dataPeriod": "Período dos dados: {{period}}",
     "evaluation": "Período avaliado {{period}}",
     "observedPeriod": "Dados avaliados: {{period}}",
@@ -2251,6 +2252,8 @@
     "uploadFileFailed": "Não foi possível enviar o arquivo. Tente novamente ou escolha outro."
   },
   "runDetail": {
+    "endOfTest": "Fim do backtest",
+    "signal": "Sinal",
     "title": "Detalhes da execução",
     "runNotFound": "Execução não encontrada",
     "runNotFoundDesc": "O diretório de execução pode ter sido removido ou seu navegador pode não ter o acesso à API configurado. Verifique se a chave de autenticação da API está definida em Configurações se estiver acessando remotamente.",

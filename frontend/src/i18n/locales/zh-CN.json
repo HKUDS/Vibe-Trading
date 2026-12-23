@@ -1217,6 +1217,7 @@
     "projectSummary": "课题："
   },
   "reports": {
+    "noMatchingRecords": "当前列表没有匹配的记录。",
     "dataPeriod": "数据区间：{{period}}",
     "evaluation": "评估区间 {{period}}",
     "observedPeriod": "实际评估数据：{{period}}",
@@ -2245,6 +2246,8 @@
     "uploadFileFailed": "文件上传失败，请重试或选择其他文件。"
   },
   "runDetail": {
+    "endOfTest": "回测结束",
+    "signal": "策略信号",
     "title": "运行详情",
     "runNotFound": "运行记录未找到",
     "runNotFoundDesc": "运行目录可能已被删除，或者浏览器未配置 API 访问。如果远程访问，请检查设置中的 API 认证密钥是否已设置。",

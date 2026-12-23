@@ -1217,6 +1217,7 @@
     "projectSummary": "プロジェクト："
   },
   "reports": {
+    "noMatchingRecords": "表示中の一覧に該当する記録はありません。",
     "dataPeriod": "データ期間：{{period}}",
     "evaluation": "評価期間 {{period}}",
     "observedPeriod": "評価対象データ：{{period}}",
@@ -2245,6 +2246,8 @@
     "uploadFileFailed": "アップロードできませんでした。再試行するか別のファイルを選択してください。"
   },
   "runDetail": {
+    "endOfTest": "バックテスト終了",
+    "signal": "シグナル",
     "title": "実行詳細",
     "runNotFound": "実行が見つかりません",
     "runNotFoundDesc": "実行ディレクトリが削除されたか、ブラウザに API アクセスが設定されていない可能性があります。リモートでアクセスする場合は、設定で API 認証キーが設定されているか確認してください。",

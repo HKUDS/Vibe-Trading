@@ -1223,6 +1223,7 @@
     "projectSummary": "Project:"
   },
   "reports": {
+    "noMatchingRecords": "No matching records in this view.",
     "dataPeriod": "Data period: {{period}}",
     "evaluation": "Evaluation window: {{period}}",
     "observedPeriod": "Evaluated observations: {{period}}",
@@ -2251,6 +2252,8 @@
     "uploadFileFailed": "Could not upload this file. Try again or choose another file."
   },
   "runDetail": {
+    "endOfTest": "End of backtest",
+    "signal": "Signal",
     "title": "Run Detail",
     "runNotFound": "Run not found",
     "runNotFoundDesc": "The run directory may have been removed, or your browser may not have API access configured. Check that the API authentication key is set in Settings if accessing remotely.",
