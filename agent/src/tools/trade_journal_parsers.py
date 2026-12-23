@@ -471,12 +471,12 @@ def parse_eastmoney(df: pd.DataFrame, *, strict_cash: bool = False) -> list[Trad
                     raw_date = ts.strftime("%Y-%m-%d")
         except (ValueError, OverflowError):
             pass
-        raw_time = str(row.get("成交时间", "")).strip()
         if len(raw_date) == 8 and raw_date.isdigit():
             iso_date = f"{raw_date[:4]}-{raw_date[4:6]}-{raw_date[6:8]}"
         else:
             iso_date = raw_date
-        dt = _generic_split_datetime(iso_date, raw_time) if raw_time else iso_date
+        # A blank clock reads as NaN; the helper then keeps the date alone.
+        dt = _generic_split_datetime(iso_date, row.get("成交时间"))
         qty = _to_float(row.get("成交数量"))
         price = _to_float(row.get("成交均价"))
         amount = _to_float(row.get("成交金额")) or qty * price
@@ -580,6 +580,12 @@ def _futu_datetime(date_val: Any, time_val: Any) -> str:
         else:
             if 0.0 <= fraction < 1.0:
                 return _generic_split_datetime(date, time)
+    if date:
+        # records_to_dataframe infers one format for the whole column, so a
+        # blank or HH:MM clock must be spelled like the other rows.
+        time = time or "00:00:00"
+        if re.fullmatch(r"\d{1,2}:\d{2}", time):
+            time = f"{time}:00"
     return f"{date} {time}".strip()
 
 
