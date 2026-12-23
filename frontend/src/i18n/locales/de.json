@@ -2514,6 +2514,7 @@
     "swapRuns": "Tauschen"
   },
   "correlation": {
+    "linkLegend": "Je dicker die Linie, desto größer der Betrag der Korrelation. Gestrichelt bedeutet negativ, ein Strich steht für fehlende Werte.",
     "title": "Korrelationsmatrix",
     "assetCodes": "Anlage-Codes",
     "assetCodesHint": "Durch Komma getrennte Ticker-Symbole, z. B. 000001.SZ,600519.SH,000858.SZ",

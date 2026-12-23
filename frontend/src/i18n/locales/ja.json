@@ -2508,6 +2508,7 @@
     "swapRuns": "入れ替え"
   },
   "correlation": {
+    "linkLegend": "太線ほど相関の絶対値が大きく、破線は負の相関、横棒は推定不可を示します。",
     "title": "相関行列",
     "assetCodes": "アセットコード",
     "assetCodesHint": "カンマ区切りのティッカーシンボル（例: 000001.SZ,600519.SH,000858.SZ）",

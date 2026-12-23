@@ -1,6 +1,7 @@
 import i18n from '@/i18n';
 import { useEffect, useRef, useState } from "react";
 import { BarChart3 } from "lucide-react";
+import { CorrelationPeers } from "@/components/charts/CorrelationPeers";
 import { CorrelationMatrix } from "@/components/charts/CorrelationMatrix";
 import { RegimeTimeline } from "@/components/charts/RegimeTimeline";
 import { api, type CorrelationAnalysisResponse } from "@/lib/api";
@@ -221,7 +222,10 @@ function CorrelationAnalysis() {
       {regime && <RegimeTimeline data={regime} height={260} />}
 
       {/* Chart */}
-      {labels.length > 0 && <CorrelationMatrix labels={labels} matrix={matrix} height={520} />}
+      {labels.length > 0 && <div className={labels.length > 1 ? "grid gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]" : ""}>
+        <div className="min-w-0"><CorrelationMatrix labels={labels} matrix={matrix} height={520} /></div>
+        {result?.correlation && labels.length > 1 && <CorrelationPeers key={computedAt} result={result.correlation} />}
+      </div>}
     </div>
   );
 }

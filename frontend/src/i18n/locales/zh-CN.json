@@ -2508,6 +2508,7 @@
     "swapRuns": "交换"
   },
   "correlation": {
+    "linkLegend": "线越粗，相关性越强。虚线表示负相关，横杠表示无法估算。",
     "title": "相关性矩阵",
     "assetCodes": "资产代码",
     "assetCodesHint": "逗号分隔的标的代码，如 BTC-USDT,ETH-USDT,AAPL,SPY",

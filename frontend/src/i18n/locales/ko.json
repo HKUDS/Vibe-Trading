@@ -2508,6 +2508,7 @@
     "swapRuns": "바꾸기"
   },
   "correlation": {
+    "linkLegend": "선이 굵을수록 상관계수의 절댓값이 큽니다. 점선은 음의 상관관계, 대시는 추정 불가를 뜻합니다.",
     "title": "상관 행렬",
     "assetCodes": "자산 코드",
     "assetCodesHint": "쉼표로 구분된 티커 심볼(예: 000001.SZ,600519.SH,000858.SZ)",

@@ -2514,6 +2514,7 @@
     "swapRuns": "Trocar"
   },
   "correlation": {
+    "linkLegend": "Linhas mais grossas indicam maior correlação em módulo. Linhas tracejadas indicam correlação negativa e um traço indica ausência de estimativa.",
     "title": "Matriz de Correlação",
     "assetCodes": "Códigos de ativos",
     "assetCodesHint": "Símbolos de ação separados por vírgula, por ex. 000001.SZ,600519.SH,000858.SZ",

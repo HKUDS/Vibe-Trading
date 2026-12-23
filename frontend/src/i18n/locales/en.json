@@ -2514,6 +2514,7 @@
     "swapRuns": "Swap"
   },
   "correlation": {
+    "linkLegend": "Thicker lines show stronger absolute correlation. Dashed lines are negative. A dash means no estimate.",
     "title": "Correlation Matrix",
     "assetCodes": "Asset codes",
     "assetCodesHint": "Comma-separated ticker symbols, e.g. 000001.SZ,600519.SH,000858.SZ",

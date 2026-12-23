@@ -2514,6 +2514,7 @@
     "swapRuns": "Tukar"
   },
   "correlation": {
+    "linkLegend": "Garis tebal menunjukkan korelasi absolut yang lebih kuat. Garis putus-putus berarti negatif dan tanda pisah berarti estimasi tidak tersedia.",
     "title": "Matriks Korelasi",
     "assetCodes": "Kode aset",
     "assetCodesHint": "Simbol ticker dipisahkan koma, mis. 000001.SZ,600519.SH,000858.SZ",

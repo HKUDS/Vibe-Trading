@@ -2476,6 +2476,7 @@
     "swapRuns": "Yer değiştir"
   },
   "correlation": {
+    "linkLegend": "Kalın çizgiler daha yüksek mutlak korelasyonu gösterir. Kesikli çizgi negatif korelasyonu, tire ise tahmin olmadığını belirtir.",
     "title": "Korelasyon Matrisi",
     "assetCodes": "Varlık kodları",
     "assetCodesHint": "Virgülle ayrılmış semboller; örn. 000001.SZ,600519.SH,000858.SZ",

@@ -2514,6 +2514,7 @@
     "swapRuns": "Intercambiar"
   },
   "correlation": {
+    "linkLegend": "El grosor indica la magnitud de la correlación. Las líneas discontinuas indican valores negativos y un guion indica que no hay estimación.",
     "title": "Matriz de correlación",
     "assetCodes": "Códigos de activos",
     "assetCodesHint": "Símbolos separados por comas, ej. 000001.SZ,600519.SH,000858.SZ",

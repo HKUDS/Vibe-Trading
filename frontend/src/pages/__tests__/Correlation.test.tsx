@@ -77,3 +77,19 @@ it("hides the diagnosis tab while the capability is unavailable", async () => {
   expect(await screen.findByTestId("correlation-result")).toHaveTextContent("FREE");
   expect(screen.queryByRole("tab", { name: /Shannon/ })).not.toBeInTheDocument();
 });
+
+it("ranks peers by absolute correlation, preserves signs and distinguishes zero from missing", async () => {
+  apiMock.getCorrelationAnalysis.mockResolvedValueOnce({
+    ...response("A"),
+    correlation: { labels: ["A", "B", "C"], matrix: [[1, null, 0], [null, 1, -0.91], [0, -0.91, 1]] },
+  });
+  render(<Correlation />);
+  fireEvent.click(screen.getByRole("button", { name: "Compute" }));
+  expect(await screen.findByText("-0.9100", { selector: "strong" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Swap" }));
+  fireEvent.click(screen.getByRole("button", { name: /A 0.0000/ }));
+  expect(screen.getByText("0.0000", { selector: "strong" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "A" }));
+  fireEvent.click(screen.getByRole("button", { name: /B —/ }));
+  expect(screen.getByText("—", { selector: "strong" })).toBeVisible();
+});
