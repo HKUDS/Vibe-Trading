@@ -34,6 +34,12 @@ export function ModelPicker({
     return () => document.removeEventListener("pointerdown", onPointerDown);
   }, []);
 
+  useEffect(() => {
+    if (open && activeIndex >= 0) {
+      document.getElementById(`${listId}-${activeIndex}`)?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [open, activeIndex, listId]);
+
   const openList = () => {
     if (!open) onOpen?.();
     setOpen(true);
@@ -46,10 +52,6 @@ export function ModelPicker({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Escape") {
-      setOpen(false);
-      return;
-    }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       if (uniqueOptions.length === 0) return;
@@ -72,7 +74,19 @@ export function ModelPicker({
   };
 
   return (
-    <div ref={rootRef} className="relative min-w-0 basis-full flex-1 sm:basis-auto">
+    <div
+      ref={rootRef}
+      className="relative min-w-0 basis-full flex-1 sm:basis-auto"
+      onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+      onKeyDown={event => {
+        if (event.key === "Escape" && open) {
+          event.stopPropagation();
+          setOpen(false);
+        }
+      }}
+    >
       <div className="relative">
         <input
           value={value}
@@ -83,19 +97,21 @@ export function ModelPicker({
           onClick={openList}
           onFocus={openList}
           onKeyDown={onKeyDown}
-          className="w-full rounded-md border bg-background py-2 pl-3 pr-10 text-sm outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20"
+          className="w-full rounded-md border bg-background py-2 ps-3 pe-10 text-sm outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20"
           role="combobox"
           aria-label={ariaLabel}
           aria-expanded={open}
           aria-controls={listId}
           aria-autocomplete="list"
           aria-activedescendant={open && activeIndex >= 0 ? `${listId}-${activeIndex}` : undefined}
+          spellCheck={false}
+          autoCapitalize="none"
           required
         />
         <button
           type="button"
           onClick={() => open ? setOpen(false) : openList()}
-          className="absolute inset-y-0 right-0 inline-flex w-10 items-center justify-center rounded-r-md text-muted-foreground transition hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40"
+          className="absolute inset-y-0 end-0 inline-flex w-10 items-center justify-center rounded-e-md text-muted-foreground transition hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40"
           aria-label={optionsAriaLabel}
           aria-expanded={open}
           aria-controls={listId}
@@ -120,11 +136,12 @@ export function ModelPicker({
                 id={`${listId}-${index}`}
                 type="button"
                 role="option"
+                tabIndex={-1}
                 aria-selected={selected}
                 onMouseEnter={() => setActiveIndex(index)}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => select(model)}
-                className={`flex w-full items-center gap-3 rounded px-2.5 py-2 text-left text-sm transition-colors ${
+                className={`flex w-full items-center gap-3 rounded px-2.5 py-2 text-start text-sm transition-colors ${
                   active ? "bg-muted text-foreground" : "text-foreground hover:bg-muted/70"
                 }`}
               >

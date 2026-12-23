@@ -81,9 +81,9 @@ describe("RunDetail token-usage tab", () => {
     await openUsageTab();
 
     const summary = await screen.findByTestId("llm-usage-summary");
-    expect(within(summary).getByText("1234")).toBeInTheDocument();
-    expect(within(summary).getByText("5678")).toBeInTheDocument();
-    expect(within(summary).getByText("6912")).toBeInTheDocument();
+    expect(within(summary).getByText("1,234")).toBeInTheDocument();
+    expect(within(summary).getByText("5,678")).toBeInTheDocument();
+    expect(within(summary).getByText("6,912")).toBeInTheDocument();
     expect(within(summary).getByText("3")).toBeInTheDocument();
     expect(within(summary).getByText("openai")).toBeInTheDocument();
     expect(within(summary).getByText("gpt-5.6-terra")).toBeInTheDocument();
@@ -113,17 +113,18 @@ describe("RunDetail token-usage tab", () => {
     expect(within(summary).getByText("40")).toBeInTheDocument();
 
     const iterations = screen.getByTestId("llm-usage-iterations");
+    expect(within(iterations).getByRole("region", { name: "Per-iteration detail" })).toHaveAttribute("tabindex", "0");
     const rows = within(iterations).getAllByRole("row");
     expect(within(rows[1]).getAllByRole("cell").map((cell) => cell.textContent)).toEqual([
-      "0", "500", "900", "1400", "100", "40",
+      "0", "500", "900", "1,400", "100", "40",
     ]);
     // an iteration that never reported cache gets the not-reported marker,
     // never a fabricated 0
     expect(within(rows[2]).getAllByRole("cell").map((cell) => cell.textContent)).toEqual([
-      "1", "414", "2278", "2692", "—", "—",
+      "1", "414", "2,278", "2,692", "—", "—",
     ]);
     expect(within(rows[3]).getAllByRole("cell").map((cell) => cell.textContent)).toEqual([
-      "2", "320", "2500", "2820", "200", "—",
+      "2", "320", "2,500", "2,820", "200", "—",
     ]);
   });
 

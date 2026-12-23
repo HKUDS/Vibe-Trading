@@ -91,6 +91,22 @@ def test_backtest_preview_matches_full_response(
     assert payload["metrics"] == full["metrics"]
     assert payload["equity_curve"] == full["equity_curve"]
     assert len(payload["equity_curve"]) == run_artifacts.EQUITY_CURVE_MAX_POINTS
+    assert payload["equity_curve"][0]["equity"] == "100000"
+    assert payload["equity_curve"][-1]["equity"] == "101199"
+
+
+def test_preview_preserves_recorded_benchmark_and_gaps(client: TestClient, runs_root: Path) -> None:
+    run = runs_root / "run_benchmark"
+    _write_backtest_run(run, symbols=1, bars=3, equity_rows=3)
+    (run / "artifacts" / "equity.csv").write_text(
+        "timestamp,equity,drawdown,benchmark_equity\n"
+        "2020-01-01,100,0,99\n2020-01-02,101,0,\n2020-01-03,102,0,103\n",
+        encoding="utf-8",
+    )
+    response = client.get("/runs/run_benchmark/preview")
+    assert response.status_code == 200
+    assert [row["benchmark_equity"] for row in response.json()["equity_curve"]] == ["99", "", "103"]
+    assert "benchmark_equity" not in run_artifacts.equity_curve_from_rows([{"equity": "1"}])[0]
 
 
 def test_backtest_preview_is_a_small_fraction_of_the_full_response(

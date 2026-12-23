@@ -1223,6 +1223,10 @@
     "projectSummary": "Proyek:"
   },
   "reports": {
+    "dataPeriod": "Periode data: {{period}}",
+    "evaluation": "Periode evaluasi {{period}}",
+    "observedPeriod": "Data yang dievaluasi: {{period}}",
+    "preview": "Pratinjau",
     "clearFilters": "Hapus filter",
     "invalidDates": "Tanggal akhir tidak boleh sebelum tanggal mulai.",
     "review": "Tinjauan yang diarsipkan",
@@ -1274,7 +1278,8 @@
     "sharpe": "Sharpe",
     "fullReport": "Laporan Lengkap",
     "compare": "Bandingkan",
-    "unknown": "Tidak diketahui"
+    "unknown": "Tidak diketahui",
+    "chooseDate": "Pilih tanggal"
   },
   "connection": {
     "reconnecting": "Menghubungkan kembali…",
@@ -1296,7 +1301,7 @@
       "portfolioPrompt": "Rangkum akun dan posisi saya yang terhubung, konsentrasi, serta risiko portofolio. Jika belum ada akun terhubung, jelaskan cara menyiapkannya terlebih dahulu. Jangan mengirim atau mengubah order."
     },
     "categories": {
-      "multiMarketBacktest": "Backtest A-Share",
+      "multiMarketBacktest": "Uji balik lintas pasar",
       "researchAnalysis": "Riset & Analisis",
       "deskTeams": "Meja riset",
       "docWebResearch": "Riset Dokumen & Web",
@@ -2095,7 +2100,8 @@
       "description": "Waktu bar intrahari menyertakan zona waktu bursanya. Tampilkan dalam zona waktu Anda sendiri atau waktu bursa. Bar harian selalu menampilkan tanggal sesi.",
       "local": "Zona waktu saya ({{zone}})",
       "exchange": "Waktu bursa"
-    }
+    },
+    "customProvider": "Penyedia khusus"
   },
   "agent": {
     "reasoningStrength": "Tingkat Reasoning",
@@ -2235,7 +2241,12 @@
       "send": "Antrekan pesan"
     },
     "submitUnconfirmed": "Pengiriman order belum dikonfirmasi",
-    "cancelUnconfirmed": "Pembatalan order belum dikonfirmasi"
+    "cancelUnconfirmed": "Pembatalan order belum dikonfirmasi",
+    "modelSearch": "Cari model atau penyedia",
+    "modelScope": "Hanya untuk obrolan ini, mulai pesan berikutnya",
+    "modelNoMatch": "Tidak ada model yang cocok",
+    "modelRejected": "Model ini tidak tersedia. Pilih model lain atau periksa pengaturan.",
+    "uploadFileFailed": "File gagal diunggah. Coba lagi atau pilih file lain."
   },
   "runDetail": {
     "title": "Detail Run",
@@ -3050,12 +3061,19 @@
     "step3Title": "3. Tinjau hasilnya",
     "step3Desc": "Lihat metrik performa, kurva equity, dan Pine Script strategi yang dapat diekspor.",
     "step4Title": "4. Mulai live saat Anda siap",
-    "step4Desc": "Anda dapat menyetujui mandat trading dengan batas yang jelas — tidak ada trade yang dilakukan tanpa konfirmasi Anda."
+    "step4Desc": "Anda dapat menyetujui mandat trading dengan batas yang jelas — tidak ada trade yang dilakukan tanpa konfirmasi Anda.",
+    "help": "Apa yang ingin Anda analisis hari ini?"
   },
   "errorBoundary": {
     "somethingWrong": "Terjadi kesalahan. Muat ulang halaman untuk melanjutkan."
   },
   "toolProgress": {
+    "validate": "Memeriksa konfigurasi",
+    "fetch": "Ambil data",
+    "fallback": "Peralihan sumber data",
+    "simulate": "Menjalankan mesin",
+    "finalize": "Mengumpulkan hasil",
+    "closes": "Harga penutupan",
     "step": "Langkah {{step}} · {{tool}}",
     "toolsRunning": "Mengerjakan {{count}} hal sekaligus",
     "toolsCompleted": "Selesai {{count}} langkah",
@@ -3228,7 +3246,8 @@
     "colPrice": "Harga",
     "colQty": "Qty",
     "colPnl": "PnL",
-    "colReason": "Alasan"
+    "colReason": "Alasan",
+    "earlierReply": "Jawaban sebelumnya"
   },
   "factor": {
     "title": "Riset Faktor",
@@ -4272,5 +4291,76 @@
     "fxPnl": "Selisih kurs",
     "verified": "Hasil ulangan identik",
     "mismatch": "Hasil ulangan berbeda"
+  },
+  "pulse": {
+    "title": "Ringkasan pasar"
+  },
+  "turn": {
+    "jumpToPrompt": "Lompat ke pertanyaan",
+    "findQuestion": "Cari pertanyaan",
+    "noQuestions": "Tidak ada pertanyaan yang cocok",
+    "followUp": "Ajukan pertanyaan lanjutan…",
+    "backtestFollowUp": "Tanyakan hasil uji…"
+  },
+  "shell": {
+    "runtimeModel": "Sedang digunakan: {{provider}} / {{model}} ({{source}})",
+    "modelSource": {
+      "process_environment": "dari lingkungan proses",
+      "saved_settings": "dari pengaturan tersimpan",
+      "session": "dari percakapan ini",
+      "server_default": "dari pengaturan bawaan server"
+    },
+    "environmentOverride": "Pilihan di lingkungan proses mengesampingkan pengaturan tersimpan. Setelah disimpan di sini, pilihan baru akan digunakan server untuk giliran berikutnya.",
+    "readiness": {
+      "missing_provider": "Penyedia belum dipilih",
+      "missing_model": "Model untuk {{provider}} belum dipilih",
+      "missing_key": "Kunci API untuk {{provider}} belum diatur",
+      "missing_login": "Login untuk {{provider}} tidak ditemukan",
+      "unavailable": "Konfigurasi model tidak tersedia"
+    },
+    "testConnection": "Uji koneksi dan muat model",
+    "catalogFallback": "Model bawaan ditampilkan. Koneksi ke penyedia belum terkonfirmasi.",
+    "today": "Hari ini",
+    "yesterday": "Kemarin",
+    "previous7Days": "7 hari terakhir",
+    "earlier": "Sebelumnya",
+    "untitled": "Percakapan tanpa judul",
+    "searchSessions": "Cari percakapan",
+    "searching": "Mencari…",
+    "searchFailed": "Pencarian tidak tersedia. Coba lagi.",
+    "noResults": "Tidak ada percakapan atau perintah yang cocok.",
+    "palette": "Navigasi cepat",
+    "paletteSearch": "Cari halaman, pengaturan, atau percakapan",
+    "clearSearch": "Hapus pencarian",
+    "paletteHint": "↑ ↓ pilih · Enter buka · Esc tutup",
+    "close": "Tutup",
+    "openNavigation": "Buka navigasi",
+    "settingsSections": "Bagian pengaturan",
+    "channelsSummary": "{{enabled}} aktif / {{total}}",
+    "sections": {
+      "llm": "Model",
+      "data": "Sumber data",
+      "channels": "Saluran",
+      "trading": "Broker & perdagangan nyata",
+      "system": "Sistem"
+    },
+    "status": {
+      "running": "Berjalan",
+      "failed": "Gagal",
+      "waiting": "Menunggu Anda"
+    }
+  },
+  "topbar": {
+    "ready": "Model siap",
+    "notReady": "Model belum siap",
+    "actions": "Tindakan percakapan",
+    "deleteFailed": "Percakapan tidak dapat dihapus. Coba lagi.",
+    "renameFailed": "Nama percakapan gagal diubah. Coba lagi."
+  },
+  "live": {
+    "stop": "Hentikan"
+  },
+  "journey": {
+    "resume": "Lanjutkan riset"
   }
 }

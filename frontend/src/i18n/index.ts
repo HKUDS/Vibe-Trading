@@ -42,6 +42,7 @@ const LOCALE_LOAD_ATTEMPTS = 2;
 const loadedLanguages = new Set<SupportedLanguageCode>(["en"]);
 const loadingLanguages = new Map<LazyLanguageCode, Promise<void>>();
 let lastStableLanguage: SupportedLanguageCode = "en";
+let localeChange: Promise<unknown> | undefined;
 
 function getLazyLanguage(code: string): LazyLanguageCode | undefined {
   return (Object.keys(localeLoaders) as LazyLanguageCode[]).find(
@@ -109,7 +110,7 @@ i18n.on("languageChanged", (lng) => {
 
   const previousLanguage = lastStableLanguage;
 
-  void loadLanguage(lazyLanguage)
+  localeChange = loadLanguage(lazyLanguage)
     .then(() => {
       // Do not let a slow import undo a newer language selection.
       if (getLazyLanguage(i18n.language) === lazyLanguage) {
@@ -162,6 +163,10 @@ i18n
       lookupLocalStorage: "i18nextLng",
     },
   });
+
+// Capture only the initial load, including its existing fallback. A later
+// language switch must keep the current route and its drafts mounted.
+export const initialLocaleReady = localeChange;
 
 applyDocumentDirection(i18n.language || "en");
 i18n.on("initialized", () => {

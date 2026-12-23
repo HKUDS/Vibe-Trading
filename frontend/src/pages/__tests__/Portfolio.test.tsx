@@ -164,6 +164,14 @@ describe("Portfolio page", () => {
     expect(screen.getByText("$5,400.00")).toBeVisible();
   });
 
+  it("keeps date-only quotes on their trading date", async () => {
+    mocked.getPortfolio.mockResolvedValue({ status: "ok", snapshot: {
+      ...snapshot, positions: [{ ...snapshot.positions[0], price_as_of: "2026-10-12" }],
+    } });
+    render(<Portfolio />);
+    expect(await screen.findByText(/Quote as of/)).toHaveTextContent("2026-10-12");
+  });
+
   it("shows the quote timestamp and pricing failure beside the position", async () => {
     mocked.getPortfolio.mockResolvedValue({ status: "ok", snapshot: {
       ...snapshot,
@@ -475,7 +483,11 @@ describe("Portfolio page", () => {
     render(<Portfolio />);
     expect(await screen.findByText("AAPL")).toBeInTheDocument();
     expect(screen.getByText("$1,000.00")).toBeInTheDocument();
-    expect(screen.getAllByText(i18n.t("portfolio.compatibility.native")).length).toBeGreaterThan(0);
+    const badge = screen.getAllByText(i18n.t("portfolio.compatibility.native"))[0];
+    const note = within(badge.closest("details")!).getByText("Dedicated mapping.");
+    expect(note).not.toBeVisible();
+    fireEvent.click(badge);
+    expect(note).toBeVisible();
 
     fireEvent.click(screen.getByRole("button", { name: i18n.t("portfolio.page.refreshAll") }));
     await waitFor(() => expect(mocked.refreshPortfolio).toHaveBeenCalledTimes(1));
@@ -768,6 +780,10 @@ describe("Portfolio page", () => {
     mocked.getConnections.mockRejectedValueOnce(new Error("list unavailable"));
     mocked.getPortfolio.mockResolvedValueOnce({ status: "empty", snapshot: null });
     fireEvent.click(buttons[0]);
+    fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
+    expect(mocked.deleteConnection).not.toHaveBeenCalled();
+    fireEvent.click(buttons[0]);
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: i18n.t("portfolio.connections.delete") }));
     await screen.findByText("list unavailable");
     await waitFor(() => expect(screen.queryByText("AAPL")).not.toBeInTheDocument());
     expect(mocked.getPortfolioHistory).toHaveBeenCalledTimes(2);

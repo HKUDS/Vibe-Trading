@@ -645,6 +645,7 @@ export function downsampleIndices(total: number, maxPoints: number): number[] {
 /** Bid/ask spread width as a percent of mid. Null when uncomputable. */
 export function bidAskSpreadPct(bid: number | null, ask: number | null): number | null {
   if (bid === null || ask === null || !Number.isFinite(bid) || !Number.isFinite(ask)) return null;
+  if (bid < 0 || bid > ask) return null;
   const mid = (bid + ask) / 2;
   if (mid <= 0) return null;
   return ((ask - bid) / mid) * 100;

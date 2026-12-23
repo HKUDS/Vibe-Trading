@@ -1217,6 +1217,10 @@
     "projectSummary": "课题："
   },
   "reports": {
+    "dataPeriod": "数据区间：{{period}}",
+    "evaluation": "评估区间 {{period}}",
+    "observedPeriod": "实际评估数据：{{period}}",
+    "preview": "预览",
     "clearFilters": "清除筛选",
     "invalidDates": "结束日期不能早于开始日期。",
     "review": "归档时的复盘",
@@ -1268,7 +1272,8 @@
     "sharpe": "夏普",
     "fullReport": "完整报告",
     "compare": "对比",
-    "unknown": "未知"
+    "unknown": "未知",
+    "chooseDate": "选择日期"
   },
   "connection": {
     "reconnecting": "正在重新连接…",
@@ -1290,7 +1295,7 @@
       "portfolioPrompt": "总结我已连接账户的持仓、集中度和组合风险。如果还没有连接账户，先说明如何配置。不要提交或修改订单。"
     },
     "categories": {
-      "multiMarketBacktest": "A股回测",
+      "multiMarketBacktest": "多市场回测",
       "researchAnalysis": "研究与分析",
       "deskTeams": "研究台",
       "docWebResearch": "文档与网络研究",
@@ -2089,7 +2094,8 @@
       "description": "日内 K 线的时间带有交易所的时区。可以按你自己的时区显示，也可以按交易所时间显示。日线始终显示交易日日期。",
       "local": "我的时区（{{zone}}）",
       "exchange": "交易所时间"
-    }
+    },
+    "customProvider": "自定义提供商"
   },
   "agent": {
     "reasoningStrength": "推理强度",
@@ -2229,7 +2235,12 @@
       "send": "排队发送"
     },
     "submitUnconfirmed": "下单结果尚未确认",
-    "cancelUnconfirmed": "撤单结果尚未确认"
+    "cancelUnconfirmed": "撤单结果尚未确认",
+    "modelSearch": "搜索模型或提供商",
+    "modelScope": "仅此对话，从下一条消息生效",
+    "modelNoMatch": "未找到匹配的模型",
+    "modelRejected": "所选模型无法使用，请切换模型或检查设置。",
+    "uploadFileFailed": "文件上传失败，请重试或选择其他文件。"
   },
   "runDetail": {
     "title": "运行详情",
@@ -3044,7 +3055,8 @@
     "step3Title": "3. 查看结果",
     "step3Desc": "查看绩效指标、净值曲线，以及可导出的 Pine Script 策略代码。",
     "step4Title": "4. 准备好了再上线",
-    "step4Desc": "可选择授权明确额度的交易授权（mandate）——未经你确认不会下任何真实订单。"
+    "step4Desc": "可选择授权明确额度的交易授权（mandate）——未经你确认不会下任何真实订单。",
+    "help": "今天想研究什么？"
   },
   "errorBoundary": {
     "somethingWrong": "出了点问题，刷新页面就能继续。"
@@ -3056,6 +3068,12 @@
     "noEquityData": "还没有净值曲线——先跑一次回测"
   },
   "toolProgress": {
+    "validate": "校验配置",
+    "fetch": "取数",
+    "fallback": "切换数据源",
+    "simulate": "运行回测引擎",
+    "finalize": "汇总结果",
+    "closes": "收盘价",
     "step": "步骤 {{step}} · {{tool}}",
     "toolsRunning": "同时在做 {{count}} 件事",
     "toolsCompleted": "已完成 {{count}} 步",
@@ -3228,7 +3246,8 @@
     "colPrice": "价格",
     "colQty": "数量",
     "colPnl": "盈亏",
-    "colReason": "原因"
+    "colReason": "原因",
+    "earlierReply": "先前回复"
   },
   "factor": {
     "title": "因子研究",
@@ -4272,5 +4291,76 @@
     "fxPnl": "汇兑损益",
     "verified": "冻结数据重跑一致",
     "mismatch": "重跑出现差异"
+  },
+  "pulse": {
+    "title": "市场动态"
+  },
+  "turn": {
+    "jumpToPrompt": "跳转到问题",
+    "findQuestion": "搜索本次对话中的问题",
+    "noQuestions": "没有匹配的问题",
+    "followUp": "继续追问…",
+    "backtestFollowUp": "追问本次回测…"
+  },
+  "shell": {
+    "runtimeModel": "当前使用：{{provider}} / {{model}}（{{source}}）",
+    "modelSource": {
+      "process_environment": "来自进程环境变量",
+      "saved_settings": "来自已保存的设置",
+      "session": "来自当前会话",
+      "server_default": "来自服务器默认设置"
+    },
+    "environmentOverride": "进程环境变量覆盖了已保存的模型设置。在此保存后，服务器会在后续回合使用新设置。",
+    "readiness": {
+      "missing_provider": "尚未选择供应商",
+      "missing_model": "尚未为 {{provider}} 选择模型",
+      "missing_key": "未配置 {{provider}} 的 API 密钥",
+      "missing_login": "未找到 {{provider}} 的登录凭据",
+      "unavailable": "暂时无法确认模型是否可用。请检查模型服务和登录状态。"
+    },
+    "testConnection": "测试连接并加载模型",
+    "catalogFallback": "当前显示默认模型，尚未确认供应商连接。",
+    "today": "今天",
+    "yesterday": "昨天",
+    "previous7Days": "过去 7 天",
+    "earlier": "更早",
+    "untitled": "未命名对话",
+    "searchSessions": "搜索会话",
+    "searching": "正在搜索…",
+    "searchFailed": "搜索暂不可用，请重试。",
+    "noResults": "没有匹配的会话或命令。",
+    "palette": "快速导航",
+    "paletteSearch": "搜索页面、设置或会话",
+    "clearSearch": "清空搜索",
+    "paletteHint": "↑ ↓ 选择 · Enter 打开 · Esc 关闭",
+    "close": "关闭",
+    "openNavigation": "打开导航",
+    "settingsSections": "设置分区",
+    "channelsSummary": "已启用 {{enabled}} / {{total}}",
+    "sections": {
+      "llm": "模型",
+      "data": "数据源",
+      "channels": "通道",
+      "trading": "券商与实盘",
+      "system": "系统"
+    },
+    "status": {
+      "running": "运行中",
+      "failed": "失败",
+      "waiting": "等待你处理"
+    }
+  },
+  "topbar": {
+    "ready": "模型就绪",
+    "notReady": "模型不可用",
+    "actions": "对话操作",
+    "deleteFailed": "未能删除对话，请重试。",
+    "renameFailed": "对话重命名失败，请重试。"
+  },
+  "live": {
+    "stop": "停止"
+  },
+  "journey": {
+    "resume": "继续研究"
   }
 }

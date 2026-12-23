@@ -5,6 +5,14 @@ import { request, type PersonalVersion } from "@/lib/api";
 
 vi.mock("@/lib/api", () => ({ request: vi.fn() }));
 
+it("keeps the complete journal identity available behind the short label", () => {
+  const rows = ["source-a", "source-b"].map(source_id => ({
+    market: "us", source_id, version: "1234567890" + source_id, through: "2025-07-07",
+  })) as PersonalVersion[];
+  render(<CombinedJournals rows={rows} />);
+  expect(screen.getByTitle("source-b / 1234567890source-b")).toHaveTextContent("US");
+});
+
 it("keeps the FX template only for its accounts and clears stale totals on edit", async () => {
   const rows = ["us", "hk", "us"].map((market, i) => ({
     market, source_id: market, version: String(i), through: "2025-07-07",
@@ -72,6 +80,7 @@ it("distinguishes an unfunded day from a measured zero return", async () => {
     { start: "2025-07-08", end: "2025-07-08", sessions: 1, funded: false },
     { start: "2025-07-09", end: "2025-07-11", sessions: 3, funded: true, twr: 0, max_drawdown: -.05 },
   ]} />);
+  expect(screen.getByRole("region", { name: "Time-weighted return" })).toHaveAttribute("tabindex", "0");
   expect(screen.getByText("Zero capital").closest("tr")?.textContent).toContain("2025-07-08");
   const row = screen.getByText("2025-07-09 – 2025-07-11").closest("tr");
   expect(row?.textContent).toContain("0%-5%");

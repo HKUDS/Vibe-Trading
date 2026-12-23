@@ -172,3 +172,11 @@ describe("RunnerStatus compact connector panel", () => {
     expect(onRefresh).toHaveBeenCalledTimes(1);
   });
 });
+
+it("keeps fractional USD limits in the active mandate", async () => {
+  const entry = broker("ibkr", { oauth_token_present: true, is_live_broker: true, transport: "remote_mcp" });
+  entry.mandate = { limits: { max_order_notional_usd: 0.0125 } };
+  render(<RunnerStatus status={status([entry])} onRefresh={vi.fn()} />);
+  await userEvent.setup().click(screen.getByRole("button", { name: /connector runtime/i }));
+  expect(screen.getByText(/\$0\.0125/)).toBeInTheDocument();
+});

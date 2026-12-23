@@ -74,6 +74,23 @@
 </p>
 
 ## 📰 Noticias
+- **2026-12-23** 🔎 **Recupera un análisis aunque hayas olvidado el título del chat.** Busca en los mensajes desde la barra lateral o con Ctrl+K (⌘K en Mac). En una conversación larga, abre **Ir a una pregunta** junto al selector de modelo, escribe una palabra clave y pulsa Intro para saltar a la coincidencia más reciente.
+  - **Cierres diarios en el chat.** Cuando la serie diaria está completa y verificada, el gráfico indica la fuente, las fechas y los precios de cierre inicial y final. Excluye el periodo de preparación de los indicadores y los datos posteriores a la fecha final.
+  - **Backtests e informes.** Puedes ver cuántos instrumentos ya tienen datos y cuándo cambia la fuente. Los informes distinguen el periodo de entrada, el de evaluación y las fechas reales de la curva de capital. Lee la versión elegida en Markdown o abre el PDF en otra pestaña.
+  - **Operaciones simuladas.** El precio de ejecución incluye la divisa del instrumento aunque difiera de la de la cuenta. Despliega el historial para ver la caída diaria desde el máximo anterior, ajustada por depósitos y retiradas. Un guion indica que falta el dato.
+  - **Configuración del modelo y CLI.** El selector comprueba la configuración sin enviar una consulta al modelo. La CLI distingue errores de autenticación, límites de solicitudes y saldo agotado sin mostrar la respuesta original del proveedor.
+
+- **2026-12-22** 🧭 **Sigue el backtest en el chat y ve directamente a los resultados.** El chat destaca la fase actual del backtest (validación de la configuración, simulación o recopilación de resultados) en los 11 idiomas disponibles. Si la respuesta tiene al menos tres encabezados, abre el índice para ir a una sección como los costes de negociación o la caída máxima.
+  - **Espacio de análisis.** Los informes, la comparación de estrategias, la cartera y los análisis programados tienen ilustraciones propias cuando aún no hay datos. Si cancelas una solicitud mientras se inicia el modelo, puedes volver a preguntar de inmediato en el mismo chat.
+  - **Errores y protección de las operaciones.** El agente oculta los datos sensibles antes de guardar el motivo de un fallo. En la [CLI interactiva](guides/cli-and-api.md), escribe `yes` para confirmar `/resume`. Si se activa otra pausa global de operaciones mientras decides, esa nueva pausa sigue vigente.
+
+- **2026-12-21** 📊 **Mejoras en la interfaz web de análisis y negociación.** Mejoramos los informes de backtest, los gráficos interactivos, la comparación de estrategias, la simulación de operaciones, la gestión de carteras y la configuración. Los gráficos conservan el zoom al cambiar de indicador, la curva de capital abarca todo el período incluso en backtests largos y los datos financieros se muestran con mayor precisión. También corregimos problemas en la gestión de sesiones de chat y en los mensajes de error de la CLI, y redujimos el consumo de recursos al iniciar el backend.
+
+<details>
+<summary>Noticias anteriores</summary>
+
+- **2026-12-20** 🎨 **Rediseñamos la página de inicio, la barra lateral y el chat de la versión web.** Escribe tu pregunta en el cuadro central, elige un ejemplo o busca una conversación anterior en la barra lateral plegable. Puedes cambiar de modelo durante el chat sin modificar el predeterminado. Los enlaces respetan el idioma guardado y los gráficos se actualizan al cambiarlo. La zona horaria se sincroniza entre pestañas y las tablas de consumo de tokens de los informes de backtest se leen mejor en el móvil.
+
 - **2026-12-19** 🚀 **[v0.1.21](https://github.com/HKUDS/Vibe-Trading/releases/tag/v0.1.21) — Renovamos el motor de investigación y negociación.** `pip install -U vibe-trading-ai==0.1.21`
   - [La limpieza ha terminado. Volvemos a aceptar PR externos.](CONTRIBUTING.md)
   - **Revisiones de la cuenta simulada y correcciones de IBKR** — Compara dos [revisiones del proyecto](guides/research.md#check-paper-evidence-and-performance) para ver cuántas sesiones se confirmaron entre ambas. Si cambió el historial, verás las diferencias y cada versión conservará sus datos originales. Al consultar [IBKR](guides/portfolio-and-brokers.md#trading-connectors-fastest-path) con `--include-executions`, una orden ejecutada en tres partes muestra tres identificadores. Cada corrección indica la última versión y los identificadores anteriores. Dos confirmaciones simultáneas de la misma propuesta de negociación real solo activan un mandato.
@@ -81,9 +98,6 @@
 - **2026-12-18** 📈 **Alpha Zoo V2 y Backtest V2, de la clasificación a la ejecución** — Elige dos factores en [Alpha Zoo](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio), puntúa seis acciones estadounidenses cada semana y conserva las dos mejores. La [simulación diaria](guides/research-lab.md#use-the-paper-ledger-for-a-python-stock-strategy) usa las señales del cierre para enviar órdenes en la apertura siguiente. Limita cada orden al 5% del volumen medio diario de las últimas 20 sesiones y compara las posiciones objetivo con las ejecuciones, comisiones y deslizamiento. Comprueba el rendimiento fuera de muestra en [Research Lab](guides/research-lab.md#train-select-freeze-test) antes de abrir una cuenta simulada con la misma estrategia.
 
 - **2026-12-17** 📊 **Alertas de peso en cartera y pruebas de deslizamiento** — Configura una [alerta de tres puntos porcentuales](guides/portfolio-and-brokers.md#research-a-change-in-portfolio-weight) para AAPL. Si su peso pasa del 10% al 13%, abre la alerta en la bandeja de investigación y [compara las cuentas](guides/portfolio-and-brokers.md#compare-independently-funded-accounts). Repite la prueba en [Research Lab](guides/research-lab.md#reusable-inputs-and-execution-costs) con los mismos precios y cinco puntos básicos más de deslizamiento para comparar el rendimiento neto y la caída máxima. Con `vibe-trading connector list --evidence` puedes [consultar qué datos devolvió cada bróker](guides/portfolio-and-brokers.md#inspect-a-broker-profile) sin conceder permisos para operar.
-
-<details>
-<summary>Noticias anteriores</summary>
 
 - **2026-12-16** 🔔 **Recibe resultados tras cerrar el navegador y exporta la versión del informe que revisaste**
   - **[Notificaciones](guides/cli-and-api.md#task-notifications)** — Con el servidor en marcha, recibe resultados y avisos de fallos por Telegram, Discord o correo y vuelve a la tarea desde el aviso.

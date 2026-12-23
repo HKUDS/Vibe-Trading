@@ -1223,6 +1223,10 @@
     "projectSummary": "Project:"
   },
   "reports": {
+    "dataPeriod": "Data period: {{period}}",
+    "evaluation": "Evaluation window: {{period}}",
+    "observedPeriod": "Evaluated observations: {{period}}",
+    "preview": "Preview",
     "clearFilters": "Clear filters",
     "invalidDates": "Choose an end date on or after the start date.",
     "review": "Filed review",
@@ -1274,7 +1278,8 @@
     "sharpe": "Sharpe",
     "fullReport": "Full Report",
     "compare": "Compare",
-    "unknown": "Unknown"
+    "unknown": "Unknown",
+    "chooseDate": "Choose date"
   },
   "connection": {
     "reconnecting": "Reconnecting…",
@@ -1296,7 +1301,7 @@
       "portfolioPrompt": "Summarize my connected accounts and holdings, including concentration and portfolio risks. If no account is connected, explain how to set one up first. Do not place or modify orders."
     },
     "categories": {
-      "multiMarketBacktest": "A-Share Backtest",
+      "multiMarketBacktest": "Multi-market backtests",
       "researchAnalysis": "Research & Analysis",
       "deskTeams": "Desk",
       "docWebResearch": "Document & Web Research",
@@ -2095,7 +2100,8 @@
       "description": "Intraday bar times carry their exchange's time zone. Show them on your own clock or on the exchange's clock. Daily bars always show their session date.",
       "local": "My time zone ({{zone}})",
       "exchange": "Exchange time"
-    }
+    },
+    "customProvider": "Custom provider"
   },
   "agent": {
     "reasoningStrength": "Reasoning Effort",
@@ -2235,7 +2241,12 @@
       "send": "Queue message"
     },
     "submitUnconfirmed": "Order submission unconfirmed",
-    "cancelUnconfirmed": "Cancellation unconfirmed"
+    "cancelUnconfirmed": "Cancellation unconfirmed",
+    "modelSearch": "Search models or providers",
+    "modelScope": "This chat only, starting with your next message",
+    "modelNoMatch": "No matching models",
+    "modelRejected": "This model is unavailable. Choose another model or check your settings.",
+    "uploadFileFailed": "Could not upload this file. Try again or choose another file."
   },
   "runDetail": {
     "title": "Run Detail",
@@ -3050,12 +3061,19 @@
     "step3Title": "3. Review the results",
     "step3Desc": "See performance metrics, the equity curve, and exportable Pine Script for the strategy.",
     "step4Title": "4. Go live when you're ready",
-    "step4Desc": "Optionally approve a trading mandate with explicit limits — nothing trades without your confirmation."
+    "step4Desc": "Optionally approve a trading mandate with explicit limits — nothing trades without your confirmation.",
+    "help": "What would you like to research?"
   },
   "errorBoundary": {
     "somethingWrong": "Something went wrong. Reload the page to continue."
   },
   "toolProgress": {
+    "validate": "Checking configuration",
+    "fetch": "Fetch data",
+    "fallback": "Data source switch",
+    "simulate": "Running engine",
+    "finalize": "Collecting results",
+    "closes": "Closing prices",
     "step": "Step {{step}} · {{tool}}",
     "toolsRunning": "Working on {{count}} things at once",
     "toolsCompleted": "Finished {{count}} steps",
@@ -3228,7 +3246,8 @@
     "colPrice": "Price",
     "colQty": "Qty",
     "colPnl": "PnL",
-    "colReason": "Reason"
+    "colReason": "Reason",
+    "earlierReply": "Earlier reply"
   },
   "factor": {
     "title": "Factor Research",
@@ -4272,5 +4291,76 @@
     "fxPnl": "FX P&L",
     "verified": "Frozen replay matched",
     "mismatch": "Changed on replay"
+  },
+  "pulse": {
+    "title": "Market pulse"
+  },
+  "turn": {
+    "jumpToPrompt": "Jump to a question",
+    "findQuestion": "Find a question",
+    "noQuestions": "No matching questions",
+    "followUp": "Ask a follow-up question…",
+    "backtestFollowUp": "Ask about this backtest…"
+  },
+  "shell": {
+    "runtimeModel": "In use: {{provider}} / {{model}} — {{source}}",
+    "modelSource": {
+      "process_environment": "from the process environment",
+      "saved_settings": "from saved settings",
+      "session": "from this conversation",
+      "server_default": "from server defaults"
+    },
+    "environmentOverride": "The process environment overrides the saved selection. Saving here applies the new selection to future turns on this server.",
+    "readiness": {
+      "missing_provider": "No provider selected",
+      "missing_model": "No model selected for {{provider}}",
+      "missing_key": "No API key for {{provider}}",
+      "missing_login": "No login found for {{provider}}",
+      "unavailable": "Unable to verify model access. Check the provider and sign-in status."
+    },
+    "testConnection": "Test connection and load models",
+    "catalogFallback": "Showing default models. Provider connection unconfirmed.",
+    "today": "Today",
+    "yesterday": "Yesterday",
+    "previous7Days": "Previous 7 days",
+    "earlier": "Earlier",
+    "untitled": "Untitled chat",
+    "searchSessions": "Search conversations",
+    "searching": "Searching…",
+    "searchFailed": "Search unavailable. Try again.",
+    "noResults": "No matching conversations or commands.",
+    "palette": "Quick navigation",
+    "paletteSearch": "Search pages, settings or conversations",
+    "clearSearch": "Clear search",
+    "paletteHint": "↑ ↓ to select · Enter to open · Esc to close",
+    "close": "Close",
+    "openNavigation": "Open navigation",
+    "settingsSections": "Settings sections",
+    "channelsSummary": "{{enabled}} enabled / {{total}}",
+    "sections": {
+      "llm": "Models",
+      "data": "Data sources",
+      "channels": "Channels",
+      "trading": "Brokers & live trading",
+      "system": "System"
+    },
+    "status": {
+      "running": "Running",
+      "failed": "Failed",
+      "waiting": "Waiting for you"
+    }
+  },
+  "topbar": {
+    "ready": "Model ready",
+    "notReady": "Model not ready",
+    "actions": "Conversation actions",
+    "deleteFailed": "Could not delete the conversation. Please try again.",
+    "renameFailed": "Couldn’t rename the conversation. Try again."
+  },
+  "live": {
+    "stop": "Stop"
+  },
+  "journey": {
+    "resume": "Continue research"
   }
 }

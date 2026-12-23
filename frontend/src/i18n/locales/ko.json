@@ -1217,6 +1217,10 @@
     "projectSummary": "프로젝트:"
   },
   "reports": {
+    "dataPeriod": "데이터 기간: {{period}}",
+    "evaluation": "평가 기간 {{period}}",
+    "observedPeriod": "평가 데이터: {{period}}",
+    "preview": "미리 보기",
     "clearFilters": "필터 지우기",
     "invalidDates": "종료일은 시작일과 같거나 이후여야 합니다.",
     "review": "저장 당시 검토 내용",
@@ -1268,7 +1272,8 @@
     "sharpe": "Sharpe",
     "fullReport": "전체 리포트",
     "compare": "비교",
-    "unknown": "알 수 없음"
+    "unknown": "알 수 없음",
+    "chooseDate": "날짜 선택"
   },
   "connection": {
     "reconnecting": "다시 연결하는 중…",
@@ -1290,7 +1295,7 @@
       "portfolioPrompt": "연결된 계좌의 보유 자산, 집중도, 포트폴리오 위험을 요약하세요. 연결된 계좌가 없다면 먼저 설정 방법을 설명하세요. 주문을 제출하거나 변경하지 마세요."
     },
     "categories": {
-      "multiMarketBacktest": "A주 백테스트",
+      "multiMarketBacktest": "여러 시장 백테스트",
       "researchAnalysis": "리서치 & 분석",
       "deskTeams": "리서치 데스크",
       "docWebResearch": "문서 & 웹 리서치",
@@ -2089,7 +2094,8 @@
       "description": "분봉 시간에는 거래소의 시간대가 포함됩니다. 내 시간대 또는 거래소 시간으로 표시할 수 있습니다. 일봉은 항상 거래일 날짜를 표시합니다.",
       "local": "내 시간대({{zone}})",
       "exchange": "거래소 시간"
-    }
+    },
+    "customProvider": "사용자 지정 제공업체"
   },
   "agent": {
     "reasoningStrength": "추론 강도",
@@ -2229,7 +2235,12 @@
       "send": "대기열에 추가"
     },
     "submitUnconfirmed": "주문 접수 미확인",
-    "cancelUnconfirmed": "주문 취소 미확인"
+    "cancelUnconfirmed": "주문 취소 미확인",
+    "modelSearch": "모델 또는 제공업체 검색",
+    "modelScope": "이 대화의 다음 메시지부터 적용됩니다",
+    "modelNoMatch": "일치하는 모델이 없습니다",
+    "modelRejected": "이 모델은 사용할 수 없습니다. 다른 모델을 선택하거나 설정을 확인하세요.",
+    "uploadFileFailed": "파일을 업로드하지 못했습니다. 다시 시도하거나 다른 파일을 선택하세요."
   },
   "runDetail": {
     "title": "실행 상세",
@@ -3044,7 +3055,8 @@
     "step3Title": "3. 결과를 확인하세요",
     "step3Desc": "성과 지표, 자산 곡선, 내보내기 가능한 Pine Script를 확인할 수 있습니다.",
     "step4Title": "4. 준비되면 실전으로",
-    "step4Desc": "한도가 명시된 거래 mandate를 선택적으로 승인하세요 — 확인 없이는 어떤 주문도 실행되지 않습니다."
+    "step4Desc": "한도가 명시된 거래 mandate를 선택적으로 승인하세요 — 확인 없이는 어떤 주문도 실행되지 않습니다.",
+    "help": "오늘은 무엇을 분석할까요?"
   },
   "errorBoundary": {
     "somethingWrong": "문제가 발생했습니다. 계속하려면 페이지를 새로고침하세요."
@@ -3056,6 +3068,12 @@
     "correlationUndefined": "정의되지 않음(기간 내 가격 변동 없음)"
   },
   "toolProgress": {
+    "validate": "설정 확인 중",
+    "fetch": "데이터 조회",
+    "fallback": "데이터 출처 변경",
+    "simulate": "엔진 실행 중",
+    "finalize": "결과 수집 중",
+    "closes": "종가",
     "step": "단계 {{step}} · {{tool}}",
     "toolsRunning": "{{count}}개 작업을 동시에 처리 중",
     "toolsCompleted": "{{count}}단계 완료",
@@ -3228,7 +3246,8 @@
     "colPrice": "가격",
     "colQty": "수량",
     "colPnl": "손익",
-    "colReason": "사유"
+    "colReason": "사유",
+    "earlierReply": "이전 답변"
   },
   "factor": {
     "title": "팩터 분석",
@@ -4272,5 +4291,76 @@
     "fxPnl": "환차손익",
     "verified": "고정 데이터 재실행 일치",
     "mismatch": "재실행 불일치"
+  },
+  "pulse": {
+    "title": "시장 동향"
+  },
+  "turn": {
+    "jumpToPrompt": "질문으로 이동",
+    "findQuestion": "질문 검색",
+    "noQuestions": "일치하는 질문 없음",
+    "followUp": "이어서 질문하세요…",
+    "backtestFollowUp": "백테스트에 대해 질문…"
+  },
+  "shell": {
+    "runtimeModel": "사용 중: {{provider}} / {{model}} ({{source}})",
+    "modelSource": {
+      "process_environment": "프로세스 환경 변수",
+      "saved_settings": "저장된 설정",
+      "session": "현재 대화 설정",
+      "server_default": "서버 기본값"
+    },
+    "environmentOverride": "프로세스 환경 변수가 저장된 설정보다 우선합니다. 여기서 저장하면 서버는 다음 대화 차례부터 새 설정을 사용합니다.",
+    "readiness": {
+      "missing_provider": "공급자를 선택하지 않았습니다",
+      "missing_model": "{{provider}} 모델을 선택하지 않았습니다",
+      "missing_key": "{{provider}} API 키가 없습니다",
+      "missing_login": "{{provider}} 로그인 정보를 찾을 수 없습니다",
+      "unavailable": "모델 설정을 불러올 수 없습니다"
+    },
+    "testConnection": "연결 테스트 및 모델 불러오기",
+    "catalogFallback": "기본 모델을 표시합니다. 공급자 연결은 확인되지 않았습니다.",
+    "today": "오늘",
+    "yesterday": "어제",
+    "previous7Days": "지난 7일",
+    "earlier": "이전",
+    "untitled": "제목 없는 대화",
+    "searchSessions": "대화 검색",
+    "searching": "검색 중…",
+    "searchFailed": "검색할 수 없습니다. 다시 시도하세요.",
+    "noResults": "일치하는 대화나 명령이 없습니다.",
+    "palette": "빠른 이동",
+    "paletteSearch": "페이지, 설정 또는 대화 검색",
+    "clearSearch": "검색어 지우기",
+    "paletteHint": "↑ ↓ 선택 · Enter 열기 · Esc 닫기",
+    "close": "닫기",
+    "openNavigation": "탐색 열기",
+    "settingsSections": "설정 섹션",
+    "channelsSummary": "활성 {{enabled}} / {{total}}",
+    "sections": {
+      "llm": "모델",
+      "data": "데이터 소스",
+      "channels": "채널",
+      "trading": "브로커 및 실거래",
+      "system": "시스템"
+    },
+    "status": {
+      "running": "실행 중",
+      "failed": "실패",
+      "waiting": "사용자 응답 대기"
+    }
+  },
+  "topbar": {
+    "ready": "모델 준비됨",
+    "notReady": "모델 준비 안 됨",
+    "actions": "대화 작업",
+    "deleteFailed": "대화를 삭제하지 못했습니다. 다시 시도하세요.",
+    "renameFailed": "대화 이름을 변경할 수 없습니다. 다시 시도하세요."
+  },
+  "live": {
+    "stop": "중지"
+  },
+  "journey": {
+    "resume": "조사 이어가기"
   }
 }

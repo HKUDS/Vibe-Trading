@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import re
+from dataclasses import replace
 from typing import Any, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, Query, Request
@@ -19,10 +20,17 @@ from src.api.session_http import (
     model_selection_response,
     session_service,
 )
+from src.api.session_prices import observed_prices
 from src.session.thread_display import display_page
 
 
 logger = logging.getLogger(__name__)
+
+
+class SessionSearchRequest(BaseModel):
+    """Bound the indexed query and the number of navigation results."""
+    q: str = Field(min_length=1, max_length=500)
+    limit: int = Field(default=20, ge=1, le=50)
 
 
 class MessageResponse(BaseModel):
@@ -261,6 +269,24 @@ def register_session_reads(app: FastAPI, host) -> None:
         sessions = svc.list_sessions(limit=limit)
         return [SessionResponse.model_validate(session) for session in sessions]
 
+    @app.post("/api/sessions/search", dependencies=[Depends(host.require_auth)])
+    def search_sessions(request: SessionSearchRequest):
+        """Search indexed messages without exposing their contents.
+
+        Args:
+            request: Search phrase and maximum distinct sessions.
+
+        Returns:
+            Navigation fields only, in relevance order.
+        """
+        from src.session.search import get_shared_index
+
+        query = request.q.strip()
+        if not query:
+            return []
+        matches = get_shared_index().search(query, max_sessions=request.limit)
+        return [{"session_id": match.session_id, "title": match.title} for match in matches]
+
     @app.get("/sessions/{session_id}", response_model=SessionResponse, dependencies=[Depends(host.require_auth)])
     async def get_session(session_id: str):
         """Get one session by id."""
@@ -328,7 +354,13 @@ def register_session_reads(app: FastAPI, host) -> None:
         svc, _session = existing_session(host, session_id)
         items = await asyncio.to_thread(svc.store.thread_log(session_id).read)
         page = display_page(items, after=after, before=before, limit=limit)
-        for view in page["items"]:
+        remaining = 8
+        for view in reversed(page["items"]):
+            if remaining and view.get("name") == "get_market_data" and view.get("status") == "ok":
+                remaining -= 1
+                prices = await asyncio.to_thread(observed_prices, svc, session_id, view)
+                if prices:
+                    view["observed_prices"] = prices
             change = project_change_from_tool_item(view)
             if change is not None:
                 view["project_change"] = change
@@ -373,6 +405,12 @@ def register_session_reads(app: FastAPI, host) -> None:
             ):
                 if await request.is_disconnected():
                     break
+                if event.event_type == "item.completed":
+                    item = event.data.get("item")
+                    if isinstance(item, dict) and item.get("name") == "get_market_data":
+                        prices = await asyncio.to_thread(observed_prices, svc, session_id, item)
+                        if prices:
+                            event = replace(event, data={**event.data, "item": {**item, "observed_prices": prices}})
                 yield event.to_sse()
                 relayed = _mandate_proposal_frame_from_tool_result(event)
                 if relayed is not None:
