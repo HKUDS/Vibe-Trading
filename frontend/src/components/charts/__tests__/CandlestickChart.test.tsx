@@ -21,5 +21,45 @@ it("preserves zoom, MACD warmup gaps and the original OHLC values", () => {
   expect(tooltip).toContain("O: 10.00");
   expect(tooltip).not.toMatch(/NaN|<custom>/);
   fireEvent.click(screen.getByRole("button", { name: "1M" }));
-  expect(chart.setOption.mock.calls.at(-1)![0].dataZoom[0].end).toBe(100);
+  // Non-date labels cannot define a calendar cutoff. Show the entire run.
+  expect(chart.setOption.mock.calls.at(-1)![0].dataZoom[0]).toMatchObject({ start: 0, end: 100 });
+});
+
+function renderBars(times: string[]): (range: string) => string {
+  const data = times.map(time => ({ time, open: 10, close: 12, low: 9, high: 13, volume: 2 }));
+  render(<CandlestickChart data={data} />);
+  return (name: string) => {
+    fireEvent.click(screen.getByRole("button", { name }));
+    const zoom = chart.setOption.mock.calls.at(-1)![0].dataZoom[0];
+    expect(zoom.end).toBe(100);
+    return times[Math.round(zoom.start / 100 * (times.length - 1))];
+  };
+}
+
+it("keeps all 720 hourly candles when the run fits within one month", () => {
+  const times = Array.from({ length: 720 }, (_, hour) => new Date(Date.UTC(2026, 3, 1, hour)).toISOString());
+  const select = renderBars(times);
+  expect(select("1M")).toBe(times[0]);
+  expect(select("1Y")).toBe(times[0]);
+  expect(select("ALL")).toBe(times[0]);
+});
+
+it("keeps the exchange clock across a change of offset and a short month", () => {
+  const select = renderBars([
+    "2024-02-29T14:00:00-05:00",
+    "2024-02-29T15:00:00-05:00",
+    "2024-03-31T15:00:00-04:00",
+  ]);
+  expect(select("1M")).toBe("2024-02-29T15:00:00-05:00");
+});
+
+it("uses available session dates for sparse daily bars and clamps leap day", () => {
+  const select = renderBars([
+    "2023-02-27", "2023-02-28", "2023-08-28", "2023-08-30",
+    "2023-11-28", "2023-12-01", "2024-02-29",
+  ]);
+  expect(select("1Y")).toBe("2023-02-28");
+  expect(select("6M")).toBe("2023-08-30");
+  expect(select("3M")).toBe("2023-12-01");
+  expect(select("ALL")).toBe("2023-02-27");
 });

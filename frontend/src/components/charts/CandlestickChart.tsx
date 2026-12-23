@@ -25,7 +25,31 @@ const OVERLAY_OPTIONS: { id: Overlay; label: string; group: string }[] = [
   { id: "boll", label: "BOLL", group: "Channel" },
 ];
 
-const RANGE_BARS: Record<Range, number> = { "1M": 22, "3M": 63, "6M": 126, "1Y": 252, ALL: Infinity };
+const RANGE_MONTHS = { "1M": 1, "3M": 3, "6M": 6, "1Y": 12 };
+
+// Each chart shows one symbol. Use its recorded wall clock for calendar math
+// so a change in exchange offset or viewer time zone cannot shift the cutoff.
+function exchangeTime(label: string): number {
+  const [date, clock = "00:00"] = label.trim().split(/[T ]/);
+  const time = clock.replace(/(?:Z|[+-]\d{2}:?\d{2})$/, "");
+  return Date.parse(`${date}T${time}Z`);
+}
+
+function rangeStart(dates: string[], range: Range): number {
+  if (range === "ALL" || dates.length < 2) return 0;
+  const cutoff = new Date(exchangeTime(dates[dates.length - 1]));
+  if (!Number.isFinite(cutoff.getTime())) return 0;
+
+  // Start at the target month's last day, then clamp e.g. March 31 to February 28/29.
+  const day = cutoff.getUTCDate();
+  cutoff.setUTCMonth(cutoff.getUTCMonth() - RANGE_MONTHS[range] + 1, 0);
+  cutoff.setUTCDate(Math.min(day, cutoff.getUTCDate()));
+
+  const first = dates.findIndex(date => exchangeTime(date) >= cutoff.getTime());
+  // ECharts maps 0–100% to category indices 0 through length - 1.
+  return first > 0 ? 100 * first / (dates.length - 1) : 0;
+}
+
 const OVERLAY_COLORS = ["#f59e0b", "#8b5cf6", "#3b82f6", "#ec4899", "#10b981", "#f97316", "#6366f1"];
 
 interface Props {
@@ -199,9 +223,6 @@ export function CandlestickChart({ data, markers, indicators, height = 500 }: Pr
       return { name: ind.name, type: "line" as const, data: ind.values, xAxisIndex: 0, yAxisIndex: 0, symbol: "none", lineStyle: { width: 1, color: OVERLAY_COLORS[(colorIdx + i) % OVERLAY_COLORS.length], type: "dashed" as const } };
     });
 
-    const maxBars = RANGE_BARS[range];
-    const defaultStart = maxBars >= data.length ? 0 : Math.max(0, 100 - (maxBars / data.length) * 100);
-
     // Rebuilding series resets ECharts' inside zoom. Keep it for indicator edits only.
     const sameView = previousView.current?.data === data && previousView.current.range === range;
     const zoom = sameView ? (chart.getOption().dataZoom as { start?: number; end?: number }[] | undefined)?.[0] : undefined;
@@ -251,7 +272,7 @@ export function CandlestickChart({ data, markers, indicators, height = 500 }: Pr
         subYAxis,
       ],
       dataZoom: [
-        { type: "inside", xAxisIndex: [0, 1], start: zoom?.start ?? defaultStart, end: zoom?.end ?? 100 },
+        { type: "inside", xAxisIndex: [0, 1], start: zoom?.start ?? rangeStart(dates, range), end: zoom?.end ?? 100 },
         { type: "slider", xAxisIndex: [0, 1], bottom: 4, height: 20, labelFormatter: (val: string) => val },
       ],
       series: [
