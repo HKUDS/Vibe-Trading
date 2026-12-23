@@ -81,9 +81,11 @@
 </p>
 
 ## 📰 News
-- **2026-12-23** 🔎 **Find a past conversation by what you discussed.** Search message text from the sidebar or press Ctrl+K (⌘K on Mac). Open a match to pick up the research where you left off. In a long chat, search your questions and jump to the original message.
-  - **Charts and reports.** Chat shows verified daily closing prices for the dates you requested. Backtests show how many symbols have data and when the data source changes. In Reports, read the selected Markdown version in place or open its PDF in a new tab. Backtest reports distinguish the input dates, the evaluation window and the dates covered by the equity curve.
-  - **Models and paper trading.** The model picker checks the selected configuration. The CLI explains failures such as rate limits without printing the provider’s raw response. Paper fills show the currency next to the execution price. Account history shows daily drawdown adjusted for deposits and withdrawals.
+- **2026-12-23** 🔎 **Find a previous answer even if you forgot the chat title.** Search message text from the sidebar or press Ctrl+K (⌘K on Mac). In a long chat, open **Jump to a question** beside the model picker, type a keyword and press Enter to go to the most recent matching question.
+  - **Daily prices in chat.** When a lookup returns a complete, verified daily series, the chart shows the source, dates and first and last closing prices. It leaves out warm-up data and prices after the requested end date.
+  - **Backtests and reports.** Follow how many symbols have data and see when the engine switches sources. Reports distinguish the input range, evaluation window and actual equity curve dates, so you can check when performance measurement began. Preview the selected Markdown version in place or open its PDF in a new tab.
+  - **Paper trading.** Fill prices show the instrument currency, even when the account uses a different currency. Expand account history to see daily drawdown from the previous peak, adjusted for deposits and withdrawals. A dash marks missing values.
+  - **Model setup and CLI.** The picker checks the selected model’s configuration without sending a prompt. The CLI distinguishes authentication errors, rate limits and exhausted credit without printing the provider’s raw response.
 
 - **2026-12-22** 🧭 **Follow a backtest in chat and jump straight to the results.** Chat highlights each stage as the engine checks your configuration, runs the simulation and collects results. Stage labels are available in all 11 languages. When the answer has at least three headings, open the table of contents to jump straight to a section such as trading costs or drawdown.
   - **Research workspace.** New illustrations mark empty views in Reports, Compare, Portfolio and Scheduled Research. If you cancel while the model is starting, you can ask another question in the same chat immediately.
