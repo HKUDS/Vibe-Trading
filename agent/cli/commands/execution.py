@@ -394,6 +394,12 @@ def _run_agent(
         llm = chat_llm_for_stored_session(common.SESSIONS_DIR, session_id, policy=policy)
     except ModelSelectionError as exc:
         return unavailable_selection_result(exc)
+    except Exception:
+        # SDK setup can fail before a turn exists. Never echo an SDK request body.
+        return {
+            "status": "failed", "error_code": "model_setup_failed", "content": "",
+            "reason": "Model setup failed. Check the selected model and provider configuration.",
+        }
 
     registry = build_registry(
         policy=policy,
@@ -557,10 +563,51 @@ def _build_benchmark_table(m: dict) -> common.Optional[common.Table]:
     return table
 
 
+def failure_line(result: dict) -> str:
+    """Format a safe cause and recovery hint.
+
+    Args:
+        result: Failed run result.
+
+    Returns:
+        One line without the provider response body.
+    """
+    from src.product.failure_notice import describe_failure
+
+    if result.get("error_code") == "model_setup_failed":
+        return "Model setup failed. Check the model and credentials in Settings."
+    notice = describe_failure(result.get("reason"), result.get("error_code"))
+    causes = {
+        "llm_not_configured": "Model is not configured",
+        "llm_auth": "Model authentication failed",
+        "llm_billing": "Model credit or quota exhausted",
+        "llm_rate_limit": "Model rate limit reached",
+        "llm_context_overflow": "Conversation exceeds the model context limit",
+        "llm_unavailable": "Model is temporarily unavailable",
+        "llm_bad_request": "Model rejected the request",
+        "cancelled": "Run cancelled",
+        "internal": "Run could not finish",
+    }
+    if notice.kind in {"internal", "cancelled"}:
+        return causes[notice.kind]
+    action = "Retry" if notice.retryable else "Check the model and credentials in Settings"
+    return f"{causes[notice.kind]}. {action}."
+
+
 def _print_result(result: dict, elapsed: float, *, no_rich: bool = False) -> None:
     """Print execution result panel."""
     status = result.get("status", "unknown")
     style = inspection._status_style(status)
+    content = (result.get("content") or "").strip()
+    if status == "failed":
+        line = failure_line(result)
+        if result.get("run_id"):
+            line += f"\n/show {result['run_id']}"
+        if no_rich:
+            print(line)
+        else:
+            common.console.print(line, markup=False)
+        return
     run_dir = result.get("run_dir")
     m = inspection._read_metrics(common.Path(run_dir) / "artifacts" / "metrics.csv") if run_dir else {}
 
@@ -585,7 +632,6 @@ def _print_result(result: dict, elapsed: float, *, no_rich: bool = False) -> Non
         ) if key in m]
         if metric_parts:
             print(f"Metrics: {', '.join(metric_parts)}")
-        content = result.get("content", "").strip()
         if content:
             print(f"\n{content}")
         return
@@ -606,7 +652,8 @@ def _print_result(result: dict, elapsed: float, *, no_rich: bool = False) -> Non
         summary.add_row("Run dir", f"[dim]{run_dir}[/dim]")
 
     if result.get("reason"):
-        summary.add_row("Reason", f"[red]{result['reason']}[/red]")
+        from rich.text import Text
+        summary.add_row("Reason", Text(str(result["reason"]), style="red"))
 
     panels = [common.Panel(summary, border_style=style, title="Summary", padding=(0, 1))]
 
@@ -656,7 +703,6 @@ def _print_result(result: dict, elapsed: float, *, no_rich: bool = False) -> Non
         ))
     # End benchmark comparison panel.
 
-    content = result.get("content", "").strip()
     if content:
         common.console.print(f"\n{content}")
 

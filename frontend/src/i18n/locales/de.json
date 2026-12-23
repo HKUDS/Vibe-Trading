@@ -1223,6 +1223,10 @@
     "projectSummary": "Projekt:"
   },
   "reports": {
+    "dataPeriod": "Datenzeitraum: {{period}}",
+    "evaluation": "Auswertungszeitraum {{period}}",
+    "observedPeriod": "Ausgewertete Daten: {{period}}",
+    "preview": "Vorschau",
     "clearFilters": "Filter löschen",
     "invalidDates": "Das Enddatum darf nicht vor dem Startdatum liegen.",
     "review": "Archivierte Auswertung",
@@ -1274,7 +1278,8 @@
     "sharpe": "Sharpe",
     "fullReport": "Vollständiger Bericht",
     "compare": "Vergleichen",
-    "unknown": "Unbekannt"
+    "unknown": "Unbekannt",
+    "chooseDate": "Datum wählen"
   },
   "connection": {
     "reconnecting": "Verbindung wird wiederhergestellt …",
@@ -1296,7 +1301,7 @@
       "portfolioPrompt": "Fasse Positionen, Konzentration und Portfoliorisiken meiner verbundenen Konten zusammen. Erkläre zuerst die Einrichtung, falls kein Konto verbunden ist. Keine Orders aufgeben oder ändern."
     },
     "categories": {
-      "multiMarketBacktest": "A-Share Backtest",
+      "multiMarketBacktest": "Backtests für mehrere Märkte",
       "researchAnalysis": "Recherche & Analyse",
       "deskTeams": "Research-Desk",
       "docWebResearch": "Dokument- & Web-Recherche",
@@ -2095,7 +2100,8 @@
       "description": "Intraday-Balken tragen die Zeitzone ihrer Börse. Zeige sie in deiner eigenen Zeitzone oder in Börsenzeit an. Tagesbalken zeigen immer das Handelsdatum.",
       "local": "Meine Zeitzone ({{zone}})",
       "exchange": "Börsenzeit"
-    }
+    },
+    "customProvider": "Eigener Anbieter"
   },
   "agent": {
     "reasoningStrength": "Reasoning-Aufwand",
@@ -2235,7 +2241,12 @@
       "send": "Einreihen"
     },
     "submitUnconfirmed": "Auftragseingang unbestätigt",
-    "cancelUnconfirmed": "Stornierung unbestätigt"
+    "cancelUnconfirmed": "Stornierung unbestätigt",
+    "modelSearch": "Modell oder Anbieter suchen",
+    "modelScope": "Nur für diesen Chat, ab der nächsten Nachricht",
+    "modelNoMatch": "Keine passenden Modelle",
+    "modelRejected": "Dieses Modell ist nicht verfügbar. Wähle ein anderes Modell oder prüfe die Einstellungen.",
+    "uploadFileFailed": "Upload fehlgeschlagen. Versuchen Sie es erneut oder wählen Sie eine andere Datei."
   },
   "runDetail": {
     "title": "Durchlauf-Details",
@@ -3051,12 +3062,19 @@
     "step3Title": "3. Überprüfe die Ergebnisse",
     "step3Desc": "Sieh dir Performance-Kennzahlen, die Equity-Kurve und das exportierbare Pine Script für die Strategie an.",
     "step4Title": "4. Gehe live, wenn du bereit bist",
-    "step4Desc": "Genehmige optional ein Trading-Mandat mit expliziten Limits – ohne deine Bestätigung wird nichts gehandelt."
+    "step4Desc": "Genehmige optional ein Trading-Mandat mit expliziten Limits – ohne deine Bestätigung wird nichts gehandelt.",
+    "help": "Was möchtest du heute untersuchen?"
   },
   "errorBoundary": {
     "somethingWrong": "Etwas ist schiefgelaufen. Lade die Seite neu, um fortzufahren."
   },
   "toolProgress": {
+    "validate": "Konfiguration prüfen",
+    "fetch": "Daten abrufen",
+    "fallback": "Datenquellenwechsel",
+    "simulate": "Simulation läuft",
+    "finalize": "Ergebnisse sammeln",
+    "closes": "Schlusskurse",
     "step": "Schritt {{step}} · {{tool}}",
     "toolsRunning": "Bearbeitet {{count}} Dinge gleichzeitig",
     "toolsCompleted": "{{count}} Schritte abgeschlossen",
@@ -3229,7 +3247,8 @@
     "colPrice": "Preis",
     "colQty": "Menge",
     "colPnl": "PnL",
-    "colReason": "Grund"
+    "colReason": "Grund",
+    "earlierReply": "Frühere Antwort"
   },
   "factor": {
     "title": "Faktor-Forschung",
@@ -4273,5 +4292,76 @@
     "fxPnl": "Währungsergebnis",
     "verified": "Wiederholung identisch",
     "mismatch": "Abweichung bei Wiederholung"
+  },
+  "pulse": {
+    "title": "Marktüberblick"
+  },
+  "turn": {
+    "jumpToPrompt": "Zu einer Frage springen",
+    "findQuestion": "Frage suchen",
+    "noQuestions": "Keine passenden Fragen",
+    "followUp": "Eine Anschlussfrage stellen…",
+    "backtestFollowUp": "Zum Backtest fragen…"
+  },
+  "shell": {
+    "runtimeModel": "Aktiv: {{provider}} / {{model}} ({{source}})",
+    "modelSource": {
+      "process_environment": "aus der Prozessumgebung",
+      "saved_settings": "aus den gespeicherten Einstellungen",
+      "session": "aus diesem Gespräch",
+      "server_default": "aus den Servervorgaben"
+    },
+    "environmentOverride": "Die Prozessumgebung hat Vorrang vor der gespeicherten Auswahl. Nach dem Speichern verwendet der Server die neue Auswahl für künftige Anfragen.",
+    "readiness": {
+      "missing_provider": "Kein Anbieter ausgewählt",
+      "missing_model": "Kein Modell für {{provider}} ausgewählt",
+      "missing_key": "API-Schlüssel für {{provider}} fehlt",
+      "missing_login": "Keine Anmeldung für {{provider}} gefunden",
+      "unavailable": "Modellkonfiguration nicht verfügbar"
+    },
+    "testConnection": "Verbindung testen und Modelle laden",
+    "catalogFallback": "Standardmodelle werden angezeigt. Die Verbindung zum Anbieter ist unbestätigt.",
+    "today": "Heute",
+    "yesterday": "Gestern",
+    "previous7Days": "Letzte 7 Tage",
+    "earlier": "Früher",
+    "untitled": "Unbenannter Chat",
+    "searchSessions": "Gespräche suchen",
+    "searching": "Suche läuft…",
+    "searchFailed": "Suche nicht verfügbar. Erneut versuchen.",
+    "noResults": "Keine passenden Gespräche oder Befehle.",
+    "palette": "Schnellnavigation",
+    "paletteSearch": "Seiten, Einstellungen oder Gespräche suchen",
+    "clearSearch": "Suche leeren",
+    "paletteHint": "↑ ↓ auswählen · Enter öffnen · Esc schließen",
+    "close": "Schließen",
+    "openNavigation": "Navigation öffnen",
+    "settingsSections": "Einstellungsbereiche",
+    "channelsSummary": "{{enabled}} aktiviert / {{total}}",
+    "sections": {
+      "llm": "Modelle",
+      "data": "Datenquellen",
+      "channels": "Kanäle",
+      "trading": "Broker & Live-Handel",
+      "system": "System"
+    },
+    "status": {
+      "running": "Läuft",
+      "failed": "Fehlgeschlagen",
+      "waiting": "Wartet auf dich"
+    }
+  },
+  "topbar": {
+    "ready": "Modell bereit",
+    "notReady": "Modell nicht bereit",
+    "actions": "Unterhaltungsaktionen",
+    "deleteFailed": "Die Unterhaltung konnte nicht gelöscht werden. Versuche es erneut.",
+    "renameFailed": "Die Unterhaltung konnte nicht umbenannt werden. Bitte erneut versuchen."
+  },
+  "live": {
+    "stop": "Stoppen"
+  },
+  "journey": {
+    "resume": "Analyse fortsetzen"
   }
 }

@@ -1,3 +1,4 @@
+import { ResearchObject } from "@/components/ui/ResearchObject";
 import type { Target } from "@/components/settings/NotificationPanel";
 import { TaskInbox } from "./TaskInbox";
 import { AutomationPanel, ResearchControls } from "./AutomationPanel";
@@ -10,6 +11,7 @@ import { StatusPill } from "@/components/StatusPill";
 import { api, request, ApiError, type ChannelAdapterStatus, type ProjectSummary, type ScheduledRun } from "@/lib/api";
 import {
   describeCadence,
+  formatInZone,
   formatIntervalMs,
   formatWallTime,
   formatWeekdays,
@@ -62,20 +64,6 @@ function timezoneOptions(): string[] {
 // original UTC semantics; render them as UTC without converting anything.
 function displayZone(run: ScheduledRun): string {
   return run.timezone ?? "UTC";
-}
-
-function formatInZone(epochMs: number, zone: string, locale: string): string {
-  const date = new Date(epochMs);
-  if (Number.isNaN(date.getTime())) return "—";
-  try {
-    return new Intl.DateTimeFormat(locale, {
-      timeZone: zone,
-      dateStyle: "medium",
-      timeStyle: "short",
-    }).format(date);
-  } catch {
-    return date.toISOString();
-  }
 }
 
 export function Scheduled() {
@@ -797,7 +785,10 @@ export function Scheduled() {
             </button>
           </div>
         ) : runs.length === 0 ? (
-          <p className="p-8 text-center text-sm text-muted-foreground">{t("scheduled.empty")}</p>
+          <p className="p-8 text-center text-sm text-muted-foreground">
+            <ResearchObject shape="schedule" />
+            {t("scheduled.empty")}
+          </p>
         ) : (
           <>
           {listError && (
@@ -824,13 +815,13 @@ export function Scheduled() {
                     </div>
                     <p className="line-clamp-2 break-words text-sm text-muted-foreground">{run.prompt}</p>
                     <p className={hintClass}>
-                      {run.paused || run.status === "expired" || run.status === "failed"
+                      {run.paused || ["expired", "failed", "cancelled"].includes(run.status)
                         ? t("scheduled.noFurtherRuns", { defaultValue: "No further runs" })
                         : t("scheduled.nextRun", {
                             when: formatInZone(run.next_run_at, zone, locale),
                           })}
                     </p>
-                    {run.end_at && (
+                    {run.end_at != null && (
                       <p className={hintClass}>
                         {t("scheduled.endsAt", {
                           defaultValue: "Ends {{when}}",

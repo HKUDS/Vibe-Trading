@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { setBarTimeMode } from "@/lib/barTime";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
 import { Reports } from "../Reports";
 
@@ -11,9 +12,22 @@ vi.mock("@/lib/api", () => ({
 }));
 
 describe("Reports page", () => {
+  // Load the real Markdown renderer outside the DOM assertion's retry window.
+  beforeAll(async () => { await import("../ReportPreview"); });
+
   beforeEach(() => {
+    // jsdom has the element but no modal methods.
+    HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+    HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event("close")); };
     apiMock.reports.mockReset();
     apiMock.reportFile.mockReset();
+  });
+
+  afterEach(() => {
+    Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+    Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
+    vi.unstubAllGlobals();
+    setBarTimeMode("local");
   });
 
   it("gives a first-time user an actionable path to create a backtest", async () => {
@@ -32,6 +46,26 @@ describe("Reports page", () => {
     return {items, total: items.length, statuses: ["unknown"], errors: []};
   }
 
+  it("distinguishes warmup, evaluation and actual observations", async () => {
+    apiMock.reports.mockResolvedValue(page([{ ...row,
+      start_date: "2024-11-01", evaluation_start_date: "2025-01-01", end_date: "2025-01-05",
+      observed_period: ["2025-01-02", "2025-01-03"],
+    }]));
+    render(<Reports />, { wrapper: MemoryRouter });
+    expect(await screen.findByText("Data period: 2024-11-01 – 2025-01-05")).toBeVisible();
+    expect(screen.getByText("Evaluation window: 2025-01-01 – 2025-01-05")).toBeVisible();
+    expect(screen.getByText("Evaluated observations: 2025-01-02 – 2025-01-03")).toBeVisible();
+  });
+
+  it("uses the selected clock for intraday ranges and leaves daily dates intact", async () => {
+    setBarTimeMode("exchange");
+    apiMock.reports.mockResolvedValue(page([{ ...row,
+      start_date: "2026-01-05T09:30:00-05:00", end_date: "2026-01-06",
+    }]));
+    render(<Reports />, { wrapper: MemoryRouter });
+    expect(await screen.findByText(/2026-01-05 09:30 UTC-5/)).toHaveTextContent("2026-01-06");
+  });
+
   it("keeps zero distinct from missing metrics and opens the exact selected child", async () => {
     apiMock.reports.mockResolvedValue(page([row]));
     render(<Reports />, { wrapper: MemoryRouter });
@@ -46,6 +80,47 @@ describe("Reports page", () => {
     fireEvent.click(screen.getByRole("button", {name: "Export"}));
     expect(await screen.findByText(/Export failed/)).toBeVisible();
     expect(apiMock.reportFile).toHaveBeenCalledWith(row, "equity");
+  });
+
+  async function openPreview(report = { ...row, source: "agent", parts: ["pdf"] }) {
+    apiMock.reports.mockResolvedValue(page([report]));
+    render(<Reports />, { wrapper: MemoryRouter });
+    const button = await screen.findByRole("button", { name: "Preview" });
+    fireEvent.click(button);
+    return button;
+  }
+
+  it("previews only the selected version and skips embedded HTML and images", async () => {
+    const report = { ...row, source: "desk", parts: ["markdown"] };
+    apiMock.reportFile.mockResolvedValue({ text: async () => "# Findings\n\n![external](https://example.org/test.png)\n\n<script>bad()</script>" });
+    await openPreview(report);
+    expect(await screen.findByRole("heading", { name: "Findings" })).toBeVisible();
+    expect(apiMock.reportFile).toHaveBeenCalledWith(report, "markdown", expect.any(AbortSignal));
+    expect(screen.getByRole("dialog").querySelector("img,script")).toBeNull();
+  });
+
+  it("releases the PDF URL on close and rejects a non-PDF on reopen", async () => {
+    const revoke = vi.fn();
+    vi.stubGlobal("URL", class extends URL {
+      static createObjectURL = () => "blob:report";
+      static revokeObjectURL = revoke;
+    });
+    apiMock.reportFile.mockResolvedValueOnce({ slice: () => ({ text: async () => "%PDF-" }) })
+      .mockResolvedValueOnce({ slice: () => ({ text: async () => "<html" }) });
+    const button = await openPreview();
+    expect(await screen.findByRole("link", { name: /PDF/ })).toHaveAttribute("href", "blob:report");
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(revoke).toHaveBeenCalledWith("blob:report");
+    fireEvent.click(button);
+    expect(await screen.findByRole("alert")).toBeVisible();
+    expect(screen.queryByRole("link", { name: /PDF/ })).toBeNull();
+  });
+
+  it("aborts a pending preview when the dialog closes", async () => {
+    apiMock.reportFile.mockReturnValue(new Promise(() => {}));
+    await openPreview();
+    fireEvent.click(await screen.findByRole("button", { name: "Close" }));
+    await waitFor(() => expect(apiMock.reportFile.mock.calls[0][2].aborted).toBe(true));
   });
 
   it("pins a Desk report when opening its detail view", async () => {

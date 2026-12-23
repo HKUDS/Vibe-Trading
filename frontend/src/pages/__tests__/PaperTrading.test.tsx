@@ -39,6 +39,20 @@ beforeEach(() => {
   vi.mocked(paperApi.get).mockResolvedValue(account);
 });
 
+it("keeps a small cash balance distinct from zero", async () => {
+  vi.mocked(paperApi.get).mockResolvedValue({ ...account, cash: { USD: "0.00000001" } });
+  renderPage();
+  expect(await screen.findByText("0.00000001")).toBeVisible();
+});
+
+it("labels the fill price in the instrument currency rather than the account currency", async () => {
+  vi.mocked(paperApi.get).mockResolvedValue({ ...account, fills: [
+    { id: "trade", session_date: "2026-01-06", symbol: "0700.HK", side: "buy", qty: 100, price: "512", fee: "2", currency: "HKD" },
+  ] });
+  renderPage();
+  expect(await screen.findByText("512 HKD")).toBeVisible();
+});
+
 function Draft() {
   const location = useLocation();
   return <p>{location.state.paperDraft}</p>;
@@ -126,8 +140,11 @@ test("a forward comparison cannot detach its source or show unearned historical 
   });
   expect(await screen.findByText(/paper.waiting/)).toBeInTheDocument();
   expect(screen.getByText(/paper.openingChecked/)).toHaveTextContent("paper.activityJournal");
-  expect(screen.getByText("2026-01-05T22:30:00Z")).toBeVisible();
-  expect(screen.getByText("savedjourn")).toBeVisible();
+  const captured = "2026-01-05T22:30:00Z";
+  const timestamp = screen.getByTitle(captured);
+  expect(timestamp).toHaveAttribute("datetime", captured);
+  expect(timestamp).toHaveTextContent(new Date(captured).toLocaleString("en", { timeZoneName: "short" }));
+  expect(screen.getByText("savedjourn")).toHaveAttribute("title", "savedjournal123");
   expect(
     screen.queryByRole("button", { name: "paper.detach" }),
   ).not.toBeInTheDocument();
@@ -246,6 +263,29 @@ test("replays a five-minute snapshot without creating an account and audits the 
     interval:"5m",market:"cn_a",account_state:state,orders:[],from_date:"2026-12-04",to_date:"2026-12-04",fill_model:"volume_share"
   }});
   expect(paperApi.write).toHaveBeenNthCalledWith(2, {action:"reconcile",account_state:state,result:receipt});
+});
+
+test("a failed audit retry removes the old verdict but keeps the simulation", async () => {
+  vi.mocked(paperApi.write)
+    .mockResolvedValueOnce({ status: "preview" })
+    .mockResolvedValueOnce({ status: "matched" })
+    .mockRejectedValueOnce(new Error("audit unavailable"))
+    .mockResolvedValueOnce({ status: "checked" });
+  renderPage();
+  await screen.findByText(account.id);
+  fireEvent.click(screen.getByText("paper.snapshot"));
+  fireEvent.change(screen.getByLabelText("paper.date"), { target: { value: "2026-12-04" } });
+  fireEvent.click(screen.getAllByRole("button", {name:"paper.previewOnly"})[1]);
+  const audit = await screen.findByRole("button", {name:"paper.audit"});
+  fireEvent.click(audit);
+  await screen.findByText(/"matched"/);
+  fireEvent.click(audit);
+  expect(await screen.findByText("audit unavailable")).toBeVisible();
+  expect(screen.queryByText(/"matched"/)).toBeNull();
+  expect(screen.getByText(/"preview"/)).toBeVisible();
+  fireEvent.click(audit);
+  expect(await screen.findByText(/"checked"/)).toBeVisible();
+  expect(screen.queryByText("audit unavailable")).toBeNull();
 });
 
 test("snapshot creation is explicit and scoped to a new account", async () => {
@@ -515,4 +555,18 @@ test("keeps the project and hypothesis for explicit linking after creation", asy
     JSON.stringify({ project: "prj_1", idea: "idea_2", run: "trial", report: pin })));
   expect(paperApi.write).toHaveBeenCalledTimes(1);
   expect(vi.mocked(paperApi.write).mock.calls[0][0]).not.toHaveProperty("project");
+});
+
+test("shows the funded drawdown for each date and keeps missing values distinct from zero", async () => {
+  const point = { cash_base: "100", provisional: 0, hindsight: 0, isolation_level: "builtin" };
+  vi.mocked(paperApi.get).mockResolvedValue({
+    ...account,
+    nav: ["01", "02", "03"].map(day => ({ ...point, date: "2026-12-" + day, nav_base: "100" })),
+    drawdowns: { "2026-12-02": 0, "2026-12-03": -0.25 },
+  });
+  renderPage();
+  fireEvent.click(await screen.findByText("paper.history"));
+  for (const [day, value] of [["01", "—"], ["02", "0%"], ["03", "-25%"]]) {
+    expect(screen.getByText("2026-12-" + day).closest("p")).toHaveTextContent("runDashboard.seriesDrawdown " + value);
+  }
 });

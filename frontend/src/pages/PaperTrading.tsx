@@ -1,3 +1,5 @@
+import { reportNumber } from "@/lib/tearsheet";
+import i18n from "@/i18n";
 import { ShadowEvidence } from "@/components/portfolio/ShadowEvidence";
 import { shadowFigure, shadowWarning } from "@/lib/shadowComparison";
 import { DividendBalance } from "@/components/portfolio/AccountHistory";
@@ -29,8 +31,12 @@ const primary =
 const table =
   "w-full whitespace-nowrap text-start text-sm tabular-nums [&_td]:p-2 [&_th]:p-2 [&_th]:text-start [&_th]:font-normal [&_th]:text-muted-foreground [&_tr]:border-b [&_tr]:border-border";
 const currencies = { us: "USD", hk: "HKD", cn_a: "CNY" };
-const fmt = (n: number | string) =>
-  Number(n).toLocaleString(undefined, { maximumFractionDigits: 4 });
+function fmt(value: unknown) {
+  const n = reportNumber(value);
+  if (n === null) return "—";
+  const tiny = n !== 0 && Math.abs(n) < 1e-8;
+  return n.toLocaleString(i18n.language, tiny ? { maximumSignificantDigits: 8 } : { maximumFractionDigits: 8 });
+}
 const percent = (n: number | null) =>
   n == null
     ? "—"
@@ -489,7 +495,7 @@ export function PaperTrading() {
                           {t(f.side === "buy" ? "paper.buy" : "paper.sell")}
                         </td>
                         <td>{fmt(f.qty)}</td>
-                        <td>{fmt(f.price)}</td>
+                        <td><bdi>{fmt(f.price)} {f.currency}</bdi></td>
                         <td>{fmt(f.fee)}</td>
                       </tr>
                     ))}
@@ -505,7 +511,7 @@ export function PaperTrading() {
                   .reverse()
                   .map((r) => (
                     <p
-                      className="flex justify-between border-b border-border py-2 tabular-nums"
+                      className="flex flex-wrap justify-between gap-x-3 border-b border-border py-2 tabular-nums"
                       key={r.date}
                     >
                       <span>{r.date}</span>
@@ -518,7 +524,8 @@ export function PaperTrading() {
                             ? t("paper.excluded")
                             : ""}
                       </span>
-                      {r.nav_base == null ? "—" : fmt(r.nav_base)}
+                      <span>{r.nav_base == null ? "—" : fmt(r.nav_base)}</span>
+                      {account.drawdowns && <span>{t("runDashboard.seriesDrawdown")} <bdi>{percent(account.drawdowns[r.date] ?? null)}</bdi></span>}
                     </p>
                   ))}
               </details>

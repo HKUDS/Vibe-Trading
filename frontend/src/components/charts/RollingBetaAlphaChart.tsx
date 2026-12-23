@@ -1,3 +1,4 @@
+import { formatBarTime, useBarTimeMode } from "@/lib/barTime";
 import { attributionAxes } from "./attributionAxes";
 import { useRef } from "react";
 import i18n from "@/i18n";
@@ -14,6 +15,7 @@ interface Props {
 export function RollingBetaAlphaChart({ data, height = 280 }: Props) {
   const ref = useRef<HTMLDivElement>(null);
 
+  const timeMode = useBarTimeMode();
   useChartLifecycle(ref, () => {
     const t = getChartTheme();
 
@@ -32,12 +34,12 @@ export function RollingBetaAlphaChart({ data, height = 280 }: Props) {
           if (!Array.isArray(params) || !params.length) return "";
           const point = data[params[0].dataIndex ?? 0];
           if (!point) return "";
-          return `<b>${escapeHtml(point.date)}</b>`
+          return `<b>${escapeHtml(formatBarTime(point.date, timeMode))}</b>`
             + `<br/>${betaLabel}: <b>${point.beta.toFixed(2)}</b>`
             + `<br/>${alphaLabel}: <b>${(point.alpha_annualized * 100).toFixed(2)}%</b>`;
         },
       },
-      ...attributionAxes(t, dates, [betaLabel, alphaLabel]),
+      ...attributionAxes(t, dates, timeMode, [betaLabel, alphaLabel]),
       yAxis: [
         {
           type: "value",
@@ -79,7 +81,7 @@ export function RollingBetaAlphaChart({ data, height = 280 }: Props) {
         },
       ],
     };
-  }, [data]);
+  }, [data, timeMode]);
 
   if (data.length === 0) {
     return <div className="text-muted-foreground text-sm p-4">{i18n.t("runDetail.attrNoFactor")}</div>;

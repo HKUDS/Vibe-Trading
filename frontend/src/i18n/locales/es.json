@@ -1223,6 +1223,10 @@
     "projectSummary": "Proyecto:"
   },
   "reports": {
+    "dataPeriod": "Período de datos: {{period}}",
+    "evaluation": "Periodo evaluado {{period}}",
+    "observedPeriod": "Datos evaluados: {{period}}",
+    "preview": "Vista previa",
     "clearFilters": "Borrar filtros",
     "invalidDates": "La fecha final no puede ser anterior a la inicial.",
     "review": "Revisión archivada",
@@ -1274,7 +1278,8 @@
     "sharpe": "Sharpe",
     "fullReport": "Informe completo",
     "compare": "Comparar",
-    "unknown": "Desconocido"
+    "unknown": "Desconocido",
+    "chooseDate": "Elegir fecha"
   },
   "connection": {
     "reconnecting": "Reconectando…",
@@ -1296,7 +1301,7 @@
       "portfolioPrompt": "Resume mis cuentas conectadas y posiciones, su concentración y riesgos de cartera. Si no hay cuentas conectadas, explica primero cómo configurarlas. No envíes ni modifiques órdenes."
     },
     "categories": {
-      "multiMarketBacktest": "Backtest de acciones A",
+      "multiMarketBacktest": "Backtests en varios mercados",
       "researchAnalysis": "Investigación y análisis",
       "deskTeams": "Mesa de análisis",
       "docWebResearch": "Investigación de documentos y web",
@@ -2095,7 +2100,8 @@
       "description": "Las horas de las barras intradía incluyen la zona horaria de su bolsa. Muéstralas en tu propia hora o en la hora de la bolsa. Las barras diarias siempre muestran la fecha de la sesión.",
       "local": "Mi zona horaria ({{zone}})",
       "exchange": "Hora de la bolsa"
-    }
+    },
+    "customProvider": "Proveedor personalizado"
   },
   "agent": {
     "reasoningStrength": "Esfuerzo de razonamiento",
@@ -2235,7 +2241,12 @@
       "send": "Poner en cola"
     },
     "submitUnconfirmed": "Envío de la orden sin confirmar",
-    "cancelUnconfirmed": "Cancelación sin confirmar"
+    "cancelUnconfirmed": "Cancelación sin confirmar",
+    "modelSearch": "Buscar modelo o proveedor",
+    "modelScope": "Solo en este chat, desde tu próximo mensaje",
+    "modelNoMatch": "No se encontraron modelos",
+    "modelRejected": "Este modelo no está disponible. Elige otro o revisa la configuración.",
+    "uploadFileFailed": "No se pudo subir el archivo. Inténtalo de nuevo o elige otro."
   },
   "runDetail": {
     "title": "Detalle de ejecución",
@@ -3051,12 +3062,19 @@
     "step3Title": "3. Revisa los resultados",
     "step3Desc": "Ve las métricas de desempeño, la curva de valor de cuenta y el Pine Script exportable de la estrategia.",
     "step4Title": "4. Pasa a en vivo cuando estés listo",
-    "step4Desc": "Opcionalmente aprueba un mandato de trading con límites explícitos — nada opera sin tu confirmación."
+    "step4Desc": "Opcionalmente aprueba un mandato de trading con límites explícitos — nada opera sin tu confirmación.",
+    "help": "¿Qué quieres analizar hoy?"
   },
   "errorBoundary": {
     "somethingWrong": "Algo salió mal. Recarga la página para continuar."
   },
   "toolProgress": {
+    "validate": "Validando la configuración",
+    "fetch": "Obtener datos",
+    "fallback": "Cambio de fuente",
+    "simulate": "Ejecutando el motor",
+    "finalize": "Recopilando resultados",
+    "closes": "Precios de cierre",
     "step": "Paso {{step}} · {{tool}}",
     "toolsRunning": "Trabajando en {{count}} cosas a la vez",
     "toolsCompleted": "Terminados {{count}} pasos",
@@ -3229,7 +3247,8 @@
     "colPrice": "Precio",
     "colQty": "Cantidad",
     "colPnl": "P&L",
-    "colReason": "Motivo"
+    "colReason": "Motivo",
+    "earlierReply": "Respuesta anterior"
   },
   "factor": {
     "title": "Investigación de factores",
@@ -4273,5 +4292,76 @@
     "fxPnl": "Resultado cambiario",
     "verified": "Repetición idéntica",
     "mismatch": "Diferencias al repetir"
+  },
+  "pulse": {
+    "title": "Pulso del mercado"
+  },
+  "turn": {
+    "jumpToPrompt": "Ir a una pregunta",
+    "findQuestion": "Buscar una pregunta",
+    "noQuestions": "No hay preguntas que coincidan",
+    "followUp": "Haz una pregunta de seguimiento…",
+    "backtestFollowUp": "Pregunta sobre la prueba…"
+  },
+  "shell": {
+    "runtimeModel": "En uso: {{provider}} / {{model}} ({{source}})",
+    "modelSource": {
+      "process_environment": "del entorno del proceso",
+      "saved_settings": "de la configuración guardada",
+      "session": "de esta conversación",
+      "server_default": "de los valores predeterminados del servidor"
+    },
+    "environmentOverride": "El entorno del proceso tiene prioridad sobre la selección guardada. Al guardar aquí, el servidor usará la nueva selección en los próximos turnos.",
+    "readiness": {
+      "missing_provider": "No se ha seleccionado un proveedor",
+      "missing_model": "No se ha seleccionado un modelo para {{provider}}",
+      "missing_key": "Falta la clave de API de {{provider}}",
+      "missing_login": "No hay una sesión iniciada en {{provider}}",
+      "unavailable": "No se pudo obtener la configuración del modelo"
+    },
+    "testConnection": "Probar conexión y cargar modelos",
+    "catalogFallback": "Se muestran los modelos predeterminados. No se ha confirmado la conexión con el proveedor.",
+    "today": "Hoy",
+    "yesterday": "Ayer",
+    "previous7Days": "Últimos 7 días",
+    "earlier": "Anteriores",
+    "untitled": "Conversación sin título",
+    "searchSessions": "Buscar conversaciones",
+    "searching": "Buscando…",
+    "searchFailed": "Búsqueda no disponible. Reinténtalo.",
+    "noResults": "No hay conversaciones ni comandos coincidentes.",
+    "palette": "Navegación rápida",
+    "paletteSearch": "Buscar páginas, ajustes o conversaciones",
+    "clearSearch": "Borrar búsqueda",
+    "paletteHint": "↑ ↓ seleccionar · Enter abrir · Esc cerrar",
+    "close": "Cerrar",
+    "openNavigation": "Abrir navegación",
+    "settingsSections": "Secciones de ajustes",
+    "channelsSummary": "{{enabled}} habilitados / {{total}}",
+    "sections": {
+      "llm": "Modelos",
+      "data": "Fuentes de datos",
+      "channels": "Canales",
+      "trading": "Brókeres y trading real",
+      "system": "Sistema"
+    },
+    "status": {
+      "running": "En curso",
+      "failed": "Falló",
+      "waiting": "Esperando tu respuesta"
+    }
+  },
+  "topbar": {
+    "ready": "Modelo listo",
+    "notReady": "Modelo no preparado",
+    "actions": "Acciones de la conversación",
+    "deleteFailed": "No se pudo eliminar la conversación. Vuelve a intentarlo.",
+    "renameFailed": "No se pudo cambiar el nombre de la conversación. Inténtalo de nuevo."
+  },
+  "live": {
+    "stop": "Detener"
+  },
+  "journey": {
+    "resume": "Retomar análisis"
   }
 }

@@ -49,3 +49,14 @@ it("shows the project, cadence and destination on review controls", () => {
   expect(screen.getByText("Research inbox")).toBeVisible();
   expect(screen.getByText("60000")).toBeVisible();
 });
+
+it.each(["America/New_York", null])("formats the deadline in the scheduled zone %s even at epoch zero", timezone => {
+  const p = proposal();
+  p.job.schedule.timezone = timezone;
+  p.job.schedule.end_at = 0;
+  render(<ScheduledResearchProposalCard proposal={p} />);
+  const expected = new Intl.DateTimeFormat(i18n.language, {
+    timeZone: timezone ?? "UTC", dateStyle: "medium", timeStyle: "short",
+  }).format(0);
+  expect(screen.getByText(expected)).toBeInTheDocument();
+});

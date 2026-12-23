@@ -29,6 +29,8 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -66,6 +68,38 @@ def broker_halt_path(broker: str) -> Path:
     return broker_dir(broker) / _HALT_FILENAME
 
 
+@contextmanager
+def _halt_lock(path: Path):
+    """Serialize sentinel changes across processes, never during user input."""
+    with path.with_name(".HALT.lock").open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield  # Closing the handle releases the lock.
+
+
+def halt_version(path: Path) -> tuple[int, ...]:
+    """Identify one halt, including a manual touch of the same file.
+
+    Args:
+        path: Sentinel being confirmed.
+
+    Returns:
+        File identity and high-resolution change timestamps.
+
+    Raises:
+        OSError: If the sentinel cannot be inspected.
+    """
+    stat = path.lstat()
+    return stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns
+
+
 def trip_halt(by: str, reason: str, broker: str | None = None) -> Path:
     """Trip the kill switch by writing a sentinel file.
 
@@ -94,8 +128,9 @@ def trip_halt(by: str, reason: str, broker: str | None = None) -> Path:
     }
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     tmp = path.with_name(f".{path.name}.tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(path)
+    with _halt_lock(path):
+        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(path)
     logger.warning(
         "live kill switch tripped (broker=%s, by=%s): %s",
         broker or "*",
@@ -105,7 +140,7 @@ def trip_halt(by: str, reason: str, broker: str | None = None) -> Path:
     return path
 
 
-def clear_halt(broker: str | None = None) -> bool:
+def clear_halt(broker: str | None = None, *, expected: tuple[int, ...] | None = None) -> bool:
     """Clear a tripped kill switch by deleting its sentinel.
 
     Clearing is a privileged surface action (never an agent tool). Clearing the
@@ -115,14 +150,18 @@ def clear_halt(broker: str | None = None) -> bool:
     Args:
         broker: When ``None`` (default), clears the global sentinel. When set,
             clears only that broker's sentinel.
+        expected: If provided, clear only this previously observed halt.
 
     Returns:
         ``True`` if a sentinel existed and was removed, ``False`` if there was
-        nothing to clear.
+        nothing to clear or the halt changed.
     """
     path = broker_halt_path(broker) if broker is not None else halt_path()
     try:
-        path.unlink()
+        with _halt_lock(path):
+            if expected is not None and halt_version(path) != expected:
+                return False
+            path.unlink()
     except FileNotFoundError:
         return False
     logger.warning("live kill switch cleared (broker=%s)", broker or "*")

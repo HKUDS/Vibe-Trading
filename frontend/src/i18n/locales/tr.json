@@ -1185,6 +1185,10 @@
     "projectSummary": "Proje:"
   },
   "reports": {
+    "dataPeriod": "Veri dönemi: {{period}}",
+    "evaluation": "Değerlendirme dönemi {{period}}",
+    "observedPeriod": "Değerlendirilen veriler: {{period}}",
+    "preview": "Önizleme",
     "clearFilters": "Filtreleri temizle",
     "invalidDates": "Bitiş tarihi başlangıç tarihinden önce olamaz.",
     "review": "Arşivlenen değerlendirme",
@@ -1236,7 +1240,8 @@
     "sharpe": "Sharpe",
     "fullReport": "Tam rapor",
     "compare": "Karşılaştır",
-    "unknown": "Bilinmiyor"
+    "unknown": "Bilinmiyor",
+    "chooseDate": "Tarih seç"
   },
   "connection": {
     "reconnecting": "Yeniden bağlanıyor…",
@@ -1249,7 +1254,7 @@
   },
   "welcome": {
     "categories": {
-      "multiMarketBacktest": "A hisselerinde geriye dönük test",
+      "multiMarketBacktest": "Çoklu piyasa geriye dönük testleri",
       "researchAnalysis": "Araştırma ve analiz",
       "deskTeams": "Araştırma masası",
       "docWebResearch": "Belge ve web araştırması",
@@ -2057,7 +2062,8 @@
       "description": "Gün içi çubuk saatleri borsanın saat dilimini taşır. Bunları kendi saat diliminizde veya borsa saatinde gösterin. Günlük çubuklar her zaman seans tarihini gösterir.",
       "local": "Saat dilimim ({{zone}})",
       "exchange": "Borsa saati"
-    }
+    },
+    "customProvider": "Özel sağlayıcı"
   },
   "agent": {
     "reasoningStrength": "Akıl yürütme düzeyi",
@@ -2197,7 +2203,12 @@
       "send": "Sıraya al"
     },
     "submitUnconfirmed": "Emir iletimi doğrulanmadı",
-    "cancelUnconfirmed": "Emir iptali doğrulanmadı"
+    "cancelUnconfirmed": "Emir iptali doğrulanmadı",
+    "modelSearch": "Model veya sağlayıcı ara",
+    "modelScope": "Yalnızca bu sohbette, sonraki mesajdan itibaren",
+    "modelNoMatch": "Eşleşen model bulunamadı",
+    "modelRejected": "Bu model kullanılamıyor. Başka bir model seçin veya ayarları kontrol edin.",
+    "uploadFileFailed": "Dosya yüklenemedi. Tekrar deneyin veya başka bir dosya seçin."
   },
   "runDetail": {
     "title": "Çalışma ayrıntıları",
@@ -3013,12 +3024,19 @@
     "step3Title": "3. Sonuçları inceleyin",
     "step3Desc": "Performans ölçümlerini, hesap değeri eğrisini ve dışa aktarılabilir Pine Script kodunu görün.",
     "step4Title": "4. Hazır olduğunuzda canlı işleme geçin",
-    "step4Desc": "İsterseniz açık sınırları olan bir işlem yetkisini onaylayın; bu yetkilendirme olmadan işlem yapılmaz."
+    "step4Desc": "İsterseniz açık sınırları olan bir işlem yetkisini onaylayın; bu yetkilendirme olmadan işlem yapılmaz.",
+    "help": "Bugün neyi incelemek istersiniz?"
   },
   "errorBoundary": {
     "somethingWrong": "Bir hata oluştu. Devam etmek için sayfayı yeniden yükleyin."
   },
   "toolProgress": {
+    "validate": "Yapılandırma denetleniyor",
+    "fetch": "Veri al",
+    "fallback": "Veri kaynağı değişimi",
+    "simulate": "Motor çalışıyor",
+    "finalize": "Sonuçlar toplanıyor",
+    "closes": "Kapanış fiyatları",
     "step": "Adım {{step}} · {{tool}}",
     "toolsRunning": "Aynı anda {{count}} iş yürütülüyor",
     "toolsCompleted": "{{count}} adım tamamlandı",
@@ -3191,7 +3209,8 @@
     "colPrice": "Fiyat",
     "colQty": "Miktar",
     "colPnl": "Kâr/zarar",
-    "colReason": "Neden"
+    "colReason": "Neden",
+    "earlierReply": "Önceki yanıt"
   },
   "factor": {
     "title": "Faktör araştırması",
@@ -4273,5 +4292,76 @@
     "fxPnl": "Kur farkı",
     "verified": "Tekrar sonucu aynı",
     "mismatch": "Tekrar sonucu farklı"
+  },
+  "pulse": {
+    "title": "Piyasalara bakış"
+  },
+  "turn": {
+    "jumpToPrompt": "Bir soruya git",
+    "findQuestion": "Soru ara",
+    "noQuestions": "Eşleşen soru yok",
+    "followUp": "Bir takip sorusu sorun…",
+    "backtestFollowUp": "Test hakkında soru sor…"
+  },
+  "shell": {
+    "runtimeModel": "Kullanımda: {{provider}} / {{model}} ({{source}})",
+    "modelSource": {
+      "process_environment": "işlem ortamından",
+      "saved_settings": "kayıtlı ayarlardan",
+      "session": "bu konuşmadan",
+      "server_default": "sunucu varsayılanlarından"
+    },
+    "environmentOverride": "İşlem ortamındaki seçim kayıtlı ayarlara göre önceliklidir. Burada kaydettiğiniz seçim, sunucuda sonraki turlarda kullanılır.",
+    "readiness": {
+      "missing_provider": "Sağlayıcı seçilmedi",
+      "missing_model": "{{provider}} için model seçilmedi",
+      "missing_key": "{{provider}} için API anahtarı yok",
+      "missing_login": "{{provider}} için oturum bulunamadı",
+      "unavailable": "Model yapılandırmasına ulaşılamıyor"
+    },
+    "testConnection": "Bağlantıyı test et ve modelleri yükle",
+    "catalogFallback": "Varsayılan modeller gösteriliyor. Sağlayıcı bağlantısı doğrulanmadı.",
+    "today": "Bugün",
+    "yesterday": "Dün",
+    "previous7Days": "Son 7 gün",
+    "earlier": "Önceki",
+    "untitled": "Başlıksız sohbet",
+    "searchSessions": "Sohbetlerde ara",
+    "searching": "Aranıyor…",
+    "searchFailed": "Arama kullanılamıyor. Tekrar deneyin.",
+    "noResults": "Eşleşen sohbet veya komut yok.",
+    "palette": "Hızlı gezinme",
+    "paletteSearch": "Sayfa, ayar veya sohbet ara",
+    "clearSearch": "Aramayı temizle",
+    "paletteHint": "↑ ↓ seç · Enter aç · Esc kapat",
+    "close": "Kapat",
+    "openNavigation": "Gezinmeyi aç",
+    "settingsSections": "Ayar bölümleri",
+    "channelsSummary": "{{enabled}} etkin / {{total}}",
+    "sections": {
+      "llm": "Modeller",
+      "data": "Veri kaynakları",
+      "channels": "Kanallar",
+      "trading": "Brokerler ve gerçek işlemler",
+      "system": "Sistem"
+    },
+    "status": {
+      "running": "Çalışıyor",
+      "failed": "Başarısız",
+      "waiting": "Yanıtınız bekleniyor"
+    }
+  },
+  "topbar": {
+    "ready": "Model hazır",
+    "notReady": "Model hazır değil",
+    "actions": "Sohbet işlemleri",
+    "deleteFailed": "Sohbet silinemedi. Tekrar deneyin.",
+    "renameFailed": "Sohbet yeniden adlandırılamadı. Tekrar deneyin."
+  },
+  "live": {
+    "stop": "Durdur"
+  },
+  "journey": {
+    "resume": "Araştırmaya devam et"
   }
 }

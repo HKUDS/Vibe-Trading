@@ -1223,6 +1223,10 @@
     "projectSummary": "Projeto:"
   },
   "reports": {
+    "dataPeriod": "Período dos dados: {{period}}",
+    "evaluation": "Período avaliado {{period}}",
+    "observedPeriod": "Dados avaliados: {{period}}",
+    "preview": "Prévia",
     "clearFilters": "Limpar filtros",
     "invalidDates": "A data final não pode ser anterior à data inicial.",
     "review": "Revisão arquivada",
@@ -1274,7 +1278,8 @@
     "sharpe": "Sharpe",
     "fullReport": "Relatório completo",
     "compare": "Comparar",
-    "unknown": "Desconhecido"
+    "unknown": "Desconhecido",
+    "chooseDate": "Escolher data"
   },
   "connection": {
     "reconnecting": "Reconectando…",
@@ -2095,7 +2100,8 @@
       "description": "Os horários das barras intradiárias incluem o fuso horário da bolsa. Mostre-os no seu próprio fuso ou no horário da bolsa. Barras diárias sempre mostram a data do pregão.",
       "local": "Meu fuso horário ({{zone}})",
       "exchange": "Horário da bolsa"
-    }
+    },
+    "customProvider": "Provedor personalizado"
   },
   "agent": {
     "reasoningStrength": "Esforço de raciocínio",
@@ -2235,7 +2241,12 @@
       "send": "Colocar na fila"
     },
     "submitUnconfirmed": "Envio da ordem não confirmado",
-    "cancelUnconfirmed": "Cancelamento não confirmado"
+    "cancelUnconfirmed": "Cancelamento não confirmado",
+    "modelSearch": "Buscar modelo ou provedor",
+    "modelScope": "Só nesta conversa, a partir da próxima mensagem",
+    "modelNoMatch": "Nenhum modelo encontrado",
+    "modelRejected": "Este modelo não está disponível. Escolha outro ou verifique as configurações.",
+    "uploadFileFailed": "Não foi possível enviar o arquivo. Tente novamente ou escolha outro."
   },
   "runDetail": {
     "title": "Detalhes da execução",
@@ -3051,12 +3062,19 @@
     "step3Title": "3. Revise os resultados",
     "step3Desc": "Veja as métricas de desempenho, a curva de patrimônio e o Pine Script exportável para a estratégia.",
     "step4Title": "4. Transmita ao vivo quando estiver pronto",
-    "step4Desc": "Opcionalmente, aprove um mandato de negociação com limites explícitos — nada é negociado sem a sua confirmação."
+    "step4Desc": "Opcionalmente, aprove um mandato de negociação com limites explícitos — nada é negociado sem a sua confirmação.",
+    "help": "O que você quer analisar hoje?"
   },
   "errorBoundary": {
     "somethingWrong": "Algo deu errado. Atualize a página para continuar."
   },
   "toolProgress": {
+    "validate": "Validando a configuração",
+    "fetch": "Buscar dados",
+    "fallback": "Troca de fonte",
+    "simulate": "Executando o motor",
+    "finalize": "Coletando resultados",
+    "closes": "Preços de fechamento",
     "step": "Etapa {{step}} · {{tool}}",
     "toolsRunning": "Trabalhando em coisas {{count}} de uma só vez",
     "toolsCompleted": "Etapas {{count}} concluídas",
@@ -3229,7 +3247,8 @@
     "colPrice": "Preço",
     "colQty": "Quantidade",
     "colPnl": "PnL",
-    "colReason": "Motivo"
+    "colReason": "Motivo",
+    "earlierReply": "Resposta anterior"
   },
   "factor": {
     "title": "Pesquisa Fatorial",
@@ -4273,5 +4292,76 @@
     "fxPnl": "Resultado cambial",
     "verified": "Reexecução idêntica",
     "mismatch": "Diferenças na reexecução"
+  },
+  "pulse": {
+    "title": "Panorama do mercado"
+  },
+  "turn": {
+    "jumpToPrompt": "Ir para uma pergunta",
+    "findQuestion": "Buscar uma pergunta",
+    "noQuestions": "Nenhuma pergunta encontrada",
+    "followUp": "Faça uma pergunta de acompanhamento…",
+    "backtestFollowUp": "Pergunte sobre o backtest…"
+  },
+  "shell": {
+    "runtimeModel": "Em uso: {{provider}} / {{model}} ({{source}})",
+    "modelSource": {
+      "process_environment": "do ambiente do processo",
+      "saved_settings": "das configurações salvas",
+      "session": "desta conversa",
+      "server_default": "dos padrões do servidor"
+    },
+    "environmentOverride": "O ambiente do processo tem prioridade sobre a seleção salva. Ao salvar aqui, o servidor usará a nova seleção nos próximos turnos.",
+    "readiness": {
+      "missing_provider": "Nenhum provedor selecionado",
+      "missing_model": "Nenhum modelo selecionado para {{provider}}",
+      "missing_key": "Falta a chave de API de {{provider}}",
+      "missing_login": "Nenhum login encontrado para {{provider}}",
+      "unavailable": "Configuração do modelo indisponível"
+    },
+    "testConnection": "Testar conexão e carregar modelos",
+    "catalogFallback": "Exibindo modelos padrão. A conexão com o provedor não foi confirmada.",
+    "today": "Hoje",
+    "yesterday": "Ontem",
+    "previous7Days": "Últimos 7 dias",
+    "earlier": "Anteriores",
+    "untitled": "Conversa sem título",
+    "searchSessions": "Buscar conversas",
+    "searching": "Buscando…",
+    "searchFailed": "Busca indisponível. Tente novamente.",
+    "noResults": "Nenhuma conversa ou comando correspondente.",
+    "palette": "Navegação rápida",
+    "paletteSearch": "Buscar páginas, configurações ou conversas",
+    "clearSearch": "Limpar busca",
+    "paletteHint": "↑ ↓ selecionar · Enter abrir · Esc fechar",
+    "close": "Fechar",
+    "openNavigation": "Abrir navegação",
+    "settingsSections": "Seções de configurações",
+    "channelsSummary": "{{enabled}} ativados / {{total}}",
+    "sections": {
+      "llm": "Modelos",
+      "data": "Fontes de dados",
+      "channels": "Canais",
+      "trading": "Corretoras e negociação real",
+      "system": "Sistema"
+    },
+    "status": {
+      "running": "Em execução",
+      "failed": "Falhou",
+      "waiting": "Aguardando você"
+    }
+  },
+  "topbar": {
+    "ready": "Modelo pronto",
+    "notReady": "Modelo não está pronto",
+    "actions": "Ações da conversa",
+    "deleteFailed": "Não foi possível excluir a conversa. Tente novamente.",
+    "renameFailed": "Não foi possível renomear a conversa. Tente novamente."
+  },
+  "live": {
+    "stop": "Parar"
+  },
+  "journey": {
+    "resume": "Retomar pesquisa"
   }
 }

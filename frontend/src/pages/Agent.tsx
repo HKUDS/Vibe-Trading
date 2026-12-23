@@ -1,7 +1,7 @@
 import { downloadBlob } from "@/lib/download";
 import { useTranslation } from 'react-i18next';
 import i18n from "@/i18n";
-import { useEffect, useRef, useState, useMemo, useCallback } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useMemo, useCallback } from "react";
 import { useLocation, useSearchParams } from "react-router";
 import { ArrowDown } from "lucide-react";
 import { toast } from "sonner";
@@ -15,7 +15,7 @@ import { useSessionsStore } from "@/stores/sessions";
 import { BackgroundTasks } from "@/components/chat/BackgroundTasks";
 import { useSSE } from "@/hooks/useSSE";
 import { useLlmUsageCounter } from "@/hooks/useLlmUsageCounter";
-import { ApiError, AUTH_REQUIRED_MESSAGE, api, isAuthRequiredError, isQueuedMessage, type GoalSnapshot, type MandateProposal, type MandateCommitted, type ScheduledResearchProposal, type LiveAction, type LiveHalted, type LLMSettings, type SessionModelSelection } from "@/lib/api";
+import { ApiError, AUTH_REQUIRED_MESSAGE, api, isAuthRequiredError, isQueuedMessage, type GoalSnapshot, type MandateProposal, type MandateCommitted, type ScheduledResearchProposal, type LiveAction, type LiveHalted, type ModelChoice, type LLMSettings, type LLMReadiness, type SessionModelSelection } from "@/lib/api";
 import {
   addQueuedInput,
   applyThreadEvent,
@@ -40,6 +40,7 @@ import { QueuedInputs } from "@/components/chat/QueuedInputs";
 import { AgentAvatar } from "@/components/chat/AgentAvatar";
 import { WelcomeScreen } from "@/components/chat/WelcomeScreen";
 import { MarkdownContent, MessageBubble } from "@/components/chat/MessageBubble";
+import { QuestionNavigator } from "@/components/chat/QuestionNavigator";
 import { ModelRuntimeBar } from "@/components/chat/ModelRuntimeBar";
 import { ThinkingTimeline } from "@/components/chat/ThinkingTimeline";
 import { ConversationTimeline } from "@/components/chat/ConversationTimeline";
@@ -469,7 +470,7 @@ export function Agent() {
   }, [urlSessionId]);
 
   const fillComposer = useCallback((prompt: string) => {
-    composerRef.current?.fill(prompt);
+    composerRef.current?.fill(prompt, "example");
   }, []);
 
   useEffect(() => {
@@ -562,7 +563,7 @@ export function Agent() {
     setHistoryError(null);
     try {
       const [thread, pending] = await Promise.all([
-        readThread((after, limit) => api.getSessionThread(sid, { after, limit })),
+        readThread((after, limit) => api.getSessionThread(sid, { after, limit }), () => genRef.current !== gen),
         api.listPendingInputs(sid).catch(() => null),
       ]);
       if (genRef.current !== gen) return false;
@@ -658,25 +659,38 @@ export function Agent() {
     await loadSessionMessages(sid, gen);
   }, [loadSessionMessages]);
 
-  const changeSessionModel = useCallback(async (selection: { provider: string; model: string; reasoning_effort: string }) => {
-    if (!sessionId) return;
-    try {
-      setSessionModel(await api.setSessionModel(sessionId, selection));
-      toast.success(t("agent.modelUpdated" as never));
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : t("agent.modelUpdateFailed" as never));
+  const [draftModel, setDraftModel] = useState<ModelChoice>();
+  const currentSelection = sessionModel?.session_id === sessionId ? sessionModel : null;
+  const override = sessionId ? (currentSelection?.source === "session" ? currentSelection : null) : draftModel ?? null;
+  const [readiness, setReadiness] = useState<LLMReadiness | null>(null);
+  const [checkingModel, setCheckingModel] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    setCheckingModel(true);
+    async function check() {
+      try {
+        const result = await api.getLLMReadiness(override, controller.signal);
+        if (!controller.signal.aborted) setReadiness(result);
+      } catch {
+        if (!controller.signal.aborted) setReadiness(null);
+      } finally {
+        if (!controller.signal.aborted) setCheckingModel(false);
+      }
     }
-  }, [sessionId, t]);
-
-  const clearSessionModel = useCallback(async () => {
-    if (!sessionId) return;
-    try {
-      setSessionModel(await api.clearSessionModel(sessionId));
-      toast.success(t("agent.modelUpdated" as never));
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : t("agent.modelUpdateFailed" as never));
-    }
-  }, [sessionId, t]);
+    void check();
+    return () => controller.abort();
+  }, [override, sessionId]);
+  useEffect(() => { if (sessionId) setDraftModel(undefined); }, [sessionId]);
+  const changeSessionModel = async (selection: ModelChoice) => {
+    if (!sessionId) return setDraftModel(selection);
+    const next = await api.setSessionModel(sessionId, selection);
+    if (act().sessionId === sessionId) setSessionModel(next);
+  };
+  const clearSessionModel = async () => {
+    if (!sessionId) return setDraftModel(undefined);
+    const next = await api.clearSessionModel(sessionId);
+    if (act().sessionId === sessionId) setSessionModel(next);
+  };
 
   const compactSession = useCallback(async () => {
     if (!sessionId || status === "streaming") return;
@@ -773,6 +787,10 @@ export function Agent() {
       const recorded = typeof d.seq === "number";
 
       if (eventType === "item.delta") {
+        if (kind === "run.usage") {
+          if (turnId && !turnIsOver(turnId)) recordLlmUsage(turnId, Number(d.iter || 0), d);
+          return;
+        }
         if (kind === "text.delta" || kind === "reasoning.delta") {
           if (!identifyActivity(turnId, kind === "text.delta" ? "responding" : "thinking")) return;
           markStreaming();
@@ -866,7 +884,7 @@ export function Agent() {
       scrollToBottom();
     };
 
-    const onRunEnd = async (eventType: "run.completed" | "run.failed" | "run.cancelled", d: Record<string, unknown>) => {
+    const onRunEnd = async (eventType: "run.completed" | "run.failed" | "run.cancelled" | "run.waiting_user", d: Record<string, unknown>) => {
       touch();
       const turnId = String(d.turn_id || "");
       if (!turnId || settledTurnsRef.current.has(turnId)) return;
@@ -933,9 +951,11 @@ export function Agent() {
       "run.started": (d) => {
         touch();
         replayAttemptSeenRef.current = true;
+        if (act().activity?.attemptId !== d.turn_id && !turnIsOver(String(d.turn_id || ""))) resetLlmUsage();
         applyItem("run.started", d);
         if (identifyActivity(String(d.turn_id || ""), "thinking", d.started_at)) markStreaming();
       },
+      "run.waiting_user": (d) => { void onRunEnd("run.waiting_user", d); },
       "run.completed": (d) => { void onRunEnd("run.completed", d); },
       "run.failed": (d) => { void onRunEnd("run.failed", d); },
       "run.cancelled": (d) => { void onRunEnd("run.cancelled", d); },
@@ -1111,6 +1131,7 @@ export function Agent() {
     markBackgroundCompletion,
     queueStreamUpdate,
     recordLlmUsage,
+    resetLlmUsage,
     scrollToBottom,
     t,
   ]);
@@ -1257,7 +1278,7 @@ export function Agent() {
   const ensureGoalSession = useCallback(async (title: string): Promise<string> => {
     let sid = act().sessionId;
     if (sid) return sid;
-    const session = await api.createSession(title.slice(0, 50));
+    const session = await api.createSession(title.slice(0, 50), draftModel);
     useSessionsStore.getState().upsert(session);
     sid = session.session_id;
     pendingGoalSessionRef.current = sid;
@@ -1265,7 +1286,7 @@ export function Agent() {
     setSearchParams({ session: sid }, { replace: true });
     setupSSE(sid);
     return sid;
-  }, [adoptNewSession, setSearchParams, setupSSE]);
+  }, [adoptNewSession, draftModel, setSearchParams, setupSSE]);
 
   /** Send a message that starts a turn. A session busy elsewhere queues it instead. */
   const sendTurn = useCallback(async (sid: string, requestText: string) => {
@@ -1290,12 +1311,11 @@ export function Agent() {
     attachments: ComposerAttachment[],
   ) => {
     const sid = act().sessionId;
-    if (!sid) return;
+    if (!sid) return false as const;
     const finalPrompt = buildChatPrompt(prompt, attachments, deskMode);
     if (promptExceedsLimit(finalPrompt, MAX_MESSAGE_CHARS)) {
       toast.error(t('agent.messageTooLong', { limit: MAX_MESSAGE_CHARS.toLocaleString() }));
-      composerRef.current?.fill(prompt);
-      return;
+      return false as const;
     }
     if (deskMode) setDeskMode(false);
     try {
@@ -1320,7 +1340,7 @@ export function Agent() {
       const message = isAuthRequiredError(error) ? AUTH_REQUIRED_MESSAGE
         : error instanceof ApiError && error.status === 409 ? error.message : t('agent.queue.failed' as never);
       toast.error(message);
-      composerRef.current?.fill(prompt);
+      return false as const;
     }
   }, [forceScrollToBottom, deskMode, t]);
 
@@ -1330,15 +1350,14 @@ export function Agent() {
   ) => {
     if (!prompt.trim() && attachments.length === 0) return;
     if (status === "streaming") {
-      if (!goalComposerActive) void queuePrompt(prompt, attachments);
+      if (!goalComposerActive) return queuePrompt(prompt, attachments);
       return;
     }
     const finalPrompt = buildChatPrompt(prompt, attachments, deskMode);
     const limit = goalComposerActive ? MAX_GOAL_CHARS : MAX_MESSAGE_CHARS;
     if (promptExceedsLimit(goalComposerActive ? prompt : finalPrompt, limit)) {
       toast.error(t('agent.messageTooLong', { limit: limit.toLocaleString() }));
-      composerRef.current?.fill(prompt);
-      return;
+      return false as const;
     }
     clearStreamingView();
 
@@ -1368,6 +1387,7 @@ export function Agent() {
         const message = error instanceof Error ? error.message : t('agent.failedToStartGoal');
         toast.error(message);
         act().addMessage({ id: "", type: "error", content: message, timestamp: Date.now() });
+        return false as const;
       }
       return;
     }
@@ -1402,7 +1422,7 @@ export function Agent() {
       if (!sid) {
         const sessionTitle = prompt.trim()
           || attachments.map(({ filename }) => filename).join(", ");
-        const session = await api.createSession(sessionTitle.slice(0, 50));
+        const session = await api.createSession(sessionTitle.slice(0, 50), draftModel);
         useSessionsStore.getState().upsert(session);
         sid = session.session_id;
         adoptNewSession(sid);
@@ -1416,11 +1436,13 @@ export function Agent() {
         : error instanceof ApiError && ['message_too_long', 'network_error', 'request_timeout'].includes(error.code || '') ? error.message : t('agent.failedToSend');
       toast.error(message);
       act().addMessage({ id: "", type: "error", content: message, timestamp: Date.now() });
+      return false as const;
     }
   }, [
     adoptNewSession,
     clearStreamingView,
     ensureGoalSession,
+    draftModel,
     forceScrollToBottom,
     goalComposerActive,
     queuePrompt,
@@ -1678,17 +1700,48 @@ export function Agent() {
     });
   }, [timelineRows.length]);
 
-  return (
-    <div className="flex flex-col flex-1 min-w-0 overflow-hidden h-full">
-      <ModelRuntimeBar
+  const [jump, setJump] = useState<{ session: typeof sessionId; index: number; id: string } | null>(null);
+  const jumpToQuestion = useCallback((index: number) => {
+    const row = timelineRows.findIndex(item => item.render === "group" && item.group.msgIdx === index);
+    const question = messages[index];
+    if (row < 0 || question?.type !== "user") return;
+    window.clearTimeout(historyScrollTimerRef.current);
+    cancelAnimationFrame(rafRef.current);
+    setVisibleRowCount(count => Math.max(count, timelineRows.length - row));
+    setJump({ session: sessionId, index, id: question.id });
+  }, [timelineRows, messages, sessionId]);
+  useLayoutEffect(() => {
+    if (!jump) return;
+    setJump(null);
+    if (jump.session !== sessionId || messages[jump.index]?.id !== jump.id) return;
+    const target = listRef.current?.querySelector<HTMLElement>(`[data-msg-idx="${jump.index}"]`);
+    if (!target) return;
+    target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({
+      block: "center",
+      behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+    });
+  }, [jump, messages, sessionId]);
+
+  const showWelcome = !sessionLoading && !historyError && messages.length === 0;
+  const modelControl = <ModelRuntimeBar compact={showWelcome} sessionKey={sessionId ?? ""} draftModel={sessionId ? undefined : draftModel}
         settings={llmSettings}
         runtimeProvider={visibleRuntimeIdentity.provider}
         runtimeModel={visibleRuntimeIdentity.model}
         runtimeReasoningEffort={visibleRuntimeIdentity.reasoningEffort}
-        sessionModel={sessionModel}
+        sessionModel={currentSelection}
+        readiness={readiness}
+        checking={checkingModel}
         onSelectionChange={changeSessionModel}
         onClearSelection={clearSessionModel}
-      />
+      />;
+  return (
+    <div className="flex flex-col flex-1 min-w-0 overflow-hidden h-full">
+      {!showWelcome && <div className="flex justify-end px-4">
+        <QuestionNavigator key={sessionId} messages={messages} onJump={jumpToQuestion} />
+        {modelControl}
+      </div>}
       {sessionId && (
         <div className="flex items-center justify-between gap-3 border-b border-border/40 px-6 py-1">
           <ProjectAttachControl sessionId={sessionId} refreshKey={projectRefresh} />
@@ -1715,7 +1768,7 @@ export function Agent() {
       <div
         ref={listRef}
         data-streaming={status === "streaming" ? "true" : undefined}
-        className="chat-scroll-container flex-1 overflow-auto p-6 relative"
+        className={showWelcome ? "hidden" : "chat-scroll-container flex-1 overflow-auto p-6 relative"}
       >
         <div
           className={[
@@ -1736,14 +1789,6 @@ export function Agent() {
               ))}
             </div>
           )}
-          {!sessionLoading && !historyError && messages.length === 0 && (
-            // my-auto (not justify-*) centers the hero vertically while staying
-            // scroll-reachable once the example library expands past the viewport.
-            <div className="msg-enter my-auto">
-              <WelcomeScreen onExample={fillComposer} />
-            </div>
-          )}
-
           {visibleTimelineStart > 0 && (
             <button
               type="button"
@@ -1903,12 +1948,14 @@ export function Agent() {
             <ArrowDown className="h-3 w-3" /> {t('agent.newMessages')}
           </button>
         )}
-        <ConversationTimeline messages={messages} containerRef={listRef} />
+        <ConversationTimeline messages={messages} containerRef={listRef} onJump={jumpToQuestion} />
       </div>
 
+      <div className={showWelcome ? "welcome-start flex-1 overflow-auto px-4 pb-8" : "shrink-0"}>
+      <WelcomeScreen showWelcome={showWelcome} onExample={fillComposer}>
       <div
         data-agent-composer
-        className="border-t p-4 bg-background/80 backdrop-blur-sm"
+        className={showWelcome ? "" : "border-t p-4 bg-background/80 backdrop-blur-sm"}
       >
         {sessionId && <BackgroundTasks key={sessionId} sid={sessionId} revision={taskRevision} />}
         <div className="max-w-3xl mx-auto">
@@ -1920,9 +1967,11 @@ export function Agent() {
           >
             <Composer
               ref={composerRef}
+              sessionKey={sessionId ?? ""}
+              modelControl={showWelcome ? modelControl : undefined}
               streaming={status === "streaming"}
               canQueue={sessionId != null && !goalComposerActive}
-              activityVerb={activity?.verb}
+              activityLabel={activity ? t(`agent.activity.verbs.${activity.verb}` as never) : undefined}
               hasCompletedTurn={hasCompletedTurn}
               showExport={sessionId != null}
               canExport={messages.length > 0}
@@ -1951,6 +2000,8 @@ export function Agent() {
             />
           </LiveRuntimePanel>
         </div>
+      </div>
+      </WelcomeScreen>
       </div>
     </div>
   );

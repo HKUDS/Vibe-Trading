@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router";
 import { Layout } from "../Layout";
 import { api } from "@/lib/api";
@@ -19,6 +19,7 @@ vi.mock("react-i18next", () => ({
     t: (key: string) => ({
       "app.version": "v0.1.21",
       "layout.agent": "Agent",
+      "topbar.actions": "Conversation actions",
       "layout.alphaZoo": "Alpha Zoo",
       "layout.cancel": "Cancel",
       "layout.collapse": "Collapse",
@@ -61,6 +62,7 @@ vi.mock("@/lib/api", () => ({
         title: "A very long session title that must truncate",
       },
     ]),
+    searchSessions: vi.fn().mockResolvedValue([]),
     deleteSession: vi.fn().mockResolvedValue(undefined),
     renameSession: vi.fn().mockResolvedValue(undefined),
   },
@@ -99,6 +101,10 @@ function renderWithSwitch(to: string) {
   );
 }
 
+function openSessionActions() {
+  fireEvent.click(screen.getByRole("button", { name: /Conversation actions/ }));
+}
+
 function renderLayout() {
   return render(
     <MemoryRouter initialEntries={["/agent"]}>
@@ -111,31 +117,49 @@ function renderLayout() {
   );
 }
 
+beforeEach(() => {
+  window.localStorage.removeItem("qa-sidebar");
+  useSessionsStore.getState().reset();
+  vi.mocked(toast.error).mockClear();
+  vi.mocked(api.listSessions).mockReset().mockResolvedValue(sessions as never);
+  vi.mocked(api.searchSessions).mockReset().mockResolvedValue([]);
+  vi.mocked(api.renameSession).mockReset().mockResolvedValue({ status: "ok" });
+  vi.mocked(api.deleteSession).mockReset().mockResolvedValue({ status: "ok" });
+});
+
 describe("Layout accessibility", () => {
-  beforeEach(() => {
-    window.localStorage.removeItem("qa-sidebar");
-    useSessionsStore.getState().reset();
-    vi.mocked(toast.error).mockClear();
-    vi.mocked(api.listSessions).mockReset().mockResolvedValue(sessions as never);
-    vi.mocked(api.renameSession).mockReset().mockResolvedValue({ status: "ok" });
-    vi.mocked(api.deleteSession).mockReset().mockResolvedValue({ status: "ok" });
+  it("opens one session menu with the full title and dismisses it with Escape", async () => {
+    renderLayout();
+    await screen.findByText(sessions[0].title);
+    openSessionActions();
+    expect(screen.getAllByText(sessions[0].title)).toHaveLength(2);
+    const rename = screen.getByRole("button", { name: "Rename" });
+    fireEvent.keyDown(rename, { key: "Escape" });
+    expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
+    expect(screen.getByRole("button", { name: /Conversation actions/ })).toHaveFocus();
+  });
+
+  it("uses the current page and selected session for the browser title", async () => {
+    render(<MemoryRouter initialEntries={["/agent?session=session-1"]}><Routes><Route element={<Layout />}><Route path="*" element={<div />} /></Route></Routes></MemoryRouter>);
+    await screen.findByText(sessions[0].title);
+    expect(document.title).toBe(`${sessions[0].title} · Vibe-Trading`);
+    fireEvent.click(screen.getByRole("button", { name: "navigation.menu" }));
+    fireEvent.click(screen.getByRole("link", { name: "Reports" }));
+    await waitFor(() => expect(document.title).toBe("Reports · Vibe-Trading"));
   });
   it("labels landmarks, brand, main content, and the new-chat affordance", () => {
     renderLayout();
 
-    expect(screen.getByRole("complementary", { name: "Vibe-Trading sidebar" })).toHaveClass("max-md:w-12");
+    expect(screen.getByRole("complementary", { name: "Vibe-Trading sidebar" })).toHaveClass("max-md:hidden");
     expect(screen.getByRole("navigation", { name: "Main navigation" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Vibe-Trading" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "New Chat" })).toHaveAttribute("title", "New Chat");
+    // One new-chat link while the conversation column is open; the rail adds its own only when collapsed.
+    expect(screen.getAllByRole("link", { name: "New Chat" })).toHaveLength(1);
     expect(screen.getByText("Skip to main content")).toHaveAttribute("href", "#main");
     expect(screen.getByRole("main")).toHaveAttribute("id", "main");
     expect(screen.getByRole("main").parentElement).toHaveClass("relative");
-    // Regression: <main> is a flex item inside a flex-col/overflow-hidden
-    // parent. Without min-h-0, a flex item's default min-height:auto lets it
-    // grow past its allotted space to fit tall content (e.g. a long
-    // generated report) instead of respecting its own overflow-auto -- the
-    // excess then gets hard-clipped by the parent's overflow-hidden with no
-    // scrollbar at all, rather than scrolling into view.
+    // A second scroll container here lets section jumps move the mobile menu off screen.
+    expect(screen.getByRole("main").parentElement).toHaveClass("overflow-clip");
     expect(screen.getByRole("main")).toHaveClass("flex-1", "min-h-0", "overflow-auto");
   });
 
@@ -145,8 +169,11 @@ describe("Layout accessibility", () => {
     const title = await screen.findByText(sessions[0].title);
     expect(title).toHaveClass("min-w-0", "truncate");
 
+    const more = screen.getByRole("button", { name: /Conversation actions/ });
+    expect(more.parentElement).toHaveClass("absolute", "group-hover:opacity-100", "group-focus-within:opacity-100");
+    expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
+    openSessionActions();
     const renameButton = screen.getByRole("button", { name: "Rename" });
-    expect(renameButton.parentElement).toHaveClass("group-focus-within:opacity-100");
     fireEvent.click(renameButton);
 
     expect(screen.getByRole("textbox", { name: `Rename: ${sessions[0].title}` })).toHaveClass(
@@ -166,30 +193,32 @@ describe("Layout accessibility", () => {
     expect(() => renderLayout()).not.toThrow();
   });
 
-  it("uses button disclosure semantics for the language switcher", () => {
+  it("exposes all eleven language choices through a labeled picker", () => {
     renderLayout();
 
-    const languageButton = screen.getByRole("button", { name: "Language" });
-    expect(languageButton).toHaveAttribute("aria-expanded", "false");
-    expect(languageButton).not.toHaveAttribute("aria-haspopup");
+    const picker = screen.getByRole("combobox", { name: "Language" });
+    expect(within(picker).getAllByRole("option")).toHaveLength(11);
+    expect(picker).toHaveValue("en");
   });
 
   it("synchronizes the sidebar preference from another tab", () => {
     window.localStorage.setItem("qa-sidebar", "expanded");
     renderLayout();
     const sidebar = screen.getByRole("complementary", { name: "Vibe-Trading sidebar" });
-    expect(sidebar).toHaveClass("w-64");
+    expect(within(sidebar).getByRole("searchbox")).toBeInTheDocument();
 
     window.localStorage.setItem("qa-sidebar", "collapsed");
     fireEvent(window, new StorageEvent("storage", { key: "qa-sidebar" }));
 
-    expect(sidebar).toHaveClass("w-12");
+    expect(within(sidebar).queryByRole("searchbox")).toBeNull();
+    expect(within(sidebar).getByRole("navigation")).toBeInTheDocument();
   });
 
   it("shows a connection failure instead of an empty history, and retries", async () => {
     vi.mocked(api.listSessions).mockRejectedValueOnce(new Error("Backend unavailable"));
     renderLayout();
-    expect(await screen.findByRole("alert")).toHaveTextContent("Backend unavailable");
+    expect(await screen.findByRole("alert")).toHaveTextContent("layout.sessionsLoadFailed");
+    expect(screen.getByRole("alert")).not.toHaveTextContent("Backend unavailable");
     expect(screen.queryByText("No sessions yet")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "connection.retry" }));
     expect(await screen.findByText(sessions[0].title)).toBeInTheDocument();
@@ -200,11 +229,12 @@ describe("Layout accessibility", () => {
     vi.mocked(api.renameSession).mockRejectedValueOnce(new Error("Rename failed"));
     renderLayout();
     await screen.findByText(sessions[0].title);
+    openSessionActions();
     fireEvent.click(screen.getByRole("button", { name: "Rename" }));
     const input = screen.getByRole("textbox");
     fireEvent.change(input, { target: { value: "My renamed chat" } });
     fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Rename failed"));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("topbar.renameFailed"));
     expect(input).toHaveValue("My renamed chat");
     fireEvent.keyDown(input, { key: "Enter" });
     expect(await screen.findByText("My renamed chat")).toBeInTheDocument();
@@ -214,11 +244,12 @@ describe("Layout accessibility", () => {
     vi.mocked(api.deleteSession).mockRejectedValueOnce(new Error("Delete failed"));
     renderLayout();
     await screen.findByText(sessions[0].title);
+    openSessionActions();
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Delete failed"));
-    expect(screen.getByText(sessions[0].title)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm · Delete" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("topbar.deleteFailed"));
+    expect(screen.getAllByText(sessions[0].title)).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm · Delete" }));
     await waitFor(() => expect(screen.queryByText(sessions[0].title)).not.toBeInTheDocument());
   });
 
@@ -227,6 +258,7 @@ describe("Layout accessibility", () => {
     vi.mocked(api.renameSession).mockReturnValueOnce(new Promise((resolve) => { complete = resolve; }));
     renderLayout();
     await screen.findByText(sessions[0].title);
+    openSessionActions();
     fireEvent.click(screen.getByRole("button", { name: "Rename" }));
     const input = screen.getByRole("textbox");
     fireEvent.change(input, { target: { value: "Renamed once" } });
@@ -247,13 +279,15 @@ describe("Layout accessibility", () => {
     act(() => window.dispatchEvent(new Event("focus")));
 
     if (action === "rename") {
+      openSessionActions();
       fireEvent.click(screen.getByRole("button", { name: "Rename" }));
       fireEvent.change(screen.getByRole("textbox"), { target: { value: "New title" } });
       fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
       await screen.findByText("New title");
     } else {
+      openSessionActions();
       fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-      fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+      fireEvent.click(screen.getByRole("button", { name: "Confirm · Delete" }));
       await waitFor(() => expect(screen.queryByText(sessions[0].title)).not.toBeInTheDocument());
     }
     await act(async () => resolveList(sessions));
@@ -289,18 +323,37 @@ describe("Layout accessibility", () => {
     expect(screen.getByText(sessions[0].title)).toBeInTheDocument();
   });
 
-  it("keeps history, new chat and language reachable with a collapsed sidebar", async () => {
-    window.localStorage.setItem("qa-sidebar", "collapsed");
+  it.each(["metaKey", "ctrlKey"])("remembers column collapse from %s B and restores it from the rail", async (modifier) => {
+    const view = renderLayout();
+    await screen.findByText(sessions[0].title);
+    fireEvent.keyDown(document, { key: "b", [modifier]: true });
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    expect(window.localStorage.getItem("qa-sidebar")).toBe("collapsed");
+    view.unmount();
     renderLayout();
-    const trigger = screen.getByRole("button", { name: "Sessions" });
-    expect(screen.queryByRole("link", { name: "New Chat" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Language" })).toBeInTheDocument();
-    fireEvent.click(trigger);
-    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    const toggle = screen.getByRole("button", { name: "Expand" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    const rail = within(screen.getByRole("navigation"));
+    expect(rail.getByRole("link", { name: "New Chat" })).toHaveAttribute("href", "/agent");
+    expect(rail.getByRole("combobox", { name: "Language" })).toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(await screen.findByText(sessions[0].title)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "New Chat" })).toBeInTheDocument();
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(trigger).toHaveAttribute("aria-expanded", "false");
-    expect(trigger).toHaveFocus();
+    expect(window.localStorage.getItem("qa-sidebar")).toBe("expanded");
   });
+});
+
+it("searches recorded conversations through the API and navigates to a match", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.mocked(api.searchSessions).mockResolvedValue([{ session_id: "found", title: "Matching thesis" }]);
+    renderLayout();
+    fireEvent.change(screen.getByRole("searchbox", { name: "shell.searchSessions" }), { target: { value: "valuation" } });
+    await act(async () => { vi.advanceTimersByTime(250); });
+    const match = screen.getByRole("link", { name: /Matching thesis/ });
+    expect(api.searchSessions).toHaveBeenCalledWith("valuation", expect.any(AbortSignal));
+    expect(match).toHaveAttribute("href", "/agent?session=found");
+  } finally {
+    vi.useRealTimers();
+  }
 });

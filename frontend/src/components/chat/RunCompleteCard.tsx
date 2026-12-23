@@ -23,6 +23,10 @@ interface Props {
 }
 
 export const RunCompleteCard = memo(function RunCompleteCard({ msg }: Props) {
+  return <RunPreview key={msg.runId ?? msg.id} msg={msg} />;
+});
+
+function RunPreview({ msg }: Props) {
   const { t } = useTranslation();
   const [curve, setCurve] = useState(msg.equityCurve);
   const [curveLoading, setCurveLoading] = useState(!msg.equityCurve && Boolean(msg.runId));
@@ -146,4 +150,4 @@ export const RunCompleteCard = memo(function RunCompleteCard({ msg }: Props) {
       </div>
     </div>
   );
-});
+}

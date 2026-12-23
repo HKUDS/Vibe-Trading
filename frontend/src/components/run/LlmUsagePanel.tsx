@@ -1,79 +1,64 @@
 import { useTranslation } from "react-i18next";
-import { Coins, Hash } from "lucide-react";
 import type { LlmUsage } from "@/lib/api";
-import { KeyValueTable, RunCardPanel } from "@/components/run/RunCard";
-
-// A missing cache key means the provider never reported a cache event for
-// that scope — never "0 tokens". Totals rows render only when their key is
-// present; the per-iteration table only gains a cache column when at least
-// one iteration reported it, and unreported cells show this marker.
-const NOT_REPORTED = "—";
-
-function cacheCell(value: number | undefined): string {
-  return value === undefined ? NOT_REPORTED : String(value);
-}
 
 export function LlmUsagePanel({ usage }: { usage: LlmUsage }) {
-  const { t } = useTranslation();
-  const { totals } = usage;
-
-  const summary: Record<string, unknown> = {
-    [t("runDetail.llmUsage.provider")]: usage.provider,
-    [t("runDetail.llmUsage.model")]: usage.model,
-    [t("runDetail.llmUsage.inputTokens")]: totals.input_tokens,
-    [t("runDetail.llmUsage.outputTokens")]: totals.output_tokens,
-    [t("runDetail.llmUsage.totalTokens")]: totals.total_tokens,
-    [t("runDetail.llmUsage.calls")]: totals.calls,
-  };
-  if (totals.cache_read_tokens !== undefined) {
-    summary[t("runDetail.llmUsage.cacheRead")] = totals.cache_read_tokens;
-  }
-  if (totals.cache_creation_tokens !== undefined) {
-    summary[t("runDetail.llmUsage.cacheCreation")] = totals.cache_creation_tokens;
-  }
-
-  const calls = usage.per_iteration;
-  const hasCacheRead = calls.some((call) => call.cache_read_tokens !== undefined);
-  const hasCacheCreation = calls.some((call) => call.cache_creation_tokens !== undefined);
-
+  const { t, i18n } = useTranslation();
+  const { totals, per_iteration: calls } = usage;
+  const count = new Intl.NumberFormat(i18n.language).format;
+  // Cache events are optional independently at each scope. Missing isn't zero.
+  const columns = [
+    { key: "input_tokens", label: t("runDetail.llmUsage.inputTokens") },
+    { key: "output_tokens", label: t("runDetail.llmUsage.outputTokens") },
+    { key: "total_tokens", label: t("runDetail.llmUsage.totalTokens") },
+    { key: "cache_read_tokens", label: t("runDetail.llmUsage.cacheRead") },
+    { key: "cache_creation_tokens", label: t("runDetail.llmUsage.cacheCreation") },
+  ] as const;
+  const visible = columns.filter(({ key }) => calls.some(call => call[key] !== undefined));
+  const summary = [
+    [t("runDetail.llmUsage.provider"), usage.provider],
+    [t("runDetail.llmUsage.model"), usage.model],
+    ...columns.map(({ key, label }) => [label, totals[key]] as const),
+    [t("runDetail.llmUsage.calls"), totals.calls],
+  ] as const;
+  const heading = t("runDetail.llmUsage.perIteration");
   return (
-    <div className="p-4 space-y-4">
-      <div data-testid="llm-usage-summary">
-        <RunCardPanel title={t("runDetail.llmUsage.tab")} icon={Coins}>
-          <KeyValueTable data={summary} empty={t("runDetail.noneRecorded")} />
-        </RunCardPanel>
-      </div>
+    <div className="min-w-0 space-y-4 p-4 text-sm tabular-nums">
+      <dl data-testid="llm-usage-summary" className="grid gap-x-8 lg:grid-cols-2">
+        {summary.map(([label, value]) => value !== undefined && value !== "" && (
+          <div key={label} className="flex flex-wrap items-baseline justify-between gap-x-3 border-b border-border/60 py-2 [overflow-wrap:anywhere]">
+            <dt className="text-muted-foreground">{label}</dt>
+            <dd className="ms-auto text-end"><bdi>{typeof value === "number" ? count(value) : value}</bdi></dd>
+          </div>
+        ))}
+      </dl>
       {calls.length > 0 && (
-        <div data-testid="llm-usage-iterations">
-          <RunCardPanel title={t("runDetail.llmUsage.perIteration")} icon={Hash}>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b bg-muted/40 text-left text-[11px] uppercase tracking-wide text-muted-foreground [&_th]:font-medium">
-                    <th className="py-2 ps-4 pr-4">{t("runDetail.llmUsage.iteration")}</th>
-                    <th className="py-2 pr-4 text-end">{t("runDetail.llmUsage.inputTokens")}</th>
-                    <th className="py-2 pr-4 text-end">{t("runDetail.llmUsage.outputTokens")}</th>
-                    <th className="py-2 pr-4 text-end">{t("runDetail.llmUsage.totalTokens")}</th>
-                    {hasCacheRead && <th className="py-2 pr-4 text-end">{t("runDetail.llmUsage.cacheRead")}</th>}
-                    {hasCacheCreation && <th className="py-2 text-end">{t("runDetail.llmUsage.cacheCreation")}</th>}
+        <section data-testid="llm-usage-iterations">
+          <h3 className="mb-2 font-medium">{heading}</h3>
+          <div role="region" aria-label={heading} tabIndex={0}
+            className="overflow-x-auto overscroll-x-contain rounded-md focus-visible:outline-primary">
+            <table aria-label={heading} className="w-full text-end text-xs sm:text-sm [&_:is(th,td)]:px-1.5 [&_:is(th,td)]:py-2 sm:[&_:is(th,td)]:px-3">
+              <thead>
+                <tr className="border-b bg-muted text-muted-foreground [&_th]:text-end [&_th]:font-medium">
+                  <th scope="col" className="sticky start-0 bg-muted">{t("runDetail.llmUsage.iteration")}</th>
+                  {visible.map(({ key, label }) => <th key={key} scope="col">{label}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {calls.map((call, index) => (
+                  <tr key={index} className="border-b last:border-0 hover:bg-muted/40">
+                    <td className="sticky start-0 bg-background">{count(call.iter)}</td>
+                    {visible.map(({ key }) => {
+                      const value = call[key];
+                      return <td key={key} className="whitespace-nowrap">{value === undefined
+                        ? <span title={t("runDetail.noneRecorded")}>—</span>
+                        : count(value)}</td>;
+                    })}
                   </tr>
-                </thead>
-                <tbody>
-                  {calls.map((call, index) => (
-                    <tr key={`${index}-${call.iter}`} className="border-b last:border-0 hover:bg-muted/40">
-                      <td className="py-2 ps-4 pr-4 font-mono tabular-nums">{call.iter}</td>
-                      <td className="py-2 pr-4 text-end tabular-nums">{call.input_tokens}</td>
-                      <td className="py-2 pr-4 text-end tabular-nums">{call.output_tokens}</td>
-                      <td className="py-2 pr-4 text-end tabular-nums">{call.total_tokens}</td>
-                      {hasCacheRead && <td className="py-2 pr-4 text-end tabular-nums">{cacheCell(call.cache_read_tokens)}</td>}
-                      {hasCacheCreation && <td className="py-2 text-end tabular-nums">{cacheCell(call.cache_creation_tokens)}</td>}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </RunCardPanel>
-        </div>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
       )}
     </div>
   );

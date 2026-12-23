@@ -7,7 +7,7 @@ export function ReturnPeriods({ periods }: { periods?: ReturnPeriod[] }) {
   const { t, i18n } = useTranslation();
   if (!periods?.length) return null;
   const pct = new Intl.NumberFormat(i18n.language, { style: "percent", maximumFractionDigits: 2 });
-  return <div className="max-h-60 overflow-auto text-xs">
+  return <div role="region" tabIndex={0} aria-label={t("portfolio.attribution.twr")} className="max-h-60 overflow-auto text-xs">
     <table className="w-full whitespace-nowrap tabular-nums [&_td]:p-2 [&_th]:p-2 [&_tr]:border-b">
       <caption className="whitespace-normal py-2 text-start text-muted-foreground">{t("portfolio.attribution.gapNote")}</caption>
       <thead className="sticky top-0 bg-card text-end">

@@ -17,6 +17,21 @@ function Harness() {
 }
 
 describe("ModelPicker", () => {
+  it("closes from the toggle and when tabbing out of the picker", async () => {
+    render(<><Harness /><button>After</button></>);
+    const user = userEvent.setup();
+    await user.tab();
+    await user.tab();
+    expect(screen.getByRole("listbox")).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("listbox")).toBeVisible();
+    await user.tab();
+    expect(screen.getByText("After")).toHaveFocus();
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
   it("shows every loaded model even when the current value is different", async () => {
     render(<Harness />);
     const user = userEvent.setup();

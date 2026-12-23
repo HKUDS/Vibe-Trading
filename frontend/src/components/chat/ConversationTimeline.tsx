@@ -1,13 +1,14 @@
-import { memo, useEffect, useState, useCallback, useMemo } from "react";
+import { memo, useEffect, useState, useMemo } from "react";
 import { cn } from "@/lib/utils";
 import type { AgentMessage } from "@/types/agent";
 
 interface Props {
   messages: AgentMessage[];
+  onJump: (index: number) => void;
   containerRef: React.RefObject<HTMLDivElement | null>;
 }
 
-export const ConversationTimeline = memo(function ConversationTimeline({ messages, containerRef }: Props) {
+export const ConversationTimeline = memo(function ConversationTimeline({ messages, containerRef, onJump }: Props) {
   const [activeIdx, setActiveIdx] = useState(-1);
 
   const userIndices = useMemo(() => messages
@@ -46,13 +47,6 @@ export const ConversationTimeline = memo(function ConversationTimeline({ message
     };
   }, [containerRef, userIndices]);
 
-  const scrollTo = useCallback((idx: number) => {
-    const container = containerRef.current;
-    if (!container) return;
-    const el = container.querySelector(`[data-msg-idx="${idx}"]`);
-    if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
-  }, [containerRef]);
-
   if (userIndices.length < 2) return null;
 
   return (
@@ -63,7 +57,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({ message
         return (
           <button
             key={idx}
-            onClick={() => scrollTo(idx)}
+            onClick={() => onJump(idx)}
             aria-current={active ? "true" : undefined}
             aria-label={prompt}
             className={cn(

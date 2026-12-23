@@ -1,3 +1,4 @@
+import { ResearchObject } from "@/components/ui/ResearchObject";
 import i18n from '@/i18n';
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -8,7 +9,8 @@ import { api, type RunListItem, type RunData, type EquityPoint } from "@/lib/api
 import { useChartLifecycle } from "@/hooks/useChartLifecycle";
 import { crosshairTooltip, getChartTheme } from "@/lib/chart-theme";
 import { escapeHtml } from "@/lib/escapeHtml";
-import { barInstant, compareBarTimes, formatBarTime, useBarTimeMode } from "@/lib/barTime";
+import { compareEquity } from "@/lib/compareEquity";
+import { formatBarTime, useBarTimeMode } from "@/lib/barTime";
 import { SkeletonChart, SkeletonMetrics } from "@/components/common/Skeleton";
 
 type CompareMetricLabelKey =
@@ -139,33 +141,8 @@ function EquityChartOverlay({ leftCurve, rightCurve, leftLabel, rightLabel, reba
   useChartLifecycle(ref, () => {
     const t = getChartTheme();
 
-    // Merge both curves on one axis. Intraday labels carry their offset, so
-    // two runs on different exchange clocks meet at the same instant; session
-    // dates match as written.
-    const timeKey = (time: string) => {
-      const instant = barInstant(time);
-      return instant === null ? time : String(instant);
-    };
-    const labelByKey = new Map<string, string>();
-    for (const p of [...leftCurve, ...rightCurve]) {
-      if (!labelByKey.has(timeKey(p.time))) labelByKey.set(timeKey(p.time), p.time);
-    }
-    const dateKeys = Array.from(labelByKey.keys()).sort((a, b) =>
-      compareBarTimes(labelByKey.get(a) ?? a, labelByKey.get(b) ?? b),
-    );
-    const dates = dateKeys.map((key) => labelByKey.get(key) ?? key);
+    const { dates, leftData, rightData, connectLeft, connectRight } = compareEquity(leftCurve, rightCurve, rebase);
     const barLabel = (value: string) => formatBarTime(String(value), timeMode);
-
-    // Build lookup maps, optionally rebased to an index of 100
-    const leftBase = Number(leftCurve[0]?.equity) || 0;
-    const rightBase = Number(rightCurve[0]?.equity) || 0;
-    const scale = (raw: number, base: number) =>
-      rebase && base > 0 ? Number(((raw / base) * 100).toFixed(2)) : raw;
-    const leftMap = new Map(leftCurve.map((p) => [timeKey(p.time), scale(Number(p.equity), leftBase)]));
-    const rightMap = new Map(rightCurve.map((p) => [timeKey(p.time), scale(Number(p.equity), rightBase)]));
-
-    const leftData = dateKeys.map((d) => leftMap.get(d) ?? null);
-    const rightData = dateKeys.map((d) => rightMap.get(d) ?? null);
 
     const PRIMARY_COLOR = getComputedStyle(document.documentElement).getPropertyValue("--chart-compare-a").trim() || "#3b82f6";
     const SECONDARY_COLOR = getComputedStyle(document.documentElement).getPropertyValue("--chart-compare-b").trim() || "#f59e0b";
@@ -181,7 +158,7 @@ function EquityChartOverlay({ leftCurve, rightCurve, leftLabel, rightLabel, reba
           for (const p of params) {
             if (p.value == null) continue;
             const value = rebase ? Number(p.value).toFixed(2) : Number(p.value).toLocaleString();
-            html += `<br/>${p.marker} ${p.seriesName}: <b>${value}</b>`;
+            html += `<br/>${p.marker} ${escapeHtml(String(p.seriesName))}: <b>${value}</b>`;
           }
           return html;
         },
@@ -214,7 +191,7 @@ function EquityChartOverlay({ leftCurve, rightCurve, leftLabel, rightLabel, reba
           smooth: false,
           symbol: "none",
           lineStyle: { color: PRIMARY_COLOR, width: 2 },
-          connectNulls: true,
+          connectNulls: connectLeft,
         },
         {
           name: rightLabel,
@@ -223,7 +200,7 @@ function EquityChartOverlay({ leftCurve, rightCurve, leftLabel, rightLabel, reba
           smooth: false,
           symbol: "none",
           lineStyle: { color: SECONDARY_COLOR, width: 2 },
-          connectNulls: true,
+          connectNulls: connectRight,
         },
       ],
     };
@@ -305,8 +282,8 @@ export function Compare() {
       </h1>
 
       {/* Selectors */}
-      <div className="flex gap-4 items-end rounded-xl border border-border/60 bg-card p-4 shadow-sm">
-        <div className="flex-1">
+      <div className="flex flex-col gap-2 sm:flex-row sm:gap-4 sm:items-end rounded-xl border border-border/60 bg-card p-4 shadow-sm">
+        <div className="min-w-0 flex-1">
           <label className="text-xs text-muted-foreground block mb-1">{i18n.t("compare.baseline")}</label>
           <select value={leftId} onChange={(e) => setLeftId(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-border/60 bg-background text-sm focus:outline-none focus:ring-2 focus:ring-primary/30" title={leftRun?.prompt || leftId}>
             <option value="">{i18n.t("compare.select")}</option>
@@ -317,12 +294,12 @@ export function Compare() {
           type="button"
           onClick={() => { setLeftId(rightId); setRightId(leftId); }}
           title={i18n.t("compare.swapRuns")}
-          className="mb-1 shrink-0 rounded-md border border-border/60 p-2 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+          className="self-center sm:self-end sm:mb-1 shrink-0 rounded-md border border-border/60 p-2 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
         >
-          <ArrowLeftRight className="h-4 w-4" aria-hidden="true" />
+          <ArrowLeftRight className="h-4 w-4 rotate-90 sm:rotate-0" aria-hidden="true" />
           <span className="sr-only">{i18n.t("compare.swapRuns")}</span>
         </button>
-        <div className="flex-1">
+        <div className="min-w-0 flex-1">
           <label className="text-xs text-muted-foreground block mb-1">{i18n.t("compare.compare")}</label>
           <select value={rightId} onChange={(e) => setRightId(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-border/60 bg-background text-sm focus:outline-none focus:ring-2 focus:ring-primary/30" title={rightRun?.prompt || rightId}>
             <option value="">{i18n.t("compare.select")}</option>
@@ -451,7 +428,7 @@ export function Compare() {
 
       {!hasData && !loading && (
         <div className="text-center py-16 text-muted-foreground">
-          <GitCompare className="h-12 w-12 mx-auto mb-3 opacity-20" />
+          <ResearchObject shape="compare" />
           <p className="text-sm">{i18n.t("compare.selectTwoRuns")}</p>
         </div>
       )}
