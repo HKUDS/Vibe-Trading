@@ -1217,6 +1217,10 @@
     "projectSummary": "المشروع:"
   },
   "reports": {
+    "dataPeriod": "فترة البيانات: {{period}}",
+    "evaluation": "فترة التقييم {{period}}",
+    "observedPeriod": "البيانات المُقيَّمة: {{period}}",
+    "preview": "معاينة",
     "clearFilters": "مسح عوامل التصفية",
     "invalidDates": "يجب ألّا يسبق تاريخ الانتهاء تاريخ البدء.",
     "review": "المراجعة المؤرشفة",
@@ -3064,6 +3068,12 @@
     "correlationUndefined": "غير معرّفة (لا يوجد تغير في السعر خلال النافذة)"
   },
   "toolProgress": {
+    "validate": "التحقق من الإعدادات",
+    "fetch": "جلب البيانات",
+    "fallback": "تبديل مصدر البيانات",
+    "simulate": "تشغيل المحرك",
+    "finalize": "جمع النتائج",
+    "closes": "أسعار الإغلاق",
     "step": "الخطوة {{step}} · {{tool}}",
     "toolsRunning": "جارٍ العمل على {{count}} مهام في آن واحد",
     "toolsCompleted": "اكتملت {{count}} خطوات",
@@ -4286,6 +4296,9 @@
     "title": "حركة الأسواق"
   },
   "turn": {
+    "jumpToPrompt": "الانتقال إلى سؤال",
+    "findQuestion": "ابحث عن سؤال",
+    "noQuestions": "لا توجد أسئلة مطابقة",
     "followUp": "اطرح سؤال متابعة…",
     "backtestFollowUp": "اسأل عن هذا الاختبار…"
   },

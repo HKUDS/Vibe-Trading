@@ -147,3 +147,50 @@ def test_manual_compaction_closes_resources_when_setup_fails(tmp_path, monkeypat
         asyncio.run(service.compact_session(session.session_id))
     llm.aclose.assert_awaited_once()
     assert len(closed) == 1
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_cold_client_setup_keeps_loop_responsive_and_closes_on_cancel(monkeypatch, cancel):
+    import threading
+
+    from src.session.factory import _open_chat_client
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        started = asyncio.Event()
+        release = threading.Event()
+        closing = asyncio.Event()
+        finish = asyncio.Event()
+        closed = []
+
+        async def close():
+            closing.set()
+            await finish.wait()
+            closed.append(asyncio.get_running_loop())
+
+        client = SimpleNamespace(aclose=close)
+
+        def create(config, *, policy):
+            loop.call_soon_threadsafe(started.set)
+            assert release.wait(5)
+            return client
+
+        monkeypatch.setattr("src.session.model_selection.chat_llm_for_session", create)
+        task = asyncio.create_task(_open_chat_client({}, ToolPolicy.from_config(get_env_config())))
+        await asyncio.wait_for(started.wait(), 5)
+        assert not task.done()
+        if cancel:
+            task.cancel()
+        release.set()
+        if cancel:
+            await asyncio.wait_for(closing.wait(), 5)
+            task.cancel()
+            finish.set()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert closed == [loop]
+        else:
+            assert await task is client
+            assert closed == []
+
+    asyncio.run(scenario())

@@ -24,6 +24,24 @@ function interruptedView(): ThreadView {
 }
 
 describe("buildTranscript", () => {
+  it("only plots the server projection of a successful lookup", () => {
+    const prices = [{ symbol: "ABC", source: "local", currency: "USD", start: "2026-01-06", end: "2026-01-07", closes: [6, 7] }];
+    function replay(status: string, observed_prices?: typeof prices) {
+      const view = interruptedView();
+      view.entries[1] = {
+        key: "result", seq: 2, turnId: "turn-1", type: "tool_result", state: "recorded",
+        item: item({ seq: 2, type: "tool_result", name: "get_market_data", status, observed_prices, content: JSON.stringify(prices) }),
+        receivedAt: 100_500,
+      };
+      return buildTranscript(view, {}, {
+        displayUser: content => ({ content }), interruptedLabel: "Interrupted", failedLabel: "Failed",
+      }).find(row => row.type === "thinking")?.meta?.activity?.steps[0].prices;
+    }
+    expect(replay("ok", prices)).toEqual(prices);
+    expect(replay("error", prices)).toBeUndefined();
+    expect(replay("ok")).toBeUndefined();
+  });
+
   it("shows the recovered reply text for an interrupted turn", () => {
     const rows = buildTranscript(interruptedView(), {
       "turn-1": { content: "Recovered partial response" },

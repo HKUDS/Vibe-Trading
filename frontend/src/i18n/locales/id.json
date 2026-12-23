@@ -1223,6 +1223,10 @@
     "projectSummary": "Proyek:"
   },
   "reports": {
+    "dataPeriod": "Periode data: {{period}}",
+    "evaluation": "Periode evaluasi {{period}}",
+    "observedPeriod": "Data yang dievaluasi: {{period}}",
+    "preview": "Pratinjau",
     "clearFilters": "Hapus filter",
     "invalidDates": "Tanggal akhir tidak boleh sebelum tanggal mulai.",
     "review": "Tinjauan yang diarsipkan",
@@ -3064,6 +3068,12 @@
     "somethingWrong": "Terjadi kesalahan. Muat ulang halaman untuk melanjutkan."
   },
   "toolProgress": {
+    "validate": "Memeriksa konfigurasi",
+    "fetch": "Ambil data",
+    "fallback": "Peralihan sumber data",
+    "simulate": "Menjalankan mesin",
+    "finalize": "Mengumpulkan hasil",
+    "closes": "Harga penutupan",
     "step": "Langkah {{step}} · {{tool}}",
     "toolsRunning": "Mengerjakan {{count}} hal sekaligus",
     "toolsCompleted": "Selesai {{count}} langkah",
@@ -4286,6 +4296,9 @@
     "title": "Ringkasan pasar"
   },
   "turn": {
+    "jumpToPrompt": "Lompat ke pertanyaan",
+    "findQuestion": "Cari pertanyaan",
+    "noQuestions": "Tidak ada pertanyaan yang cocok",
     "followUp": "Ajukan pertanyaan lanjutan…",
     "backtestFollowUp": "Tanyakan hasil uji…"
   },

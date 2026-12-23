@@ -1217,6 +1217,10 @@
     "projectSummary": "프로젝트:"
   },
   "reports": {
+    "dataPeriod": "데이터 기간: {{period}}",
+    "evaluation": "평가 기간 {{period}}",
+    "observedPeriod": "평가 데이터: {{period}}",
+    "preview": "미리 보기",
     "clearFilters": "필터 지우기",
     "invalidDates": "종료일은 시작일과 같거나 이후여야 합니다.",
     "review": "저장 당시 검토 내용",
@@ -3064,6 +3068,12 @@
     "correlationUndefined": "정의되지 않음(기간 내 가격 변동 없음)"
   },
   "toolProgress": {
+    "validate": "설정 확인 중",
+    "fetch": "데이터 조회",
+    "fallback": "데이터 출처 변경",
+    "simulate": "엔진 실행 중",
+    "finalize": "결과 수집 중",
+    "closes": "종가",
     "step": "단계 {{step}} · {{tool}}",
     "toolsRunning": "{{count}}개 작업을 동시에 처리 중",
     "toolsCompleted": "{{count}}단계 완료",
@@ -4286,6 +4296,9 @@
     "title": "시장 동향"
   },
   "turn": {
+    "jumpToPrompt": "질문으로 이동",
+    "findQuestion": "질문 검색",
+    "noQuestions": "일치하는 질문 없음",
     "followUp": "이어서 질문하세요…",
     "backtestFollowUp": "백테스트에 대해 질문…"
   },

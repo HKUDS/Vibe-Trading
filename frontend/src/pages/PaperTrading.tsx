@@ -495,7 +495,7 @@ export function PaperTrading() {
                           {t(f.side === "buy" ? "paper.buy" : "paper.sell")}
                         </td>
                         <td>{fmt(f.qty)}</td>
-                        <td>{fmt(f.price)}</td>
+                        <td><bdi>{fmt(f.price)} {f.currency}</bdi></td>
                         <td>{fmt(f.fee)}</td>
                       </tr>
                     ))}
@@ -511,7 +511,7 @@ export function PaperTrading() {
                   .reverse()
                   .map((r) => (
                     <p
-                      className="flex justify-between border-b border-border py-2 tabular-nums"
+                      className="flex flex-wrap justify-between gap-x-3 border-b border-border py-2 tabular-nums"
                       key={r.date}
                     >
                       <span>{r.date}</span>
@@ -524,7 +524,8 @@ export function PaperTrading() {
                             ? t("paper.excluded")
                             : ""}
                       </span>
-                      {r.nav_base == null ? "—" : fmt(r.nav_base)}
+                      <span>{r.nav_base == null ? "—" : fmt(r.nav_base)}</span>
+                      {account.drawdowns && <span>{t("runDashboard.seriesDrawdown")} <bdi>{percent(account.drawdowns[r.date] ?? null)}</bdi></span>}
                     </p>
                   ))}
               </details>

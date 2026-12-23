@@ -1,7 +1,7 @@
 import { downloadBlob } from "@/lib/download";
 import { useTranslation } from 'react-i18next';
 import i18n from "@/i18n";
-import { useEffect, useRef, useState, useMemo, useCallback } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useMemo, useCallback } from "react";
 import { useLocation, useSearchParams } from "react-router";
 import { ArrowDown } from "lucide-react";
 import { toast } from "sonner";
@@ -15,7 +15,7 @@ import { useSessionsStore } from "@/stores/sessions";
 import { BackgroundTasks } from "@/components/chat/BackgroundTasks";
 import { useSSE } from "@/hooks/useSSE";
 import { useLlmUsageCounter } from "@/hooks/useLlmUsageCounter";
-import { ApiError, AUTH_REQUIRED_MESSAGE, api, isAuthRequiredError, isQueuedMessage, type GoalSnapshot, type MandateProposal, type MandateCommitted, type ScheduledResearchProposal, type LiveAction, type LiveHalted, type ModelChoice, type LLMSettings, type SessionModelSelection } from "@/lib/api";
+import { ApiError, AUTH_REQUIRED_MESSAGE, api, isAuthRequiredError, isQueuedMessage, type GoalSnapshot, type MandateProposal, type MandateCommitted, type ScheduledResearchProposal, type LiveAction, type LiveHalted, type ModelChoice, type LLMSettings, type LLMReadiness, type SessionModelSelection } from "@/lib/api";
 import {
   addQueuedInput,
   applyThreadEvent,
@@ -40,6 +40,7 @@ import { QueuedInputs } from "@/components/chat/QueuedInputs";
 import { AgentAvatar } from "@/components/chat/AgentAvatar";
 import { WelcomeScreen } from "@/components/chat/WelcomeScreen";
 import { MarkdownContent, MessageBubble } from "@/components/chat/MessageBubble";
+import { QuestionNavigator } from "@/components/chat/QuestionNavigator";
 import { ModelRuntimeBar } from "@/components/chat/ModelRuntimeBar";
 import { ThinkingTimeline } from "@/components/chat/ThinkingTimeline";
 import { ConversationTimeline } from "@/components/chat/ConversationTimeline";
@@ -659,6 +660,26 @@ export function Agent() {
   }, [loadSessionMessages]);
 
   const [draftModel, setDraftModel] = useState<ModelChoice>();
+  const currentSelection = sessionModel?.session_id === sessionId ? sessionModel : null;
+  const override = sessionId ? (currentSelection?.source === "session" ? currentSelection : null) : draftModel ?? null;
+  const [readiness, setReadiness] = useState<LLMReadiness | null>(null);
+  const [checkingModel, setCheckingModel] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    setCheckingModel(true);
+    async function check() {
+      try {
+        const result = await api.getLLMReadiness(override, controller.signal);
+        if (!controller.signal.aborted) setReadiness(result);
+      } catch {
+        if (!controller.signal.aborted) setReadiness(null);
+      } finally {
+        if (!controller.signal.aborted) setCheckingModel(false);
+      }
+    }
+    void check();
+    return () => controller.abort();
+  }, [override, sessionId]);
   useEffect(() => { if (sessionId) setDraftModel(undefined); }, [sessionId]);
   const changeSessionModel = async (selection: ModelChoice) => {
     if (!sessionId) return setDraftModel(selection);
@@ -1679,19 +1700,48 @@ export function Agent() {
     });
   }, [timelineRows.length]);
 
+  const [jump, setJump] = useState<{ session: typeof sessionId; index: number; id: string } | null>(null);
+  const jumpToQuestion = useCallback((index: number) => {
+    const row = timelineRows.findIndex(item => item.render === "group" && item.group.msgIdx === index);
+    const question = messages[index];
+    if (row < 0 || question?.type !== "user") return;
+    window.clearTimeout(historyScrollTimerRef.current);
+    cancelAnimationFrame(rafRef.current);
+    setVisibleRowCount(count => Math.max(count, timelineRows.length - row));
+    setJump({ session: sessionId, index, id: question.id });
+  }, [timelineRows, messages, sessionId]);
+  useLayoutEffect(() => {
+    if (!jump) return;
+    setJump(null);
+    if (jump.session !== sessionId || messages[jump.index]?.id !== jump.id) return;
+    const target = listRef.current?.querySelector<HTMLElement>(`[data-msg-idx="${jump.index}"]`);
+    if (!target) return;
+    target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({
+      block: "center",
+      behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+    });
+  }, [jump, messages, sessionId]);
+
   const showWelcome = !sessionLoading && !historyError && messages.length === 0;
   const modelControl = <ModelRuntimeBar compact={showWelcome} sessionKey={sessionId ?? ""} draftModel={sessionId ? undefined : draftModel}
         settings={llmSettings}
         runtimeProvider={visibleRuntimeIdentity.provider}
         runtimeModel={visibleRuntimeIdentity.model}
         runtimeReasoningEffort={visibleRuntimeIdentity.reasoningEffort}
-        sessionModel={sessionModel?.session_id === sessionId ? sessionModel : null}
+        sessionModel={currentSelection}
+        readiness={readiness}
+        checking={checkingModel}
         onSelectionChange={changeSessionModel}
         onClearSelection={clearSessionModel}
       />;
   return (
     <div className="flex flex-col flex-1 min-w-0 overflow-hidden h-full">
-      {!showWelcome && <div className="flex justify-end px-4">{modelControl}</div>}
+      {!showWelcome && <div className="flex justify-end px-4">
+        <QuestionNavigator key={sessionId} messages={messages} onJump={jumpToQuestion} />
+        {modelControl}
+      </div>}
       {sessionId && (
         <div className="flex items-center justify-between gap-3 border-b border-border/40 px-6 py-1">
           <ProjectAttachControl sessionId={sessionId} refreshKey={projectRefresh} />
@@ -1898,7 +1948,7 @@ export function Agent() {
             <ArrowDown className="h-3 w-3" /> {t('agent.newMessages')}
           </button>
         )}
-        <ConversationTimeline messages={messages} containerRef={listRef} />
+        <ConversationTimeline messages={messages} containerRef={listRef} onJump={jumpToQuestion} />
       </div>
 
       <div className={showWelcome ? "welcome-start flex-1 overflow-auto px-4 pb-8" : "shrink-0"}>

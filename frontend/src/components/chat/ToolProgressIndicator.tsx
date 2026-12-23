@@ -2,7 +2,7 @@ import { memo, useEffect, useMemo, useRef, type JSX } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2, CheckCircle2, XCircle } from "lucide-react";
 import { ProgressBar } from "@/components/chat/ProgressBar";
-import { localizeToolName } from "@/lib/tools";
+import { backtestStage, backtestStages, localizeToolName } from "@/lib/tools";
 import type { ToolCallEntry } from "@/types/agent";
 
 /* ---------- ETA tracking (per-tool) ---------- */
@@ -130,8 +130,10 @@ function ToolRow({ entries, eta }: RowProps): JSX.Element {
   const entry = entries[entries.length - 1];
   const progress = entries.length === 1 ? entry.progress : undefined;
   const hasDeterminate = !!(progress && typeof progress.current === "number" && typeof progress.total === "number" && progress.total > 0);
-  const stage = progress?.stage || "";
-  const message = progress?.message || "";
+  const phase = backtestStage(entry.tool, progress?.stage);
+  const stage = phase || progress?.stage || "";
+  const switching = entry.tool === "backtest" && progress?.stage === "fallback";
+  const message = phase && !switching && progress?.stage !== "fetch" ? "" : progress?.message || "";
 
   let elapsedSeconds: number | undefined;
   for (const item of entries) {
@@ -177,7 +179,13 @@ function ToolRow({ entries, eta }: RowProps): JSX.Element {
       {/* Secondary row: stage + progress bar (+ ETA) */}
       {(progress && (hasDeterminate || stage)) && (
         <div className="flex items-center gap-2 min-w-0 sm:flex-1">
-          {stage && (
+          {phase ? <ol className="flex min-w-0 flex-wrap gap-x-3 gap-y-1">
+            {backtestStages.map(value => <li key={value}
+              aria-current={value === (switching ? "fetch" : progress?.stage) ? "step" : undefined}
+              className="text-muted-foreground aria-[current=step]:font-semibold aria-[current=step]:text-primary">
+              {switching && value === "fetch" ? phase : backtestStage(entry.tool, value)}
+            </li>)}
+          </ol> : stage && (
             <span className="text-foreground text-xs shrink-0 truncate max-w-[40%]">{stage}</span>
           )}
           {hasDeterminate && (

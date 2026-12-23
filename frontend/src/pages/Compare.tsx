@@ -1,3 +1,4 @@
+import { ResearchObject } from "@/components/ui/ResearchObject";
 import i18n from '@/i18n';
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -412,7 +413,7 @@ export function Compare() {
 
       {!hasData && !loading && (
         <div className="text-center py-16 text-muted-foreground">
-          <GitCompare className="h-12 w-12 mx-auto mb-3 opacity-20" />
+          <ResearchObject shape="compare" />
           <p className="text-sm">{i18n.t("compare.selectTwoRuns")}</p>
         </div>
       )}

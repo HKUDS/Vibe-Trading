@@ -74,7 +74,20 @@
 </p>
 
 ## 📰 Berita
-- **2026-12-21** 📈 **Pratinjau backtest kini mencakup seluruh periode.** Kurva ekuitas tetap menampilkan titik awal dan akhir meski periode pengujian panjang. Saat membandingkan strategi lintas pasar, grafik memuat hari perdagangan dari kedua pasar. Simulasi trading menampilkan angka kecil dengan lebih presisi dan menandai data yang tidak tersedia dengan tanda pisah.
+- **2026-12-23** 🔎 **Temukan analisis lama meski Anda lupa judul percakapan.** Cari isi pesan lewat bilah sisi atau Ctrl+K (⌘K di Mac). Dalam percakapan panjang, buka **Lompat ke pertanyaan** di samping pemilih model, ketik kata kunci, lalu tekan Enter untuk membuka pertanyaan terbaru yang cocok.
+  - **Harga penutupan harian di obrolan.** Jika data harian lengkap dan terverifikasi, grafik menampilkan sumber, tanggal, serta harga penutupan pertama dan terakhir. Data persiapan indikator dan data setelah tanggal akhir tidak disertakan.
+  - **Backtest dan laporan.** Pantau jumlah instrumen yang datanya sudah tersedia dan kapan sumber data berganti. Laporan membedakan periode data masukan, periode evaluasi, dan rentang tanggal aktual kurva ekuitas. Baca versi Markdown yang dipilih langsung di halaman laporan atau buka PDF di tab baru.
+  - **Simulasi perdagangan.** Harga eksekusi disertai mata uang instrumen meski berbeda dari mata uang akun. Buka riwayat akun untuk melihat penurunan harian dari puncak sebelumnya setelah memperhitungkan setoran dan penarikan. Tanda pisah menunjukkan data yang tidak tersedia.
+  - **Pengaturan model dan CLI.** Pemilih model memeriksa konfigurasi tanpa mengirim perintah ke model. CLI membedakan kegagalan autentikasi, pembatasan laju permintaan, dan kredit yang habis tanpa menampilkan respons mentah penyedia.
+
+- **2026-12-22** 🧭 **Pantau backtest di obrolan dan langsung buka bagian hasil yang Anda perlukan.** Obrolan menyoroti tahap yang sedang berjalan, dari pemeriksaan konfigurasi hingga simulasi dan pengumpulan hasil. Fitur ini tersedia dalam 11 bahasa. Jika jawaban memiliki setidaknya tiga judul bagian, buka daftar isi untuk langsung menuju analisis biaya transaksi atau drawdown maksimum.
+  - **Ruang kerja riset.** Halaman laporan, perbandingan strategi, portofolio, dan riset terjadwal kini menampilkan ilustrasi masing-masing saat belum ada data. Jika Anda membatalkan permintaan saat model mulai dimuat, Anda bisa langsung bertanya lagi di obrolan yang sama.
+  - **Catatan kesalahan dan pengamanan trading.** Agen menyamarkan informasi sensitif sebelum menyimpan alasan kegagalan. Di [CLI interaktif](guides/cli-and-api.md), ketik `yes` untuk mengonfirmasi `/resume`. Jika seluruh aktivitas trading kembali dihentikan selama Anda mempertimbangkan konfirmasi, penghentian terbaru tetap berlaku.
+
+- **2026-12-21** 📊 **Penyempurnaan antarmuka web untuk riset dan trading.** Kami menyempurnakan laporan backtest, grafik interaktif, perbandingan strategi, simulasi trading, pengelolaan portofolio, dan pengaturan. Grafik mempertahankan tingkat zoom saat Anda beralih indikator. Kurva ekuitas mencakup seluruh periode meski backtest berlangsung lama, dan data keuangan ditampilkan dengan lebih presisi. Kami juga memperbaiki masalah pengelolaan sesi obrolan dan pelaporan kesalahan di CLI serta mengurangi beban saat backend dijalankan.
+
+<details>
+<summary>Berita sebelumnya</summary>
 
 - **2026-12-20** 🎨 **Tampilan baru untuk beranda, bilah samping, dan obrolan di versi web.** Ketik pertanyaan di kolom tengah, pilih contoh, atau cari percakapan lama di bilah samping yang dapat dilipat. Anda bisa mengganti model saat mengobrol tanpa mengubah model bawaan. Tautan mengikuti bahasa yang tersimpan dan grafik diperbarui saat bahasa berubah. Zona waktu tersinkron antar tab dan tabel penggunaan token dalam laporan backtest lebih mudah dibaca di ponsel.
 
@@ -83,9 +96,6 @@
   - **Tinjauan akun simulasi dan koreksi eksekusi IBKR** — Bandingkan dua [tinjauan proyek](guides/research.md#check-paper-evidence-and-performance) untuk melihat jumlah sesi perdagangan yang dikonfirmasi di antara keduanya. Perubahan riwayat ditandai dan setiap versi menyimpan bukti aslinya. Saat Anda memeriksa [IBKR](guides/portfolio-and-brokers.md#trading-connectors-fastest-path) dengan `--include-executions`, pesanan yang terpenuhi dalam tiga tahap memiliki tiga ID. Koreksi menampilkan revisi terbaru beserta ID yang digantikan. Dua konfirmasi bersamaan untuk usulan perdagangan riil yang sama hanya mengaktifkan satu mandat.
 
 - **2026-12-18** 📈 **Alpha Zoo V2 dan Backtest V2, dari peringkat hingga eksekusi** — Pilih dua faktor di [Alpha Zoo](guides/research-lab.md#from-alpha-zoo-to-a-saved-cash-portfolio) untuk menentukan peringkat enam saham AS setiap minggu dan miliki dua saham teratas. [Simulasi harian](guides/research-lab.md#use-the-paper-ledger-for-a-python-stock-strategy) memakai sinyal penutupan untuk mengirim pesanan pada pembukaan berikutnya. Batasi tiap pesanan hingga 5% dari rata-rata volume harian selama 20 sesi terakhir, lalu bandingkan target posisi dengan hasil eksekusi, biaya dan slippage. Periksa imbal hasil di luar sampel di [Research Lab](guides/research-lab.md#train-select-freeze-test) sebelum membuka akun simulasi dengan strategi yang sama.
-
-<details>
-<summary>Berita sebelumnya</summary>
 
 - **2026-12-17** 📊 **Peringatan bobot portofolio dan uji slippage** — Atur [peringatan tiga poin persentase](guides/portfolio-and-brokers.md#research-a-change-in-portfolio-weight) untuk AAPL. Jika bobotnya naik dari 10% ke 13%, buka pemberitahuan di kotak masuk riset dan [bandingkan akun](guides/portfolio-and-brokers.md#compare-independently-funded-accounts). Di [Research Lab](guides/research-lab.md#reusable-inputs-and-execution-costs), gunakan harga yang sama dan tambah slippage lima basis poin untuk membandingkan imbal hasil bersih dan penurunan maksimum. Jalankan `vibe-trading connector list --evidence` untuk [memeriksa data yang berhasil diambil dari tiap broker](guides/portfolio-and-brokers.md#inspect-a-broker-profile) tanpa memberi izin transaksi.
 

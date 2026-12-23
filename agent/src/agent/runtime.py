@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 import threading
 import time as _time
-import traceback
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional
 
@@ -239,6 +238,8 @@ class AgentRuntime:
         self._session_project_token = None
         try:
             result = self._run_bound(user_message, history, session_id)
+            if result.get("status") == "failed" and result.get("reason"):
+                result["reason"] = redact_text(result["reason"])
             return result
         finally:
             if self._session_project_token is not None:
@@ -313,8 +314,8 @@ class AgentRuntime:
             )
         except Exception as exc:
             reason = redact_text(exc)
-            logger.error("AgentRuntime error: %s", redact_text(traceback.format_exc()))
             code = "provider_stream_error" if isinstance(exc, ProviderStreamError) else "agent_loop_error"
+            logger.error("AgentRuntime error: %s", code)
             state.trace.write({"type": "end", "iter": self.activity.iteration, "status": "error",
                                "reason": reason, "iterations": state.iteration})
             state.state_store.mark_failure(state.run_dir, reason)
@@ -456,7 +457,7 @@ class AgentRuntime:
             {"session_id": session_id, "prompt": user_message, "attempt_id": trace.turn_id},
         )
         if prompt_hook is not None and prompt_hook.denied:
-            reason = prompt_hook.reason or "UserPromptSubmit hook denied the prompt"
+            reason = redact_text(prompt_hook.reason or "UserPromptSubmit hook denied the prompt")
             trace.write({"type": "end", "iter": self.activity.iteration, "status": "failed", "reason": reason})
             state_store.mark_failure(run_dir, reason)
             self._conversation.end_turn(self.tool_env, self.usage.summary["totals"])
@@ -498,5 +499,5 @@ class AgentRuntime:
         try:
             return hooks.run(event, payload)
         except Exception as exc:  # pragma: no cover - defensive hook boundary
-            logger.warning("Hook %s failed: %s", event, exc)
-            return HookDecision(event=event, decision="deny" if event == "PreToolUse" else "error", reason=str(exc))
+            logger.warning("Hook %s failed: %s", event, type(exc).__name__)
+            return HookDecision(event=event, decision="deny" if event == "PreToolUse" else "error", reason=redact_text(exc))

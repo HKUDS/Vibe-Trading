@@ -1223,6 +1223,10 @@
     "projectSummary": "پروژه:"
   },
   "reports": {
+    "dataPeriod": "دوره داده‌ها: {{period}}",
+    "evaluation": "دوره ارزیابی {{period}}",
+    "observedPeriod": "داده‌های ارزیابی‌شده: {{period}}",
+    "preview": "پیش‌نمایش",
     "clearFilters": "پاک کردن فیلترها",
     "invalidDates": "تاریخ پایان نباید پیش از تاریخ شروع باشد.",
     "review": "بازبینی بایگانی‌شده",
@@ -3064,6 +3068,12 @@
     "somethingWrong": "خطایی رخ داد. برای ادامه صفحه را بازخوانی کنید."
   },
   "toolProgress": {
+    "validate": "بررسی تنظیمات",
+    "fetch": "دریافت داده‌ها",
+    "fallback": "تغییر منبع داده",
+    "simulate": "اجرای موتور",
+    "finalize": "گردآوری نتایج",
+    "closes": "قیمت‌های پایانی",
     "step": "گام {{step}} · {{tool}}",
     "toolsRunning": "روی {{count}} کار به‌طور هم‌زمان کار می‌کند",
     "toolsCompleted": "{{count}} گام تمام شد",
@@ -4286,6 +4296,9 @@
     "title": "نبض بازار"
   },
   "turn": {
+    "jumpToPrompt": "رفتن به یک پرسش",
+    "findQuestion": "جستجوی پرسش",
+    "noQuestions": "پرسش منطبقی پیدا نشد",
     "followUp": "یک پرسش تکمیلی بپرسید…",
     "backtestFollowUp": "دربارهٔ این آزمون بپرسید…"
   },
