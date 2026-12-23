@@ -3064,6 +3064,9 @@
     "somethingWrong": "Terjadi kesalahan. Muat ulang halaman untuk melanjutkan."
   },
   "toolProgress": {
+    "validate": "Memeriksa konfigurasi",
+    "simulate": "Menjalankan mesin",
+    "finalize": "Mengumpulkan hasil",
     "step": "Langkah {{step}} · {{tool}}",
     "toolsRunning": "Mengerjakan {{count}} hal sekaligus",
     "toolsCompleted": "Selesai {{count}} langkah",

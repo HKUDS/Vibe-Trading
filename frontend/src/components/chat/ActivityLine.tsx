@@ -18,7 +18,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { localizeToolName } from "@/lib/tools";
+import { backtestStage, localizeToolName } from "@/lib/tools";
 import { ToolProgressIndicator } from "@/components/chat/ToolProgressIndicator";
 import type { AgentActivity } from "@/stores/agent";
 
@@ -141,7 +141,9 @@ export const ActivityLine = memo(function ActivityLine({
     if (activity.state === "done") {
       return `${t("agent.activity.done" as never)} · ${stepsLabel} · ${elapsed}`;
     }
-    const latest = newestStep ? localizeToolName(newestStep.tool) : "";
+    const latest = newestStep
+      ? backtestStage(newestStep.tool, newestStep.progress?.stage) || localizeToolName(newestStep.tool)
+      : "";
     return [verb, latest, elapsed, stepsLabel].filter(Boolean).join(" · ");
   }, [activity.state, elapsed, newestStep, stepsLabel, t, verb]);
 

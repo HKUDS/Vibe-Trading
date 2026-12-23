@@ -1,3 +1,4 @@
+import { formatBarTime, useBarTimeMode } from "@/lib/barTime";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { BarChart3, Grid3x3, LineChart, Sigma } from "lucide-react";
@@ -86,6 +87,7 @@ export function FactorResearchPanel({ report }: { report: FactorReportPayload })
   const icRef = useRef<HTMLDivElement>(null);
   const equityRef = useRef<HTMLDivElement>(null);
   const dark = useThemeDark();
+  const timeMode = useBarTimeMode();
 
   const factors = report.factors;
   const [selectedName, setSelectedName] = useState(factors[0]?.name ?? "");
@@ -117,6 +119,12 @@ export function FactorResearchPanel({ report }: { report: FactorReportPayload })
       axisLabel: { color: theme.textColor, fontSize: 10 },
       splitLine: { lineStyle: { color: theme.gridColor } },
     };
+    const barLabel = (value: string) => formatBarTime(String(value), timeMode);
+    const timeAxis = {
+      ...axis,
+      axisLabel: { ...axis.axisLabel, formatter: barLabel },
+      axisPointer: { label: { formatter: (p: { value: string }) => barLabel(p.value) } },
+    };
     const mounted: ReturnType<typeof mountChart>[] = [];
 
     if (icRef.current && icRows.length > 0) {
@@ -127,7 +135,7 @@ export function FactorResearchPanel({ report }: { report: FactorReportPayload })
         tooltip: { trigger: "axis", axisPointer: { type: "shadow" } },
         legend: { top: 0, right: 4, textStyle: { color: theme.textColor, fontSize: 10 } },
         grid: { left: 18, right: 22, top: 32, bottom: 18, containLabel: true },
-        xAxis: { ...axis, type: "category", data: icRows.map((row) => row.date) },
+        xAxis: { ...timeAxis, type: "category", data: icRows.map((row) => row.date) },
         yAxis: { ...axis, type: "value" },
         series: [
           {
@@ -170,7 +178,7 @@ export function FactorResearchPanel({ report }: { report: FactorReportPayload })
         tooltip: { trigger: "axis" },
         legend: { top: 0, right: 4, textStyle: { color: theme.textColor, fontSize: 10 } },
         grid: { left: 18, right: 22, top: 32, bottom: 18, containLabel: true },
-        xAxis: { ...axis, type: "category", data: equityData.rows.map((row) => row.date), boundaryGap: false },
+        xAxis: { ...timeAxis, type: "category", data: equityData.rows.map((row) => row.date), boundaryGap: false },
         yAxis: { ...axis, type: "value", scale: true },
         series: equityData.columns.map((col, index) => {
           const isTop = index === equityData.columns.length - 1;
@@ -190,7 +198,7 @@ export function FactorResearchPanel({ report }: { report: FactorReportPayload })
     }
 
     return () => mounted.forEach((item) => item.dispose());
-  }, [dark, icRows, equityData, t]);
+  }, [dark, icRows, equityData, t, timeMode]);
 
   if (factors.length === 0 || !selected) {
     return <div className="p-8 text-center text-sm text-muted-foreground">{t("factor.noFactorData")}</div>;

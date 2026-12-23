@@ -146,7 +146,7 @@ export function CombinedJournals({ rows, currencies }: { rows: PersonalVersion[]
             return <label className="flex items-center gap-2 has-disabled:opacity-50" key={row.version}>
               <input type="checkbox" checked={checked} disabled={!checked && (sources.has(row.source_id) || versions.length >= 20)}
                 onChange={() => select(checked ? versions.filter(v => v !== row.version) : [...versions, row.version])} />
-              <bdi>{row.market.toUpperCase()} · {row.through} · {row.source_id.slice(0, 6)} / {row.version.slice(0, 10)}</bdi>
+              <bdi title={`${row.source_id} / ${row.version}`}>{row.market.toUpperCase()} · {row.through} · {row.source_id.slice(0, 6)} / {row.version.slice(0, 10)}</bdi>
             </label>;
           })}
         </div>

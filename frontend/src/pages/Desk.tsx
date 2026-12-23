@@ -50,6 +50,7 @@ export function Desk() {
   const [asOf, setAsOf] = useState("");
   const [pinnedAsOf, setPinnedAsOf] = useState<string | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
+  const copied = useRef<{ id: string; asOf: string; values: typeof values } | null>(null);
   const [copyName, setCopyName] = useState("");
   const [task, setTask] = useState("");
   const [composing, setComposing] = useState(false);
@@ -57,6 +58,7 @@ export function Desk() {
   const [copyBusy, setCopyBusy] = useState(false);
   const [planBusy, setPlanBusy] = useState(false);
   const [launchBusy, setLaunchBusy] = useState(false);
+  const busy = copyBusy || planBusy || launchBusy;
   const planHeading = useRef<HTMLHeadingElement>(null);
   const formatNumber = new Intl.NumberFormat(i18n.resolvedLanguage);
 
@@ -81,16 +83,21 @@ export function Desk() {
     setPlanError(undefined);
     setCopyError(undefined);
     setLaunchError(undefined);
-    setAsOf("");
+    const inputs = copied.current?.id === selected ? copied.current : null;
+    copied.current = null;
+    setAsOf(inputs?.asOf ?? "");
     setPinnedAsOf(null);
     setCopyName("");
     if (!selected) return;
     let active = true;
-    api.desk.plan(selected).then((data) => {
+    const preview = inputs?.asOf
+      ? api.desk.plan(selected, new Date(inputs.asOf).toISOString())
+      : api.desk.plan(selected);
+    preview.then((data) => {
       if (!active) return;
       setPlan(data);
       setPinnedAsOf(data.as_of);
-      setValues(Object.fromEntries(data.variables.map((item) => [item.name, String(item.default ?? "")])));
+      setValues(Object.fromEntries(data.variables.map((item) => [item.name, inputs?.values[item.name] ?? String(item.default ?? "")])));
     }).catch((error) => { if (active) setPlanError(deskErrorKey(error)); });
     return () => { active = false; };
   }, [selected]);
@@ -104,7 +111,7 @@ export function Desk() {
 
   async function submitPlan(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!plan || plan.definition_id !== selected || launchBusy || planBusy) return;
+    if (!plan || plan.definition_id !== selected || busy) return;
     const isCurrent = startOperation();
     const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
     if (submitter?.value === "launch") {
@@ -146,7 +153,7 @@ export function Desk() {
 
   async function composeWorkflow(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!task.trim() || copyBusy || planBusy || launchBusy) return;
+    if (!task.trim() || busy) return;
     const isCurrent = startOperation();
     setCopyBusy(true);
     setComposing(true);
@@ -166,6 +173,7 @@ export function Desk() {
 
   async function createWorkflow(event: FormEvent<HTMLFormElement>, blank = false) {
     event.preventDefault();
+    if (busy) return;
     const isCurrent = startOperation();
     setCopyBusy(true);
     setCopyError(undefined);
@@ -180,6 +188,7 @@ export function Desk() {
       const definition = await api.desk.copy(selected, `user/${copyName.trim()}`);
       if (!isCurrent()) return;
       setCatalog((current) => current && { ...current, definitions: [...current.definitions, definition.definition_id] });
+      copied.current = { id: definition.definition_id, asOf, values };
       setQuery({ definition: definition.definition_id });
     } catch (error) {
       if (isCurrent()) (blank ? setCreateError : setCopyError)(deskErrorKey(error));
@@ -211,7 +220,7 @@ export function Desk() {
                 value={task} disabled={composing} onChange={(event) => setTask(event.target.value)} />
             </label>
             <p className="text-xs leading-relaxed text-muted-foreground">{t("desk.playbook.composeHint")}</p>
-            <button type="submit" className={deskPrimary} disabled={!task.trim() || copyBusy || planBusy || launchBusy}>
+            <button type="submit" className={deskPrimary} disabled={!task.trim() || busy}>
               {t(composing ? "desk.playbook.composing" : "desk.playbook.compose")}
             </button>
             {composeError && <p role="alert" className="text-sm text-destructive">{t("desk.playbook.composeError")}</p>}
@@ -222,7 +231,7 @@ export function Desk() {
               <label className="grid gap-1 text-sm">{t("desk.playbook.workflowId")}
                 <input className={deskField} dir="ltr" name="slug" pattern="[A-Za-z0-9_\-]+" required />
               </label>
-              <button type="submit" className={deskPrimary} disabled={copyBusy || planBusy || launchBusy}>
+              <button type="submit" className={deskPrimary} disabled={busy}>
                 {t("desk.playbook.createBlank")}
               </button>
               {createError && <p role="alert" className="text-sm text-destructive">{t(createError)}</p>}
@@ -237,7 +246,7 @@ export function Desk() {
                   const template = deskTemplateCopy(id, t);
                   const displayName = displayNames.get(id);
                   return <li key={id}>
-                    <button type="button" aria-pressed={id === selected} disabled={copyBusy || planBusy || launchBusy}
+                    <button type="button" aria-pressed={id === selected} disabled={busy}
                       aria-label={displayName ?? template?.title}
                       aria-description={displayName ? id : template?.description}
                       onClick={() => {
@@ -301,16 +310,16 @@ export function Desk() {
             <form id="desk-plan" onSubmit={submitPlan} className="grid min-w-0 gap-3 [@container_(min-width:36rem)]:grid-cols-2">
               {plan.variables.map((variable) => <label key={variable.name} className="grid min-w-0 gap-1 text-sm">
                 {variable.name === "target" ? t("desk.target") : variable.name === "market" ? t("desk.market") : <bdi>{variable.name}</bdi>}
-                <input className={deskField} dir="auto" required={variable.required ?? true} disabled={launchBusy}
+                <input className={deskField} dir="auto" required={variable.required ?? true} disabled={launchBusy || copyBusy}
                   value={values[variable.name] ?? ""} onChange={(event) => setValues({ ...values, [variable.name]: event.target.value })} />
               </label>)}
               <label className="grid min-w-0 gap-1 text-sm">
                 {t("desk.asOf")}
                 <input type="datetime-local" className={deskField} value={asOf}
-                  disabled={launchBusy || planBusy} onChange={(event) => setAsOf(event.target.value)} />
+                  disabled={busy} onChange={(event) => setAsOf(event.target.value)} />
               </label>
               <button type="submit" className={`${deskButton} self-end justify-self-start`}
-                disabled={planBusy || launchBusy}>{t("desk.refreshPlan")}</button>
+                disabled={busy}>{t("desk.refreshPlan")}</button>
             </form>
             <dl className="grid gap-2 border-y py-3 text-sm [grid-template-columns:minmax(0,1fr)_minmax(0,1fr)]">
               <dt>{t("desk.asOf")}</dt><dd><bdi>{cutoff ? new Date(cutoff).toLocaleString(i18n.resolvedLanguage) : t("desk.runTime")}</bdi></dd>
@@ -332,7 +341,7 @@ export function Desk() {
               </ul>
             </div>
             <div className="space-y-2">
-              <button type="submit" value="launch" form="desk-plan" disabled={launchBusy || planBusy || copyBusy}
+              <button type="submit" value="launch" form="desk-plan" disabled={busy}
                 className={deskPrimary}>{t(launchBusy ? "desk.launching" : "desk.run")}</button>
               {launchError && (
                 <div className="space-y-1">
@@ -356,9 +365,9 @@ export function Desk() {
                 <label className="grid min-w-0 flex-1 basis-40 gap-1 text-sm">
                   {t("desk.copyName")}
                   <input className={deskField} dir="ltr" value={copyName} onChange={(event) => setCopyName(event.target.value)}
-                    pattern="[A-Za-z0-9_\-]+" required disabled={copyBusy || launchBusy} />
+                    pattern="[A-Za-z0-9_\-]+" required disabled={busy} />
                 </label>
-                <button disabled={copyBusy || launchBusy} className={deskButton}>{t("desk.copy")}</button>
+                <button disabled={busy} className={deskButton}>{t("desk.copy")}</button>
               </form>
             )}
             {copyError && <p role="alert" className="break-words text-sm text-destructive">{t(copyError)}</p>}

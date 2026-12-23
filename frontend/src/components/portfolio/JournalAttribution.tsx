@@ -424,7 +424,7 @@ function JournalSelector({ currencies }: { currencies?: string[] }) {
     <JournalWarning rows={rows} />
     {usable.length > 1 && <CombinedJournals rows={usable} currencies={currencies} />}
     <select value={version} className={input} aria-label={t("paper.file")} onChange={event => setVersion(event.target.value)}>
-      {usable.map(row => <option key={row.version} value={row.version}>{row.market.toUpperCase()} · {row.through} · {row.source_id.slice(0, 6)} / {row.version.slice(0, 10)}</option>)}
+      {usable.map(row => <option key={row.version} value={row.version} title={`${row.source_id} / ${row.version}`}>{row.market.toUpperCase()} · {row.through} · {row.source_id.slice(0, 6)} / {row.version.slice(0, 10)}</option>)}
     </select>
     <Period version={version} key={version} />
   </>;

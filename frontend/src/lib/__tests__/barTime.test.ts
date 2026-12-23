@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { compareBarTimes, formatBarTime, getBarTimeMode, setBarTimeMode } from "../barTime";
+import { formatReportTime, compareBarTimes, formatBarTime, getBarTimeMode, setBarTimeMode } from "../barTime";
 
 describe("formatBarTime", () => {
   const aShareOpen = "2026-01-05T09:30:00+08:00";
@@ -72,4 +72,10 @@ describe("bar time mode", () => {
     setBarTimeMode("exchange");
     expect(getBarTimeMode()).toBe("exchange");
   });
+});
+
+it("keeps a declared daily session separate from an intraday instant", () => {
+  const value = "2026-01-05T00:00:00+08:00";
+  expect(formatReportTime(value, "local", true)).toBe("2026-01-05");
+  expect(formatReportTime(value, "exchange", false)).toBe(formatBarTime(value, "exchange"));
 });

@@ -66,6 +66,13 @@ describe("SourcePrioritySettings", () => {
     apiMock.getDataSourceSettings.mockResolvedValue(dataSourceSettings());
   });
 
+  it("keeps raw diagnostics out of load failures", async () => {
+    apiMock.getDataSourceSettings.mockRejectedValueOnce(new Error("private-detail"));
+    render(<SourcePrioritySettings />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Settings are unavailable");
+    expect(screen.queryByText("private-detail")).toBeNull();
+  });
+
   afterEach(async () => {
     cleanup();
     await i18n.changeLanguage("en");

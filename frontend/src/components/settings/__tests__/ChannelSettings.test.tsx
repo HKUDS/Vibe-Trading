@@ -557,6 +557,16 @@ describe("ChannelSettings config panel", () => {
     expect(await screen.findByText("Tested the saved configuration.")).toBeInTheDocument();
   });
 
+  it("shows only the HTTP status from a failed channel probe", async () => {
+    apiMock.testChannel.mockResolvedValue({
+      ok: false, code: "network", detail: "HTTP 502 https://example.invalid/?token=private-detail",
+      sdk_available: true, tested_saved_config: true,
+    });
+    await renderExpanded();
+    fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+    expect(await screen.findByText(/HTTP 502/)).not.toHaveTextContent("private-detail");
+  });
+
   it("tests unsaved credentials straight from the form", async () => {
     await renderExpanded();
 
@@ -602,7 +612,8 @@ describe("ChannelSettings config panel", () => {
     expect(screen.getByText(
       "The provider rejected these credentials, so the channel was not enabled.",
     )).toBeInTheDocument();
-    expect(screen.getByText("Provider response: HTTP 401: invalid appKey/appSecret")).toBeInTheDocument();
+    expect(screen.getByText("Provider response: HTTP 401")).toBeInTheDocument();
+    expect(screen.queryByText(/invalid appKey/)).not.toBeInTheDocument();
 
     fireEvent.click(anyway);
 

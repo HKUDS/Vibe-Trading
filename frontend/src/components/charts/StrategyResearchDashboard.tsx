@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
-import { formatBarTime, useBarTimeMode, type BarTimeMode } from "@/lib/barTime";
+import { formatReportTime, useBarTimeMode, type BarTimeMode } from "@/lib/barTime";
 import { useTranslation } from "react-i18next";
 import { CalendarRange, Database, FlaskConical } from "lucide-react";
 import i18n from "@/i18n";
@@ -133,6 +133,7 @@ function FigureTitle({ index, title, note }: { index: string; title: string; not
 
 export function StrategyResearchDashboard({ run }: { run: RunData }) {
   const { t } = useTranslation();
+  const daily = run.run_card?.backtest?.interval === "1D";
   const timeMode = useBarTimeMode();
   const navRef = useRef<HTMLDivElement>(null);
   const riskRef = useRef<HTMLDivElement>(null);
@@ -164,7 +165,7 @@ export function StrategyResearchDashboard({ run }: { run: RunData }) {
       axisLabel: { color: theme.textColor, fontSize: 10 },
       splitLine: { lineStyle: { color: theme.gridColor } },
     };
-    const barLabel = (value: string) => formatBarTime(String(value), timeMode);
+    const barLabel = (value: string) => formatReportTime(String(value), timeMode, daily);
     const timeAxis = {
       ...axis,
       type: "category",
@@ -223,7 +224,7 @@ export function StrategyResearchDashboard({ run }: { run: RunData }) {
       backgroundColor: "transparent",
       tooltip: { trigger: "axis", axisPointer: { type: "shadow" } },
       grid: { left: 18, right: 18, top: 14, bottom: 18, containLabel: true },
-      xAxis: { ...timeAxis, data: latest.map((trade, index) => trade.timestamp || String(index + 1)), axisLabel: { color: theme.textColor, fontSize: 9, hideOverlap: true, formatter: barLabel } },
+      xAxis: { ...timeAxis, data: latest.map((trade, index) => timestamp(trade) || String(index + 1)), axisLabel: { color: theme.textColor, fontSize: 9, hideOverlap: true, formatter: barLabel } },
       yAxis: { ...axis, type: "value" },
       series: [{
         name: personal ? t("paper.fee") : t("runDashboard.colPnl"),
@@ -236,7 +237,7 @@ export function StrategyResearchDashboard({ run }: { run: RunData }) {
     });
 
     return () => mounted.forEach((item) => item.dispose());
-  }, [dark, equityRows, trades, timeMode, personal, cash, basis, t]);
+  }, [dark, equityRows, trades, timeMode, daily, personal, cash, basis, t]);
 
   // This dashboard is built around a classic equity-curve backtest. A
   // portfolio-construction / risk-snapshot run (risk_xray, rebalance_notes)
@@ -310,14 +311,14 @@ export function StrategyResearchDashboard({ run }: { run: RunData }) {
         <section className="space-y-3"><FigureTitle index="01" title={personal ? t("paper.nav") : t("runDashboard.figEquityTitle")} note={personal ? "" : t("runDashboard.figEquityNote")} /><div ref={navRef} className="h-[320px] border border-[#dfe2e7] bg-background/40" /></section>
         <section className="space-y-3"><FigureTitle index="02" title={personal ? t("runDashboard.seriesDrawdown") : t("runDashboard.figRiskTitle")} note={personal ? "" : t("runDashboard.figRiskNote")} /><div ref={riskRef} className="h-[300px] border border-[#dfe2e7] bg-background/40" /></section>
         <section className="space-y-3"><FigureTitle index="03" title={personal ? t("portfolio.attribution.fees") : t("runDashboard.figPnlTitle")} note={personal ? t("runDashboard.fillFeesNote") : t("runDashboard.figPnlNote")} /><div ref={tradesRef} className="h-[260px] border border-[#dfe2e7] bg-background/40" /></section>
-        <section className="space-y-3"><FigureTitle index="04" title={t("runDashboard.figLedgerTitle")} note={t("runDashboard.figLedgerNote")} /><TradeTable personal={personal} rows={trades.slice(-100).reverse()} timeMode={timeMode} /></section>
+        <section className="space-y-3"><FigureTitle index="04" title={t("runDashboard.figLedgerTitle")} note={t("runDashboard.figLedgerNote")} /><TradeTable daily={daily} personal={personal} rows={trades.slice(-100).reverse()} timeMode={timeMode} /></section>
         <section className="space-y-3"><FigureTitle index="05" title={t("runDashboard.figMetricsTitle")} note={t("runDashboard.figMetricsNote")} /><MetricTable metrics={metrics} /></section>
       </div>
     </article>
   );
 }
 
-function TradeTable({ rows, timeMode, personal }: { personal: boolean; rows: Array<Record<string, string>>; timeMode: BarTimeMode }) {
+function TradeTable({ rows, timeMode, personal, daily }: { daily: boolean; personal: boolean; rows: Array<Record<string, string>>; timeMode: BarTimeMode }) {
   const { t } = useTranslation();
   if (!rows.length) return <EmptyData text={t("runDashboard.noTrades")} />;
   return (
@@ -339,7 +340,7 @@ function TradeTable({ rows, timeMode, personal }: { personal: boolean; rows: Arr
           const color = personal || pnl == null || pnl === 0 ? SLATE : pnl > 0 ? GREEN : ORANGE;
           return (
             <tr key={`${row.timestamp}-${row.code}-${index}`} className="border-t border-[#dfe2e7]">
-              <td className="px-3 py-2 font-mono">{row.timestamp ? formatBarTime(row.timestamp, timeMode) : "—"}</td>
+              <td className="px-3 py-2 font-mono">{formatReportTime(timestamp(row), timeMode, daily) || "—"}</td>
               <td className="px-3 py-2 font-mono">{row.code || "—"}</td>
               <td className="px-3 py-2 uppercase">{personal && row.side === "SELL" ? t("runDetail.sideSell") : personal && row.side === "BUY" ? t("runDetail.sideBuy") : row.side || "—"}</td>
               <td className="px-3 py-2 text-right font-mono">{fixed(row.price, 4)}</td>

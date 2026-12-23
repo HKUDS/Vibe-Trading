@@ -1,3 +1,4 @@
+import { setBarTimeMode } from "@/lib/barTime";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
 import { Reports } from "../Reports";
@@ -31,6 +32,19 @@ describe("Reports page", () => {
   function page(items: unknown[]) {
     return {items, total: items.length, statuses: ["unknown"], errors: []};
   }
+
+  it("uses the selected clock for intraday ranges and leaves daily dates intact", async () => {
+    setBarTimeMode("exchange");
+    try {
+      apiMock.reports.mockResolvedValue(page([{ ...row,
+        start_date: "2026-01-05T09:30:00-05:00", end_date: "2026-01-06",
+      }]));
+      render(<Reports />, { wrapper: MemoryRouter });
+      expect(await screen.findByText(/2026-01-05 09:30 UTC-5/)).toHaveTextContent("2026-01-06");
+    } finally {
+      setBarTimeMode("local");
+    }
+  });
 
   it("keeps zero distinct from missing metrics and opens the exact selected child", async () => {
     apiMock.reports.mockResolvedValue(page([row]));

@@ -47,7 +47,7 @@ vibe-trading provider list    # shared provider catalog as JSON (no credentials)
 | `/playbook` | Scheduled research templates (list / run / schedule) |
 | `/connector` | Trading connector profiles (status / start / halt) |
 | `/halt` | Kill switch — halt ALL live trading now |
-| `/resume` | Clear the kill switch (re-enable live trading) |
+| `/resume` | Clear the global kill switch after typing `yes` to re-enable live trading. To reopen a conversation, use `vibe-trading resume <session-id>` in your shell. |
 | `/data` | Data partner settings |
 | `/quit` | Exit (also: q, exit, :q) |
 
