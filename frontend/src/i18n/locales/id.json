@@ -2483,6 +2483,9 @@
     "attrNoData": "Tidak ada data atribusi yang tersedia untuk run ini."
   },
   "compare": {
+    "fullPeriod": "Seluruh periode",
+    "periodChange": "Perubahan periode",
+    "noOverlap": "Titik pengamatan bersama tidak cukup untuk menghitung imbal hasil periode ini.",
     "title": "Perbandingan Strategi",
     "baseline": "Garis Acuan",
     "compare": "Bandingkan",

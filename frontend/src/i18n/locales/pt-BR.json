@@ -2483,6 +2483,9 @@
     "attrNoData": "Nenhum dado de atribuição está disponível para esta execução."
   },
   "compare": {
+    "fullPeriod": "Período completo",
+    "periodChange": "Variação no período",
+    "noOverlap": "Não há pontos comuns suficientes para calcular o retorno do período.",
     "title": "Comparação de estratégias",
     "baseline": "Linha de base",
     "compare": "Comparar",

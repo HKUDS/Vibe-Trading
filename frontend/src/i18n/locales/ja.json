@@ -2477,6 +2477,9 @@
     "attrNoData": "この実行にはアトリビューションデータがありません。"
   },
   "compare": {
+    "fullPeriod": "全期間",
+    "periodChange": "期間騰落率",
+    "noOverlap": "共通の観測点が不足しているため期間リターンを計算できません。",
     "title": "戦略比較",
     "baseline": "ベースライン",
     "compare": "比較",

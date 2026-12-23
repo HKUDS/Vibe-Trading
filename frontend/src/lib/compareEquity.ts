@@ -38,3 +38,26 @@ export function compareEquity(left: EquityPoint[], right: EquityPoint[], rebase:
     connectRight: !Array.from(b.values()).includes(null),
   };
 }
+
+export interface PairedEquity {
+  time: string;
+  a: number;
+  b: number;
+}
+
+/** A change needs two comparable observations. The chart retains all sessions. */
+export function alignEquity(left: EquityPoint[], right: EquityPoint[]) {
+  const { dates, leftData, rightData } = compareEquity(left, right, false);
+  return dates.flatMap((time, index) => {
+    const a = leftData[index], b = rightData[index];
+    return a === null || b === null ? [] : [{ time, a, b }];
+  });
+}
+
+export function windowChange(start: PairedEquity, end: PairedEquity) {
+  if (start.a <= 0 || start.b <= 0) return null;
+  const a = end.a / start.a - 1;
+  const b = end.b / start.b - 1;
+  const gap = (b - a) * 100;
+  return Number.isFinite(gap) ? { a, b, gap } : null;
+}

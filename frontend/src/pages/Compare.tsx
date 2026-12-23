@@ -1,6 +1,6 @@
 import { ResearchObject } from "@/components/ui/ResearchObject";
 import i18n from '@/i18n';
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { GitCompare, ArrowLeftRight } from "lucide-react";
@@ -9,7 +9,7 @@ import { api, type RunListItem, type RunData, type EquityPoint } from "@/lib/api
 import { useChartLifecycle } from "@/hooks/useChartLifecycle";
 import { crosshairTooltip, getChartTheme } from "@/lib/chart-theme";
 import { escapeHtml } from "@/lib/escapeHtml";
-import { compareEquity } from "@/lib/compareEquity";
+import { alignEquity, compareEquity, windowChange } from "@/lib/compareEquity";
 import { formatBarTime, useBarTimeMode } from "@/lib/barTime";
 import { SkeletonChart, SkeletonMetrics } from "@/components/common/Skeleton";
 
@@ -196,6 +196,47 @@ function EquityChartOverlay({ leftCurve, rightCurve, leftLabel, rightLabel, reba
   return <div ref={ref} style={{ height: 320 }} />;
 }
 
+function SharedWindow({ leftCurve, rightCurve }: Pick<EquityChartOverlayProps, "leftCurve" | "rightCurve">) {
+  const { t, i18n } = useTranslation();
+  const mode = useBarTimeMode();
+  const pairs = useMemo(() => alignEquity(leftCurve, rightCurve), [leftCurve, rightCurve]);
+  const [from, setFrom] = useState(0);
+  const [to, setTo] = useState(pairs.length - 1);
+  if (pairs.length < 2) return <p className="text-sm text-muted-foreground">{t("compare.noOverlap")}</p>;
+  const change = windowChange(pairs[from], pairs[to]);
+  const options = { signDisplay: "exceptZero", minimumFractionDigits: 2, maximumFractionDigits: 2 } as const;
+  const number = new Intl.NumberFormat(i18n.language, options);
+  const percent = new Intl.NumberFormat(i18n.language, { ...options, style: "percent" });
+  const start = formatBarTime(pairs[from].time, mode);
+  const end = formatBarTime(pairs[to].time, mode);
+  return <section className="mt-2 space-y-2 border-t pt-3 text-sm">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h3 className="font-medium">{t("compare.periodChange")}</h3>
+      <button type="button" className="rounded-md px-2 py-2 hover:bg-muted disabled:opacity-50"
+        disabled={from === 0 && to === pairs.length - 1}
+        onClick={() => { setFrom(0); setTo(pairs.length - 1); }}>{t("compare.fullPeriod")}</button>
+    </div>
+    <div className="grid gap-3 sm:grid-cols-2">
+      <label>{t("reports.startDate")} · <bdi>{start}</bdi>
+        <input className="block h-8 w-full accent-primary" type="range" aria-label={t("reports.startDate")}
+          min={0} max={to - 1} value={from} aria-valuetext={start} onChange={e => setFrom(e.target.valueAsNumber)} />
+      </label>
+      <label>{t("reports.endDate")} · <bdi>{end}</bdi>
+        <input className="block h-8 w-full accent-primary" type="range" aria-label={t("reports.endDate")}
+          min={from + 1} max={pairs.length - 1} value={to} aria-valuetext={end} onChange={e => setTo(e.target.valueAsNumber)} />
+      </label>
+    </div>
+    <output className="block space-y-2">
+      <span className="text-xs text-muted-foreground">{t("analysis.coverage", { count: to - from + 1, start, end })}</span>
+      <span className="flex flex-wrap gap-x-6 gap-y-2 tabular-nums">
+        <span>{t("compare.baselineCol")} <bdi>{change ? percent.format(change.a) : "—"}</bdi></span>
+        <span>{t("compare.compareCol")} <bdi>{change ? percent.format(change.b) : "—"}</bdi></span>
+        <span>{t("paper.gap")} <bdi>{change ? number.format(change.gap) : "—"}</bdi></span>
+      </span>
+    </output>
+  </section>;
+}
+
 function useComparedRun(runId: string) {
   const [data, setData] = useState<Record<string, number> | null>(null);
   const [curve, setCurve] = useState<EquityPoint[]>([]);
@@ -339,6 +380,8 @@ export function Compare() {
             rightLabel={rightRun ? truncatePrompt(rightRun.prompt, 20) || t("compare.compare") : t("compare.compare")}
             rebase={rebase}
           />
+          {!loading && leftCurve.length > 0 && rightCurve.length > 0 &&
+            <SharedWindow key={JSON.stringify([leftId, rightId])} leftCurve={leftCurve} rightCurve={rightCurve} />}
         </div>
       )}
 

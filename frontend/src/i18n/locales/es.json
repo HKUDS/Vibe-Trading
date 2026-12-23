@@ -2483,6 +2483,9 @@
     "attrNoData": "No hay datos de atribución disponibles para esta ejecución."
   },
   "compare": {
+    "fullPeriod": "Todo el período",
+    "periodChange": "Variación del periodo",
+    "noOverlap": "No hay suficientes puntos comunes para calcular la rentabilidad del período.",
     "title": "Comparación de estrategias",
     "baseline": "Base",
     "compare": "Comparar",

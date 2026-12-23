@@ -2483,6 +2483,9 @@
     "attrNoData": "Für diesen Durchlauf sind keine Attributionsdaten verfügbar."
   },
   "compare": {
+    "fullPeriod": "Gesamter Zeitraum",
+    "periodChange": "Änderung im Zeitraum",
+    "noOverlap": "Zu wenige gemeinsame Messpunkte für die Periodenrendite.",
     "title": "Strategievergleich",
     "baseline": "Basislinie",
     "compare": "Vergleichen",

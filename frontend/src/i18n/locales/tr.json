@@ -2445,6 +2445,9 @@
     }
   },
   "compare": {
+    "fullPeriod": "Tüm dönem",
+    "periodChange": "Dönem değişimi",
+    "noOverlap": "Dönem getirisini hesaplamak için yeterli ortak gözlem yok.",
     "title": "Strateji karşılaştırması",
     "baseline": "Temel strateji",
     "compare": "Karşılaştır",

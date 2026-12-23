@@ -2483,6 +2483,9 @@
     "attrNoData": "No attribution data is available for this run."
   },
   "compare": {
+    "fullPeriod": "Full period",
+    "periodChange": "Period change",
+    "noOverlap": "Not enough matching observations to calculate period returns.",
     "title": "Strategy Comparison",
     "baseline": "Baseline",
     "compare": "Compare",

@@ -2477,6 +2477,9 @@
     "attrNoData": "이 실행에는 귀인 데이터가 없습니다."
   },
   "compare": {
+    "fullPeriod": "전체 기간",
+    "periodChange": "기간 등락률",
+    "noOverlap": "공통 관측치가 부족해 기간 수익률을 계산할 수 없습니다.",
     "title": "전략 비교",
     "baseline": "기준",
     "compare": "비교",
