@@ -68,8 +68,6 @@ const EQUITY_SUFFIX_MAP: Record<string, AssetClass> = {
   BO: "india_equity",
 };
 
-const CRYPTO_QUOTE_SUFFIXES = new Set(["USDT", "USDC", "USD"]);
-
 const FUTURES_EXCHANGE_SUFFIXES = new Set([
   "CFFEX", "SHFE", "DCE", "ZCE", "CZCE", "INE", "GFEX",
   "CBOT", "CME", "NYMEX", "COMEX", "ICE",
@@ -135,8 +133,7 @@ export function latestHoldingDate(panel: PositionsPanel): string | null {
 
 /**
  * Heuristic asset-class classification mirroring the backend symbol rules.
- * Order matters: exchange suffixes first, then crypto quote pairs, then
- * forex shapes, then futures exchange suffixes, then bare alpha tickers.
+ * Check exchange suffixes and known crypto pairs before generic forex shapes.
  */
 export function classifyAssetClass(symbol: string): AssetClass {
   const trimmed = symbol.trim();
@@ -153,12 +150,19 @@ export function classifyAssetClass(symbol: string): AssetClass {
   }
 
   if (upper.endsWith("-PERP")) return "crypto";
-  const hyphen = upper.lastIndexOf("-");
-  if (hyphen >= 0 && CRYPTO_QUOTE_SUFFIXES.has(upper.slice(hyphen + 1))) return "crypto";
+
+  // OPUSDT also fits the six-letter forex rule. The engine requires at least
+  // two base characters for compact pairs, but accepts a single letter in X-USDC.
+  const spot = /^([A-Z0-9]+)([-/]?)(?:USDT|USDC|BUSD)$/.exec(upper);
+  if (spot) {
+    const [, base, separator] = spot;
+    if (!/[A-Z]/.test(base)) return "other";
+    if (separator || base.length >= 2) return "crypto";
+  }
+  if (upper.endsWith("-USD")) return "crypto";
   if (/^(BTC|ETH|BNB|SOL|ADA|DOGE)\/USD$/.test(upper)) return "crypto";
   if (/^[A-Z]{3}\/[A-Z]{3}$/.test(upper)) return "forex";
-  const slash = upper.lastIndexOf("/");
-  if (slash >= 0 && CRYPTO_QUOTE_SUFFIXES.has(upper.slice(slash + 1))) return "crypto";
+  if (upper.endsWith("/USD")) return "crypto";
 
   if (/^[A-Z]{6}$/.test(upper)) return "forex";
   if (/^[A-Z]{1,5}$/.test(upper)) return "us_equity";
