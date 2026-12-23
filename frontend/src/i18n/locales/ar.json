@@ -3775,6 +3775,8 @@
     "stopToEdit": "أوقف المشغّل قبل تعديل الإعدادات."
   },
   "paper": {
+    "replaySpeed": "سرعة الإعادة: {{speed}}×",
+    "replay": "إعادة العرض",
     "snapshot": "لقطة الحساب",
     "previewOnly": "محاكاة دون حفظ",
     "matchInterval": "فترة المطابقة",

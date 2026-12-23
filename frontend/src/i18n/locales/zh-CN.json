@@ -3775,6 +3775,8 @@
     "stopToEdit": "请先停止 runner，再修改设置。"
   },
   "paper": {
+    "replaySpeed": "回放速度：{{speed}}×",
+    "replay": "回放",
     "snapshot": "账户快照",
     "previewOnly": "单次试算（不保存）",
     "matchInterval": "撮合周期",

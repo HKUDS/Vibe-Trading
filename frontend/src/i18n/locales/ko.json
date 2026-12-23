@@ -3775,6 +3775,8 @@
     "stopToEdit": "설정을 변경하기 전에 실행기를 중지하세요."
   },
   "paper": {
+    "replaySpeed": "재생 속도: {{speed}}배",
+    "replay": "재생",
     "snapshot": "계좌 스냅샷",
     "previewOnly": "저장 없이 시뮬레이션",
     "matchInterval": "체결 주기",

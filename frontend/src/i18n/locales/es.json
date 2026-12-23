@@ -3775,6 +3775,8 @@
     "stopToEdit": "Detenga el ejecutor antes de cambiar estos ajustes."
   },
   "paper": {
+    "replaySpeed": "Velocidad de reproducción: {{speed}}×",
+    "replay": "Reproducir",
     "snapshot": "Instantánea de cuenta",
     "previewOnly": "Simular sin guardar",
     "matchInterval": "Intervalo de ejecución",

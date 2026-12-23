@@ -3775,6 +3775,8 @@
     "stopToEdit": "Ayarları değiştirmeden önce çalıştırıcıyı durdurun."
   },
   "paper": {
+    "replaySpeed": "Oynatma hızı: {{speed}}×",
+    "replay": "Tekrar oynat",
     "snapshot": "Hesap anlık görüntüsü",
     "previewOnly": "Kaydetmeden simüle et",
     "matchInterval": "Eşleştirme aralığı",

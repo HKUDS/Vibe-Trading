@@ -3775,6 +3775,8 @@
     "stopToEdit": "Pare o executor antes de alterar as configurações."
   },
   "paper": {
+    "replaySpeed": "Velocidade de reprodução: {{speed}}×",
+    "replay": "Reproduzir",
     "snapshot": "Resumo da conta",
     "previewOnly": "Simular sem salvar",
     "matchInterval": "Intervalo de execução",

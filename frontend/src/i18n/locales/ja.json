@@ -3775,6 +3775,8 @@
     "stopToEdit": "変更する前にランナーを停止してください。"
   },
   "paper": {
+    "replaySpeed": "再生速度：{{speed}}倍",
+    "replay": "再生",
     "snapshot": "口座スナップショット",
     "previewOnly": "保存せず試算",
     "matchInterval": "約定間隔",

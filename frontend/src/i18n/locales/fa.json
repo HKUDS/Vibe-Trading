@@ -3775,6 +3775,8 @@
     "stopToEdit": "پیش از تغییر تنظیمات اجراکننده را متوقف کنید."
   },
   "paper": {
+    "replaySpeed": "سرعت بازپخش: {{speed}}×",
+    "replay": "بازپخش",
     "snapshot": "تصویر حساب",
     "previewOnly": "شبیه‌سازی بدون ذخیره",
     "matchInterval": "بازه تطبیق",

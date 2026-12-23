@@ -3775,6 +3775,8 @@
     "stopToEdit": "Hentikan runner sebelum mengubah pengaturan."
   },
   "paper": {
+    "replaySpeed": "Kecepatan pemutaran: {{speed}}×",
+    "replay": "Putar ulang",
     "snapshot": "Snapshot akun",
     "previewOnly": "Simulasi tanpa menyimpan",
     "matchInterval": "Interval eksekusi",
