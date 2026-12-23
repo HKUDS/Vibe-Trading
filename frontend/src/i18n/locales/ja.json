@@ -3495,6 +3495,7 @@
       "retryRead": "再読み込み"
     },
     "holdings": {
+      "empty": "表示する保有銘柄がありません。",
       "title": "保有明細",
       "count": "{{count}} 件の保有",
       "search": "証券会社・銘柄・市場で検索",

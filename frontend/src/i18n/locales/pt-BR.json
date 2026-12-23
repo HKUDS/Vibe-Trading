@@ -3495,6 +3495,7 @@
       "retryRead": "Tente ler novamente"
     },
     "holdings": {
+      "empty": "Nenhuma posição para exibir.",
       "title": "Participações",
       "count": "Posições {{count}}",
       "search": "Pesquise corretora, símbolo ou mercado",

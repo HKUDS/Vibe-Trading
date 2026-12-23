@@ -3495,6 +3495,7 @@
       "retryRead": "Lesen wiederholen"
     },
     "holdings": {
+      "empty": "Keine Positionen anzuzeigen.",
       "title": "Positionen",
       "count": "{{count}} Positionen",
       "search": "Broker, Symbol oder Markt suchen",

@@ -3495,6 +3495,7 @@
       "retryRead": "Reintentar lectura"
     },
     "holdings": {
+      "empty": "No hay posiciones que mostrar.",
       "title": "Posiciones",
       "count": "{{count}} posiciones",
       "search": "Buscar bróker, símbolo o mercado",

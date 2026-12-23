@@ -3495,6 +3495,7 @@
       "retryRead": "重试读取"
     },
     "holdings": {
+      "empty": "暂无可显示的持仓。",
       "title": "持仓明细",
       "count": "{{count}} 项持仓",
       "search": "搜索账户、标的或市场",

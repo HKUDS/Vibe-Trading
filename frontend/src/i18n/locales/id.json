@@ -3495,6 +3495,7 @@
       "retryRead": "Coba baca lagi"
     },
     "holdings": {
+      "empty": "Tidak ada posisi untuk ditampilkan.",
       "title": "Kepemilikan",
       "count": "{{count}} posisi",
       "search": "Cari broker, simbol, atau market",

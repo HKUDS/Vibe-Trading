@@ -479,6 +479,38 @@ describe("Portfolio page", () => {
     expect(screen.getByText("AAPL")).toBeInTheDocument();
   });
 
+  it("filters holdings by source and clears the account and query together without refreshing", async () => {
+    mocked.getPortfolio.mockResolvedValue({ status: "ok", snapshot: { ...snapshot,
+      positions: [{ ...snapshot.positions[0], source_label: "Retirement" }],
+    } });
+    render(<Portfolio />);
+    const search = await screen.findByRole("textbox", { name: i18n.t("portfolio.holdings.search") });
+    fireEvent.change(search, { target: { value: "retire" } });
+    expect(screen.getByText("AAPL")).toBeVisible();
+    const other = screen.getByRole("button", { name: /LONGbridge/i, pressed: false });
+    fireEvent.keyDown(other, { key: " " });
+    expect(other).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByText("AAPL")).toBeNull();
+    expect(screen.getByText("$1,000.00")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(other).toHaveAttribute("aria-pressed", "false");
+    expect(search).toHaveValue("");
+    expect(screen.getByText("AAPL")).toBeVisible();
+    expect(mocked.refreshPortfolio).not.toHaveBeenCalled();
+  });
+
+  it("distinguishes an empty snapshot from unmatched filters and withholds undefined weights", async () => {
+    mocked.getPortfolio.mockResolvedValue({ status: "ok", snapshot: { ...snapshot, positions: [] } });
+    const page = render(<Portfolio />);
+    expect(await screen.findByText(i18n.t("portfolio.holdings.empty"))).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+    page.unmount();
+    mocked.getPortfolio.mockResolvedValue({ status: "ok", snapshot: { ...snapshot, totals: { ...snapshot.totals, usd: 0 } } });
+    render(<Portfolio />);
+    const row = (await screen.findByText("AAPL")).closest("tr")!;
+    expect(row.cells[6]).toHaveTextContent("—");
+  });
+
   it("renders the combined portfolio and refreshes all connectors", async () => {
     render(<Portfolio />);
     expect(await screen.findByText("AAPL")).toBeInTheDocument();
@@ -488,6 +520,7 @@ describe("Portfolio page", () => {
     expect(note).not.toBeVisible();
     fireEvent.click(badge);
     expect(note).toBeVisible();
+    expect(badge.closest('[role="button"]')).toHaveAttribute("aria-pressed", "false");
 
     fireEvent.click(screen.getByRole("button", { name: i18n.t("portfolio.page.refreshAll") }));
     await waitFor(() => expect(mocked.refreshPortfolio).toHaveBeenCalledTimes(1));

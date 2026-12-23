@@ -3495,6 +3495,7 @@
       "retryRead": "Retry read"
     },
     "holdings": {
+      "empty": "No positions to display.",
       "title": "Holdings",
       "count": "{{count}} positions",
       "search": "Search broker, symbol or market",

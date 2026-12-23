@@ -3457,6 +3457,7 @@
       "retryRead": "Okumayı yeniden dene"
     },
     "holdings": {
+      "empty": "Gösterilecek pozisyon yok.",
       "title": "Varlıklar",
       "count": "{{count}} pozisyon",
       "search": "Aracı kurum, sembol veya piyasa ara",

@@ -3495,6 +3495,7 @@
       "retryRead": "다시 읽기"
     },
     "holdings": {
+      "empty": "표시할 보유 종목이 없습니다.",
       "title": "보유 내역",
       "count": "보유 {{count}}건",
       "search": "증권사, 종목 또는 시장 검색",
