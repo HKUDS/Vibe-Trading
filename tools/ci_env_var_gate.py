@@ -73,6 +73,10 @@ class _EnvReadVisitor(ast.NodeVisitor):
         self._violations: list[tuple[int, str]] = []
         self._warnings: list[tuple[int, str]] = []
         self._source_lines: list[str] | None = None
+        # `from os import environ` (optionally `as env`) reaches the same
+        # variable under another name, so the local names are tracked.
+        self._environ_names: set[str] = set()
+        self._getenv_names: set[str] = set()
 
     # -- properties ---------------------------------------------------------
 
@@ -96,7 +100,9 @@ class _EnvReadVisitor(ast.NodeVisitor):
         return "# noqa: env-gate" in self._source_lines[lineno - 1]
 
     def _is_os_environ(self, node: ast.expr) -> bool:
-        """Return True when *node* is ``os.environ``."""
+        """Return True when *node* is ``os.environ`` or an imported alias."""
+        if isinstance(node, ast.Name):
+            return node.id in self._environ_names
         return (
             isinstance(node, ast.Attribute)
             and isinstance(node.value, ast.Name)
@@ -105,7 +111,9 @@ class _EnvReadVisitor(ast.NodeVisitor):
         )
 
     def _is_os_getenv(self, node: ast.expr) -> bool:
-        """Return True when *node* is ``os.getenv``."""
+        """Return True when *node* is ``os.getenv`` or an imported alias."""
+        if isinstance(node, ast.Name):
+            return node.id in self._getenv_names
         return (
             isinstance(node, ast.Attribute)
             and isinstance(node.value, ast.Name)
@@ -114,6 +122,16 @@ class _EnvReadVisitor(ast.NodeVisitor):
         )
 
     # -- visitors -----------------------------------------------------------
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:  # noqa: N802
+        if node.module == "os":
+            for alias in node.names:
+                local = alias.asname or alias.name
+                if alias.name == "environ":
+                    self._environ_names.add(local)
+                elif alias.name == "getenv":
+                    self._getenv_names.add(local)
+        self.generic_visit(node)
 
     def visit_Call(self, node: ast.Call) -> None:  # noqa: N802
         func = node.func
