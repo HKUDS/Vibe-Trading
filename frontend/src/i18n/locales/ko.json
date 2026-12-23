@@ -3282,6 +3282,8 @@
   },
   "portfolio": {
     "attribution": {
+      "sourceVersion": "출처 및 버전",
+      "recordLabel": "거래 기록 {{index}}",
       "check": "명세서 대조",
       "holdingsHint": "일별 보유 내역을 선택적으로 확인합니다. 각 거래일의 보유 종목 수와 각 종목 코드 및 장 마감 수량을 입력하세요. 보유 종목이 없으면 0을 입력하세요.",
       "addHoldings": "{{days}}거래일의 보유 내역 행 추가",

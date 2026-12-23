@@ -319,6 +319,8 @@ test("holdout links the generated report only for the selected journal version",
   });
   fireEvent.change(screen.getByRole("combobox", { name: /paper.personal/ }), { target: { value: "v2" } });
   expect(screen.queryByText(/reports.fullReport/)).toBeNull();
+  expect(screen.queryByText("journal / v1")).toBeNull();
+  expect(screen.getByText("journal / v2")).toBeInTheDocument();
   expect(paperApi.write).not.toHaveBeenCalled();
 });
 
@@ -396,8 +398,8 @@ test("an invalid latest journal cannot supply a tracking balance or hide a valid
   renderPage();
   fireEvent.click(screen.getByRole("button", { name: "paper.personal" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("paper.journalUnavailable");
-  expect(screen.getByRole("alert")).toHaveTextContent("journa / bad");
-  expect(screen.getByRole("option", { name: /journa.*v1/ })).toBeInTheDocument();
+  expect(screen.getByRole("alert")).toHaveTextContent("journal / bad");
+  expect(screen.getByRole("option", { name: /portfolio.attribution.recordLabel/ })).toHaveValue("v1");
   expect(screen.queryByRole("option", { name: /bad|paper.journalExtend/ })).toBeNull();
   expect(screen.queryByRole("link", { name: /paper.track/ })).toBeNull();
   expect(screen.getByRole("button", { name: "paper.journalBacktest" })).toBeInTheDocument();

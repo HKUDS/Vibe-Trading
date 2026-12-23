@@ -3282,6 +3282,8 @@
   },
   "portfolio": {
     "attribution": {
+      "sourceVersion": "Source and version",
+      "recordLabel": "Journal {{index}}",
       "check": "Compare statement",
       "holdingsHint": "Optional holdings check. For each session enter the number of distinct symbols, then each symbol and its closing quantity. Enter 0 when empty.",
       "addHoldings": "Add holdings rows for {{days}} sessions",

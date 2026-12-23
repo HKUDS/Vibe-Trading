@@ -3282,6 +3282,8 @@
   },
   "portfolio": {
     "attribution": {
+      "sourceVersion": "来源与版本",
+      "recordLabel": "交割记录 {{index}}",
       "check": "核对账单",
       "holdingsHint": "可选核对每日持仓。每个交易日先填持仓标的数，再逐一填代码和收盘数量。空仓填 0。",
       "addHoldings": "添加 {{days}} 个交易日的持仓行",

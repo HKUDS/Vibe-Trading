@@ -1,3 +1,4 @@
+import { JournalEvidence, journalLabel } from "./JournalEvidence";
 import { ContributionTable } from "./ContributionTable";
 import { AttributionError, SessionAttribution, type SessionPoint } from "./SessionAttribution";
 import { ReturnPeriods, type ReturnPeriod } from "./ReturnPeriods";
@@ -398,9 +399,10 @@ export function JournalWarning({ rows }: { rows: PersonalVersion[] }) {
   if (!failed.length) return null;
   return <div role="alert" className="space-y-1 rounded-lg border border-border bg-muted/50 p-3 text-sm">
     <p>{t("paper.journalUnavailable")}</p>
-    <p className="break-words font-mono text-xs text-muted-foreground" dir="ltr">
-      {failed.map(row => row.source_id.slice(0, 6) + " / " + row.version.slice(0, 10)).join(" · ")}
-    </p>
+    {failed.map(row => <div key={row.version}>
+      <bdi>{row.market.toUpperCase()} · {row.through}</bdi>
+      <JournalEvidence row={row} />
+    </div>)}
   </div>;
 }
 
@@ -419,13 +421,15 @@ function JournalSelector({ currencies }: { currencies?: string[] }) {
   if (error) return <p role="alert">{t("portfolio.attribution.error")}</p>;
   if (!rows) return <>…</>;
   const usable = rows.filter(row => !row.error);
+  const current = usable.find(row => row.version === version);
   if (!usable.length) return <><JournalWarning rows={rows} /><a className="text-primary" href="/paper-trading?personal">{t("paper.learn")} →</a></>;
   return <>
     <JournalWarning rows={rows} />
     {usable.length > 1 && <CombinedJournals rows={usable} currencies={currencies} />}
     <select value={version} className={input} aria-label={t("paper.file")} onChange={event => setVersion(event.target.value)}>
-      {usable.map(row => <option key={row.version} value={row.version} title={`${row.source_id} / ${row.version}`}>{row.market.toUpperCase()} · {row.through} · {row.source_id.slice(0, 6)} / {row.version.slice(0, 10)}</option>)}
+      {usable.map((row, index) => <option key={row.version} value={row.version}>{journalLabel(row, index, t)}</option>)}
     </select>
+    {current && <JournalEvidence row={current} />}
     <Period version={version} key={version} />
   </>;
 }

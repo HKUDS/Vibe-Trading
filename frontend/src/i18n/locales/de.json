@@ -3282,6 +3282,8 @@
   },
   "portfolio": {
     "attribution": {
+      "sourceVersion": "Quelle und Version",
+      "recordLabel": "Handelsjournal {{index}}",
       "check": "Abrechnung abgleichen",
       "holdingsHint": "Optionaler Bestandsabgleich. Je Handelstag zuerst die Anzahl verschiedener Titel und dann jedes Symbol mit der Stückzahl zum Handelsschluss eintragen. Bei leerem Depot 0 eintragen.",
       "addHoldings": "Bestandszeilen für {{days}} Handelstage hinzufügen",

@@ -3282,6 +3282,8 @@
   },
   "portfolio": {
     "attribution": {
+      "sourceVersion": "Origem e versão",
+      "recordLabel": "Diário de operações {{index}}",
       "check": "Conferir extrato",
       "holdingsHint": "Conferência opcional de posições. Em cada pregão, informe o número de ativos distintos e depois cada código com a quantidade no fechamento. Sem posições, digite 0.",
       "addHoldings": "Adicionar linhas de posições para {{days}} pregões",

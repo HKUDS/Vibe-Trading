@@ -3282,6 +3282,8 @@
   },
   "portfolio": {
     "attribution": {
+      "sourceVersion": "ソースとバージョン",
+      "recordLabel": "取引記録 {{index}}",
       "check": "明細書と照合",
       "holdingsHint": "保有残高の照合は任意です。各取引日の保有銘柄数に続けて各銘柄コードと大引け時の数量を入力します。保有なしは 0 です。",
       "addHoldings": "{{days}} 取引日分の保有残高行を追加",

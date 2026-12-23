@@ -3282,6 +3282,8 @@
   },
   "portfolio": {
     "attribution": {
+      "sourceVersion": "Sumber dan versi",
+      "recordLabel": "Jurnal transaksi {{index}}",
       "check": "Cocokkan laporan",
       "holdingsHint": "Pemeriksaan posisi opsional. Untuk setiap sesi, masukkan jumlah simbol berbeda, lalu setiap simbol dan kuantitas saat penutupan. Masukkan 0 jika kosong.",
       "addHoldings": "Tambahkan baris posisi untuk {{days}} sesi",

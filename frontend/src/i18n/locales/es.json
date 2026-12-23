@@ -3282,6 +3282,8 @@
   },
   "portfolio": {
     "attribution": {
+      "sourceVersion": "Origen y versión",
+      "recordLabel": "Diario de operaciones {{index}}",
       "check": "Comparar extracto",
       "holdingsHint": "Comprobación opcional de posiciones. Para cada sesión indica cuántos símbolos distintos hay y luego cada símbolo con su cantidad al cierre. Si no hay posiciones, escribe 0.",
       "addHoldings": "Añadir filas de posiciones para {{days}} sesiones",

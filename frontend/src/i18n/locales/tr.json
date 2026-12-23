@@ -3244,6 +3244,8 @@
   },
   "portfolio": {
     "attribution": {
+      "sourceVersion": "Kaynak ve sürüm",
+      "recordLabel": "İşlem günlüğü {{index}}",
       "check": "Ekstreyi karşılaştır",
       "holdingsHint": "İsteğe bağlı pozisyon kontrolü. Her seans için farklı sembollerin sayısını, ardından her sembolü ve kapanıştaki adedini girin. Pozisyon yoksa 0 girin.",
       "addHoldings": "{{days}} seans için pozisyon satırları ekle",

@@ -10,7 +10,15 @@ it("keeps the complete journal identity available behind the short label", () =>
     market: "us", source_id, version: "1234567890" + source_id, through: "2025-07-07",
   })) as PersonalVersion[];
   render(<CombinedJournals rows={rows} />);
-  expect(screen.getByTitle("source-b / 1234567890source-b")).toHaveTextContent("US");
+  expect(screen.getByTitle("source-b / 1234567890source-b")).toHaveTextContent("Journal 2 · US");
+  const details = screen.getAllByText("Source and version");
+  const identity = screen.getByText("source-b / 1234567890source-b");
+  expect(identity).not.toBeVisible();
+  fireEvent.click(screen.getByText("Combine journals", { selector: "summary" }));
+  fireEvent.click(details[1]);
+  expect(identity).toBeVisible();
+  expect(screen.getByText("source-a / 1234567890source-a")).not.toBeVisible();
+  for (const box of screen.getAllByRole("checkbox")) expect(box).not.toBeChecked();
 });
 
 it("keeps the FX template only for its accounts and clears stale totals on edit", async () => {
