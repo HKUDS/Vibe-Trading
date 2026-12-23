@@ -1,3 +1,4 @@
+import * as downloads from "@/lib/download";
 import { setBarTimeMode } from "@/lib/barTime";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
@@ -45,6 +46,20 @@ describe("Reports page", () => {
   function page(items: unknown[]) {
     return {items, total: items.length, statuses: ["unknown"], errors: []};
   }
+
+  it("names exports by instrument and selected version without including the prompt", async () => {
+    const save = vi.spyOn(downloads, "downloadBlob").mockImplementation(() => {});
+    try {
+      apiMock.reports.mockResolvedValue(page([{ ...row, codes: ["BTC/USDT"] }]));
+      const file = new Blob(["metrics"]);
+      apiMock.reportFile.mockResolvedValue(file);
+      render(<Reports />, { wrapper: MemoryRouter });
+      fireEvent.click(await screen.findByRole("button", { name: "Export" }));
+      await waitFor(() => expect(save).toHaveBeenCalledWith(file, "backtest-BTC_USDT-old-report-child-abc-metrics.csv", 1000));
+    } finally {
+      save.mockRestore();
+    }
+  });
 
   it("distinguishes warmup, evaluation and actual observations", async () => {
     apiMock.reports.mockResolvedValue(page([{ ...row,
