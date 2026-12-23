@@ -36,6 +36,10 @@ def summarize_bars(payload, interval):
             "provenance": payload.get("_provenance", {}).get(symbol, {}),
             "coverage": payload.get("_coverage", {}).get(symbol, {"coverage_verified": False, "reason": "calendar_not_checked_on_this_path"}),
         }
+        # Keep the default daily receipt byte-stable. Unverified exports
+        # need an explicit clock before a chart can check their calendar.
+        if interval != "1D" or (isinstance(summary["coverage"], dict) and summary["coverage"].get("status") == "unverified"):
+            summary["interval"] = interval
         if not sampled:
             def numeric(value):
                 return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)

@@ -1223,6 +1223,10 @@
     "projectSummary": "Proyecto:"
   },
   "reports": {
+    "dataPeriod": "Período de datos: {{period}}",
+    "evaluation": "Periodo evaluado {{period}}",
+    "observedPeriod": "Datos evaluados: {{period}}",
+    "preview": "Vista previa",
     "clearFilters": "Borrar filtros",
     "invalidDates": "La fecha final no puede ser anterior a la inicial.",
     "review": "Revisión archivada",
@@ -3064,6 +3068,12 @@
     "somethingWrong": "Algo salió mal. Recarga la página para continuar."
   },
   "toolProgress": {
+    "validate": "Validando la configuración",
+    "fetch": "Obtener datos",
+    "fallback": "Cambio de fuente",
+    "simulate": "Ejecutando el motor",
+    "finalize": "Recopilando resultados",
+    "closes": "Precios de cierre",
     "step": "Paso {{step}} · {{tool}}",
     "toolsRunning": "Trabajando en {{count}} cosas a la vez",
     "toolsCompleted": "Terminados {{count}} pasos",
@@ -4286,6 +4296,9 @@
     "title": "Pulso del mercado"
   },
   "turn": {
+    "jumpToPrompt": "Ir a una pregunta",
+    "findQuestion": "Buscar una pregunta",
+    "noQuestions": "No hay preguntas que coincidan",
     "followUp": "Haz una pregunta de seguimiento…",
     "backtestFollowUp": "Pregunta sobre la prueba…"
   },

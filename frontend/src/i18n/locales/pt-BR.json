@@ -1223,6 +1223,10 @@
     "projectSummary": "Projeto:"
   },
   "reports": {
+    "dataPeriod": "Período dos dados: {{period}}",
+    "evaluation": "Período avaliado {{period}}",
+    "observedPeriod": "Dados avaliados: {{period}}",
+    "preview": "Prévia",
     "clearFilters": "Limpar filtros",
     "invalidDates": "A data final não pode ser anterior à data inicial.",
     "review": "Revisão arquivada",
@@ -3064,6 +3068,12 @@
     "somethingWrong": "Algo deu errado. Atualize a página para continuar."
   },
   "toolProgress": {
+    "validate": "Validando a configuração",
+    "fetch": "Buscar dados",
+    "fallback": "Troca de fonte",
+    "simulate": "Executando o motor",
+    "finalize": "Coletando resultados",
+    "closes": "Preços de fechamento",
     "step": "Etapa {{step}} · {{tool}}",
     "toolsRunning": "Trabalhando em coisas {{count}} de uma só vez",
     "toolsCompleted": "Etapas {{count}} concluídas",
@@ -4286,6 +4296,9 @@
     "title": "Panorama do mercado"
   },
   "turn": {
+    "jumpToPrompt": "Ir para uma pergunta",
+    "findQuestion": "Buscar uma pergunta",
+    "noQuestions": "Nenhuma pergunta encontrada",
     "followUp": "Faça uma pergunta de acompanhamento…",
     "backtestFollowUp": "Pergunte sobre o backtest…"
   },

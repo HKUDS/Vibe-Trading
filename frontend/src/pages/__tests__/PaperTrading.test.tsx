@@ -45,6 +45,14 @@ it("keeps a small cash balance distinct from zero", async () => {
   expect(await screen.findByText("0.00000001")).toBeVisible();
 });
 
+it("labels the fill price in the instrument currency rather than the account currency", async () => {
+  vi.mocked(paperApi.get).mockResolvedValue({ ...account, fills: [
+    { id: "trade", session_date: "2026-01-06", symbol: "0700.HK", side: "buy", qty: 100, price: "512", fee: "2", currency: "HKD" },
+  ] });
+  renderPage();
+  expect(await screen.findByText("512 HKD")).toBeVisible();
+});
+
 function Draft() {
   const location = useLocation();
   return <p>{location.state.paperDraft}</p>;
@@ -547,4 +555,18 @@ test("keeps the project and hypothesis for explicit linking after creation", asy
     JSON.stringify({ project: "prj_1", idea: "idea_2", run: "trial", report: pin })));
   expect(paperApi.write).toHaveBeenCalledTimes(1);
   expect(vi.mocked(paperApi.write).mock.calls[0][0]).not.toHaveProperty("project");
+});
+
+test("shows the funded drawdown for each date and keeps missing values distinct from zero", async () => {
+  const point = { cash_base: "100", provisional: 0, hindsight: 0, isolation_level: "builtin" };
+  vi.mocked(paperApi.get).mockResolvedValue({
+    ...account,
+    nav: ["01", "02", "03"].map(day => ({ ...point, date: "2026-12-" + day, nav_base: "100" })),
+    drawdowns: { "2026-12-02": 0, "2026-12-03": -0.25 },
+  });
+  renderPage();
+  fireEvent.click(await screen.findByText("paper.history"));
+  for (const [day, value] of [["01", "—"], ["02", "0%"], ["03", "-25%"]]) {
+    expect(screen.getByText("2026-12-" + day).closest("p")).toHaveTextContent("runDashboard.seriesDrawdown " + value);
+  }
 });

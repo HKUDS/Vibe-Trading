@@ -165,6 +165,31 @@ def _provider_readiness() -> Tuple[bool, str]:
     }.get(reason, "provider configuration unavailable")
 
 
+def _selection_problem(provider: str, model: str, override: bool) -> str | None:
+    """Use the same checks as a session turn or the inherited setup checklist."""
+    from src.providers.openai_codex import get_openai_codex_login_status
+    from src.providers.selection import validate_model_selection
+    from src.setup_status import _model
+
+    try:
+        if override:
+            if not provider:
+                return "missing_provider"
+            if not model:
+                return "missing_model"
+            validate_model_selection({"provider": provider, "model": model})
+            return None
+        state, reason = _model(oauth_check=get_openai_codex_login_status)
+        if state == "configured":
+            return None
+        return {
+            "credentials_required": "missing_key",
+            "model_required": "missing_model",
+            "login_not_checked": "missing_login",
+        }.get(reason, "unavailable")
+    except (RuntimeError, ValueError, KeyError, OSError):
+        return "unavailable"
+
 
 # ---------------------------------------------------------------------------
 # Registration
@@ -230,6 +255,55 @@ def register_system_routes(
         runs at all. Deeper checks belong on ``/ready``.
         """
         return _health_payload()
+
+    @app.get("/api/system/llm-readiness", dependencies=[Depends(require_auth)])
+    def llm_readiness(provider: Optional[str] = None, model: Optional[str] = None):
+        """Check model configuration without contacting the selected model.
+
+        Args:
+            provider: Optional conversation provider override.
+            model: Optional conversation model override.
+
+        Returns:
+            Effective model, configuration source and safe readiness reason.
+        """
+        from src.api.settings_routes import _settings_store
+        from src.config.accessor import get_env_config
+        from src.product.failure_notice import describe_failure
+        from src.providers.settings import CONFIG_LOCK, get_llm_credentials
+
+        with CONFIG_LOCK:
+            session_selection = provider is not None or model is not None
+            cfg = get_env_config().llm
+            provider = (provider if provider is not None else cfg.langchain_provider).strip()
+            model = (model if model is not None else cfg.langchain_model_name).strip()
+            reason = _selection_problem(provider, model, session_selection)
+            ready = reason is None
+            source = "session"
+            if not session_selection and cfg.model_fields_set.isdisjoint({"langchain_provider", "langchain_model_name"}):
+                source = "server_default"
+            elif not session_selection:
+                store = _settings_store()
+                # Settings GET can fall back to the example file. It is editable
+                # form data, but has never supplied the running server's model.
+                try:
+                    saved = store.read() if store.path.exists() or store.legacy.exists() else {}
+                except (OSError, UnicodeError):
+                    # An unreadable settings file must not prevent a turn whose
+                    # provider and credentials are already in the environment.
+                    saved = {}
+                matches_saved = bool(saved) and (
+                    provider.lower() == saved.get("LANGCHAIN_PROVIDER", "openai").strip().lower()
+                    and model == saved.get("LANGCHAIN_MODEL_NAME", "").strip()
+                )
+                source = "saved_settings" if matches_saved else "process_environment"
+            if ready and provider == "custom":
+                model = get_llm_credentials(provider, model)["model"]
+        return {
+            "ready": ready, "provider": provider, "model": model, "source": source,
+            "reason": reason,
+            "failure": None if ready else describe_failure("LLM provider not configured").to_dict(),
+        }
 
     @app.get("/ready")
     async def readiness_probe():

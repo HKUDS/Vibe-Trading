@@ -563,13 +563,51 @@ def _build_benchmark_table(m: dict) -> common.Optional[common.Table]:
     return table
 
 
+def failure_line(result: dict) -> str:
+    """Format a safe cause and recovery hint.
+
+    Args:
+        result: Failed run result.
+
+    Returns:
+        One line without the provider response body.
+    """
+    from src.product.failure_notice import describe_failure
+
+    if result.get("error_code") == "model_setup_failed":
+        return "Model setup failed. Check the model and credentials in Settings."
+    notice = describe_failure(result.get("reason"), result.get("error_code"))
+    causes = {
+        "llm_not_configured": "Model is not configured",
+        "llm_auth": "Model authentication failed",
+        "llm_billing": "Model credit or quota exhausted",
+        "llm_rate_limit": "Model rate limit reached",
+        "llm_context_overflow": "Conversation exceeds the model context limit",
+        "llm_unavailable": "Model is temporarily unavailable",
+        "llm_bad_request": "Model rejected the request",
+        "cancelled": "Run cancelled",
+        "internal": "Run could not finish",
+    }
+    if notice.kind in {"internal", "cancelled"}:
+        return causes[notice.kind]
+    action = "Retry" if notice.retryable else "Check the model and credentials in Settings"
+    return f"{causes[notice.kind]}. {action}."
+
+
 def _print_result(result: dict, elapsed: float, *, no_rich: bool = False) -> None:
     """Print execution result panel."""
     status = result.get("status", "unknown")
     style = inspection._status_style(status)
     content = (result.get("content") or "").strip()
-    if status == "failed" and content == result.get("reason"):
-        content = ""
+    if status == "failed":
+        line = failure_line(result)
+        if result.get("run_id"):
+            line += f"\n/show {result['run_id']}"
+        if no_rich:
+            print(line)
+        else:
+            common.console.print(line, markup=False)
+        return
     run_dir = result.get("run_dir")
     m = inspection._read_metrics(common.Path(run_dir) / "artifacts" / "metrics.csv") if run_dir else {}
 

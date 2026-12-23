@@ -1217,6 +1217,10 @@
     "projectSummary": "プロジェクト："
   },
   "reports": {
+    "dataPeriod": "データ期間：{{period}}",
+    "evaluation": "評価期間 {{period}}",
+    "observedPeriod": "評価対象データ：{{period}}",
+    "preview": "プレビュー",
     "clearFilters": "絞り込みを解除",
     "invalidDates": "終了日は開始日以降にしてください。",
     "review": "保存時のレビュー",
@@ -3064,6 +3068,12 @@
     "correlationUndefined": "未定義（期間内の価格変動なし）"
   },
   "toolProgress": {
+    "validate": "設定を検証中",
+    "fetch": "データ取得",
+    "fallback": "データソースの切り替え",
+    "simulate": "エンジンを実行中",
+    "finalize": "結果を集計中",
+    "closes": "終値",
     "step": "ステップ {{step}} · {{tool}}",
     "toolsRunning": "{{count}} 件を同時に処理中",
     "toolsCompleted": "{{count}} ステップ完了",
@@ -4286,6 +4296,9 @@
     "title": "市場概況"
   },
   "turn": {
+    "jumpToPrompt": "質問に移動",
+    "findQuestion": "質問を検索",
+    "noQuestions": "該当する質問はありません",
     "followUp": "追加の質問を入力…",
     "backtestFollowUp": "この検証について質問…"
   },

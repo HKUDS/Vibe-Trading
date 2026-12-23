@@ -1,3 +1,4 @@
+import { ResearchObject } from "@/components/ui/ResearchObject";
 import { downloadBlob } from "@/lib/download";
 import { JournalAttribution } from "@/components/portfolio/JournalAttribution";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -499,7 +500,7 @@ export function Portfolio() {
         {!loading && !missingSettings && !snapshot && <><AccountComparison /><JournalAttribution currencies={displayCurrencies} /></>}
         {!loading && !missingSettings && !snapshot ? (
           <section className="rounded-xl border border-dashed p-12 text-center">
-            <WalletCards className="mx-auto h-8 w-8 text-muted-foreground" />
+            {hasSources ? <WalletCards className="mx-auto h-8 w-8 text-muted-foreground" /> : <ResearchObject shape="portfolio" />}
             <h2 className="mt-4 font-medium">{t("portfolio.page.emptyTitle")}</h2>
             <p className="mt-2 text-sm text-muted-foreground">{hasSources ? t("portfolio.page.refreshBody", { command: "vibe-trading portfolio recover" }) : t("portfolio.page.emptyBody")}</p>
             <button onClick={() => setEditorOpen(true)} className="mt-5 inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"><Settings2 className="h-4 w-4" />{t("portfolio.page.emptyAction")}</button>

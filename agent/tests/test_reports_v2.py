@@ -1111,3 +1111,16 @@ def test_upgrade_registry_only_digest_requires_exact_match_and_owner_confirmatio
     with pytest.raises(ValueError, match="changed"):
         service.recover_legacy("retired", lambda *_: True)
     assert service.store.report_scope("retired") == old
+
+
+def test_catalog_keeps_evaluation_separate_from_observed_bars(client):
+    path = _run("periods")
+    (path / "config.json").write_text(json.dumps({
+        "start_date": "2024-11-01", "evaluation_start_date": "2025-01-01", "end_date": "2025-01-05",
+    }))
+    (path / "artifacts" / "equity.csv").write_text(
+        "timestamp,equity\n2025-01-02,95\n2025-01-03,101\n"
+    )
+    row, = client.get("/api/reports?source=backtest").json()["items"]
+    assert row["evaluation_start_date"] == "2025-01-01"
+    assert row["observed_period"] == ["2025-01-02", "2025-01-03"]

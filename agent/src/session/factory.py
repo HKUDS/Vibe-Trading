@@ -45,6 +45,23 @@ class SessionAgentFactory:
     host_tools: dict[str, Any] = field(default_factory=dict)
     wake: Callable[[str], None] | None = None
 
+    closing_clients: set[asyncio.Task] = field(default_factory=set, init=False)
+
+    async def _acquire_client(self, config):
+        """Release a cancelled session while its constructor drains independently."""
+        opening = asyncio.create_task(_open_chat_client(config, self.policy))
+        try:
+            return await asyncio.shield(opening)
+        except asyncio.CancelledError:
+            if opening.cancel():
+                # Keep the owner alive until it has closed the late client.
+                self.closing_clients.add(opening)
+                opening.add_done_callback(self.closing_clients.discard)
+            elif not opening.cancelled() and opening.exception() is None:
+                # Construction won the race, but the caller never received it.
+                await _finish_after_cancel(asyncio.create_task(opening.result().aclose()))
+            raise
+
     def register_tool(self, tool: Any) -> str:
         """Register one explicit host tool for subsequent attempts.
 
@@ -94,13 +111,12 @@ class SessionAgentFactory:
         """
         from src.tools import build_registry
         from src.tools.background_tools import BackgroundScope, get_background_manager
-        from src.session.model_selection import chat_llm_for_session
         from src.agent.runtime import AgentRuntime
         from src.product.resources.memory import WorkspaceMemory
         from src.memory.store import MemoryStore
         from src.config.loader import load_runtime_agent_config, sanitize_session_overrides
 
-        llm = chat_llm_for_session(session_config, policy=self.policy)
+        llm = await self._acquire_client(session_config)
         try:
             pm = MemoryStore()
 
@@ -232,7 +248,7 @@ class SessionAgentFactory:
                 agent.cancel()
                 # The thread keeps using the provider client and the loop
                 # registration until it returns; release them only after it does.
-                await _wait_for_thread(work, agent)
+                await _finish_after_cancel(asyncio.wrap_future(work), agent.cancel)
                 raise
             finally:
                 self.active_loops.pop(session_id, None)
@@ -255,23 +271,43 @@ class SessionAgentFactory:
 
             return result
         finally:
-            await llm.aclose()
+            closing = asyncio.create_task(llm.aclose())
+            try:
+                await asyncio.shield(closing)
+            except asyncio.CancelledError:
+                await _finish_after_cancel(closing)
+                raise
 
 
-async def _wait_for_thread(work: concurrent.futures.Future, agent: Any) -> None:
-    """Wait for cancelled agent work to leave its thread, whatever else is cancelled meanwhile.
+async def _open_chat_client(config, policy: ToolPolicy):
+    """Keep synchronous provider setup off the event loop, even on cold starts."""
+    from src.session.model_selection import chat_llm_for_session
 
-    Args:
-        work: Executor future running the agent.
-        agent: Agent to cancel again if the waiting task is cancelled once more.
-    """
-    while not work.done():
+    opening = asyncio.create_task(asyncio.to_thread(chat_llm_for_session, config, policy=policy))
+    try:
+        return await asyncio.shield(opening)
+    except asyncio.CancelledError:
+        # The constructor keeps running in its thread. Close any late client
+        # before propagating the original cancellation.
+        client = await _finish_after_cancel(opening)
+        if client is not None:
+            await _finish_after_cancel(asyncio.create_task(client.aclose()))
+        raise
+
+
+async def _finish_after_cancel(work: asyncio.Future, on_cancel: Callable[[], None] | None = None):
+    """Drain owned work even if the caller is cancelled again."""
+    while True:
         try:
-            await asyncio.shield(asyncio.wrap_future(work))
+            return await asyncio.shield(work)
         except asyncio.CancelledError:
-            agent.cancel()
-        except Exception:  # noqa: BLE001 - the caller re-raises its cancellation instead
-            return
+            if work.cancelled():
+                return None
+            if on_cancel:
+                on_cancel()
+        except Exception:  # Preserve cancellation and keep provider details out of logs.
+            logger.warning("Session work failed during cancellation")
+            return None
 
 
 def load_metrics(run_dir: Path) -> Optional[Dict[str, Any]]:

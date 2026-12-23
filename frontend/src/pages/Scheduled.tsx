@@ -1,3 +1,4 @@
+import { ResearchObject } from "@/components/ui/ResearchObject";
 import type { Target } from "@/components/settings/NotificationPanel";
 import { TaskInbox } from "./TaskInbox";
 import { AutomationPanel, ResearchControls } from "./AutomationPanel";
@@ -784,7 +785,10 @@ export function Scheduled() {
             </button>
           </div>
         ) : runs.length === 0 ? (
-          <p className="p-8 text-center text-sm text-muted-foreground">{t("scheduled.empty")}</p>
+          <p className="p-8 text-center text-sm text-muted-foreground">
+            <ResearchObject shape="schedule" />
+            {t("scheduled.empty")}
+          </p>
         ) : (
           <>
           {listError && (

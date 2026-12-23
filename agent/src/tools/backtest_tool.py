@@ -19,6 +19,7 @@ from src.config.limits import TOOL_RESULT_LIMIT
 from src.core.runner import Runner
 from src.core.state import RunStateStore
 from src.projects.sdm_models import BENCH_TYPES
+from src.tools.backtest_progress import relay_progress
 from src.tools.backtest_summary import collect_ohlcv_paths, try_build_backtest_summary
 from src.tools.path_utils import safe_run_dir
 from src.tools.redaction import redact_text
@@ -292,11 +293,6 @@ def run_backtest(run_dir: str, *, roots: FileRoots) -> str:
     agent_root = Path(__file__).resolve().parents[2]
     entry_script = agent_root / "backtest" / "runner.py"
 
-    source = config.get("source", "?")
-    emit_progress(
-        "simulate",
-        message=f"running backtest engine (source={source})",
-    )
     launch = _bench_launch(config)
     inputs = None
     if launch:
@@ -306,12 +302,13 @@ def run_backtest(run_dir: str, *, roots: FileRoots) -> str:
             launch = None
     runner = Runner(timeout=_backtest_timeout_seconds())
     try:
-        result = runner.execute(
-            entry_script,
-            run_path,
-            cwd=agent_root,
-            cli_args=[str(run_path)],
-        )
+        with relay_progress(run_path, config.get("codes")) as progress_args:
+            result = runner.execute(
+                entry_script,
+                run_path,
+                cwd=agent_root,
+                cli_args=[str(run_path), *progress_args],
+            )
     except subprocess.TimeoutExpired as exc:
         # The lifecycle block below is unreachable on a timeout, so record the
         # failure here — otherwise the run is indistinguishable from never-run

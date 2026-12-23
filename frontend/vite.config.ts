@@ -60,7 +60,8 @@ export default defineConfig(({ mode }) => {
         output: {
           manualChunks: (id: string) => {
             if (/node_modules\/(react|react-dom|react-router)\//.test(id)) return "vendor-react";
-            if (/node_modules\/echarts\//.test(id)) return "vendor-charts";
+            if (/node_modules\/echarts\/lib\/chart\//.test(id)) return "vendor-series";
+            if (/node_modules\/zrender\//.test(id)) return "vendor-renderer";
             return undefined;
           },
         },
