@@ -3,6 +3,7 @@ import { AttributionError, SessionAttribution, type SessionPoint } from "./Sessi
 import { ReturnPeriods, type ReturnPeriod } from "./ReturnPeriods";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { MAX_ISO_DATE } from "@/lib/dateInput";
 import { personalApi, request, type PersonalVersion } from "@/lib/api";
 import { CombinedJournals } from "./CombinedJournals";
 import { MiniEquityChart } from "@/components/charts/MiniEquityChart";
@@ -359,7 +360,7 @@ function Period({ version }: { version: string }) {
     }}>
       {(["start", "end"] as const).map((field, i) => <label key={field} className="grid gap-1 text-xs">
         {t(`reports.${field}Date`)}
-        <input className={input} name={field} type="date" required defaultValue={range[i]} min={range[0]} max={range[1]} />
+        <input className={input} name={field} type="date" required defaultValue={range[i]} min={range[0]} max={range[1] || MAX_ISO_DATE} />
       </label>)}
       <button className="rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground">{t("reports.refresh")}</button>
     </form>}

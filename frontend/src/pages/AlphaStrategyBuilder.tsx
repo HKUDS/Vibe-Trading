@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
+import { MAX_ISO_DATE } from "@/lib/dateInput";
 import { useNavigate } from "react-router";
 import { ArrowRight, Loader2 } from "lucide-react";
 import { api, type AlphaPortfolio } from "@/lib/api";
@@ -56,8 +57,8 @@ export function AlphaStrategyBuilder({ ids }: { ids: string[] }) {
     <form onSubmit={submit} className="pt-4">
       <fieldset disabled={busy} className="grid grid-cols-2 gap-3 text-xs text-muted-foreground sm:grid-cols-4 lg:grid-cols-6">
         <label className="col-span-2">{t("alphaRun.symbols")}<input className={input} name="codes" required placeholder="AAPL.US, MSFT.US, NVDA.US" onChange={e => setHk(/\.HK\b/i.test(e.target.value))} /></label>
-        <label>{t("alphaRun.start")}<input className={input} name="start" type="date" required /></label>
-        <label>{t("alphaRun.end")}<input className={input} name="end" type="date" required /></label>
+        <label>{t("alphaRun.start")}<input className={input} name="start" type="date" max={MAX_ISO_DATE} required /></label>
+        <label>{t("alphaRun.end")}<input className={input} name="end" type="date" max={MAX_ISO_DATE} required /></label>
         <label>{t("alphaRun.cash")}<input className={input} name="cash" type="number" min="1" required defaultValue="100000" /></label>
         <label>{t("alphaRun.source")}<select name="source" className={input}><option value="auto">{t("alphaRun.auto")}</option><option value="paper_raw">{t("alphaRun.native")} · US / HK</option><option value="local">{t("alphaRun.local")}</option></select></label>
         <label>{t("alphaRun.method")}<select className={input} value={method} onChange={e => setMethod(e.target.value)}>

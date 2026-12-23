@@ -213,4 +213,12 @@ describe("Reports page", () => {
     expect(await screen.findByText("Memo")).toBeInTheDocument();
     expect(screen.getByRole("option", {name: "PDF"})).toBeVisible();
   });
+
+  it("bounds start and end date inputs to four-digit years even before filtering", async () => {
+    apiMock.reports.mockResolvedValue(page([row]));
+    render(<Reports />, { wrapper: MemoryRouter });
+    await screen.findByText("Old report");
+    expect(screen.getByLabelText("Start date")).toHaveAttribute("max", "9999-12-31");
+    expect(screen.getByLabelText("End date")).toHaveAttribute("max", "9999-12-31");
+  });
 });

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, type HistoryJob, type HistoryPlan, type HistorySpec, type HistoryStorage, type ScanJob, type GatewayCapabilities } from "@/lib/api";
+import { MAX_ISO_DATE } from "@/lib/dateInput";
 
 const field = "rounded-md border bg-background px-3 py-2 text-sm min-w-0";
 const button = "rounded-md border px-3 py-2 text-sm hover:bg-muted disabled:opacity-50";
@@ -87,8 +88,8 @@ export function HistoryStorageSettings() {
       </details>}
       <label className="grid gap-1 text-sm">{t("history.symbols")}<input required className={field} value={codes} onChange={e => change(setCodes, e.target.value)} /></label>
       <div className="flex flex-wrap gap-3 items-end">
-        <label className="grid gap-1 text-sm">{t("history.start")}<input required type="date" className={field} value={start} onChange={e => change(setStart, e.target.value)} /></label>
-        <label className="grid gap-1 text-sm">{t("history.end")}<input required type="date" className={field} value={end} onChange={e => change(setEnd, e.target.value)} /></label>
+        <label className="grid gap-1 text-sm">{t("history.start")}<input required type="date" max={end || MAX_ISO_DATE} className={field} value={start} onChange={e => change(setStart, e.target.value)} /></label>
+        <label className="grid gap-1 text-sm">{t("history.end")}<input required type="date" min={start || undefined} max={MAX_ISO_DATE} className={field} value={end} onChange={e => change(setEnd, e.target.value)} /></label>
         <label className="grid gap-1 text-sm">{t("history.interval")}<select className={field} value={interval} onChange={e => change(setIntervalValue, e.target.value)}>{(capabilities?.history_datasets.intervals ?? ["1m", "5m", "15m", "30m", "1H", "4H", "1D", "1W", "1M"]).map(value => <option key={value}>{value}</option>)}</select></label>
         <label className="grid gap-1 text-sm">{t("history.source")}<select className={field} value={source} onChange={e => change(setSource, e.target.value)}>
           <option value="auto">{t("history.autoSource")}</option>

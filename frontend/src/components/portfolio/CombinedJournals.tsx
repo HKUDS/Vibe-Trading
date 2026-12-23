@@ -2,6 +2,7 @@ import { AttributionError, SessionAmounts, type SessionPoint } from "./SessionAt
 import { ReturnPeriods, type ReturnPeriod } from "./ReturnPeriods";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { MAX_ISO_DATE } from "@/lib/dateInput";
 import { request, type PersonalVersion } from "@/lib/api";
 import { ContributionTable, type Contributions } from "./ContributionTable";
 import { AccountHistory } from "./AccountHistory";
@@ -156,8 +157,8 @@ export function CombinedJournals({ rows, currencies }: { rows: PersonalVersion[]
               {(currencies?.length ? currencies : ["USD"]).map(code => <option key={code}>{code}</option>)}
             </select>
           </label>
-          <label className="grid gap-1">{t("reports.startDate")}<input name="anchor" type="date" className={field} /></label>
-          <label className="grid gap-1">{t("reports.endDate")}<input name="through" type="date" className={field} /></label>
+          <label className="grid gap-1">{t("reports.startDate")}<input name="anchor" type="date" max={MAX_ISO_DATE} className={field} /></label>
+          <label className="grid gap-1">{t("reports.endDate")}<input name="through" type="date" max={MAX_ISO_DATE} className={field} /></label>
         </div>
         {template && <label className="grid gap-2">{t("portfolio.attribution.combineRates")}
           <textarea dir="ltr" name="rates" defaultValue={template} rows={6} maxLength={131072}

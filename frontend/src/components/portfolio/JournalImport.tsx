@@ -1,6 +1,7 @@
 import { userError } from "@/lib/presentation/errors";
 import { useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
+import { MAX_ISO_DATE } from "@/lib/dateInput";
 import { api, personalApi, type PersonalVersion } from "@/lib/api";
 
 const input = "mt-1 block w-full min-w-0 rounded-lg border border-border bg-background px-3 py-2";
@@ -113,7 +114,7 @@ export function JournalImport({ latest, busy, onBusy, onSaved }: {
           <input ref={file} className={input} type="file" accept=".csv,.xlsx,.xls" required />
         </label>
         <label>{t("paper.opening")}<input name="cash" className={input} type="number" min="0" step="0.01" required /></label>
-        <label>{t("paper.through")}<input name="through" className={input} type="date" required /></label>
+        <label>{t("paper.through")}<input name="through" className={input} type="date" max={MAX_ISO_DATE} required /></label>
       </div>
       <div className="flex flex-wrap gap-2">
         {(Object.keys(groups) as Group[]).map(group => <button type="button" key={group}
@@ -128,6 +129,7 @@ export function JournalImport({ latest, busy, onBusy, onSaved }: {
           {t(`paper.${key}` as const)}
           <input required name={id + key} className={input}
             type={key === "date" ? "date" : key === "symbol" ? "text" : "number"}
+            max={key === "date" ? MAX_ISO_DATE : undefined}
             min={key === "cost" ? "0.0001" : key === "quantity" && group !== "transfers" ? "1" : undefined}
             step={key === "cash" ? "0.01" : key === "cost" ? "0.0001" : undefined} />
         </label>)}
