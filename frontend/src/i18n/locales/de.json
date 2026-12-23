@@ -2626,7 +2626,7 @@
     },
     "scenario": {
       "title": "Spot x IV-Szenariomatrix",
-      "spotAxis": "Spot bei Verfall",
+      "spotAxis": "Szenario-Kassakurs",
       "ivAxis": "Implizite Volatilität",
       "pnl": "P&L",
       "noData": "Keine Szenariomatrix zurückgegeben."

@@ -2626,7 +2626,7 @@
     },
     "scenario": {
       "title": "Matriz de escenarios spot × IV",
-      "spotAxis": "Spot a vencimiento",
+      "spotAxis": "Precio al contado del escenario",
       "ivAxis": "Volatilidad implícita",
       "pnl": "P&G",
       "noData": "No se devolvió la cuadrícula de escenarios."

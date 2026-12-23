@@ -2626,7 +2626,7 @@
     },
     "scenario": {
       "title": "Matriks Skenario Spot x IV",
-      "spotAxis": "Spot saat kedaluwarsa",
+      "spotAxis": "Harga spot skenario",
       "ivAxis": "Volatilitas tersirat",
       "pnl": "P&L",
       "noData": "Tidak ada grid skenario yang dikembalikan."

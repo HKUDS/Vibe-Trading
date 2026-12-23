@@ -2626,7 +2626,7 @@
     },
     "scenario": {
       "title": "Matriz de cenário Spot x IV",
-      "spotAxis": "Preço à vista no vencimento",
+      "spotAxis": "Preço à vista no cenário",
       "ivAxis": "Volatilidade implícita",
       "pnl": "Lucro e prejuízo",
       "noData": "Nenhuma grade de cenário foi retornada."

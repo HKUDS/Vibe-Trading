@@ -2620,7 +2620,7 @@
     },
     "scenario": {
       "title": "标的价 × 隐含波动率情景矩阵",
-      "spotAxis": "到期标的价",
+      "spotAxis": "情景标的价",
       "ivAxis": "隐含波动率",
       "pnl": "损益",
       "noData": "未返回情景矩阵数据。"

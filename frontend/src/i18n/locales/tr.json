@@ -2588,7 +2588,7 @@
     },
     "scenario": {
       "title": "Spot × zımni oynaklık senaryo matrisi",
-      "spotAxis": "Vade sonu spot fiyatı",
+      "spotAxis": "Senaryo spot fiyatı",
       "ivAxis": "Zımni oynaklık",
       "pnl": "Kâr/zarar",
       "noData": "Senaryo tablosu döndürülmedi."
