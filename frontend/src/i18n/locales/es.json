@@ -1398,6 +1398,8 @@
     }
   },
   "settings": {
+    "noMatches": "No se encontraron ajustes",
+    "findSetting": "Buscar ajuste",
     "title": "Configuración",
     "authRequired": "Autenticación requerida",
     "authDesc": "Ingresa la clave de autenticación de la API para desbloquear la configuración.",

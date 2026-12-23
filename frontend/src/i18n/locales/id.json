@@ -1398,6 +1398,8 @@
     }
   },
   "settings": {
+    "noMatches": "Tidak ada pengaturan yang cocok",
+    "findSetting": "Cari pengaturan",
     "title": "Pengaturan",
     "authRequired": "Autentikasi Diperlukan",
     "authDesc": "Masukkan API auth key untuk mengakses pengaturan.",

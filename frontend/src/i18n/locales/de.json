@@ -1398,6 +1398,8 @@
     }
   },
   "settings": {
+    "noMatches": "Keine passenden Einstellungen",
+    "findSetting": "Einstellung suchen",
     "title": "Einstellungen",
     "authRequired": "Authentifizierung erforderlich",
     "authDesc": "Geben Sie den API-Authentifizierungsschlüssel ein, um die Einstellungen freizuschalten.",

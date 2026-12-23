@@ -1360,6 +1360,8 @@
     }
   },
   "settings": {
+    "noMatches": "Eşleşen ayar bulunamadı",
+    "findSetting": "Ayar ara",
     "title": "Ayarlar",
     "authRequired": "Kimlik doğrulaması gerekli",
     "authDesc": "Ayarları açmak için API doğrulama anahtarını girin.",

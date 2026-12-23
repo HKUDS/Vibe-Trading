@@ -1392,6 +1392,8 @@
     }
   },
   "settings": {
+    "noMatches": "일치하는 설정이 없습니다",
+    "findSetting": "설정 검색",
     "title": "설정",
     "authRequired": "인증 필요",
     "authDesc": "설정 잠금을 해제하려면 API 인증 키를 입력하세요.",

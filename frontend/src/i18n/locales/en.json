@@ -1398,6 +1398,8 @@
     }
   },
   "settings": {
+    "noMatches": "No matching settings",
+    "findSetting": "Find a setting",
     "title": "Settings",
     "authRequired": "Authentication Required",
     "authDesc": "Enter the API auth key to unlock settings.",

@@ -1392,6 +1392,8 @@
     }
   },
   "settings": {
+    "noMatches": "没有匹配的设置",
+    "findSetting": "查找设置",
     "title": "设置",
     "authRequired": "需要认证",
     "authDesc": "请输入 API 认证密钥以解锁设置。",

@@ -1392,6 +1392,8 @@
     }
   },
   "settings": {
+    "noMatches": "一致する設定がありません",
+    "findSetting": "設定を検索",
     "title": "設定",
     "authRequired": "認証が必要です",
     "authDesc": "設定のロックを解除するには API 認証キーを入力してください。",

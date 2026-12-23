@@ -1,3 +1,4 @@
+import { SettingsSearch } from "@/components/settings/SettingsSearch";
 import { SetupGuide } from "@/components/settings/SetupGuide";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Database, KeyRound, Loader2, RefreshCw, RotateCcw, Save, Server, SlidersHorizontal } from "lucide-react";
@@ -322,7 +323,7 @@ export function Settings() {
       </div>
       <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto]">
         <label className="grid gap-2">
-          <span className={labelClass}>{t("settings.serverApiKey")}</span>
+          <span data-setting-label className={labelClass}>{t("settings.serverApiKey")}</span>
           <input
             type="password"
             value={localApiKey}
@@ -385,10 +386,11 @@ export function Settings() {
     : t("settings.keepCurrentToken");
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6 p-6">
+    <div data-settings className="mx-auto max-w-5xl space-y-6 p-6">
       <div className="space-y-2">
         <h1 className="text-2xl font-semibold tracking-tight">{t("settings.title")}</h1>
         <p className="max-w-3xl text-sm text-muted-foreground">{t("settings.subtitle")}</p>
+        <SettingsSearch />
       </div>
 
       <SetupGuide revision={revision} />
@@ -411,7 +413,7 @@ export function Settings() {
 
           <div className="grid gap-4">
             <label className="grid gap-2">
-              <span className={labelClass}>{t("settings.provider")}</span>
+              <span data-setting-label className={labelClass}>{t("settings.provider")}</span>
               <select
                 value={form.provider}
                 onChange={(event) => onProviderChange(event.target.value)}
@@ -429,7 +431,7 @@ export function Settings() {
             </label>
 
             <label className="grid gap-2">
-              <span className={labelClass}>{t("settings.model")}</span>
+              <span data-setting-label className={labelClass}>{t("settings.model")}</span>
               <div className="flex flex-wrap gap-2">
                 <ModelPicker
                   value={form.model_name}
@@ -466,7 +468,7 @@ export function Settings() {
             </label>
 
             <label className="grid gap-2">
-              <span className={labelClass}>{t("settings.baseUrl")}</span>
+              <span data-setting-label className={labelClass}>{t("settings.baseUrl")}</span>
               <input
                 value={form.base_url}
                 onChange={(event) => {
@@ -490,7 +492,7 @@ export function Settings() {
             </label>
 
             <label className="grid gap-2">
-              <span className={labelClass}>
+              <span data-setting-label className={labelClass}>
                 {usesManagedAuth
                   ? t("settings.authentication", { defaultValue: "Authentication" })
                   : t("settings.apiKey", { defaultValue: "API key" })}
@@ -539,7 +541,7 @@ export function Settings() {
 
           <div className="grid gap-4">
             <label className="grid gap-2">
-              <span className={labelClass}>{t("settings.temperature")}</span>
+              <span data-setting-label className={labelClass}>{t("settings.temperature")}</span>
               <input
                 type="number"
                 min={0}
@@ -553,7 +555,7 @@ export function Settings() {
             </label>
 
             <label className="grid gap-2">
-              <span className={labelClass}>{t("settings.timeoutSeconds")}</span>
+              <span data-setting-label className={labelClass}>{t("settings.timeoutSeconds")}</span>
               <input
                 type="number"
                 min={1}
@@ -566,7 +568,7 @@ export function Settings() {
             </label>
 
             <label className="grid gap-2">
-              <span className={labelClass}>{t("settings.maxRetries")}</span>
+              <span data-setting-label className={labelClass}>{t("settings.maxRetries")}</span>
               <input
                 type="number"
                 min={0}
@@ -579,7 +581,7 @@ export function Settings() {
             </label>
 
             <label className="grid gap-2">
-              <span className={labelClass}>{t("settings.reasoningEffort")}</span>
+              <span data-setting-label className={labelClass}>{t("settings.reasoningEffort")}</span>
               <select
                 value={unsupportedEffort ? "" : form.reasoning_effort}
                 onChange={(event) => setForm({ ...form, reasoning_effort: event.target.value })}
@@ -657,7 +659,7 @@ export function Settings() {
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1.1fr)_minmax(280px,0.9fr)]">
           <div className="grid gap-4">
             <label className="grid gap-2">
-              <span className={labelClass}>{t("settings.tushareToken")}</span>
+              <span data-setting-label className={labelClass}>{t("settings.tushareToken")}</span>
               <div className="relative">
                 <KeyRound className="pointer-events-none absolute start-3 top-2.5 h-4 w-4 text-muted-foreground" />
                 <input
@@ -692,7 +694,7 @@ export function Settings() {
             </label>
 
             <label className="grid gap-2">
-              <span className={labelClass}>{t("settings.gildataToken")}</span>
+              <span data-setting-label className={labelClass}>{t("settings.gildataToken")}</span>
               <div className="relative">
                 <KeyRound className="pointer-events-none absolute start-3 top-2.5 h-4 w-4 text-muted-foreground" />
                 <input
