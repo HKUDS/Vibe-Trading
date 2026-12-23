@@ -81,6 +81,10 @@
 </p>
 
 ## 📰 News
+- **2026-12-24** 📊 **Compare two strategies over the same dates.** Move the start and end sliders below the equity chart to see how much each strategy gained or lost between two observations they share. The gap is shown in percentage points. The chart keeps both trading calendars, and the full-run metrics stay unchanged.
+  - **Explore correlations.** Start with the pair with the strongest positive or negative relationship, then select an asset to rank its peers. Dashed lines indicate negative correlations. A dash in place of a value means the estimate is unavailable.
+  - **Find settings and files.** Search section headings and model field labels to jump to a setting. Queued messages show attachment names, and report exports include the version and up to three available ticker symbols.
+
 - **2026-12-23** 🔎 **Find a previous answer even if you forgot the chat title.** Search message text from the sidebar or press Ctrl+K (⌘K on Mac). In a long chat, open **Jump to a question** beside the model picker, type a keyword and press Enter to go to the most recent matching question.
   - **Daily prices in chat.** When a lookup returns a complete, verified daily series, the chart shows the source, dates and first and last closing prices. It leaves out warm-up data and prices after the requested end date.
   - **Backtests and reports.** Follow how many symbols have data and see when the engine switches sources. Reports distinguish the input range, evaluation window and actual equity curve dates, so you can check when performance measurement began. Preview the selected Markdown version in place or open its PDF in a new tab.
@@ -91,10 +95,10 @@
   - **Research workspace.** New illustrations mark empty views in Reports, Compare, Portfolio and Scheduled Research. If you cancel while the model is starting, you can ask another question in the same chat immediately.
   - **Error messages and trading safeguards.** The agent masks sensitive details before saving failure reasons. In the [interactive CLI](guides/cli-and-api.md), type `yes` to confirm `/resume`. If another global trading halt takes effect while you’re deciding, your confirmation leaves it in place.
 
-- **2026-12-21** 📊 **Web UI improvements across research and trading.** Improved backtest reports, interactive charts, strategy comparisons, paper trading, portfolio management and settings. Charts preserve zoom when switching indicators, long backtests show the full equity curve period, and financial data displays with greater precision. Also fixed chat session handling, CLI error reporting and backend startup overhead.
-
 <details>
 <summary>Earlier news</summary>
+
+- **2026-12-21** 📊 **Web UI improvements across research and trading.** Improved backtest reports, interactive charts, strategy comparisons, paper trading, portfolio management and settings. Charts preserve zoom when switching indicators, long backtests show the full equity curve period, and financial data displays with greater precision. Also fixed chat session handling, CLI error reporting and backend startup overhead.
 
 - **2026-12-20** 🎨 **Web redesign — a new home page, sidebar and chat interface.** Start a research question in the centered message box, try a sample prompt, or find a past conversation in the collapsible sidebar. You can switch models mid-chat without changing your default. Direct links respect your saved language, charts update when you switch languages, and your time zone preference stays in sync across tabs. Token usage tables in backtest reports are easier to read on phones.
 

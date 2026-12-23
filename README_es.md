@@ -74,6 +74,10 @@
 </p>
 
 ## 📰 Noticias
+- **2026-12-24** 📊 **Compara dos estrategias en el mismo período.** Usa los controles bajo la curva de capital para elegir dos fechas con datos de ambas estrategias. Verás la rentabilidad de cada una y la diferencia en puntos porcentuales. El gráfico conserva ambos calendarios bursátiles y las métricas del período completo no cambian.
+  - **Explora las correlaciones.** Primero aparece el par con mayor correlación en valor absoluto. Elige un activo para ordenar los demás por la intensidad de su relación. Las líneas discontinuas indican correlación negativa y un guion en lugar de una cifra indica que no hay estimación.
+  - **Localiza ajustes y archivos.** Busca títulos de sección o nombres de campos del modelo para ir al ajuste. Los mensajes en cola muestran los nombres de los adjuntos y los archivos exportados de informes incluyen la versión y hasta tres símbolos bursátiles en el nombre.
+
 - **2026-12-23** 🔎 **Recupera un análisis aunque hayas olvidado el título del chat.** Busca en los mensajes desde la barra lateral o con Ctrl+K (⌘K en Mac). En una conversación larga, abre **Ir a una pregunta** junto al selector de modelo, escribe una palabra clave y pulsa Intro para saltar a la coincidencia más reciente.
   - **Cierres diarios en el chat.** Cuando la serie diaria está completa y verificada, el gráfico indica la fuente, las fechas y los precios de cierre inicial y final. Excluye el periodo de preparación de los indicadores y los datos posteriores a la fecha final.
   - **Backtests e informes.** Puedes ver cuántos instrumentos ya tienen datos y cuándo cambia la fuente. Los informes distinguen el periodo de entrada, el de evaluación y las fechas reales de la curva de capital. Lee la versión elegida en Markdown o abre el PDF en otra pestaña.
@@ -84,10 +88,10 @@
   - **Espacio de análisis.** Los informes, la comparación de estrategias, la cartera y los análisis programados tienen ilustraciones propias cuando aún no hay datos. Si cancelas una solicitud mientras se inicia el modelo, puedes volver a preguntar de inmediato en el mismo chat.
   - **Errores y protección de las operaciones.** El agente oculta los datos sensibles antes de guardar el motivo de un fallo. En la [CLI interactiva](guides/cli-and-api.md), escribe `yes` para confirmar `/resume`. Si se activa otra pausa global de operaciones mientras decides, esa nueva pausa sigue vigente.
 
-- **2026-12-21** 📊 **Mejoras en la interfaz web de análisis y negociación.** Mejoramos los informes de backtest, los gráficos interactivos, la comparación de estrategias, la simulación de operaciones, la gestión de carteras y la configuración. Los gráficos conservan el zoom al cambiar de indicador, la curva de capital abarca todo el período incluso en backtests largos y los datos financieros se muestran con mayor precisión. También corregimos problemas en la gestión de sesiones de chat y en los mensajes de error de la CLI, y redujimos el consumo de recursos al iniciar el backend.
-
 <details>
 <summary>Noticias anteriores</summary>
+
+- **2026-12-21** 📊 **Mejoras en la interfaz web de análisis y negociación.** Mejoramos los informes de backtest, los gráficos interactivos, la comparación de estrategias, la simulación de operaciones, la gestión de carteras y la configuración. Los gráficos conservan el zoom al cambiar de indicador, la curva de capital abarca todo el período incluso en backtests largos y los datos financieros se muestran con mayor precisión. También corregimos problemas en la gestión de sesiones de chat y en los mensajes de error de la CLI, y redujimos el consumo de recursos al iniciar el backend.
 
 - **2026-12-20** 🎨 **Rediseñamos la página de inicio, la barra lateral y el chat de la versión web.** Escribe tu pregunta en el cuadro central, elige un ejemplo o busca una conversación anterior en la barra lateral plegable. Puedes cambiar de modelo durante el chat sin modificar el predeterminado. Los enlaces respetan el idioma guardado y los gráficos se actualizan al cambiarlo. La zona horaria se sincroniza entre pestañas y las tablas de consumo de tokens de los informes de backtest se leen mejor en el móvil.
 
