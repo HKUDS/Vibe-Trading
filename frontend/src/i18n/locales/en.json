@@ -1,5 +1,7 @@
 {
   "desk": {
+    "outstanding": "Outstanding steps",
+    "attempts": "Step attempts",
     "leadRequiredProgress": "Required steps completed",
     "leadTotalTokens": "Total tokens recorded",
     "leadTokenLimit": "Token limit",

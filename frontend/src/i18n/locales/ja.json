@@ -1,5 +1,7 @@
 {
   "desk": {
+    "outstanding": "未完了のステップ",
+    "attempts": "実行回数",
     "leadRequiredProgress": "必須ステップの完了状況",
     "leadTotalTokens": "記録済みの総トークン数",
     "leadTokenLimit": "トークン上限",

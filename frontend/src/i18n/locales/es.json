@@ -1,5 +1,7 @@
 {
   "desk": {
+    "outstanding": "Pasos pendientes",
+    "attempts": "Intentos de ejecución",
     "leadRequiredProgress": "Pasos obligatorios completados",
     "leadTotalTokens": "Total de tokens registrados",
     "leadTokenLimit": "Límite de tokens",

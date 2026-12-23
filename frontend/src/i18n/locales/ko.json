@@ -1,5 +1,7 @@
 {
   "desk": {
+    "outstanding": "미완료 단계",
+    "attempts": "단계 실행 횟수",
     "leadRequiredProgress": "필수 단계 완료 현황",
     "leadTotalTokens": "기록된 총 토큰 수",
     "leadTokenLimit": "토큰 한도",

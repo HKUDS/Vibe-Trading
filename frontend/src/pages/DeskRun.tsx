@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { DeskDashboard } from "@/components/chat/DeskDashboard";
 import { DeskReport } from "@/components/desk/DeskReport";
-import { leadStatusKeys } from "@/components/desk/DeskLeadCard";
+import { leadStatusKeys, RequiredProgress } from "@/components/desk/DeskLeadCard";
 import type { DeskDebate, DeskKind, DeskLeadRun, DeskStepLabel } from "@/components/desk/types";
 import { deskButton, deskDefinitionIdClass, deskErrorKey, deskPage, deskTemplateCopy, type DeskErrorKey } from "@/components/desk/ui";
 import { deskDisplayName, deskRoleName } from "@/components/desk/labels";
@@ -271,6 +271,22 @@ function Run({ id, version }: { id: string; version?: string }) {
       {retryError && <p className="text-sm text-destructive" role="alert">{t(retryError)}</p>}
       {cancelError && <p className="text-sm text-destructive" role="alert">{t(cancelError)}</p>}
       {lead ? <>
+        <div className="space-y-2 text-sm">
+          <div className="flex flex-wrap gap-x-5 gap-y-1 tabular-nums">
+            {lead.required_progress && lead.required_progress.total > 0 && <span>{t("desk.leadRequiredProgress")}</span>}
+            <span>{t("desk.attempts")} · {format.format(lead.subtasks.length)}</span>
+            <span>{t("desk.evidence")} · {format.format(lead.evidence_ids.length)}</span>
+          </div>
+          <RequiredProgress progress={lead.required_progress} />
+          {!!lead.missing_steps?.length && <details open={lead.status !== "running" && lead.status !== "pending"}>
+            <summary className="cursor-pointer py-1">{t("desk.outstanding")} ({lead.missing_steps.length})</summary>
+            <ul className="flex flex-wrap gap-2">
+              {lead.missing_steps.map(id => <li key={id} className="break-all rounded border px-2 py-1">
+                <bdi>{stepLabels.get(id) ?? id}</bdi>
+              </li>)}
+            </ul>
+          </details>}
+        </div>
         <dl className="grid grid-cols-2 gap-x-4 gap-y-3 border-y py-3 text-sm md:grid-cols-4">
           {([
             ["desk.leadTotalTokens", lead.usage.tokens_used],

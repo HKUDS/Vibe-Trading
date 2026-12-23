@@ -1,5 +1,7 @@
 {
   "desk": {
+    "outstanding": "Langkah yang belum selesai",
+    "attempts": "Percobaan eksekusi",
     "leadRequiredProgress": "Langkah wajib yang selesai",
     "leadTotalTokens": "Total token tercatat",
     "leadTokenLimit": "Batas token",

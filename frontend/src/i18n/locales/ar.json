@@ -1,5 +1,7 @@
 {
   "desk": {
+    "outstanding": "خطوات غير مكتملة",
+    "attempts": "محاولات التنفيذ",
     "leadRequiredProgress": "اكتمال الخطوات المطلوبة",
     "leadTotalTokens": "إجمالي الرموز المسجّلة",
     "leadTokenLimit": "الحد الأقصى للرموز",

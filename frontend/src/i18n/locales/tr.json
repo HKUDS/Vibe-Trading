@@ -1,5 +1,7 @@
 {
   "desk": {
+    "outstanding": "Tamamlanmamış adımlar",
+    "attempts": "Adım denemeleri",
     "leadRequiredProgress": "Tamamlanan zorunlu adımlar",
     "leadTotalTokens": "Kaydedilen toplam belirteç",
     "leadTokenLimit": "Belirteç sınırı",

@@ -1,5 +1,7 @@
 {
   "desk": {
+    "outstanding": "گام‌های ناتمام",
+    "attempts": "تعداد تلاش‌ها",
     "leadRequiredProgress": "پیشرفت مراحل الزامی",
     "leadTotalTokens": "مجموع توکن‌های ثبت‌شده",
     "leadTokenLimit": "سقف توکن",
