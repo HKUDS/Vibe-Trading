@@ -1380,3 +1380,229 @@ def test_project_us_query_cannot_fabricate_identity_from_wrong_or_missing_hits(m
     result = json.loads(ss.SymbolSearchTool.execute.__wrapped__(ss.SymbolSearchTool(), query="AAPL.US"))
     assert result["data"]["query"] == "AAPL.US"
     assert result["data"]["candidates"] == [] and result["data"]["count"] == 0
+
+
+class TestUsdmPerpetualResolution:
+    """Issue #2661: Binance USD-M perpetual symbol resolution regressions."""
+
+    @staticmethod
+    def _perp_market(
+        symbol: str,
+        *,
+        active: bool = True,
+        swap: bool = True,
+        linear: bool = True,
+        spot: bool = False,
+    ) -> dict:
+        return {
+            symbol: {
+                "symbol": symbol,
+                "active": active,
+                "swap": swap,
+                "linear": linear,
+                "spot": spot,
+            }
+        }
+
+    @pytest.mark.parametrize(
+        ("query", "ccxt_symbol", "expected"),
+        [
+            ("BTC-USDT-PERP", "BTC/USDT:USDT", "BTC-USDT-PERP"),
+            ("1000PEPE-USDT-PERP", "1000PEPE/USDT:USDT", "1000PEPE-USDT-PERP"),
+            ("btc/usdt-perp", "BTC/USDT:USDT", "BTC-USDT-PERP"),
+        ],
+    )
+    def test_perp_resolves_via_binanceusdm_without_connector(
+        self, monkeypatch, query: str, ccxt_symbol: str, expected: str
+    ) -> None:
+        monkeypatch.setattr(
+            trading_profiles, "load_selected_profile_id", lambda: "tiger-paper-sdk"
+        )
+        monkeypatch.setattr(
+            ss, "_load_public_markets", lambda ex: self._perp_market(ccxt_symbol)
+        )
+        with patch.object(ss.eastmoney_client, "get_json") as em_call, patch.object(
+            ss.yahoo_client, "search"
+        ) as yh_call:
+            payload = json.loads(ss.SymbolSearchTool().execute(query=query, limit=5))
+        data = payload["data"]
+        assert payload["ok"] is True
+        assert [c["symbol"] for c in data["candidates"]] == [expected]
+        assert data["candidates"][0]["market"] == "crypto"
+        assert data["candidates"][0]["type"] == "perpetual"
+        assert data["candidates"][0]["exchange"] == "BINANCE"
+        assert data["candidates"][0]["source"] == "public_exchange"
+        assert data["sources"]["public_exchange"] == "ok"
+        assert data["sources"]["eastmoney"].startswith("skipped:")
+        assert data["sources"]["yahoo"].startswith("skipped:")
+        em_call.assert_not_called()
+        yh_call.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "profile_id", ["binance-live-sdk-readonly", "okx-live-sdk-readonly"]
+    )
+    def test_readonly_crypto_profile_does_not_intercept_perp_with_spot_listing(
+        self, monkeypatch, profile_id: str
+    ) -> None:
+        monkeypatch.setattr(
+            trading_profiles, "load_selected_profile_id", lambda: profile_id
+        )
+        monkeypatch.setattr(
+            ss,
+            "_load_public_markets",
+            lambda ex: self._perp_market("BTC/USDT:USDT"),
+        )
+        with patch(
+            "src.trading.evidence.public_listing",
+            side_effect=AssertionError("spot public_listing must not be called"),
+        ):
+            payload = json.loads(
+                ss.SymbolSearchTool().execute(query="BTC-USDT-PERP", limit=5)
+            )
+        data = payload["data"]
+        assert [c["symbol"] for c in data["candidates"]] == ["BTC-USDT-PERP"]
+        assert data["sources"]["public_exchange"] == "ok"
+        assert profile_id not in data["sources"]
+
+    @pytest.mark.parametrize(
+        "market_kwargs",
+        [
+            {"swap": False, "linear": True, "spot": True},
+            {"active": False, "swap": True, "linear": True, "spot": False},
+            {"active": True, "swap": True, "linear": False, "spot": False},
+            {"active": True, "swap": True, "linear": None, "spot": False},
+        ],
+    )
+    def test_invalid_market_entries_are_rejected_for_perp_query(
+        self, monkeypatch, market_kwargs: dict
+    ) -> None:
+        monkeypatch.setattr(
+            trading_profiles, "load_selected_profile_id", lambda: "tiger-paper-sdk"
+        )
+        monkeypatch.setattr(
+            ss,
+            "_load_public_markets",
+            lambda ex: self._perp_market("BTC/USDT:USDT", **market_kwargs),
+        )
+        payload = json.loads(
+            ss.SymbolSearchTool().execute(query="BTC-USDT-PERP", limit=5)
+        )
+        assert payload["data"]["candidates"] == []
+        assert payload["data"]["sources"]["public_exchange"] == "ok"
+
+    @pytest.mark.parametrize(
+        "loader_behavior",
+        [
+            lambda ex: (_ for _ in ()).throw(RuntimeError("upstream timeout")),
+            lambda ex: (_ for _ in ()).throw(ImportError("No module named 'ccxt'")),
+            lambda ex: None,
+        ],
+    )
+    def test_perp_catalog_failures_invalidate_grounding_instead_of_not_found(
+        self, monkeypatch, tmp_path, loader_behavior
+    ) -> None:
+        monkeypatch.setattr(
+            trading_profiles, "load_selected_profile_id", lambda: "tiger-paper-sdk"
+        )
+        monkeypatch.setattr(ss, "_load_public_markets", loader_behavior)
+        raw = ss.SymbolSearchTool().execute(query="BTC-USDT-PERP", limit=5)
+        data = json.loads(raw)["data"]
+        assert data["candidates"] == []
+        assert data["sources"]["public_exchange"] != "ok"
+        assert not data["sources"]["public_exchange"].startswith("skipped:")
+
+        ledger = GroundingLedger(
+            roots=FileRoots.from_config(get_env_config().api),
+            run_dir=tmp_path,
+            user_message="Check perp contract.",
+        )
+        ledger.ingest_tool_result(
+            tool_name="search_symbol",
+            arguments={"query": "BTC-USDT-PERP"},
+            result=raw,
+            call_id="failed-perp",
+            success=True,
+        )
+        assert ledger.identity_status == "invalidated"
+
+    def test_unlisted_perp_returns_not_found_for_grounding(
+        self, monkeypatch, tmp_path
+    ) -> None:
+        monkeypatch.setattr(
+            trading_profiles, "load_selected_profile_id", lambda: "tiger-paper-sdk"
+        )
+        monkeypatch.setattr(
+            ss, "_load_public_markets", lambda ex: self._perp_market("BTC/USDT:USDT")
+        )
+        raw = ss.SymbolSearchTool().execute(query="NOTREAL-USDT-PERP", limit=5)
+        data = json.loads(raw)["data"]
+        assert data["candidates"] == []
+        assert data["sources"]["public_exchange"] == "ok"
+        assert data["sources"]["eastmoney"].startswith("skipped:")
+        assert data["sources"]["yahoo"].startswith("skipped:")
+
+        ledger = GroundingLedger(
+            roots=FileRoots.from_config(get_env_config().api),
+            run_dir=tmp_path,
+            user_message="Check unlisted contract.",
+        )
+        ledger.ingest_tool_result(
+            tool_name="search_symbol",
+            arguments={"query": "NOTREAL-USDT-PERP"},
+            result=raw,
+            call_id="unlisted-perp",
+            success=True,
+        )
+        assert ledger.identity_status == "not_found"
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            "BTC-USDC-PERP",
+            "BTC-USDT-SWAP",
+            "BTCUSDT-PERP",
+            "BTC/USDT:USDT",
+            "BTC-USDT-PERPETUAL",
+            "000001-USDT-PERP",
+        ],
+    )
+    def test_unsupported_perp_formats_return_actionable_message(
+        self, monkeypatch, query: str
+    ) -> None:
+        monkeypatch.setattr(
+            ss,
+            "_load_public_markets",
+            lambda ex: (_ for _ in ()).throw(AssertionError("must not load markets")),
+        )
+        payload = json.loads(ss.SymbolSearchTool().execute(query=query, limit=5))
+        assert payload["ok"] is True
+        assert payload["data"]["candidates"] == []
+        assert payload["data"]["count"] == 0
+        assert payload["data"]["sources"]["public_exchange"].startswith("skipped:")
+        assert payload["data"]["sources"]["eastmoney"].startswith("skipped:")
+        assert payload["data"]["sources"]["yahoo"].startswith("skipped:")
+        assert "BASE-USDT-PERP" in payload["message"]
+
+    def test_load_public_markets_passes_proxy_config(self, monkeypatch) -> None:
+        captured: dict = {}
+
+        class FakeExchange:
+            def __init__(self, config):
+                captured["config"] = config
+
+            def load_markets(self):
+                return {"BTC/USDT:USDT": {"swap": True}}
+
+        fake_ccxt = type("FakeCCXT", (), {"binanceusdm": FakeExchange})
+        monkeypatch.setattr(
+            ss,
+            "_ccxt_proxy_config",
+            lambda: {"http": "http://127.0.0.1:7890", "https": "http://127.0.0.1:7890"},
+        )
+        with patch.dict("sys.modules", {"ccxt": fake_ccxt}):
+            markets = ss._load_public_markets("binanceusdm")
+        assert "BTC/USDT:USDT" in markets
+        assert captured["config"]["proxies"] == {
+            "http": "http://127.0.0.1:7890",
+            "https": "http://127.0.0.1:7890",
+        }

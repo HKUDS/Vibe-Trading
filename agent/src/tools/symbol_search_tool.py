@@ -32,6 +32,7 @@ from functools import partial
 from typing import Any, Dict, List, Optional
 
 from backtest.loaders import eastmoney_client, sec_edgar_client, yahoo_client
+from backtest.loaders._proxy import proxy_config as _ccxt_proxy_config
 from src.tools._result_paging import clamp_limit
 from src.tools.tool_errors import tool_error as _error
 from src.data_gateway.reads import public_data_read
@@ -135,6 +136,18 @@ def _metal_or_fx_legs(value: str) -> tuple[str, str] | None:
 
 _CRYPTO_PAIR_RE = re.compile(
     rf"^([A-Z0-9]{{2,15}})[-/]({'|'.join(_CRYPTO_QUOTE_ASSETS)})$",
+    re.IGNORECASE,
+)
+_CRYPTO_PERP_RE = re.compile(
+    r"^(?=[A-Z0-9]*[A-Z])([A-Z0-9]{2,15})[-/](USDT)-PERP$",
+    re.IGNORECASE,
+)
+_UNSUPPORTED_PERP_RE = re.compile(
+    r"^(?:"
+    r"[A-Z0-9]+[-/][A-Z0-9]+[-/](?:PERP(?:ETUAL|S)?|SWAPS?)"
+    r"|[A-Z0-9]+(?:USDT|USDC|USD|BUSD|TUSD)-(?:PERP(?:ETUAL|S)?|SWAPS?)"
+    r"|[A-Z0-9]+[-/][A-Z0-9]+:[A-Z0-9]+"
+    r")$",
     re.IGNORECASE,
 )
 
@@ -311,6 +324,40 @@ class SymbolSearchTool(BaseTool):
         sources: Dict[str, str] = {}
 
         crypto_pair = _canonical_crypto_pair(query)
+        crypto_perp = _canonical_crypto_perpetual(query)
+        if _is_unsupported_crypto_perp(query):
+            return json.dumps(
+                {
+                    "ok": True,
+                    "market": "multi",
+                    "source": "symbol_search",
+                    "data": {
+                        "query": query,
+                        "count": 0,
+                        "candidates": [],
+                        "sources": {
+                            "public_exchange": (
+                                f"{_SKIPPED}unsupported perpetual format; "
+                                "use BASE-USDT-PERP (e.g. BTC-USDT-PERP)"
+                            ),
+                            "eastmoney": (
+                                f"{_SKIPPED}eastmoney has no crypto perpetual coverage"
+                            ),
+                            "yahoo": (
+                                f"{_SKIPPED}yahoo has no crypto perpetual coverage"
+                            ),
+                        },
+                    },
+                    "message": (
+                        f"Unsupported perpetual symbol '{query}'. "
+                        "Supported Binance USD-M perpetual symbols use BASE-USDT-PERP "
+                        "with a 2-15 character alphanumeric base containing at least "
+                        "one letter (for example, BTC-USDT-PERP or 1000PEPE-USDT-PERP)."
+                    ),
+                },
+                ensure_ascii=False,
+            )
+
         connector_hits, connector_source, connector_status = (
             _search_selected_connector(query, limit)
         )
@@ -328,83 +375,101 @@ class SymbolSearchTool(BaseTool):
                 "data": {"query": query, "count": len(connector_hits[:limit]),
                          "candidates": connector_hits[:limit], "sources": sources},
             }, ensure_ascii=False)
-        if crypto_pair is not None and not connector_hits:
-            # Resolving a pair must not require a broker account. The venue
-            # catalogs are public, unauthenticated REST — the same connectivity
-            # `orderbook_depth` already uses to serve these very pairs — so a
-            # user with no Binance connection still gets an identity instead of
-            # nothing (or, before #1234, a near-string Yahoo asset).
-            public_hits, public_source, public_status = _search_public_exchanges(
-                crypto_pair
+        if crypto_perp is not None:
+            public_hits, public_source, public_status = _search_public_perpetuals(
+                crypto_perp
             )
             if public_source is not None:
                 sources[public_source] = public_status or "ok"
                 candidates.extend(public_hits)
-
-        em_query = provider_query.replace("-", "_") if explicit_us else provider_query
-        em_hits, sources["eastmoney"] = _search_eastmoney(em_query)
-        candidates.extend(em_hits)
-
-        # An explicit FX pair searches Yahoo by its canonical ``XXXYYY=X``
-        # spelling — exact-symbol search is far more reliable than free text —
-        # and always yields a deterministic candidate, so a throttled/outage
-        # Yahoo (the earlier "GBP/USD -> 0 candidates" failure) never turns a
-        # canonical pair into nothing.
-        fx_pair = _canonical_fx_pair(query)
-        yh_hits, sources["yahoo"] = _search_yahoo(fx_pair or provider_query)
-        candidates.extend(yh_hits)
-        if fx_pair is not None:
-            pair_no_x = fx_pair[:-2]
-            candidates.append(
-                {
-                    "symbol": fx_pair,
-                    "name": f"{pair_no_x[:3]}/{pair_no_x[3:]}",
-                    "market": "fx",
-                    "type": "currency",
-                    "exchange": "CCY",
-                    "source": "fx_normalizer",
-                }
+            sources["eastmoney"] = (
+                f"{_SKIPPED}eastmoney has no crypto perpetual coverage"
             )
-            sources["fx_normalizer"] = "ok"
+            sources["yahoo"] = f"{_SKIPPED}yahoo has no crypto perpetual coverage"
+            candidates = [
+                candidate
+                for candidate in candidates
+                if _canonical_crypto_perpetual(str(candidate.get("symbol") or ""))
+                == crypto_perp
+            ]
+        else:
+            if crypto_pair is not None and not connector_hits:
+                # Resolving a pair must not require a broker account. The venue
+                # catalogs are public, unauthenticated REST — the same connectivity
+                # `orderbook_depth` already uses to serve these very pairs — so a
+                # user with no Binance connection still gets an identity instead of
+                # nothing (or, before #1234, a near-string Yahoo asset).
+                public_hits, public_source, public_status = _search_public_exchanges(
+                    crypto_pair
+                )
+                if public_source is not None:
+                    sources[public_source] = public_status or "ok"
+                    candidates.extend(public_hits)
 
-        if crypto_pair is not None:
-            # A pair query is an exact instrument assertion. Near-string Yahoo
-            # hits such as AETHUSDT-USD are different assets and must not enter
-            # the identity ledger as rival candidates (#1234).
-            candidates = [
-                candidate
-                for candidate in candidates
-                if _canonical_crypto_pair(str(candidate.get("symbol") or ""))
-                == crypto_pair
-            ]
-        elif _metal_or_fx_legs(query) is not None:
-            # A spot metal / FX pair query (``XAUUSD``, ``XAU/USD``,
-            # ``XAUUSD=X``) is an exact instrument assertion, exactly like the
-            # crypto-pair branch above. Yahoo answers such a query by
-            # free-text similarity, and its top hit for spot gold is a Swedish
-            # Bitcoin ETP (``VALOUR-BTC-0-SEK.ST``) or an Aave token
-            # (``AETHUSDT-USD``) — a wrong instrument that then locks the run's
-            # identity. Keep only candidates naming the same two legs; an
-            # empty candidate list leaves the identity unresolved, which is
-            # the safe failure.
-            query_legs = _metal_or_fx_legs(query)
-            candidates = [
-                candidate
-                for candidate in candidates
-                if _metal_or_fx_legs(str(candidate.get("symbol") or "")) == query_legs
-            ]
-        elif query.strip().upper().endswith("=F"):
-            # Yahoo's continuous-front-month futures notation is likewise an
-            # exact assertion: ``GC=F`` is gold futures, and a near-string hit
-            # is a different contract.
-            candidates = [
-                candidate
-                for candidate in candidates
-                if str(candidate.get("symbol") or "").strip().upper()
-                == query.strip().upper()
-            ]
+            em_query = provider_query.replace("-", "_") if explicit_us else provider_query
+            em_hits, sources["eastmoney"] = _search_eastmoney(em_query)
+            candidates.extend(em_hits)
 
-        if (crypto_pair is None and _metal_or_fx_legs(query) is None
+            # An explicit FX pair searches Yahoo by its canonical ``XXXYYY=X``
+            # spelling — exact-symbol search is far more reliable than free text —
+            # and always yields a deterministic candidate, so a throttled/outage
+            # Yahoo (the earlier "GBP/USD -> 0 candidates" failure) never turns a
+            # canonical pair into nothing.
+            fx_pair = _canonical_fx_pair(query)
+            yh_hits, sources["yahoo"] = _search_yahoo(fx_pair or provider_query)
+            candidates.extend(yh_hits)
+            if fx_pair is not None:
+                pair_no_x = fx_pair[:-2]
+                candidates.append(
+                    {
+                        "symbol": fx_pair,
+                        "name": f"{pair_no_x[:3]}/{pair_no_x[3:]}",
+                        "market": "fx",
+                        "type": "currency",
+                        "exchange": "CCY",
+                        "source": "fx_normalizer",
+                    }
+                )
+                sources["fx_normalizer"] = "ok"
+
+            if crypto_pair is not None:
+                # A pair query is an exact instrument assertion. Near-string Yahoo
+                # hits such as AETHUSDT-USD are different assets and must not enter
+                # the identity ledger as rival candidates (#1234).
+                candidates = [
+                    candidate
+                    for candidate in candidates
+                    if _canonical_crypto_pair(str(candidate.get("symbol") or ""))
+                    == crypto_pair
+                ]
+            elif _metal_or_fx_legs(query) is not None:
+                # A spot metal / FX pair query (``XAUUSD``, ``XAU/USD``,
+                # ``XAUUSD=X``) is an exact instrument assertion, exactly like the
+                # crypto-pair branch above. Yahoo answers such a query by
+                # free-text similarity, and its top hit for spot gold is a Swedish
+                # Bitcoin ETP (``VALOUR-BTC-0-SEK.ST``) or an Aave token
+                # (``AETHUSDT-USD``) — a wrong instrument that then locks the run's
+                # identity. Keep only candidates naming the same two legs; an
+                # empty candidate list leaves the identity unresolved, which is
+                # the safe failure.
+                query_legs = _metal_or_fx_legs(query)
+                candidates = [
+                    candidate
+                    for candidate in candidates
+                    if _metal_or_fx_legs(str(candidate.get("symbol") or "")) == query_legs
+                ]
+            elif query.strip().upper().endswith("=F"):
+                # Yahoo's continuous-front-month futures notation is likewise an
+                # exact assertion: ``GC=F`` is gold futures, and a near-string hit
+                # is a different contract.
+                candidates = [
+                    candidate
+                    for candidate in candidates
+                    if str(candidate.get("symbol") or "").strip().upper()
+                    == query.strip().upper()
+                ]
+
+        if (crypto_pair is None and crypto_perp is None and _metal_or_fx_legs(query) is None
                 and not query.strip().upper().endswith("=F")
                 and not query.startswith("^") and not _is_canadian_symbol(query)):
             from src.tools.gildata_identity import search_candidates
@@ -520,9 +585,45 @@ def _canonical_crypto_pair(value: str) -> str | None:
     return None
 
 
+def _canonical_crypto_perpetual(value: str) -> str | None:
+    """Return a supported USD-M perpetual symbol in ``BASE-USDT-PERP`` form.
+
+    Args:
+        value: Raw query string or candidate symbol.
+
+    Returns:
+        Canonical ``BASE-USDT-PERP`` spelling when supported, otherwise ``None``.
+    """
+    clean = str(value or "").strip().upper()
+    matched = _CRYPTO_PERP_RE.fullmatch(clean)
+    if matched is None:
+        return None
+    base, quote = matched.group(1), matched.group(2)
+    return f"{base}-{quote}-PERP"
+
+
+def _is_unsupported_crypto_perp(value: str) -> bool:
+    """Whether *value* looks like an unsupported perpetual or swap contract.
+
+    Args:
+        value: Raw query string.
+
+    Returns:
+        ``True`` when *value* uses a perpetual/swap suffix that is not a
+        supported ``BASE-USDT-PERP`` contract.
+    """
+    clean = str(value or "").strip().upper()
+    return (
+        _canonical_crypto_perpetual(clean) is None
+        and _UNSUPPORTED_PERP_RE.fullmatch(clean) is not None
+    )
+
+
 #: Public, no-auth venue catalogs consulted for an explicit pair, in order.
 #: Same venues and same ccxt connectivity as ``orderbook_depth``.
 _PUBLIC_CRYPTO_EXCHANGES = ("binance", "okx")
+#: Public, no-auth venue catalogs consulted for an explicit USD-M perpetual.
+_PUBLIC_PERP_EXCHANGES = ("binanceusdm",)
 
 
 def _load_public_markets(exchange_id: str) -> Dict[str, Any]:
@@ -533,18 +634,85 @@ def _load_public_markets(exchange_id: str) -> Dict[str, Any]:
     ``orderbook_depth_tool._fetch_raw_book``.
 
     Args:
-        exchange_id: A ccxt exchange id, ``"binance"`` or ``"okx"``.
+        exchange_id: A ccxt exchange id, e.g. ``"binance"``, ``"okx"``, or
+            ``"binanceusdm"``.
 
     Returns:
-        ccxt's unified markets mapping, keyed by ``BASE/QUOTE``.
+        ccxt's unified markets mapping, keyed by exchange market symbol.
 
     Raises:
         Exception: Whatever ccxt raises for a network or venue error.
     """
     import ccxt
 
-    exchange = getattr(ccxt, exchange_id)({"enableRateLimit": True, "timeout": 10_000})
+    config: Dict[str, Any] = {"enableRateLimit": True, "timeout": 10_000}
+    proxies = _ccxt_proxy_config()
+    if proxies:
+        config["proxies"] = proxies
+    exchange = getattr(ccxt, exchange_id)(config)
     return exchange.load_markets()
+
+
+def _search_public_perpetuals(
+    crypto_perp: str,
+) -> tuple[List[Dict[str, Any]], str | None, str | None]:
+    """Resolve an exact ``BASE-USDT-PERP`` against public USD-M catalogs.
+
+    Args:
+        crypto_perp: Canonical ``BASE-USDT-PERP`` spelling.
+
+    Returns:
+        ``(candidates, source, status)``; ``source`` is ``None`` only when
+        ccxt itself is unavailable. An unlisted contract returns ``([],
+        "public_exchange", "ok")`` so ``IdentityLedger`` classifies it as
+        ``"not_found"``.
+    """
+    base = crypto_perp[: -len("-USDT-PERP")]
+    ccxt_symbol = f"{base}/USDT:USDT"
+    failures: List[str] = []
+    for exchange_id in _PUBLIC_PERP_EXCHANGES:
+        try:
+            markets = _load_public_markets(exchange_id)
+        except ImportError:
+            return [], "public_exchange", "ccxt is not installed"
+        except Exception as exc:  # noqa: BLE001 — one venue is non-fatal
+            logger.debug(
+                "public %s perpetual catalog failed for %r: %s",
+                exchange_id,
+                crypto_perp,
+                exc,
+            )
+            failures.append(f"{exchange_id}: {exc}")
+            continue
+        if not isinstance(markets, dict):
+            failures.append(f"{exchange_id}: invalid market catalog response")
+            continue
+        market = markets.get(ccxt_symbol)
+        if (
+            not isinstance(market, dict)
+            or market.get("active") is False
+            or market.get("swap") is not True
+            or market.get("linear") is not True
+            or market.get("spot") is True
+        ):
+            continue
+        return (
+            [
+                {
+                    "symbol": crypto_perp,
+                    "name": None,
+                    "market": "crypto",
+                    "type": "perpetual",
+                    "exchange": "BINANCE",
+                    "source": "public_exchange",
+                }
+            ],
+            "public_exchange",
+            "ok",
+        )
+    if failures:
+        return [], "public_exchange", "; ".join(failures)
+    return [], "public_exchange", "ok"
 
 
 def _search_public_exchanges(
@@ -600,6 +768,8 @@ def _search_selected_connector(
     limit: int,
 ) -> tuple[List[Dict[str, Any]], str | None, str | None]:
     """Resolve an explicit instrument against the selected connector, if supported."""
+    if _canonical_crypto_perpetual(query) is not None or _is_unsupported_crypto_perp(query):
+        return [], None, None
     crypto_pair = _canonical_crypto_pair(query)
     mt5_pair = _metal_or_fx_legs(query)
     # Lazy imports keep the generic symbol tool usable when optional connector
@@ -761,6 +931,8 @@ def _search_eastmoney(query: str) -> tuple[List[Dict[str, Any]], str]:
         ``(candidates, status)`` where ``status`` is ``"ok"`` on success or a
         short error string when the source failed (candidates is then empty).
     """
+    if _canonical_crypto_perpetual(query) is not None:
+        return [], f"{_SKIPPED}eastmoney has no crypto perpetual coverage"
     if _canonical_crypto_pair(query) is not None:
         return [], f"{_SKIPPED}eastmoney has no crypto exchange-pair coverage"
     if _is_canadian_symbol(query):
@@ -883,6 +1055,8 @@ def _search_yahoo(query: str) -> tuple[List[Dict[str, Any]], str]:
         or a short error string when the source failed (candidates is then
         empty).
     """
+    if _canonical_crypto_perpetual(query) is not None:
+        return [], f"{_SKIPPED}yahoo has no crypto perpetual coverage"
     if not query.isascii():
         # Yahoo's search endpoint answers any non-ASCII query with HTTP 400
         # (verified against both query1 and query2 hosts), so calling it spends

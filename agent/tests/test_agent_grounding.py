@@ -3534,3 +3534,192 @@ def test_a_currency_written_the_usual_way_counts_as_named(
     result = _declared_currency_ledger(tmp_path, symbol, None).validate_final_answer(answer)
 
     assert result.valid is True, result.issues
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Analyze BTC-USDT-PERP funding and trend.", {"BTC-USDT-PERP"}),
+        ("Check 1000PEPE-USDT-PERP momentum.", {"1000PEPE-USDT-PERP"}),
+        ("Check btc/usdt-perp on Binance.", {"BTC-USDT-PERP"}),
+        (
+            "Compare BTC-USDT spot with BTC-USDT-PERP perp.",
+            {"BTC-USDT", "BTC-USDT-PERP"},
+        ),
+        ("Check BTC-USDC-PERP.", set()),
+        ("Check BTC-USD-PERP.", set()),
+        ("Check BTC-USDT-SWAP.", set()),
+        ("Check 000001-USDT-PERP.", set()),
+        ("Check BTC-USDT-PERP-2025.", set()),
+        ("Check BTC-USDT-PERP_1.", set()),
+        ("Check BTC-USDT-PERPETUAL.", set()),
+        ("Check BTC-USDT-PERPS and BTC-USDT-SWAPS.", set()),
+        ("Check BTC-USDT-QUARTERLY and BTC-USDT-250328.", set()),
+        ("Check BTCUSDT-PERP.", set()),
+        ("Check BTC-USDT:USDT and BTC/USDT:USDT.", set()),
+        ("Check BTC/USDT/PERP.", set()),
+        ("Check XAU-USD-PERP and USDT-PERP and A-USDT-PERP.", set()),
+        ("BTC-USDT: check price", {"BTC-USDT"}),
+        ("Compare BTC-USDT/ETH-USDT", {"BTC-USDT", "ETH-USDT"}),
+    ],
+)
+def test_scan_symbols_handles_usdm_perpetuals_without_truncation(
+    text: str, expected: set[str]
+) -> None:
+    """Issue #2661: USD-M perpetuals stay distinct and unsupported suffixes never truncate."""
+    assert _scan_symbols(text) == expected
+
+
+def test_usdm_perpetual_identity_metadata() -> None:
+    """USD-M perpetuals infer USDT currency, perpetual type, and crypto venue."""
+    assert _infer_currency("BTC-USDT-PERP") == "USDT"
+    assert _infer_instrument_type("BTC-USDT-PERP") == "perpetual"
+    assert _infer_instrument_type("BTC-USDT-PERP", "cryptocurrency") == "perpetual"
+    assert _infer_instrument_type("BTC-USDT-PERP", "swap") == "perpetual"
+    assert _infer_instrument_type("BTC-USDT-PERP", "perp") == "perpetual"
+    assert _infer_venue("BTC-USDT-PERP") == "crypto"
+
+
+def test_usdm_perpetual_authorization_does_not_cross_with_spot(tmp_path: Path) -> None:
+    """Spot and USD-M perpetual locks must never authorize each other."""
+    perp_ledger = GroundingLedger(
+        roots=FileRoots.from_config(get_env_config().api),
+        run_dir=tmp_path / "perp",
+        user_message="Fetch Binance BTC-USDT-PERP history.",
+    )
+    assert perp_ledger.authorized_symbols == {"BTC-USDT-PERP"}
+    assert perp_ledger.authorize_tool_call(
+        "history_data",
+        {"codes": ["BTC-USDT-PERP"]},
+        batch_authorized_symbols=perp_ledger.authorized_symbols,
+        batch_identity_status=perp_ledger.identity_status,
+        call_id="perp-ok",
+    ).allowed is True
+    spot_denied = perp_ledger.authorize_tool_call(
+        "history_data",
+        {"codes": ["BTC-USDT"]},
+        batch_authorized_symbols=perp_ledger.authorized_symbols,
+        batch_identity_status=perp_ledger.identity_status,
+        call_id="spot-denied",
+    )
+    assert spot_denied.allowed is False
+    assert spot_denied.error_code == "identity_mismatch"
+
+    spot_ledger = GroundingLedger(
+        roots=FileRoots.from_config(get_env_config().api),
+        run_dir=tmp_path / "spot",
+        user_message="Fetch BTC-USDT spot history.",
+    )
+    assert spot_ledger.authorized_symbols == {"BTC-USDT"}
+    perp_denied = spot_ledger.authorize_tool_call(
+        "history_data",
+        {"codes": ["BTC-USDT-PERP"]},
+        batch_authorized_symbols=spot_ledger.authorized_symbols,
+        batch_identity_status=spot_ledger.identity_status,
+        call_id="perp-denied",
+    )
+    assert perp_denied.allowed is False
+    assert perp_denied.error_code == "identity_mismatch"
+
+
+def test_usdm_perpetual_ingest_locks_perp_and_rejects_spot_candidate(
+    tmp_path: Path,
+) -> None:
+    """Resolver returning a perpetual locks it; returning spot conflicts."""
+    ledger = GroundingLedger(
+        roots=FileRoots.from_config(get_env_config().api),
+        run_dir=tmp_path / "ok",
+        user_message="Analyze the contract I want.",
+    )
+    ledger.ingest_tool_result(
+        tool_name="search_symbol",
+        arguments={"query": "BTC-USDT-PERP"},
+        result=json.dumps(
+            {
+                "ok": True,
+                "source": "symbol_search",
+                "data": {
+                    "query": "BTC-USDT-PERP",
+                    "count": 1,
+                    "sources": {"public_exchange": "ok"},
+                    "candidates": [
+                        {
+                            "symbol": "BTC-USDT-PERP",
+                            "market": "crypto",
+                            "type": "perpetual",
+                            "exchange": "BINANCE",
+                            "source": "public_exchange",
+                        }
+                    ],
+                },
+            }
+        ),
+        call_id="resolve-perp",
+        success=True,
+    )
+    assert ledger.identity_status == "locked"
+    assert ledger.authorized_symbols == {"BTC-USDT-PERP"}
+    record = next(
+        row
+        for row in ledger.identity_summary()["records"]
+        if row["source_tool_call_id"] == "resolve-perp"
+    )
+    assert record["instrument_type"] == "perpetual"
+    assert record["currency"] == "USDT"
+
+    conflict_ledger = GroundingLedger(
+        roots=FileRoots.from_config(get_env_config().api),
+        run_dir=tmp_path / "conflict",
+        user_message="Analyze the contract I want.",
+    )
+    conflict_ledger.ingest_tool_result(
+        tool_name="search_symbol",
+        arguments={"query": "BTC-USDT-PERP"},
+        result=json.dumps(
+            {
+                "ok": True,
+                "source": "symbol_search",
+                "data": {
+                    "query": "BTC-USDT-PERP",
+                    "count": 1,
+                    "sources": {"public_exchange": "ok"},
+                    "candidates": [
+                        {
+                            "symbol": "BTC-USDT",
+                            "market": "crypto",
+                            "type": "cryptocurrency",
+                            "exchange": "BINANCE",
+                            "source": "public_exchange",
+                        }
+                    ],
+                },
+            }
+        ),
+        call_id="resolve-spot-wrong",
+        success=True,
+    )
+    assert conflict_ledger.identity_status == "conflicting"
+
+
+def test_reusable_resolution_does_not_cross_reuse_spot_and_perp(
+    tmp_path: Path,
+) -> None:
+    """A settled spot lock cannot answer a perpetual lookup or vice versa."""
+    spot_ledger = GroundingLedger(
+        roots=FileRoots.from_config(get_env_config().api),
+        run_dir=tmp_path / "spot",
+        user_message="Read BTC-USDT",
+    )
+    assert spot_ledger.reusable_resolution({"query": "BTC-USDT"}) is not None
+    assert spot_ledger.reusable_resolution({"query": "BTC-USDT-PERP"}) is None
+
+    perp_ledger = GroundingLedger(
+        roots=FileRoots.from_config(get_env_config().api),
+        run_dir=tmp_path / "perp",
+        user_message="Read BTC-USDT-PERP",
+    )
+    assert perp_ledger.reusable_resolution({"query": "BTC-USDT-PERP"}) is not None
+    assert perp_ledger.reusable_resolution({"query": "btc/usdt-perp"}) is None
+    assert perp_ledger.reusable_resolution({"query": "BTC-USDT"}) is None
+    assert spot_ledger.pending_resolution_query({"symbol": "BTC-USDT-PERP"}, "symbol") == "BTC-USDT-PERP"
+    assert perp_ledger.pending_resolution_query({"symbol": "BTC-USDT"}, "symbol") == "BTC-USDT"

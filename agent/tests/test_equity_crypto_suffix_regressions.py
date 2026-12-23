@@ -190,3 +190,55 @@ def test_market_data_auto_reaches_crypto_chain(symbol, monkeypatch):
     )
     assert calls == ['okx']
     assert result[symbol]
+
+
+def test_usdm_perpetual_detect_source_routes_to_binance_without_changing_spot():
+    from src.market_data import detect_source
+
+    assert detect_source("BTC-USDT-PERP") == "binance"
+    assert detect_source("1000PEPE-USDT-PERP") == "binance"
+    assert detect_source("BTC-USDT") == "okx"
+
+
+@pytest.mark.parametrize("symbol", ["BTC-USDT-PERP", "btc-usdt-perp"])
+def test_usdm_perpetual_quote_currency_validation_checks_usdt_quote(
+    symbol: str, monkeypatch
+) -> None:
+    monkeypatch.setattr(registry, "refresh_source_order_overrides", lambda: None)
+    monkeypatch.setattr(registry, "get_source_order_override", lambda market: None)
+    monkeypatch.setattr(registry, "FALLBACK_CHAINS", {"crypto": ["binance"]})
+
+    def make_resolver(quote: str):
+        def resolve(source):
+            class Loader:
+                name = source
+
+                def fetch(self, codes, *args, **kwargs):
+                    frame = _routing_frame()
+                    frame.attrs["quote_currency"] = quote
+                    return {code: frame for code in codes}
+
+            return Loader
+
+        return resolve
+
+    rejected = fetch_market_data(
+        codes=[symbol],
+        start_date="2025-01-01",
+        end_date="2025-01-02",
+        source="binance",
+        loader_resolver=make_resolver("USDC"),
+    )
+    assert symbol not in rejected
+    assert rejected["_diagnostics"][symbol]["attempts"] == [
+        {"source": "binance", "reason": "quote_currency_mismatch"}
+    ]
+
+    accepted = fetch_market_data(
+        codes=[symbol],
+        start_date="2025-01-01",
+        end_date="2025-01-02",
+        source="binance",
+        loader_resolver=make_resolver("USDT"),
+    )
+    assert symbol in accepted and len(accepted[symbol]) == 2
