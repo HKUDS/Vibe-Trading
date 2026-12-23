@@ -74,10 +74,10 @@
 </p>
 
 ## 📰 Berita
-- **2026-12-24** 📊 **Bandingkan dua strategi dalam periode yang sama.** Geser batas awal dan akhir di bawah kurva ekuitas ke dua titik waktu yang memiliki data untuk kedua strategi. Lihat imbal hasil masing-masing dan selisihnya dalam poin persentase. Grafik tetap memuat hari perdagangan kedua pasar dan metrik periode penuh tidak berubah.
-  - **Telusuri korelasi.** Pasangan dengan nilai korelasi absolut terbesar muncul lebih dulu. Pilih aset untuk mengurutkan aset lain berdasarkan kekuatan korelasinya. Garis putus-putus menunjukkan korelasi negatif, sedangkan tanda pisah di kolom nilai berarti estimasi tidak tersedia.
-  - **Temukan pengaturan dan berkas.** Cari judul bagian atau nama kolom model untuk langsung membuka pengaturan terkait. Pesan dalam antrean menampilkan nama lampiran. Nama berkas laporan yang diekspor menyertakan versi dan hingga tiga kode aset.
-  - **Periksa transaksi dan posisi.** Filter transaksi hasil uji balik berdasarkan alasan, kode aset, dan arah jual atau beli, lalu ekspor semua hasil yang cocok. Cari posisi hanya-baca berdasarkan nama akun atau mata uang. Buka detail jurnal untuk memeriksa ID sumber dan versi lengkap meskipun awalan versinya sama.
+- **2026-12-24** 📊 **Bandingkan strategi dan harga penutupan pada tanggal yang sama.** Pilih periode di bawah kurva ekuitas untuk melihat imbal hasil tiap strategi dan selisihnya dalam poin persentase. Di obrolan, geser tanggal akhir untuk membandingkan harga penutupan harian terverifikasi dalam mata uang asal. Hanya tanggal dengan data untuk semua seri yang digunakan.
+  - **Riset dan opsi.** Telusuri pasangan dengan korelasi positif atau negatif terkuat. Desk menampilkan progres langkah wajib, jumlah percobaan, dan langkah yang belum selesai. Di lab opsi, pilih harga aset acuan dan volatilitas tersirat untuk melihat laba rugi sebelum jatuh tempo dan selisihnya dari strategi acuan.
+  - **Transaksi dan akun.** Filter transaksi uji balik menurut alasan, kode aset, dan arah jual atau beli, lalu ekspor hasilnya. Putar ulang riwayat nilai akun simulasi dan penurunan dari puncak pada kecepatan 1×, 2×, atau 4×. Cari posisi menurut akun atau mata uang dan buka detail jurnal untuk memeriksa ID sumber dan versi lengkap.
+  - **Pengaturan dan berkas.** Cari nama pengaturan untuk langsung membukanya. Pesan dalam antrean menampilkan nama lampiran. Nama berkas laporan menyertakan kode aset dan versi.
 
 - **2026-12-23** 🔎 **Temukan analisis lama meski Anda lupa judul percakapan.** Cari isi pesan lewat bilah sisi atau Ctrl+K (⌘K di Mac). Dalam percakapan panjang, buka **Lompat ke pertanyaan** di samping pemilih model, ketik kata kunci, lalu tekan Enter untuk membuka pertanyaan terbaru yang cocok.
   - **Harga penutupan harian di obrolan.** Jika data harian lengkap dan terverifikasi, grafik menampilkan sumber, tanggal, serta harga penutupan pertama dan terakhir. Data persiapan indikator dan data setelah tanggal akhir tidak disertakan.
