@@ -6,7 +6,7 @@ export function LiveObservations({ series }: { series: ObservedPrices[] }) {
   const { t, i18n } = useTranslation();
   const [inspect, setInspect] = useState(false);
   const dated = series.every(s => s.dates?.length === s.closes.length && s.dates[0] === s.start &&
-    s.dates.at(-1) === s.end && s.dates.every((day, i, dates) => (!i || day > dates[i - 1]) &&
+    s.dates[s.dates.length - 1] === s.end && s.dates.every((day, i, dates) => (!i || day > dates[i - 1]) &&
       Number.isFinite(s.closes[i]) && s.closes[i] > 0));
   const price = new Intl.NumberFormat(i18n.language, { maximumSignificantDigits: 8 });
   return <div className="border-t px-3 py-2 text-xs tabular-nums">
