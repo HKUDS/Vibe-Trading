@@ -94,6 +94,7 @@ export interface AgentMessage {
 }
 
 export interface ObservedPrices {
+  dates?: string[];
   symbol: string;
   source: string;
   currency: string | null;

@@ -182,6 +182,7 @@ def test_chart_context_excludes_warmup_from_returns_and_never_shows_future_bars(
     payload["_request_window"].update(warmup_start_date="2025-10-01")
     chart, = observed_prices(None, "session", _item(payload))
     assert chart["closes"] == [12, 13]
+    assert chart["dates"] == ["2025-10-02", "2025-10-03"]
     assert [chart["start"], chart["end"]] == ["2025-10-02", "2025-10-03"]
     assert "private" not in json.dumps(chart)
     payload["_request_window"].update(analysis_start="2025-10-01", analysis_end="2025-10-02")
