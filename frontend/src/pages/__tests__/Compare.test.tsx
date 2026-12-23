@@ -7,9 +7,13 @@ const apiMock = vi.hoisted(() => ({
   getRun: vi.fn(),
 }));
 const toastMock = vi.hoisted(() => ({ error: vi.fn() }));
+const setOption = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/api", () => ({ api: apiMock }));
 vi.mock("sonner", () => ({ toast: toastMock }));
+vi.mock("@/lib/chart-lifecycle", () => ({
+  mountChart: () => ({ chart: { setOption }, dispose: vi.fn() }),
+}));
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -32,7 +36,97 @@ describe("Compare page", () => {
     apiMock.listRuns.mockReset();
     apiMock.getRun.mockReset();
     toastMock.error.mockReset();
+    setOption.mockClear();
     apiMock.listRuns.mockResolvedValue(runs);
+  });
+
+  it("disambiguates matching option summaries without changing run IDs or unique labels", async () => {
+    const prefix = "x".repeat(40);
+    apiMock.listRuns.mockResolvedValue([
+      { ...runs[0], prompt: prefix + " A" },
+      { ...runs[1], prompt: prefix + " B" },
+      runs[2],
+    ]);
+    apiMock.getRun.mockResolvedValue({ status: "success" });
+    render(<Compare />);
+    const selectors = await screen.findAllByRole<HTMLSelectElement>("combobox");
+    await waitFor(() => expect(selectors[0]).toHaveValue("old"));
+    for (const select of selectors) {
+      expect(Array.from(select.options).slice(1).map(o => [o.value, o.text])).toEqual([
+        ["right", `[right] ${prefix}… (success)`],
+        ["old", `[old] ${prefix}… (success)`],
+        ["new", "New (success)"],
+      ]);
+    }
+  });
+
+  it("matches browser whitespace before shortening prompts and preserves the full title", async () => {
+    const prompt = "MA  \t\r\n crossover";
+    apiMock.listRuns.mockResolvedValue([
+      { ...runs[0], prompt: "MA crossover" },
+      { ...runs[1], prompt },
+    ]);
+    apiMock.getRun.mockResolvedValue({
+      status: "success", equity_curve: [{ time: "2026-01-01", equity: 100, drawdown: 0 }],
+    });
+    render(<Compare />);
+    const selectors = await screen.findAllByRole<HTMLSelectElement>("combobox");
+    await waitFor(() => expect(setOption).toHaveBeenCalled());
+    expect(selectors[0]).toHaveAttribute("title", prompt);
+    expect(selectors.map(s => s.selectedOptions[0].text)).toEqual([
+      "[old] MA crossover (success)", "[right] MA crossover (success)",
+    ]);
+    expect(setOption.mock.lastCall![0].legend.data).toEqual(["Baseline", "Compare"]);
+  });
+
+  it("reserves literal prompt labels even when two runs also share an ID suffix", async () => {
+    apiMock.listRuns.mockResolvedValue([
+      { ...runs[0], run_id: "first_2111cf", prompt: "Alpha" },
+      { ...runs[1], run_id: "other_2111cf", prompt: "Alpha" },
+      { ...runs[2], prompt: "[2111cf] Alpha" },
+      { ...runs[2], run_id: "literal", prompt: "[first_2111cf] Alpha" },
+    ]);
+    apiMock.getRun.mockResolvedValue({ status: "success" });
+    render(<Compare />);
+    const [select] = await screen.findAllByRole<HTMLSelectElement>("combobox");
+    await waitFor(() => expect(select).toHaveValue("other_2111cf"));
+    const labels = Array.from(select.options).slice(1).map(o => o.text);
+    expect(new Set(labels).size).toBe(4);
+    expect(labels.slice(2)).toEqual(["[2111cf] Alpha (success)", "[first_2111cf] Alpha (success)"]);
+  });
+
+  it("puts the distinguishing part of timestamped IDs first in narrow selectors", async () => {
+    const ids = ["20261222_095845_31_a12003", "20261222_095845_31_a12172"];
+    apiMock.listRuns.mockResolvedValue(ids.map(run_id => ({ run_id, prompt: "Alpha", status: "success" })));
+    apiMock.getRun.mockResolvedValue({ status: "success" });
+    render(<Compare />);
+    const [left, right] = await screen.findAllByRole<HTMLSelectElement>("combobox");
+    await waitFor(() => expect(left).toHaveValue(ids[1]));
+    expect(left.selectedOptions[0].text).toBe("[a12172] Alpha (success)");
+    expect(right.selectedOptions[0].text).toBe("[a12003] Alpha (success)");
+    fireEvent.click(screen.getByRole("button", { name: "Swap" }));
+    expect(left).toHaveValue(ids[0]);
+    expect(right).toHaveValue(ids[1]);
+  });
+
+  it("keeps legend and series names distinct when only the chart summaries collide", async () => {
+    const prefix = "x".repeat(20);
+    apiMock.listRuns.mockResolvedValue([
+      { ...runs[0], prompt: prefix + " A" },
+      { ...runs[1], prompt: prefix + " B" },
+      runs[2],
+    ]);
+    apiMock.getRun.mockResolvedValue({
+      status: "success", equity_curve: [{ time: "2026-01-01", equity: 100, drawdown: 0 }],
+    });
+    render(<Compare />);
+    const selectors = await screen.findAllByRole("combobox");
+    await waitFor(() => expect(setOption).toHaveBeenCalled());
+    const option = () => setOption.mock.lastCall![0];
+    expect(option().legend.data).toEqual(["Baseline", "Compare"]);
+    expect(option().series.map((s: { name: string }) => s.name)).toEqual(option().legend.data);
+    fireEvent.change(selectors[0], { target: { value: "new" } });
+    await waitFor(() => expect(option().legend.data).toEqual(["New", prefix + "…"]));
   });
 
   it.each([0, 1])("keeps side %s's newest result when an older request resolves later", async (side) => {
