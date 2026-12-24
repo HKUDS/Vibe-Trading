@@ -118,3 +118,25 @@ it("labels spot as validation-only because it does not change interpolated IV", 
   render(<VolatilitySurfaceGrid />);
   expect(screen.getByText("Validation only; spot cancels out of IV interpolation.")).toBeInTheDocument();
 });
+
+it("rotates a sparse grid without bridging a gap and marks edits to completed inputs", async () => {
+  const next = { ...response, expiries: [0.1, 0.2], points: [
+    ...response.points,
+    ...response.points.slice(0, 2).map(p => ({ ...p, time_to_expiry: 0.2 })),
+  ] };
+  vi.mocked(api.computeVolatilitySurface).mockResolvedValue(next);
+  render(<VolatilitySurfaceGrid />);
+  fireEvent.click(screen.getByRole("button", { name: "Compute surface" }));
+  const plot = await screen.findByRole("img", { name: "Implied volatility surface" });
+  expect(plot.querySelectorAll("polygon")).toHaveLength(1);
+  const cell = screen.getByRole("button", { name: /Strike 100 .*73 .*interpolated/ });
+  fireEvent.click(cell);
+  const face = plot.querySelector("polygon")!;
+  const before = face.getAttribute("points");
+  fireEvent.change(screen.getByRole("slider", { name: /View angle/ }), { target: { value: "55" } });
+  expect(face.getAttribute("points")).not.toEqual(before);
+  expect(cell).toHaveAttribute("aria-pressed", "true");
+  fireEvent.change(screen.getByLabelText("Spot"), { target: { value: "102" } });
+  expect(screen.getByRole("status")).toHaveTextContent("Showing the previous parameters");
+  expect(api.computeVolatilitySurface).toHaveBeenCalledTimes(1);
+});

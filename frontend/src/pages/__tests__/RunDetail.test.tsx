@@ -75,8 +75,35 @@ describe("RunDetail page", () => {
     expect(await screen.findByText(destination)).toBeVisible();
   });
 
+  it("retries a transient error with the original version without disclosing the diagnostic", async () => {
+    apiMock.getRun.mockRejectedValueOnce(Object.assign(new Error("/tmp/private"), { status: 503 }))
+      .mockResolvedValue({ run_id: "old", status: "success", prompt: "Recovered report" });
+    apiMock.getRunCode.mockResolvedValue({});
+    renderRunDetail("/runs/old?report_sha256=original&version=v1");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(i18n.t("compare.loadError"));
+    expect(alert).not.toHaveTextContent("/tmp/");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Recovered report")).toBeVisible();
+    expect(apiMock.getRun).toHaveBeenLastCalledWith("old", expect.objectContaining({ report_sha256: "original", version: "v1" }));
+  });
+
+  it.each(["Code", "Factor Research"])("retries only %s after a failed panel read", async tab => {
+    apiMock.getRun.mockResolvedValue({ run_id: "old", status: "success", has_factor_artifacts: true });
+    apiMock.getRunCode.mockResolvedValue({});
+    const read = tab === "Code" ? apiMock.getRunCode : apiMock.getRunFactor;
+    read.mockRejectedValueOnce(new Error("private failure")).mockResolvedValue(tab === "Code" ? {} : { exists: false });
+    renderRunDetail();
+    fireEvent.click(await screen.findByRole("tab", { name: tab }));
+    expect(await screen.findByRole("alert")).not.toHaveTextContent("private failure");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText(i18n.t(tab === "Code" ? "runDetail.noCodeFiles" : "factor.noFactorData"))).toBeVisible();
+    expect(apiMock.getRun).toHaveBeenCalledOnce();
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
   it("passes the project pin to the report and source requests and shows stale evidence", async () => {
-    apiMock.getRun.mockRejectedValue(new Error("409"));
+    apiMock.getRun.mockRejectedValue(Object.assign(new Error("409"), { status: 409 }));
     apiMock.getRunCode.mockResolvedValue({});
     renderRunDetail("/runs/old?report_sha256=original");
     expect(await screen.findByText(i18n.t("projects.changedEvidence"))).toBeInTheDocument();
@@ -395,6 +422,32 @@ describe("RunDetail page", () => {
 
     expect(timeHeader).toHaveAttribute("aria-sort", "ascending");
     expect(firstRowTime()).toBe(allTrades[0].timestamp);
+  });
+
+  it("combines reason, symbol and side without inventing missing P&L and clears empty results", async () => {
+    apiMock.getRun.mockResolvedValue({
+      status: "success", run_id: "filters", prompt: "Filtered run",
+      trade_log: [
+        { code: "AA", side: "BUY", reason: "signal", pnl: "5" },
+        { code: "BB", side: "SELL", reason: "end_of_backtest", pnl: "" },
+      ],
+    });
+    apiMock.getRunCode.mockResolvedValue({});
+    renderRunDetail("/runs/filters");
+    await screen.findByText("Filtered run");
+    fireEvent.click(screen.getByRole("tab", { name: "Trades" }));
+    expect(screen.queryByText("Total P&L")).toBeNull();
+    const reason = screen.getByRole("combobox", { name: "Reason" });
+    fireEvent.change(reason, { target: { value: "end_of_backtest" } });
+    expect(within(screen.getByRole("table")).getByText("End of backtest")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Download filtered CSV" })).toBeVisible();
+    fireEvent.change(screen.getByRole("combobox", { name: i18n.t("runDetail.symbol") }), { target: { value: "AA" } });
+    fireEvent.click(screen.getByRole("button", { name: "Buy" }));
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Download filtered CSV" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(reason).toHaveValue("");
+    expect(screen.getAllByRole("row")).toHaveLength(3);
   });
 
   it("reconciles simulated fees and exports all matching fills beyond both preview limits", async () => {

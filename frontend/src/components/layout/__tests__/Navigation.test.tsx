@@ -1,9 +1,10 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, Route, Routes } from "react-router";
 import i18n from "@/i18n";
 import { SidebarNavigation } from "../SidebarNavigation";
 import { NAVIGATION_ITEMS } from "../navigation";
 import { PageHelp } from "../PageHelp";
+import { CommandPalette } from "@/components/command/CommandPalette";
 
 beforeAll(async () => { await i18n.changeLanguage("en"); });
 function renderNavigation(path = "/", compact = false) {
@@ -65,4 +66,26 @@ it("links paper accounts and explains completed-session simulation", () => {
   fireEvent.click(screen.getByText("How to use Paper trading"));
   expect(screen.getByText(/No broker orders are sent/)).toBeVisible();
   expect(screen.getByText(/When enabled, daily settlement runs about 30 minutes after close. Only exceptions trigger AI diagnosis/)).toBeVisible();
+});
+
+it("keeps market news directly below projects without opening the feature menu", () => {
+  renderNavigation("/news");
+  const news = screen.getByRole("link", { name: "Market news" });
+  expect(news.previousElementSibling).toBe(screen.getByRole("link", { name: "Research projects" }));
+  expect(news).toHaveAttribute("aria-current", "page");
+});
+
+it("opens market news from the Chinese news keyword", async () => {
+  await i18n.changeLanguage("zh-CN");
+  try {
+    render(<MemoryRouter><Routes>
+      <Route path="/" element={<CommandPalette open onClose={() => {}}/>}/>
+      <Route path="/news" element={<h1>市场快讯</h1>}/>
+    </Routes></MemoryRouter>);
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "新闻" } });
+    expect(await screen.findByRole("option", { name: "市场快讯" })).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByRole("heading", { name: "市场快讯" })).toBeVisible();
+  } finally { await i18n.changeLanguage("en"); }
 });

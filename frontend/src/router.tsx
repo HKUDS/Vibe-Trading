@@ -3,6 +3,7 @@ import { createBrowserRouter } from "react-router";
 import { useTranslation } from "react-i18next";
 import { Layout } from "@/components/layout/Layout";
 
+const News = lazy(() => import("@/components/chat/Headlines").then(m => ({ default: m.NewsPage })));
 const Home = lazy(() => import("@/pages/Home").then((m) => ({ default: m.Home })));
 const Agent = lazy(() => import("@/pages/Agent").then((m) => ({ default: m.Agent })));
 const Desk = lazy(() => import("@/pages/Desk").then((m) => ({ default: m.Desk })));
@@ -68,6 +69,7 @@ export const router = createBrowserRouter([
     children: [
       { path: "/", element: wrap(Agent) },
       { path: "/about", element: wrap(Home) },
+      { path: "/news", element: wrap(News) },
       { path: "/agent", element: wrap(Agent) },
       { path: "/desk", element: wrap(Desk) },
       { path: "/desk/edit", element: wrap(DeskEdit) },

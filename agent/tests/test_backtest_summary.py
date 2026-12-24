@@ -554,3 +554,16 @@ def test_wake_keeps_metrics_and_fills_when_full_summary_cannot_fit(summary_run_d
     assert len(json.dumps(result)) <= TOOL_RESULT_LIMIT
     ledger.write_text("{malformed")
     assert "fill_count" not in build_backtest_summary(summary_run_dir)["execution"]
+
+
+def test_period_return_basis_requires_benchmark_and_preview(summary_run_dir):
+    card = _run_card()
+    path = summary_run_dir / "run_card.json"
+    for benchmark in (None, 0.0):
+        card["metrics"]["benchmark_return"] = benchmark
+        path.write_text(json.dumps(card))
+        summary = build_backtest_summary(summary_run_dir)
+        assert ("return_basis" in summary["execution"]) == (benchmark is not None)
+        assert summary["metrics"] == card["metrics"]
+    (summary_run_dir / "artifacts" / "equity.csv").unlink()
+    assert "return_basis" not in build_backtest_summary(summary_run_dir).get("execution", {})

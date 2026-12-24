@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { compareEquity } from "../compareEquity";
+import { compareEquity, windowChange } from "../compareEquity";
 
 const point = (time: string, equity: number | string) => ({ time, equity, drawdown: 0 });
 
@@ -20,4 +20,13 @@ it("merges equivalent instants but keeps a daily date distinct and rejects confl
   expect(leftData[dates.indexOf(utc)]).toBeNull();
   expect(rightData[dates.indexOf(utc)]).toBe(5);
   expect(leftData[dates.indexOf("2026-01-02")]).toBe(3);
+});
+
+it("keeps only unambiguous common closes and refuses an unfunded start", () => {
+  const left = [point("2026-01-01", 0), point("2026-01-02", 2), point("2026-01-02", 3), point("2026-01-03", 5)];
+  const right = [point("2026-01-01", 1), point("2026-01-02", 1), point("2026-01-03", 1), point("2026-01-04", 3)];
+  const { pairs } = compareEquity(left, right, true);
+  expect(pairs).toEqual(compareEquity(left, right, false).pairs);
+  expect(pairs.map(p => p.time)).toEqual(["2026-01-01", "2026-01-03"]);
+  expect(windowChange(pairs[0], pairs[1])).toBeNull();
 });

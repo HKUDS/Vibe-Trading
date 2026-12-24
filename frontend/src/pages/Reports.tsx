@@ -1,3 +1,5 @@
+import { deskPage } from "@/components/desk/ui";
+import { downloadBlob } from "@/lib/download";
 import { ResearchObject } from "@/components/ui/ResearchObject";
 import { formatBarTime, useBarTimeMode } from "@/lib/barTime";
 import { useReportStatus } from "@/lib/runReports";
@@ -112,8 +114,8 @@ export function Reports() {
   }, [query, statusFilter, source, startDate, endDate, sortMode, offset, invalidDates, refresh, t]);
 
   return (
-    <div className="min-h-screen min-w-0 px-4 py-6 sm:p-6 lg:p-8">
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
+    <div className="min-h-screen">
+      <div className={deskPage}>
         <section className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-3">
             <div>
@@ -290,11 +292,9 @@ function ReportRow({ run }: { run: PublishedReport }) {
     setFailed(false);
     try {
       const file = await api.reportFile(run, part);
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(file);
-      a.download = `${run.source}-${title.replace(" / ", "-")}-${part}.${extension[part]}`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      const name = [run.source, run.codes?.slice(0, 3).join("-") ?? "", run.run_id, run.variant, run.version.slice(0, 12), part]
+        .filter(Boolean).map(value => value.replace(/[^\p{L}\p{N}._-]+/gu, "_").slice(0, 48)).join("-");
+      downloadBlob(file, name + "." + extension[part], 1000);
     } catch {
       setFailed(true);
     } finally { setBusy(false); }
@@ -331,7 +331,7 @@ function ReportRow({ run }: { run: PublishedReport }) {
         </div>}
         <div className="flex flex-wrap items-center gap-3 text-xs">
           {backtest && !run.variant && success && <LinkResearch evidence={{run_id:run.run_id,report_sha256:pinned}} />}
-          {backtest && !run.variant && <Link className="inline-flex items-center gap-1 hover:underline" to="/compare"><GitCompare className="size-3.5" />{t("reports.compare")}</Link>}
+          {backtest && !run.variant && <Link className="inline-flex items-center gap-1 hover:underline" to={`/compare?${params}&baseline=${encodeURIComponent(run.run_id)}`}><GitCompare className="size-3.5" />{t("reports.compare")}</Link>}
           {href && <Link className="inline-flex items-center gap-1 font-medium text-primary hover:underline" to={href}>{t("reports.fullReport")}<ArrowRight className="size-3.5" /></Link>}
           {(part === "pdf" || part === "markdown") && <button type="button" className="underline"
             onClick={() => setPreview(part)}>{t("reports.preview")}</button>}

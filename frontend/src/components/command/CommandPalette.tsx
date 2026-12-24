@@ -40,6 +40,7 @@ function Palette({ open, onClose }: { open: boolean; onClose: () => void }) {
     ...NAVIGATION_ITEMS.map(item => ({ id: item.to, icon: item.icon, label: t(item.id === "desk" ? "desk.title" : `layout.${item.id}`), to: item.to })),
     { id: "about", icon: Info, label: t("layout.about"), to: "/about" },
   ].filter(page => page.label.toLocaleLowerCase().includes(term) ||
+    (page.to === "/news" && t("desk.modes.news").toLocaleLowerCase().includes(term)) ||
     (term.length > 1 && page.to.slice(1).includes(term)));
   const settingsTitle = t("settings.title");
   const settings = [

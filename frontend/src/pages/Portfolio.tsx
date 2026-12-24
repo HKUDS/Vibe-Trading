@@ -1,3 +1,5 @@
+import { deskPage } from "@/components/desk/ui";
+import { NoMatchingRecords } from "@/components/NoMatchingRecords";
 import { ResearchObject } from "@/components/ui/ResearchObject";
 import { downloadBlob } from "@/lib/download";
 import { JournalAttribution } from "@/components/portfolio/JournalAttribution";
@@ -366,7 +368,7 @@ export function Portfolio() {
     const needle = query.trim().toLowerCase();
     return [...(snapshot?.positions ?? [])]
       .filter((row) => sourceFilter === "all" || (row.source_id ?? row.broker) === sourceFilter)
-      .filter((row) => !needle || [row.broker, row.symbol, row.name, row.asset_type, row.market]
+      .filter((row) => !needle || [row.broker, row.source_label, row.portfolio_name, row.portfolio_id, row.symbol, row.name, row.asset_type, row.market, row.currency]
         .join(" ").toLowerCase().includes(needle))
       .sort((a, b) => (b.market_value_usd ?? 0) - (a.market_value_usd ?? 0));
   }, [snapshot, query, sourceFilter]);
@@ -456,15 +458,15 @@ export function Portfolio() {
 
   const missingSettings = !portfolioSettings && !!error;
   return (
-    <div className="min-h-screen p-4 sm:p-6 lg:p-8">
-      <div className="mx-auto flex w-full max-w-[1500px] flex-col gap-6">
+    <div className="min-h-screen">
+      <div className={deskPage}>
         <header className="flex flex-col gap-4 border-b pb-6 xl:flex-row xl:items-end xl:justify-between">
           <div>
             <div className="mb-3 inline-flex items-center gap-2 rounded-full border bg-card px-3 py-1 text-xs text-muted-foreground">
               <ShieldCheck className="h-3.5 w-3.5 text-positive" />
               {t("portfolio.page.badge")}
             </div>
-            <h1 className="text-3xl font-semibold tracking-tight">{t("portfolio.page.title")}</h1>
+            <h1 className="text-2xl font-semibold tracking-tight">{t("portfolio.page.title")}</h1>
             <p className="mt-2 text-sm text-muted-foreground">{t("portfolio.page.subtitle")}</p>
             {snapshot?.fx && referenceRate != null ? (
               <p className="mt-2 text-xs text-muted-foreground">
@@ -580,13 +582,17 @@ export function Portfolio() {
                 <div><h2 className="font-semibold">{t("portfolio.holdings.title")}</h2><p className="mt-1 text-xs text-muted-foreground">{t("portfolio.holdings.count", { count: positions.length })}</p></div>
                 <div className="relative w-full lg:w-72"><Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("portfolio.holdings.search")} aria-label={t("portfolio.holdings.search")} className="w-full rounded-md border bg-background py-2 pl-9 pr-3 text-sm" /></div>
               </div>
-              <div className="overflow-x-auto">
+              {!snapshot.positions?.length ? (
+                <p role="status" className="p-6 text-center text-sm text-muted-foreground">{t("portfolio.holdings.empty")}</p>
+              ) : !positions.length ? (
+                <NoMatchingRecords onClear={() => { setQuery(""); setSourceFilter("all"); }} />
+              ) : <div role="region" tabIndex={0} aria-label={t("portfolio.holdings.title")} className="overflow-x-auto">
                 <table className="w-full min-w-[1050px] text-sm">
                   <thead className="bg-muted/40 text-left text-xs text-muted-foreground"><tr><Th>{t("portfolio.holdings.colBroker")}</Th><Th>{t("portfolio.holdings.colSymbol")}</Th><Th>{t("portfolio.holdings.colType")}</Th><Th>{t("portfolio.holdings.colQuantity")}</Th>{showExposure && <Th>{t("portfolio.holdings.contractExposure")}</Th>}<Th>{t("portfolio.holdings.colCostPrice")}</Th><Th>{t("portfolio.holdings.colValue")}</Th><Th>{t("portfolio.holdings.colWeight")}</Th><Th>{t("portfolio.holdings.colPnl")}</Th><Th>{t("portfolio.holdings.colData")}</Th></tr></thead>
                   <tbody className="divide-y">
                     {positions.map((row, index) => {
                       const contract = row.asset_type === "contract" && ["mt5", "etoro"].includes(row.broker);
-                      const weight = snapshot.totals.usd > 0 ? row.market_value_usd / snapshot.totals.usd : 0;
+                      const weight = snapshot.totals.usd > 0 ? row.market_value_usd / snapshot.totals.usd : null;
                       const valueMain = row.priced ? money(displayValue(row.market_value_usd, row.market_value_cny, displayCurrency, snapshot.fx), displayCurrency) : "—";
                       const valueAlt = row.priced ? (displayCurrency === "USD" ? money(displayValue(row.market_value_usd, row.market_value_cny, "CNY", snapshot.fx), "CNY") : money(row.market_value_usd)) : contract ? null : t("portfolio.holdings.unpriced");
                       const pnlDisplay = displayValue(row.unrealized_pnl_usd, undefined, displayCurrency, snapshot.fx);
@@ -594,7 +600,7 @@ export function Portfolio() {
                     })}
                   </tbody>
                 </table>
-              </div>
+              </div>}
             </section>
 
             <RebalanceProposal key={snapshot.snapshot_id + displayCurrency} snapshot={snapshot} />
@@ -687,7 +693,14 @@ function AccountCard({ account, active, displayCurrency, fx, onClick, onReconnec
     ["DuplicateBrokerAccount", t("portfolio.accounts.duplicateAccount")],
     ["RobinhoodAccountMismatch", t("portfolio.accounts.accountMismatch")],
   ]).get(account.error_code ?? "") ?? account.error;
-  return <div role="button" tabIndex={0} onClick={onClick} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") onClick(); }} className={`cursor-pointer rounded-xl border bg-card p-5 transition ${active ? "border-primary ring-1 ring-primary/20" : "hover:border-primary/40"}`}>
+  return <div role="button" tabIndex={0} aria-pressed={active}
+    onClick={event => { if (!(event.target as Element).closest("details, button, a")) onClick(); }}
+    onKeyDown={event => {
+      if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
+        event.preventDefault();
+        onClick();
+      }
+    }} className={`cursor-pointer rounded-xl border bg-card p-5 transition ${active ? "border-primary ring-1 ring-primary/20" : "hover:border-primary/40"}`}>
     <div className="flex items-center justify-between gap-3">
       <div><div className="font-medium">{account.label ?? account.broker.toUpperCase()}</div><div className="mt-1 flex flex-wrap items-center gap-2 text-xs"><BrokerBadge broker={account.broker} /><span className="text-muted-foreground">{sourceLabel(account)}</span><PortfolioCompatibilityBadge compatibility={account.portfolio_compatibility} /></div></div>
       {onManage ? <AlertTriangle className="h-4 w-4 text-warning" /> : failed ? <WifiOff className="h-4 w-4 text-danger" /> : <CheckCircle2 className="h-4 w-4 text-positive" />}

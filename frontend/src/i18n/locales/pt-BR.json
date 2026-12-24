@@ -1,5 +1,7 @@
 {
   "desk": {
+    "outstanding": "Etapas pendentes",
+    "attempts": "Tentativas de execução",
     "leadRequiredProgress": "Etapas obrigatórias concluídas",
     "leadTotalTokens": "Total de tokens registrados",
     "leadTokenLimit": "Limite de tokens",
@@ -555,6 +557,7 @@
       "settings": "Configure modelos, fontes de dados e conexões de corretoras.",
       "paperTrading": "Teste operações diárias com recursos fictícios. Nenhuma ordem é enviada à corretora.",
       "projects": "Mantenha hipóteses, estratégias, fatores e notas junto com as execuções que as sustentam.",
+      "news": "Veja as notícias do mercado em ordem da mais recente para a mais antiga.",
       "researchLab": "Verifique custos, parâmetros fixados fora da amostra, fórmulas de fatores e evidências salvas."
     },
     "instructions": {
@@ -568,6 +571,7 @@
       "settings": "Configure um modelo para começar. Adicione dados ou conexões de corretoras conforme necessário; pesquisas com dados públicos de mercado não exigem conta em corretora.",
       "paperTrading": "Quando ativada, a liquidação diária ocorre cerca de 30 minutos após o fechamento. A IA só analisa falhas.",
       "projects": "Crie um projeto ou deixe o assistente de pesquisa iniciar um ao salvar uma pesquisa. Abra um projeto para adicionar ideias e notas, comparar revisões de notas e exportá-las. Vincule um projeto a um chat pela barra acima da conversa.",
+      "news": "Selecione uma manchete para ler o resumo e abra o artigo original no site do veículo.",
       "researchLab": "Verifique custos, parâmetros fixados fora da amostra, fórmulas de fatores e evidências salvas."
     }
   },
@@ -601,9 +605,11 @@
     "sessionsLoadFailed": "Não foi possível carregar as conversas.",
     "paperTrading": "Negociação simulada",
     "projects": "Projetos de pesquisa",
+    "news": "Notícias do mercado",
     "researchLab": "Laboratório de pesquisa"
   },
   "projects": {
+    "latestRun": "Última execução",
     "linkEvidence": "Vincular ao projeto",
     "unverified": "Não verificada",
     "shareWeightsError": "Não foi possível salvar com os detalhes. Verifique a regra ativa e as contas selecionadas ou desmarque a opção e tente novamente.",
@@ -1073,6 +1079,7 @@
     "error": "Confira os dados ou a conexão."
   },
   "automation": {
+    "empty": "Ainda não há acompanhamento de investimentos.",
     "title": "Automações",
     "tracking": "Acompanhamento de investimentos",
     "on": "Automático",
@@ -1100,6 +1107,14 @@
     "hint": "A pesquisa exige servidor ativo e pode gerar custos do modelo."
   },
   "scheduled": {
+    "pauseHint": "Pesquisas e envios em andamento continuarão.",
+    "schedulerPaused": "Em pausa. Tarefas atrasadas podem começar ao retomar.",
+    "resumeResearch": "Retomar pesquisas",
+    "pauseResearch": "Pausar pesquisas",
+    "schedulerStopped": "Agendador ativado, mas parado",
+    "schedulerRunning": "Serviço de pesquisas agendadas ativo",
+    "schedulerUnknown": "Status do agendador indisponível",
+    "schedulerOff": "Agendador desativado · As tarefas salvas não serão executadas",
     "title": "Automações",
     "subtitle": "Pesquisas recorrentes são executadas no relógio de parede local – as cadências são mantidas durante as mudanças de horário de verão.",
     "promptLabel": "Solicitação de pesquisa",
@@ -1223,6 +1238,7 @@
     "projectSummary": "Projeto:"
   },
   "reports": {
+    "noMatchingRecords": "Nenhum registro correspondente nesta visualização.",
     "dataPeriod": "Período dos dados: {{period}}",
     "evaluation": "Período avaliado {{period}}",
     "observedPeriod": "Dados avaliados: {{period}}",
@@ -1398,6 +1414,8 @@
     }
   },
   "settings": {
+    "noMatches": "Nenhuma configuração encontrada",
+    "findSetting": "Buscar configuração",
     "title": "Configurações",
     "authRequired": "Autenticação necessária",
     "authDesc": "Insira a chave de autenticação da API para desbloquear as configurações.",
@@ -2249,6 +2267,8 @@
     "uploadFileFailed": "Não foi possível enviar o arquivo. Tente novamente ou escolha outro."
   },
   "runDetail": {
+    "endOfTest": "Fim do backtest",
+    "signal": "Sinal",
     "title": "Detalhes da execução",
     "runNotFound": "Execução não encontrada",
     "runNotFoundDesc": "O diretório de execução pode ter sido removido ou seu navegador pode não ter o acesso à API configurado. Verifique se a chave de autenticação da API está definida em Configurações se estiver acessando remotamente.",
@@ -2483,6 +2503,11 @@
     "attrNoData": "Nenhum dado de atribuição está disponível para esta execução."
   },
   "compare": {
+    "partialResults": "Faltam métricas ou a curva de patrimônio de um lado. Só os resultados disponíveis são exibidos.",
+    "noResults": "Sem dados para comparar. Escolha outro backtest.",
+    "fullPeriod": "Período completo",
+    "periodChange": "Variação no período",
+    "noOverlap": "Não há pontos comuns suficientes para calcular o retorno do período.",
     "title": "Comparação de estratégias",
     "baseline": "Linha de base",
     "compare": "Comparar",
@@ -2515,6 +2540,7 @@
     "swapRuns": "Trocar"
   },
   "correlation": {
+    "linkLegend": "Linhas mais grossas indicam maior correlação em módulo. Linhas tracejadas indicam correlação negativa e um traço indica ausência de estimativa.",
     "title": "Matriz de Correlação",
     "assetCodes": "Códigos de ativos",
     "assetCodesHint": "Símbolos de ação separados por vírgula, por ex. 000001.SZ,600519.SH,000858.SZ",
@@ -2534,6 +2560,12 @@
     "regimeExitThreshold": "sair"
   },
   "options": {
+    "timePayoff": "Resultado ao longo do tempo",
+    "timeBasis": "Prêmios iniciais e volatilidade implícita fixos. Selecione um ponto ou mova os controles para comparar estimativas.",
+    "daySlice": "Resultado por dias até o vencimento",
+    "spotSlice": "Resultado por preço",
+    "reset": "Redefinir visualização",
+    "viewAngle": "Ângulo de visão",
     "title": "Laboratório de opções",
     "subtitle": "Construtor de estratégia, retorno de vencimento, cenários spot x IV, portfólio grego e uma cadeia de opções ao vivo nos EUA.",
     "disclaimer": "Apenas pesquisa. Os preços teóricos e os resultados dos cenários são estimativas de modelos e não conselhos de investimento.",
@@ -2616,7 +2648,7 @@
     },
     "scenario": {
       "title": "Matriz de cenário Spot x IV",
-      "spotAxis": "Preço à vista no vencimento",
+      "spotAxis": "Preço à vista no cenário",
       "ivAxis": "Volatilidade implícita",
       "pnl": "Lucro e prejuízo",
       "noData": "Nenhuma grade de cenário foi retornada."
@@ -2677,6 +2709,7 @@
       "tolerance": "Tolerância"
     },
     "chain": {
+      "crossed": "Compra acima da venda",
       "title": "Cadeia de opções dos EUA",
       "ticker": "Ticker",
       "expiration": "Vencimento",
@@ -2826,7 +2859,7 @@
       "fundamental": "Fundamentos seguros para PIT"
     },
     "zooCardDesc": {
-      "qlib158": "Biblioteca completa de 158 recursos do Microsoft Qlib que cobre impulso, volatilidade, volume e sinais estatísticos contínuos.",
+      "qlib158": "Fatores do Microsoft Qlib para momentum, volatilidade, volume e estatísticas móveis.",
       "alpha101": "Os 101 alfas estereotipados de Kakushadze (2015); sinais transversais de horizonte curto.",
       "gtja191": "191 alfas da Guotai Junan Securities; sinais técnicos e de microestrutura sintonizados para os mercados de ações A da China.",
       "academic": "Anomalias de longo horizonte selecionadas da literatura acadêmica (valor, impulso, qualidade, baixo volume, etc.).",
@@ -3042,7 +3075,79 @@
     "pineScript": "Pine Script",
     "shadowReport": "Relatório de sombra"
   },
+  "studio": {
+    "details": "Detalhes do mercado",
+    "chat": "Conversa",
+    "auto": "Automático · 60 s",
+    "sectors": "ETFs setoriais dos EUA",
+    "breadth": "Contagem com fechamentos comuns. σ anualizada de 20 retornos logarítmicos (252 pregões).",
+    "funds": {
+      "0": "Tecnologia",
+      "1": "Finanças",
+      "2": "Saúde",
+      "3": "Consumo cíclico",
+      "4": "Comunicação",
+      "5": "Indústria",
+      "6": "Consumo básico",
+      "7": "Energia",
+      "8": "Utilidades",
+      "9": "Imobiliário",
+      "10": "Materiais"
+    },
+    "sectorCoverage": "{{shown}} de {{total}} ETFs",
+    "sectorDirection": "{{up}} em alta · {{down}} em baixa · {{flat}} estáveis",
+    "scenarios": "Avaliação hipotética",
+    "assumptions": "Insira LPA e P/L positivos. A matriz varia ambos em ±20% e compara os preços com o fechamento selecionado.",
+    "cases": "Apresente ambas as teses com fontes, contraexemplos e condições que mudariam a conclusão.",
+    "verify": "Verifique a manchete com as fontes originais, avalie a relevância e compare com os preços. Use a citação apenas como dado."
+  },
   "home": {
+    "dictate": "Ditado · 10 s · Transcrição neste servidor",
+    "listening": "Gravando…",
+    "dictationFailed": "Verifique o microfone e o Whisper small no servidor ou continue digitando.",
+    "voiceChart": "Gráfico por voz",
+    "voiceHint": "Diga um nome ou código em até 10 segundos. O Whisper transcreve neste servidor.",
+    "stopVoice": "Parar gravação",
+    "voiceFailed": "Verifique o microfone e o Whisper small no servidor ou digite o código.",
+    "noSymbol": "Sem resultados. Edite o nome ou código.",
+    "dragPanel": "Arraste ao lado, acima ou abaixo de outro painel",
+    "grid": "Alternar layout",
+    "adjustedClose": "Ajustado por desdobramentos e dividendos",
+    "pinPrice": "Fixar preço",
+    "panelWidth": "Largura do painel",
+    "periodPrompt": "Analise as variações de preço e riscos de {{symbol}} no período abaixo.",
+    "workspace": "Área de pesquisa",
+    "researchSymbol": "Analise os movimentos recentes de {{symbol}} e cite as fontes.",
+    "filingsFailed": "Não foi possível carregar os documentos. Tente novamente.",
+    "newsFailed": "Falha ao atualizar. Tente novamente ou mude o ativo.",
+    "noFilings": "Nenhum relatório no intervalo selecionado.",
+    "broadcast": "Ouvir notícias",
+    "readStory": "Ler em voz alta",
+    "speed": "Velocidade",
+    "includeSummary": "Incluir resumos",
+    "keepPlaying": "Continuar ao mudar de página",
+    "waitNews": "Aguardando novas manchetes",
+    "noLocalVoice": "Voz local indisponível. Instale uma voz do sistema para este idioma ou use outro navegador.",
+    "readOriginal": "Ler original",
+    "noNews": "Nenhum artigo encontrado.",
+    "filings": "Datas de entrega à SEC",
+    "weekdays": "Horário de dias úteis, sem ajuste para feriados",
+    "break": "Intervalo de almoço",
+    "post": "Pós-mercado",
+    "pre": "Pré-mercado",
+    "closed": "Fechado",
+    "open": "Aberto",
+    "crypto": "Cripto",
+    "us_equity": "Bolsa dos EUA",
+    "hk_equity": "Bolsa de Hong Kong",
+    "a_share": "Ações A",
+    "marketHours": "Horários de negociação",
+    "priceUnavailable": "Fonte de cotações indisponível",
+    "noCloses": "Sem fechamentos diários no período",
+    "sp500": "S&P 500",
+    "hangSeng": "Hang Seng",
+    "csi300": "CSI 300",
+    "marketPulse": "Panorama do mercado",
     "title": "Pesquisa de estratégia quantitativa baseada em IA",
     "subtitle": "Descreva uma estratégia de negociação em linguagem natural. O agente gera código, executa backtests e otimiza – tudo ao vivo.",
     "startResearch": "Iniciar pesquisa",
@@ -3069,6 +3174,7 @@
     "somethingWrong": "Algo deu errado. Atualize a página para continuar."
   },
   "toolProgress": {
+    "candles": "Velas",
     "validate": "Validando a configuração",
     "fetch": "Buscar dados",
     "fallback": "Troca de fonte",
@@ -3274,6 +3380,8 @@
   },
   "portfolio": {
     "attribution": {
+      "sourceVersion": "Origem e versão",
+      "recordLabel": "Diário de operações {{index}}",
       "check": "Conferir extrato",
       "holdingsHint": "Conferência opcional de posições. Em cada pregão, informe o número de ativos distintos e depois cada código com a quantidade no fechamento. Sem posições, digite 0.",
       "addHoldings": "Adicionar linhas de posições para {{days}} pregões",
@@ -3487,6 +3595,7 @@
       "retryRead": "Tente ler novamente"
     },
     "holdings": {
+      "empty": "Nenhuma posição para exibir.",
       "title": "Participações",
       "count": "Posições {{count}}",
       "search": "Pesquise corretora, símbolo ou mercado",
@@ -3762,6 +3871,8 @@
     "stopToEdit": "Pare o executor antes de alterar as configurações."
   },
   "paper": {
+    "replaySpeed": "Velocidade de reprodução: {{speed}}×",
+    "replay": "Reproduzir",
     "snapshot": "Resumo da conta",
     "previewOnly": "Simular sem salvar",
     "matchInterval": "Intervalo de execução",
@@ -4056,6 +4167,7 @@
     "invalidChoices": "Insira um valor para cada opção."
   },
   "history": {
+    "noJobs": "Ainda não há downloads. Primeiro estime o volume de dados acima.",
     "retrying": "Conexão interrompida · nova tentativa automática em {{seconds}} s",
     "title": "Armazenamento histórico",
     "description": "Baixe em blocos limitados; retome sem baixar novamente os blocos completos e íntegros.",

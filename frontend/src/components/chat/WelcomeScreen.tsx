@@ -1,3 +1,4 @@
+import { MarketPulse } from "./MarketPulse";
 import { Link } from "react-router";
 import { useSessionsStore } from "@/stores/sessions";
 import { FoldMark } from "@/components/ui/FoldMark";
@@ -63,6 +64,7 @@ export function WelcomeScreen({ onExample, showWelcome = true, children }: Props
       {children}
       {showWelcome && <>
         <Suggestions selected={selected} onExample={fillExample} />
+        <MarketPulse overview onAsk={fillExample} />
         <div className="mt-10">
           <RecentWork />
         </div>

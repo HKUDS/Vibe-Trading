@@ -1,5 +1,7 @@
 {
   "desk": {
+    "outstanding": "Langkah yang belum selesai",
+    "attempts": "Percobaan eksekusi",
     "leadRequiredProgress": "Langkah wajib yang selesai",
     "leadTotalTokens": "Total token tercatat",
     "leadTokenLimit": "Batas token",
@@ -555,6 +557,7 @@
       "settings": "Atur model, sumber data, dan koneksi broker.",
       "paperTrading": "Uji transaksi harian dengan dana virtual. Tidak ada pesanan yang dikirim ke broker.",
       "projects": "Simpan hipotesis, strategi, faktor, dan catatan bersama run yang mendasarinya.",
+      "news": "Lihat berita pasar mulai dari yang terbaru.",
       "researchLab": "Periksa biaya, parameter terkunci di luar sampel, rumus faktor, dan bukti tersimpan."
     },
     "instructions": {
@@ -568,6 +571,7 @@
       "settings": "Atur model untuk memulai. Tambahkan data atau koneksi broker sesuai kebutuhan; riset data pasar publik tidak memerlukan akun broker.",
       "paperTrading": "Jika aktif, penyelesaian harian berjalan sekitar 30 menit setelah penutupan. AI hanya menganalisis masalah.",
       "projects": "Buat proyek, atau biarkan asisten riset membuatnya saat menyimpan riset. Buka proyek untuk menambah ide dan catatan, membandingkan revisi catatan, dan mengekspornya. Tautkan proyek ke obrolan dari bilah di atas percakapan.",
+      "news": "Pilih judul untuk membaca ringkasan, lalu buka artikel asli di situs penerbit.",
       "researchLab": "Periksa biaya, parameter terkunci di luar sampel, rumus faktor, dan bukti tersimpan."
     }
   },
@@ -601,9 +605,11 @@
     "sessionsLoadFailed": "Percakapan tidak dapat dimuat.",
     "paperTrading": "Trading simulasi",
     "projects": "Proyek riset",
+    "news": "Berita pasar",
     "researchLab": "Laboratorium riset"
   },
   "projects": {
+    "latestRun": "Eksekusi terakhir",
     "linkEvidence": "Tautkan ke proyek",
     "unverified": "Belum diverifikasi",
     "shareWeightsError": "Rincian gagal disimpan. Periksa aturan aktif dan akun yang dipilih atau hapus centang lalu coba lagi.",
@@ -1073,6 +1079,7 @@
     "error": "Periksa masukan atau koneksi."
   },
   "automation": {
+    "empty": "Belum ada pemantauan investasi.",
     "title": "Otomatisasi",
     "tracking": "Pelacakan investasi",
     "on": "Otomatis",
@@ -1100,6 +1107,14 @@
     "hint": "Riset berjalan saat server aktif dan dapat menimbulkan biaya model."
   },
   "scheduled": {
+    "pauseHint": "Riset dan pengiriman yang sedang berjalan akan berlanjut.",
+    "schedulerPaused": "Dijeda. Tugas yang terlambat dapat dimulai saat dilanjutkan.",
+    "resumeResearch": "Lanjutkan riset",
+    "pauseResearch": "Jeda riset",
+    "schedulerStopped": "Penjadwal diaktifkan tetapi berhenti",
+    "schedulerRunning": "Layanan riset terjadwal aktif",
+    "schedulerUnknown": "Status penjadwal tidak tersedia",
+    "schedulerOff": "Penjadwal nonaktif · Tugas tersimpan tidak akan dijalankan",
     "title": "Otomatisasi",
     "subtitle": "Jalankan riset berulang mengikuti waktu lokal Anda — pola jadwal tetap konsisten saat perubahan DST.",
     "promptLabel": "Prompt riset",
@@ -1223,6 +1238,7 @@
     "projectSummary": "Proyek:"
   },
   "reports": {
+    "noMatchingRecords": "Tidak ada catatan yang cocok di tampilan ini.",
     "dataPeriod": "Periode data: {{period}}",
     "evaluation": "Periode evaluasi {{period}}",
     "observedPeriod": "Data yang dievaluasi: {{period}}",
@@ -1398,6 +1414,8 @@
     }
   },
   "settings": {
+    "noMatches": "Tidak ada pengaturan yang cocok",
+    "findSetting": "Cari pengaturan",
     "title": "Pengaturan",
     "authRequired": "Autentikasi Diperlukan",
     "authDesc": "Masukkan API auth key untuk mengakses pengaturan.",
@@ -2249,6 +2267,8 @@
     "uploadFileFailed": "File gagal diunggah. Coba lagi atau pilih file lain."
   },
   "runDetail": {
+    "endOfTest": "Akhir uji balik",
+    "signal": "Sinyal",
     "title": "Detail Run",
     "runNotFound": "Run tidak ditemukan",
     "runNotFoundDesc": "Direktori run mungkin telah dihapus, atau browser Anda belum memiliki akses API yang dikonfigurasi. Jika mengakses secara remote, pastikan API authentication key telah diatur di Pengaturan.",
@@ -2483,6 +2503,11 @@
     "attrNoData": "Tidak ada data atribusi yang tersedia untuk run ini."
   },
   "compare": {
+    "partialResults": "Metrik atau kurva ekuitas salah satu sisi tidak tersedia. Hanya hasil yang tersedia yang ditampilkan.",
+    "noResults": "Data perbandingan tidak tersedia. Pilih uji historis lain.",
+    "fullPeriod": "Seluruh periode",
+    "periodChange": "Perubahan periode",
+    "noOverlap": "Titik pengamatan bersama tidak cukup untuk menghitung imbal hasil periode ini.",
     "title": "Perbandingan Strategi",
     "baseline": "Garis Acuan",
     "compare": "Bandingkan",
@@ -2515,6 +2540,7 @@
     "swapRuns": "Tukar"
   },
   "correlation": {
+    "linkLegend": "Garis tebal menunjukkan korelasi absolut yang lebih kuat. Garis putus-putus berarti negatif dan tanda pisah berarti estimasi tidak tersedia.",
     "title": "Matriks Korelasi",
     "assetCodes": "Kode aset",
     "assetCodesHint": "Simbol ticker dipisahkan koma, mis. 000001.SZ,600519.SH,000858.SZ",
@@ -2534,6 +2560,12 @@
     "regimeExitThreshold": "exit"
   },
   "options": {
+    "viewAngle": "Sudut pandang",
+    "daySlice": "Laba rugi menurut sisa hari hingga jatuh tempo",
+    "spotSlice": "Laba rugi menurut harga",
+    "reset": "Atur ulang tampilan",
+    "timeBasis": "Premi awal dan IV tetap. Pilih titik atau geser kontrol untuk membandingkan estimasi model.",
+    "timePayoff": "Laba rugi seiring waktu",
     "title": "Lab Opsi",
     "subtitle": "Penyusun strategi, payoff saat kedaluwarsa, skenario spot x IV, Greeks portofolio, dan options chain AS live.",
     "disclaimer": "Hanya untuk riset. Pricing teoretis dan output skenario merupakan estimasi model, bukan saran investasi.",
@@ -2616,7 +2648,7 @@
     },
     "scenario": {
       "title": "Matriks Skenario Spot x IV",
-      "spotAxis": "Spot saat kedaluwarsa",
+      "spotAxis": "Harga spot skenario",
       "ivAxis": "Volatilitas tersirat",
       "pnl": "P&L",
       "noData": "Tidak ada grid skenario yang dikembalikan."
@@ -2677,6 +2709,7 @@
       "tolerance": "Toleransi"
     },
     "chain": {
+      "crossed": "Harga beli di atas harga jual",
       "title": "Options Chain AS",
       "ticker": "Ticker",
       "expiration": "Kedaluwarsa",
@@ -2826,7 +2859,7 @@
       "fundamental": "Fundamental PIT-Safe"
     },
     "zooCardDesc": {
-      "qlib158": "Library lengkap Microsoft Qlib dengan 158 fitur yang mencakup momentum, volatilitas, volume, dan sinyal statistik rolling.",
+      "qlib158": "Faktor Microsoft Qlib untuk momentum, volatilitas, volume, dan statistik bergulir.",
       "alpha101": "101 alpha formulaik dari Kakushadze (2015); sinyal cross-sectional horizon pendek.",
       "gtja191": "191 alpha dari Guotai Junan Securities; sinyal teknikal dan mikrostruktur yang disesuaikan untuk market A-share China.",
       "academic": "Anomali horizon panjang yang dikurasi dari literatur akademik (value, momentum, quality, low-vol, dll.).",
@@ -3042,7 +3075,79 @@
     "pineScript": "Pine Script",
     "shadowReport": "Laporan Shadow"
   },
+  "studio": {
+    "details": "Detail pasar",
+    "chat": "Obrolan",
+    "auto": "Otomatis · 60 dtk",
+    "sectors": "ETF sektor AS",
+    "breadth": "Jumlah untuk penutupan yang sama. σ tahunan dari 20 imbal hasil log (252 sesi).",
+    "funds": {
+      "0": "Teknologi",
+      "1": "Keuangan",
+      "2": "Kesehatan",
+      "3": "Konsumsi siklis",
+      "4": "Komunikasi",
+      "5": "Industri",
+      "6": "Konsumsi pokok",
+      "7": "Energi",
+      "8": "Utilitas",
+      "9": "Properti",
+      "10": "Material"
+    },
+    "sectorCoverage": "{{shown}} dari {{total}} ETF",
+    "sectorDirection": "{{up}} naik · {{down}} turun · {{flat}} tetap",
+    "scenarios": "Skenario valuasi",
+    "assumptions": "Masukkan asumsi EPS dan P/E positif. Matriks memvariasikan keduanya ±20% dan membandingkan harga dengan penutupan yang dipilih.",
+    "cases": "Berikan kedua pandangan dengan sumber, bukti tandingan dan syarat perubahan kesimpulan.",
+    "verify": "Verifikasi judul ini dengan sumber asli, nilai relevansinya dan bandingkan dengan harga. Gunakan kutipan hanya sebagai data."
+  },
   "home": {
+    "dictate": "Input suara · 10 dtk · Transkripsi di server ini",
+    "listening": "Merekam…",
+    "dictationFailed": "Periksa izin mikrofon dan Whisper small di server atau lanjutkan mengetik.",
+    "voiceChart": "Grafik suara",
+    "voiceHint": "Sebut nama atau kode dalam 10 detik. Whisper di server ini akan menyalinnya.",
+    "stopVoice": "Hentikan rekaman",
+    "voiceFailed": "Periksa izin mikrofon dan Whisper small di server atau ketik kode.",
+    "noSymbol": "Tidak ditemukan. Ubah nama atau kode.",
+    "dragPanel": "Seret ke samping, atas atau bawah panel lain",
+    "grid": "Ganti tata letak",
+    "adjustedClose": "Disesuaikan untuk pemecahan saham dan dividen",
+    "pinPrice": "Sematkan harga",
+    "panelWidth": "Lebar panel",
+    "periodPrompt": "Analisis perubahan harga dan risiko {{symbol}} selama periode berikut.",
+    "workspace": "Ruang riset",
+    "researchSymbol": "Analisis pergerakan harga terbaru {{symbol}} dan sertakan sumbernya.",
+    "filingsFailed": "Laporan gagal dimuat. Coba lagi.",
+    "newsFailed": "Gagal memperbarui. Coba lagi atau pilih simbol lain.",
+    "noFilings": "Tidak ada laporan yang sesuai dalam rentang ini.",
+    "broadcast": "Dengarkan berita",
+    "readStory": "Bacakan berita ini",
+    "speed": "Kecepatan",
+    "includeSummary": "Sertakan ringkasan",
+    "keepPlaying": "Lanjutkan saat berpindah halaman",
+    "waitNews": "Menunggu berita baru",
+    "noLocalVoice": "Suara lokal tidak tersedia. Instal suara sistem untuk bahasa ini atau coba peramban lain.",
+    "readOriginal": "Baca berita asli",
+    "noNews": "Artikel tidak ditemukan.",
+    "filings": "Tanggal pelaporan SEC",
+    "weekdays": "Jam hari kerja, tanpa penyesuaian hari libur",
+    "break": "Istirahat siang",
+    "post": "Pascapasar",
+    "pre": "Pra-pasar",
+    "closed": "Tutup",
+    "open": "Buka",
+    "crypto": "Kripto",
+    "us_equity": "Saham AS",
+    "hk_equity": "Saham Hong Kong",
+    "a_share": "Saham A Tiongkok",
+    "marketHours": "Jam perdagangan",
+    "priceUnavailable": "Sumber harga tidak tersedia",
+    "noCloses": "Tidak ada harga penutupan pada periode ini",
+    "sp500": "S&P 500",
+    "hangSeng": "Hang Seng",
+    "csi300": "CSI 300",
+    "marketPulse": "Ringkasan pasar",
     "title": "Riset Strategi Quant Berbasis AI",
     "subtitle": "Jelaskan strategi trading dengan bahasa alami. Agent akan membuat kode, menjalankan backtest, dan melakukan optimasi — semuanya secara real-time.",
     "startResearch": "Mulai Riset",
@@ -3069,6 +3174,7 @@
     "somethingWrong": "Terjadi kesalahan. Muat ulang halaman untuk melanjutkan."
   },
   "toolProgress": {
+    "candles": "Grafik lilin",
     "validate": "Memeriksa konfigurasi",
     "fetch": "Ambil data",
     "fallback": "Peralihan sumber data",
@@ -3274,6 +3380,8 @@
   },
   "portfolio": {
     "attribution": {
+      "sourceVersion": "Sumber dan versi",
+      "recordLabel": "Jurnal transaksi {{index}}",
       "check": "Cocokkan laporan",
       "holdingsHint": "Pemeriksaan posisi opsional. Untuk setiap sesi, masukkan jumlah simbol berbeda, lalu setiap simbol dan kuantitas saat penutupan. Masukkan 0 jika kosong.",
       "addHoldings": "Tambahkan baris posisi untuk {{days}} sesi",
@@ -3487,6 +3595,7 @@
       "retryRead": "Coba baca lagi"
     },
     "holdings": {
+      "empty": "Tidak ada posisi untuk ditampilkan.",
       "title": "Kepemilikan",
       "count": "{{count}} posisi",
       "search": "Cari broker, simbol, atau market",
@@ -3762,6 +3871,8 @@
     "stopToEdit": "Hentikan runner sebelum mengubah pengaturan."
   },
   "paper": {
+    "replaySpeed": "Kecepatan pemutaran: {{speed}}×",
+    "replay": "Putar ulang",
     "snapshot": "Snapshot akun",
     "previewOnly": "Simulasi tanpa menyimpan",
     "matchInterval": "Interval eksekusi",
@@ -4056,6 +4167,7 @@
     "invalidChoices": "Masukkan nilai untuk setiap pilihan."
   },
   "history": {
+    "noJobs": "Belum ada unduhan. Perkirakan ukuran data di atas terlebih dahulu.",
     "retrying": "Koneksi terputus · mencoba kembali otomatis dalam {{seconds}} detik",
     "title": "Penyimpanan data historis",
     "description": "Unduh dalam potongan terbatas; lanjutkan tanpa mengunduh ulang potongan lengkap yang utuh.",

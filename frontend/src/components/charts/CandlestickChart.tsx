@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useMemo, useCallback } from "react";
 import i18n from "@/i18n";
 import { cn } from "@/lib/utils";
 import { ChevronDown } from "lucide-react";
-import type { PriceBar, TradeMarker, IndicatorPoint } from "@/lib/api";
+import type { ObservedBar, TradeMarker, IndicatorPoint } from "@/lib/api";
 import { calcMA, calcBOLL, calcMACD, calcRSI, calcKDJ, calcEMA } from "@/lib/indicators";
 import { crosshairTooltip, getChartTheme } from "@/lib/chart-theme";
 import { abbreviateNum } from "@/lib/formatters";
@@ -29,7 +29,7 @@ const RANGE_BARS: Record<Range, number> = { "1M": 22, "3M": 63, "6M": 126, "1Y":
 const OVERLAY_COLORS = ["#f59e0b", "#8b5cf6", "#3b82f6", "#ec4899", "#10b981", "#f97316", "#6366f1"];
 
 interface Props {
-  data: PriceBar[];
+  data: ObservedBar[];
   markers?: TradeMarker[];
   indicators?: Record<string, IndicatorPoint[]>;
   height?: number;
@@ -39,7 +39,7 @@ export function CandlestickChart({ data, markers, indicators, height = 500 }: Pr
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<ReturnType<typeof mountChart>["chart"] | null>(null);
   const [sub, setSub] = useState<Sub>("vol");
-  const previousView = useRef<{ data: PriceBar[]; range: Range } | null>(null);
+  const previousView = useRef<{ data: ObservedBar[]; range: Range } | null>(null);
   const [range, setRange] = useState<Range>("ALL");
   const [overlays, setOverlays] = useState<Set<Overlay>>(new Set(["ma5", "ma20"]));
   const [showMenu, setShowMenu] = useState(false);
@@ -214,6 +214,9 @@ export function CandlestickChart({ data, markers, indicators, height = 500 }: Pr
         formatter: (params: any) => {
           if (!Array.isArray(params) || !params.length) return "";
           let html = `<b>${escapeHtml(formatBarTime(String(params[0].axisValue), timeMode))}</b>`;
+          const price = (value: number) => value.toLocaleString(i18n.language, {
+            minimumFractionDigits: 2, maximumFractionDigits: 10, useGrouping: false,
+          });
           for (const p of params) {
             if (p.seriesName === "K" && Array.isArray(p.value)) {
               const point = data[p.dataIndex];
@@ -222,12 +225,12 @@ export function CandlestickChart({ data, markers, indicators, height = 500 }: Pr
               const chg = close - open;
               const pct = open ? `${chg >= 0 ? "+" : ""}${((chg / open) * 100).toFixed(2)}%` : "—";
               const clr = chg >= 0 ? t.upColor : t.downColor;
-              html += `<br/>O: ${open.toFixed(2)}&nbsp; H: ${high.toFixed(2)}`;
-              html += `<br/>L: ${low.toFixed(2)}&nbsp; C: <span style="color:${clr}"><b>${close.toFixed(2)}</b> ${chg >= 0 ? "+" : ""}${chg.toFixed(2)} (${pct})</span>`;
+              html += `<br/>O: ${price(open)}&nbsp; H: ${price(high)}`;
+              html += `<br/>L: ${price(low)}&nbsp; C: <span style="color:${clr}"><b>${price(close)}</b> ${chg >= 0 ? "+" : ""}${price(chg)} (${pct})</span>`;
             } else if (p.seriesName === "Vol") {
-              html += `<br/>Vol: ${abbreviateNum(Number(p.value))}`;
+              html += `<br/>Vol: ${Number.isFinite(p.value) ? abbreviateNum(p.value) : "—"}`;
             } else if (Number.isFinite(p.value)) {
-              html += `<br/>${p.marker} ${escapeHtml(String(p.seriesName))}: ${p.value.toFixed(2)}`;
+              html += `<br/>${p.marker} ${escapeHtml(String(p.seriesName))}: ${price(p.value)}`;
             }
           }
           return html;

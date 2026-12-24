@@ -111,6 +111,7 @@ export function HistoryStorageSettings() {
       <p className="text-xs text-muted-foreground">{t("history.coverageHint")}</p>
       <button className={button} disabled={busy} onClick={() => void act(async () => { const job = await api.createHistory(plan.spec); await api.historyAction(job.id, "resume"); setPlan(null); })}>{t("history.download")}</button>
     </div>}
+    {storage && !connectionError && !jobs.length && <p role="status" className="text-sm text-muted-foreground">{t("history.noJobs")}</p>}
     <div className="divide-y">{jobs.map(job => <div key={job.id} className="py-3 flex flex-wrap items-center gap-3">
       <div className="min-w-0 flex-1 text-sm"><span className="font-mono">{job.spec?.codes.join(", ") ?? job.id.slice(0, 8)}</span> · {job.retry_at ? t("history.retrying", { seconds: Math.max(0, Math.ceil(job.retry_at - Date.now() / 1000)) }) : (states[job.state] ?? job.state)}{job.pinned ? ` · ${t("history.pinned")}` : ""}
         <p className="text-xs text-muted-foreground tabular-nums">{job.spec?.start_date} → {job.spec?.end_date} · {job.spec?.interval} · {job.completed_chunks} / {job.total_chunks}{job.sources?.length ? ` · ${job.sources.join(", ")}` : ""}</p>

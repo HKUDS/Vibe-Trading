@@ -30,11 +30,32 @@ export function compareEquity(left: EquityPoint[], right: EquityPoint[], rebase:
       return Number.isFinite(indexed) ? indexed : null;
     });
   }
+  // The interval uses raw common closes, even when the chart is indexed.
+  const pairs: PairedEquity[] = [];
+  for (const [key, time] of axis) {
+    const leftValue = a.get(key), rightValue = b.get(key);
+    if (leftValue != null && rightValue != null) pairs.push({ time, a: leftValue, b: rightValue });
+  }
   return {
+    pairs,
     dates: axis.map(([, time]) => time),
     leftData: series(a), rightData: series(b),
     // Bridge dates unique to the other calendar only if our own samples are complete.
     connectLeft: !Array.from(a.values()).includes(null),
     connectRight: !Array.from(b.values()).includes(null),
   };
+}
+
+export interface PairedEquity {
+  time: string;
+  a: number;
+  b: number;
+}
+
+export function windowChange(start: PairedEquity, end: PairedEquity) {
+  if (start.a <= 0 || start.b <= 0) return null;
+  const a = end.a / start.a - 1;
+  const b = end.b / start.b - 1;
+  const gap = (b - a) * 100;
+  return Number.isFinite(gap) ? { a, b, gap } : null;
 }

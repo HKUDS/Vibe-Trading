@@ -302,6 +302,9 @@ register_alpha_routes(app, require_write_auth=require_settings_write_auth)
 from src.api.options_routes import register_options_routes  # noqa: E402
 register_options_routes(app)
 
+from src.api.market_routes import router as market_router  # noqa: E402
+app.include_router(market_router)
+
 from src.api.shannon_routes import register_shannon_routes  # noqa: E402
 register_shannon_routes(app, require_auth)
 

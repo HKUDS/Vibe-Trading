@@ -182,6 +182,7 @@ def test_chart_context_excludes_warmup_from_returns_and_never_shows_future_bars(
     payload["_request_window"].update(warmup_start_date="2025-10-01")
     chart, = observed_prices(None, "session", _item(payload))
     assert chart["closes"] == [12, 13]
+    assert chart["dates"] == ["2025-10-02", "2025-10-03"]
     assert [chart["start"], chart["end"]] == ["2025-10-02", "2025-10-03"]
     assert "private" not in json.dumps(chart)
     payload["_request_window"].update(analysis_start="2025-10-01", analysis_end="2025-10-02")
@@ -239,3 +240,14 @@ def test_reject_invalid_request_window(window):
     payload = _payload()
     payload["_request_window"] = window
     assert observed_prices(None, "session", _item(payload)) == []
+
+
+@pytest.mark.parametrize("volume", [None, -2, "7", True, float("inf"), 0, 2.5])
+def test_daily_chart_only_exposes_observed_volume(volume):
+    payload = _payload()
+    payload["SPY.US"][-1]["volume"] = volume
+    chart, = observed_prices(None, "session", _item(payload))
+    assert chart["bars"][0] == dict(time="2025-10-02", open=10, high=15, low=8, close=12, volume=None)
+    assert chart["bars"][-1]["volume"] == (volume if volume in (0, 2.5) else None)
+    assert [bar["time"] for bar in chart["bars"]] == chart["dates"]
+    assert [bar["close"] for bar in chart["bars"]] == chart["closes"]

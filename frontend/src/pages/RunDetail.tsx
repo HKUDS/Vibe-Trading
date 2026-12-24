@@ -1,7 +1,10 @@
+import { deskPage } from "@/components/desk/ui";
+import { NoMatchingRecords } from "@/components/NoMatchingRecords";
 import { AlphaExecution } from "./AlphaStrategyBuilder";
 import { downloadBlob } from "@/lib/download";
 import i18n from '@/i18n';
-import { useEffect, useMemo, useRef, useState } from "react";
+import { userError } from "@/lib/presentation/errors";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { compareBarTimes, formatBarTime, formatReportTime, useBarTimeMode } from "@/lib/barTime";
 import { useLocation, useParams, useNavigate, useSearchParams } from "react-router";
@@ -34,7 +37,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-import { api, type BacktestMetrics, type EquityPoint, type FactorReportPayload, type RebalanceNotesPayload, type RiskXRayPayload, type RunCard, type RunData, type RunDetailParams, type ValidationData } from "@/lib/api";
+import { api, type BacktestMetrics, type EquityPoint, type RebalanceNotesPayload, type RiskXRayPayload, type RunCard, type RunData, type RunDetailParams, type ValidationData } from "@/lib/api";
 import {
   annualisationBasis,
   computeAnnualReturns,
@@ -146,7 +149,12 @@ export function RunDetail() {
   const { t } = useTranslation();
   const reportStatus = useReportStatus();
   const [run, setRun] = useState<RunData | null>(null);
-  const [code, setCode] = useState<Record<string, string>>({});
+  const [failure, setFailure] = useState<{ cause: unknown }>();
+  const [reload, setReload] = useState(0);
+  const code = usePanelRead(useCallback(() => {
+    if (!runId) return Promise.resolve({});
+    return scope ? api.getRunCode(runId, reportPin, scope) : api.getRunCode(runId, reportPin);
+  }, [runId, reportPin, scope]));
   // The prompt header sits above the scrollable body (flex-1 min-h-0
   // overflow-auto), so an unclamped multi-paragraph prompt eats most of the
   // viewport and leaves almost no room for the tabs/dashboard below it.
@@ -197,7 +205,7 @@ export function RunDetail() {
     const generation = ++runGenerationRef.current;
     cancelBulkChartLoadRef.current = true;
     setRun(null);
-    setCode({});
+    setFailure(undefined);
     setPromptExpanded(false);
     setTab(requestedInitialTab);
     setLoading(true);
@@ -216,16 +224,12 @@ export function RunDetail() {
     }
 
     const requestedRunId = runId;
-    Promise.all([
-      api.getRun(requestedRunId, { chart_payload: "summary", report_sha256: reportPin, ...scope }).catch(() => null),
-      (scope ? api.getRunCode(requestedRunId, reportPin, scope) : api.getRunCode(requestedRunId, reportPin)).catch(() => ({})),
-    ]).then(([r, c]) => {
+    api.getRun(requestedRunId, { chart_payload: "summary", report_sha256: reportPin, ...scope }).then(r => {
       if (runGenerationRef.current !== generation) return;
       setRun(r);
       if (r?.run_card?.schema_version === "personal-v1" && requestedInitialTab === "chart") {
         setTab("runCard");
       }
-      setCode(c || {});
       const firstSymbol = r?.chart_symbols?.[0] || Object.keys(r?.price_series || {})[0] || "";
       setSelectedSymbol(firstSymbol);
       setChartPickerSymbol(firstSymbol);
@@ -236,6 +240,8 @@ export function RunDetail() {
       if (firstSymbol && !initialCache[firstSymbol]?.price_series?.[firstSymbol]?.length) {
         void loadChartSymbol(firstSymbol, requestedRunId, generation);
       }
+    }).catch((cause: unknown) => {
+      if (runGenerationRef.current === generation) setFailure({ cause });
     }).finally(() => {
       if (runGenerationRef.current === generation) setLoading(false);
     });
@@ -244,7 +250,7 @@ export function RunDetail() {
       cancelBulkChartLoadRef.current = true;
       if (runGenerationRef.current === generation) runGenerationRef.current += 1;
     };
-  }, [runId, requestedInitialTab, reportPin, scope]);
+  }, [runId, requestedInitialTab, reportPin, scope, reload]);
 
   if (loading) {
     return (
@@ -255,20 +261,22 @@ export function RunDetail() {
       </div>
     );
   }
-  if (!run) return (
-    <div className="p-8 space-y-2">
-      <p className="text-red-500 font-medium">{i18n.t(reportPin != null || scope ? "projects.changedEvidence" : "runDetail.runNotFound")}</p>
-      <p className="text-sm text-muted-foreground">
-        {i18n.t("runDetail.runNotFoundDesc")}
-      </p>
+  if (!run) {
+    const cause = failure?.cause;
+    const status = cause instanceof Error && "status" in cause ? cause.status : undefined;
+    const stale = (reportPin != null || scope) && (status === 404 || status === 409);
+    const message = stale ? t("projects.changedEvidence")
+      : !failure || status === 404 ? t("runDetail.runNotFound") : t("compare.loadError");
+    return <div className="p-8 space-y-2">
+      <ReadFailure message={userError(cause, message)} retry={() => setReload(n => n + 1)} />
       <button
         onClick={goBack}
         className="text-sm text-primary hover:underline inline-flex items-center gap-1.5"
       >
         <ArrowLeft className="h-3.5 w-3.5" /> {i18n.t("runDetail.goBack")}
       </button>
-    </div>
-  );
+    </div>;
+  }
 
   const ok = ["success", "done", "completed", "complete"].includes(run.status);
   const cancelled = run.status === "cancelled";
@@ -366,9 +374,9 @@ export function RunDetail() {
   }
 
   return (
-    <div className="flex flex-col h-full">
+    <div className={`${deskPage} flex h-full flex-col`}>
       {/* Header */}
-      <div className="border-b border-border/60 p-4 space-y-3">
+      <div className="border-b border-border/60 pb-4 space-y-3">
         <div className="flex items-center gap-3">
           <button
             onClick={goBack}
@@ -507,7 +515,7 @@ export function RunDetail() {
             />
           )}
           {tab === "tearsheet" && hasTearsheet && <TearsheetTab run={run} />}
-          {tab === "trades" && <TradesTab run={run} />}
+          {tab === "trades" && <TradesTab key={run.run_id} run={run} />}
           {tab === "positions" && hasPositions && <PositionsTab run={run} scope={tabScope} />}
           {tab === "attribution" && hasAttribution && runId && <AttributionTab scope={tabScope} runId={runId} run={run} />}
           {tab === "factor" && run.has_factor_artifacts && runId && <FactorTab scope={tabScope} runId={runId} />}
@@ -517,7 +525,8 @@ export function RunDetail() {
           )}
           {tab === "runCard" && run.run_card && <RunCardTab card={run.run_card} />}
           {tab === "llmUsage" && run.llm_usage && <LlmUsagePanel usage={run.llm_usage} />}
-          {tab === "code" && <CodeTab code={code} />}
+          {tab === "code" && (code.error ? <ReadFailure message={code.error} retry={code.retry} />
+            : code.data ? <CodeTab code={code.data} /> : <SkeletonChart height={200} />)}
         </ErrorBoundary>
       </div>
     </div>
@@ -802,35 +811,34 @@ function TearsheetTab({ run }: { run: RunData }) {
   );
 }
 
-function FactorTab({ runId, scope }: { runId: string; scope?: RunDetailParams }) {
-  const [data, setData] = useState<FactorReportPayload | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const generationRef = useRef(0);
+function ReadFailure({ message, retry }: { message: string; retry: () => void }) {
+  return <div role="alert" className="flex flex-wrap items-center gap-3 text-sm">
+    <span className="text-danger">{message}</span>
+    <button type="button" className="rounded-md border px-3 py-2 hover:bg-muted" onClick={retry}>{i18n.t("runtime.retry")}</button>
+  </div>;
+}
 
+function usePanelRead<T>(read: () => Promise<T>) {
+  const [result, setResult] = useState<{ data?: T; error?: string }>({});
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    const generation = ++generationRef.current;
-    setLoading(true);
-    setError("");
-    setData(null);
-    (scope ? api.getRunFactor(runId, scope) : api.getRunFactor(runId))
-      .then((payload) => {
-        if (generationRef.current !== generation) return;
-        setData(payload);
-      })
-      .catch((err: unknown) => {
-        if (generationRef.current !== generation) return;
-        setError(err instanceof Error ? err.message : String(err));
-      })
-      .finally(() => {
-        if (generationRef.current === generation) setLoading(false);
-      });
-    return () => {
-      if (generationRef.current === generation) generationRef.current += 1;
-    };
-  }, [runId, scope]);
+    let active = true;
+    setResult({});
+    read().then(data => {
+      if (active) setResult({ data });
+    }).catch((error: unknown) => {
+      if (active) setResult({ error: userError(error, i18n.t("compare.loadError")) });
+    });
+    return () => { active = false; };
+  }, [read, attempt]);
+  return { ...result, retry: () => setAttempt(n => n + 1) };
+}
 
-  if (loading) {
+function FactorTab({ runId, scope }: { runId: string; scope?: RunDetailParams }) {
+  const { data, error, retry } = usePanelRead(useCallback(() =>
+    scope ? api.getRunFactor(runId, scope) : api.getRunFactor(runId), [runId, scope]));
+  if (error) return <ReadFailure message={error} retry={retry} />;
+  if (!data) {
     return (
       <div className="p-4 space-y-4">
         <Skeleton className="h-6 w-48" />
@@ -841,15 +849,7 @@ function FactorTab({ runId, scope }: { runId: string; scope?: RunDetailParams })
       </div>
     );
   }
-  if (error) {
-    return (
-      <div className="p-8 space-y-1">
-        <p className="text-sm font-medium text-danger">{i18n.t("factor.error")}</p>
-        <p className="text-xs text-muted-foreground">{error}</p>
-      </div>
-    );
-  }
-  if (!data || !data.exists || data.factors.length === 0) {
+  if (!data.exists || data.factors.length === 0) {
     return <div className="p-8 text-muted-foreground text-sm">{i18n.t("factor.noFactorData")}</div>;
   }
   return (
@@ -1061,9 +1061,16 @@ function personalFeeTotal(trades: Array<Record<string, string>>): number | null 
   return cents / 100;
 }
 
+function tradeReason(reason?: string) {
+  if (reason === "signal") return i18n.t("runDetail.signal");
+  if (reason === "end_of_backtest") return i18n.t("runDetail.endOfTest");
+  return reason || "—";
+}
+
 function TradesTab({ run }: { run: RunData }) {
   const [sideFilter, setSideFilter] = useState<"" | "BUY" | "SELL">("");
   const [symbolFilter, setSymbolFilter] = useState("");
+  const [reasonFilter, setReasonFilter] = useState("");
   const [visibleCount, setVisibleCount] = useState(TRADES_PAGE_SIZE);
   const [sortDesc, setSortDesc] = useState(true);
   const timeMode = useBarTimeMode();
@@ -1080,7 +1087,8 @@ function TradesTab({ run }: { run: RunData }) {
   const personal = run.run_card?.schema_version === "personal-v1";
   const market = personalMarketLabel(run);
   const hasFee = trades.some(tr => reportNumber(tr.fee) != null);
-  const hasReason = !personal || trades.some(tr => tr.reason);
+  const reasons = [...new Set(trades.map(tr => tr.reason).filter(Boolean))].sort();
+  const hasReason = !personal || reasons.length > 0;
   const hasPnl = trades.some((tr) => reportNumber(tr.pnl) != null);
   const hasReturnPct = trades.some((tr) => reportNumber(tr.return_pct) != null);
   const hasHoldingDays = trades.some((tr) => (tr.holding_days ?? "") !== "");
@@ -1088,6 +1096,7 @@ function TradesTab({ run }: { run: RunData }) {
   const filtered = trades.filter((tr) => (
     (!sideFilter || normalizeSide(tr.side) === sideFilter)
     && (!symbolFilter || tr.code === symbolFilter)
+    && (!reasonFilter || tr.reason === reasonFilter)
   ));
   const buys = filtered.filter((tr) => normalizeSide(tr.side) === "BUY").length;
   const sells = filtered.filter((tr) => normalizeSide(tr.side) === "SELL").length;
@@ -1128,7 +1137,7 @@ function TradesTab({ run }: { run: RunData }) {
           </span>
         )}
         <div className="ms-auto flex flex-wrap items-center gap-1.5">
-          {(sideFilter || symbolFilter) && filtered.length > 0 && (
+          {(sideFilter || symbolFilter || reasonFilter) && filtered.length > 0 && (
             <button
               type="button"
               className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-primary hover:bg-muted/60"
@@ -1156,23 +1165,27 @@ function TradesTab({ run }: { run: RunData }) {
               </button>
             ))}
           </div>
-          {symbols.length > 1 && (
-            <select
-              value={symbolFilter}
-              onChange={(event) => { setSymbolFilter(event.target.value); setVisibleCount(TRADES_PAGE_SIZE); }}
-              className="h-7 rounded-md border border-border/60 bg-background px-2 text-xs"
-              aria-label={i18n.t("runDetail.symbol")}
-            >
-              <option value="">{i18n.t("runDetail.allSymbols")}</option>
-              {symbols.map((symbol) => (
-                <option key={symbol} value={symbol}>{symbol}</option>
-              ))}
+          {[
+            { items: symbols, value: symbolFilter, set: setSymbolFilter, label: i18n.t("runDetail.symbol"), all: i18n.t("runDetail.allSymbols"), format: String },
+            { items: reasons, value: reasonFilter, set: setReasonFilter, label: i18n.t("runDetail.reason"), all: i18n.t("runDetail.reason") + " · " + i18n.t("runDetail.sideAll"), format: tradeReason },
+          ].map(({ items, value, set, label, all, format }) => items.length > 1 && (
+            <select key={label} value={value} aria-label={label}
+              onChange={event => { set(event.target.value); setVisibleCount(TRADES_PAGE_SIZE); }}
+              className="min-h-9 max-w-48 rounded-md border border-border/60 bg-background px-2 text-xs">
+              <option value="">{all}</option>
+              {items.map(item => <option key={item} value={item}>{format(item)}</option>)}
             </select>
-          )}
+          ))}
         </div>
       </div>
 
-      <div className="overflow-x-auto rounded-xl border border-border/60 bg-card shadow-sm">
+      {!filtered.length ? <NoMatchingRecords onClear={() => {
+        setSideFilter("");
+        setSymbolFilter("");
+        setReasonFilter("");
+        setVisibleCount(TRADES_PAGE_SIZE);
+      }} /> : <div role="region" aria-label={i18n.t("runDetail.trades")} tabIndex={0}
+        className="overflow-x-auto rounded-xl border border-border/60 bg-card shadow-sm">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b bg-muted/40 text-left text-[11px] uppercase tracking-wide text-muted-foreground [&_th]:font-medium">
@@ -1234,13 +1247,13 @@ function TradesTab({ run }: { run: RunData }) {
                   {hasHoldingDays && (
                     <td className="py-2 pr-4 text-right font-mono tabular-nums text-muted-foreground">{tr.holding_days ?? "—"}</td>
                   )}
-                  {hasReason && <td className="py-2 text-xs text-muted-foreground">{tr.reason}</td>}
+                  {hasReason && <td className="py-2 text-xs text-muted-foreground">{tradeReason(tr.reason)}</td>}
                 </tr>
               );
             })}
           </tbody>
         </table>
-      </div>
+      </div>}
 
       {remaining > 0 && (
         <div className="flex justify-center">
