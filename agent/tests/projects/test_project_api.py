@@ -101,6 +101,44 @@ def test_user_links_any_run_and_the_run_lists_its_project(client, tmp_path: Path
     assert client.get(f"/api/projects/ideas/{idea_id}").json()["runs"][0]["metrics"] == {"sharpe": 1.2}
 
 
+def test_project_row_shows_the_latest_runs_own_card_figures(client, tmp_path: Path) -> None:
+    pid = _project(client)
+    idea_id = client.post(f"/api/projects/{pid}/ideas", json={"kind": "hypothesis", "title": "t"}).json()[
+        "idea"]["idea_id"]
+    run = tmp_path / "runs" / "r2"
+    run.mkdir()
+    (run / "run_card.json").write_text(json.dumps({
+        "metrics": {"annual_return": -0.0674, "sharpe": float("nan"), "max_drawdown": -0.22, "calmar": -0.3},
+        "backtest": {"codes": ["000001.SZ", "600519.SH", "AAPL.US", "BTC-USDT"]}}))
+    # Metrics passed at link time are the agent's words, not the run's: the row must ignore them.
+    linked = client.post("/api/projects/links", json={"id": idea_id, "runs": [
+        {"run_dir": str(run), "metrics": {"annual_return": 9.99}}]})
+    assert linked.status_code == 200, linked.text
+    latest = client.get("/api/projects").json()["projects"][0]["latest_run"]
+    assert latest["run_id"] == "r2" and latest["annual_return"] == -0.0674 and latest["max_drawdown"] == -0.22
+    assert "sharpe" not in latest and "calmar" not in latest
+    assert latest["codes"] == ["000001.SZ", "600519.SH", "AAPL.US"]
+    (run / "run_card.json").write_text(json.dumps({
+        "metrics": {"sharpe": 10**400, "total_return": 0}, "backtest": {"codes": "SPY"}}))
+    latest = client.get("/api/projects").json()["projects"][0]["latest_run"]
+    assert latest["total_return"] == 0 and "codes" not in latest and "sharpe" not in latest
+
+
+def test_project_row_has_no_figure_without_a_readable_card(client, tmp_path: Path) -> None:
+    pid = _project(client)
+    idea_id = client.post(f"/api/projects/{pid}/ideas", json={"kind": "hypothesis", "title": "t"}).json()[
+        "idea"]["idea_id"]
+    run = tmp_path / "runs" / "r3"
+    run.mkdir()
+    outside = tmp_path / "elsewhere.json"
+    outside.write_text('{"metrics": {"sharpe": 3.0}}')
+    assert client.post("/api/projects/links", json={"id": idea_id, "runs": [
+        {"run_dir": str(run), "metrics": {"sharpe": 3.0}}]}).status_code == 200
+    (run / "run_card.json").symlink_to(outside)
+    row = client.get("/api/projects").json()["projects"][0]
+    assert row["run_count"] == 1 and "latest_run" not in row
+
+
 def test_disable_enable_and_search(client) -> None:
     pid = _project(client)
     idea = client.post(f"/api/projects/{pid}/ideas", json={"kind": "strategy", "title": "rot", "universe": "US"})

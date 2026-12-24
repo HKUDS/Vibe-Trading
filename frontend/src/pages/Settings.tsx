@@ -1,3 +1,4 @@
+import { NewsSettings } from "@/components/chat/NewsPlayer";
 import { SettingsSearch } from "@/components/settings/SettingsSearch";
 import { SetupGuide } from "@/components/settings/SetupGuide";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -10,6 +11,7 @@ import { ChannelSettings } from "@/components/settings/ChannelSettings";
 import { CustomProviderManager } from "@/components/settings/CustomProviderManager";
 import { ModelPicker } from "@/components/settings/ModelPicker";
 import { HistoryStorageSettings } from "@/components/settings/HistoryStorageSettings";
+import { IndexRefreshToggle } from "@/components/IndexRefreshToggle";
 import { TimeDisplaySettings } from "@/components/settings/TimeDisplaySettings";
 import { SourcePrioritySettings } from "@/components/settings/SourcePrioritySettings";
 import { api, gildataFeatures, type GildataFeature, isAuthRequiredError, type DataSourceSettings, type LLMProviderOption, type LLMSettings } from "@/lib/api";
@@ -645,6 +647,13 @@ export function Settings() {
       </section>
 
       <section id="data" className="scroll-mt-6 space-y-6">
+      <div className="space-y-2 rounded-lg border bg-card px-5 py-3 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-semibold">{t("home.marketPulse")}</h2>
+          <IndexRefreshToggle />
+        </div>
+        <NewsSettings/>
+      </div>
       {partnerSection}
       {dataSettings ? (
       <form onSubmit={submitDataSources} className="rounded-lg border bg-card p-5 shadow-sm">

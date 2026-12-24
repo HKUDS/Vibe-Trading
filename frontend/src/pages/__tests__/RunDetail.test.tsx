@@ -75,8 +75,35 @@ describe("RunDetail page", () => {
     expect(await screen.findByText(destination)).toBeVisible();
   });
 
+  it("retries a transient error with the original version without disclosing the diagnostic", async () => {
+    apiMock.getRun.mockRejectedValueOnce(Object.assign(new Error("/tmp/private"), { status: 503 }))
+      .mockResolvedValue({ run_id: "old", status: "success", prompt: "Recovered report" });
+    apiMock.getRunCode.mockResolvedValue({});
+    renderRunDetail("/runs/old?report_sha256=original&version=v1");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(i18n.t("compare.loadError"));
+    expect(alert).not.toHaveTextContent("/tmp/");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Recovered report")).toBeVisible();
+    expect(apiMock.getRun).toHaveBeenLastCalledWith("old", expect.objectContaining({ report_sha256: "original", version: "v1" }));
+  });
+
+  it.each(["Code", "Factor Research"])("retries only %s after a failed panel read", async tab => {
+    apiMock.getRun.mockResolvedValue({ run_id: "old", status: "success", has_factor_artifacts: true });
+    apiMock.getRunCode.mockResolvedValue({});
+    const read = tab === "Code" ? apiMock.getRunCode : apiMock.getRunFactor;
+    read.mockRejectedValueOnce(new Error("private failure")).mockResolvedValue(tab === "Code" ? {} : { exists: false });
+    renderRunDetail();
+    fireEvent.click(await screen.findByRole("tab", { name: tab }));
+    expect(await screen.findByRole("alert")).not.toHaveTextContent("private failure");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText(i18n.t(tab === "Code" ? "runDetail.noCodeFiles" : "factor.noFactorData"))).toBeVisible();
+    expect(apiMock.getRun).toHaveBeenCalledOnce();
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
   it("passes the project pin to the report and source requests and shows stale evidence", async () => {
-    apiMock.getRun.mockRejectedValue(new Error("409"));
+    apiMock.getRun.mockRejectedValue(Object.assign(new Error("409"), { status: 409 }));
     apiMock.getRunCode.mockResolvedValue({});
     renderRunDetail("/runs/old?report_sha256=original");
     expect(await screen.findByText(i18n.t("projects.changedEvidence"))).toBeInTheDocument();

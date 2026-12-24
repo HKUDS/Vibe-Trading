@@ -385,6 +385,7 @@ test("a pending transfer date breaks the chart without plotting zero or an estim
   renderPage();
   expect(await screen.findByText("2026-12-08 · portfolio.comparison.pending")).toBeInTheDocument();
   expect(screen.getByText(/paper.dividendOutstanding/)).toHaveTextContent(/USD.*10.00/);
+  await waitFor(() => expect(equityOption).toHaveBeenCalled());
   expect(equityOption.mock.calls[0]?.[0].series[0]).toMatchObject({
     data: [100, null, 200], connectNulls: false,
   });
@@ -482,6 +483,7 @@ test("keeps a single verified close visible without carrying it into the latest 
   renderPage();
   expect(await screen.findByText("2026-12-08 · 101 USD")).toBeVisible();
   expect(screen.getByText("paper.nav").nextElementSibling).toHaveTextContent("—");
+  await waitFor(() => expect(equityOption).toHaveBeenCalled());
   const option = equityOption.mock.calls[0][0];
   expect(option.series[0]).toMatchObject({ data: [null, 101, null], showAllSymbol: true, connectNulls: false });
   expect(option.tooltip.valueFormatter(null)).toBe("—");

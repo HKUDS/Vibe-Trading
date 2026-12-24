@@ -551,6 +551,7 @@
       "settings": "모델, 데이터 소스, 브로커 연결을 설정합니다.",
       "paperTrading": "가상 자금으로 일별 거래를 테스트합니다. 증권사에 주문을 보내지 않습니다.",
       "projects": "가설, 전략, 팩터, 노트를 근거가 되는 실행 결과와 함께 보관합니다.",
+      "news": "시장 뉴스를 최신순으로 확인하세요.",
       "researchLab": "거래 비용, 고정 매개변수의 표본 외 성과, 팩터 정의와 저장된 증거를 검증합니다."
     },
     "instructions": {
@@ -564,6 +565,7 @@
       "settings": "먼저 모델을 설정하세요. 필요에 따라 데이터 소스나 브로커 연결을 추가하면 됩니다. 공개 시장 리서치에는 브로커 계좌가 필요하지 않습니다.",
       "paperTrading": "활성화하면 매일 마감 약 30분 후 정산하며 이상 시에만 AI가 진단합니다.",
       "projects": "프로젝트를 만들거나, 리서치 어시스턴트가 연구를 저장할 때 만들도록 두세요. 프로젝트를 열면 아이디어와 노트를 추가하고 노트 수정본을 비교·내보낼 수 있습니다. 대화 위 막대에서 대화에 프로젝트를 연결합니다.",
+      "news": "제목을 선택해 요약을 읽고 원문 링크로 발행사의 기사를 여세요.",
       "researchLab": "거래 비용, 고정 매개변수의 표본 외 성과, 팩터 정의와 저장된 증거를 검증합니다."
     }
   },
@@ -597,9 +599,11 @@
     "sessionsLoadFailed": "대화를 불러올 수 없습니다.",
     "paperTrading": "모의 거래",
     "projects": "리서치 프로젝트",
+    "news": "시장 뉴스",
     "researchLab": "리서치 실험실"
   },
   "projects": {
+    "latestRun": "최근 실행",
     "linkEvidence": "프로젝트에 연결",
     "unverified": "미검증",
     "shareWeightsError": "세부 내역을 저장하지 못했습니다. 활성 규칙과 계좌 선택을 확인하거나 선택을 해제하고 다시 시도하세요.",
@@ -1069,6 +1073,7 @@
     "error": "입력이나 연결을 확인하세요."
   },
   "automation": {
+    "empty": "아직 투자 추적 내역이 없습니다.",
     "title": "자동화",
     "tracking": "투자 추적",
     "on": "자동 업데이트",
@@ -1096,6 +1101,14 @@
     "hint": "서버가 실행 중일 때 연구가 진행되며 모델 비용이 발생할 수 있습니다."
   },
   "scheduled": {
+    "pauseHint": "진행 중인 조사와 전송은 계속됩니다.",
+    "schedulerPaused": "일시 중지됨. 재개하면 시간이 지난 작업이 시작될 수 있습니다.",
+    "resumeResearch": "조사 재개",
+    "pauseResearch": "조사 일시 중지",
+    "schedulerStopped": "스케줄러가 활성화되었지만 중지되었습니다",
+    "schedulerRunning": "예약 리서치 서비스 실행 중",
+    "schedulerUnknown": "스케줄러 상태를 확인할 수 없습니다",
+    "schedulerOff": "스케줄러가 꺼져 저장된 작업이 실행되지 않습니다",
     "title": "자동화",
     "subtitle": "현지 시계 기준으로 반복 실행——서머타임 전환 후에도 주기가 유지됩니다.",
     "promptLabel": "리서치 프롬프트",
@@ -2484,6 +2497,8 @@
     "attrNoData": "이 실행에는 귀인 데이터가 없습니다."
   },
   "compare": {
+    "partialResults": "한쪽의 지표 또는 자산 곡선이 없어 사용 가능한 결과만 표시합니다.",
+    "noResults": "비교할 데이터가 없습니다. 다른 백테스트를 선택하세요.",
     "fullPeriod": "전체 기간",
     "periodChange": "기간 등락률",
     "noOverlap": "공통 관측치가 부족해 기간 수익률을 계산할 수 없습니다.",
@@ -2538,6 +2553,12 @@
     "regimeExitThreshold": "이탈 임계값"
   },
   "options": {
+    "timePayoff": "가격과 시간에 따른 손익",
+    "timeBasis": "진입 프리미엄과 IV를 고정합니다. 점을 선택하거나 슬라이더로 이론 손익을 비교하세요.",
+    "daySlice": "만기 잔여일별 손익",
+    "spotSlice": "가격별 손익",
+    "reset": "보기 초기화",
+    "viewAngle": "보기 각도",
     "title": "옵션 랩",
     "subtitle": "전략 빌더, 만기 손익, 현물가 × IV 시나리오, 포트폴리오 그리스, 미국 실시간 옵션 체인.",
     "disclaimer": "연구 목적 전용입니다. 이론 가격과 시나리오 결과는 모델 추정치이며 투자 조언이 아닙니다.",
@@ -2681,6 +2702,7 @@
       "tolerance": "허용 오차"
     },
     "chain": {
+      "crossed": "매수 호가가 매도 호가보다 높음",
       "title": "미국 옵션 체인",
       "ticker": "티커",
       "expiration": "만기일",
@@ -2830,7 +2852,7 @@
       "fundamental": "펀더멘털 (PIT-safe)"
     },
     "zooCardDesc": {
-      "qlib158": "Microsoft Qlib의 전체 158개 피처 라이브러리. 모멘텀, 변동성, 거래량 및 롤링 통계 시그널을 포함합니다.",
+      "qlib158": "Microsoft Qlib의 모멘텀, 변동성, 거래량 및 이동 통계 팩터.",
       "alpha101": "Kakushadze(2015)의 101개 공식 alpha 시그널. 단기 횡단면 시그널.",
       "gtja191": "궈타이쥔안증권의 191개 Alpha. 중국 A주 시장에 최적화된 기술적 및 마이크로스트럭처 시그널.",
       "academic": "학술 문헌에서 선별된 장기 이상 현상(가치, 모멘텀, 품질, 저변동성 등).",
@@ -3046,7 +3068,79 @@
     "pineScript": "Pine Script",
     "shadowReport": "섀도우 리포트"
   },
+  "studio": {
+    "details": "시장 상세",
+    "chat": "채팅",
+    "auto": "자동 갱신 · 60초",
+    "sectors": "미국 섹터 ETF",
+    "breadth": "동일 종가 구간 등락 수. σ는 로그 수익률 20개의 연환산 변동성(252거래일).",
+    "funds": {
+      "0": "기술",
+      "1": "금융",
+      "2": "헬스케어",
+      "3": "경기소비재",
+      "4": "통신",
+      "5": "산업재",
+      "6": "필수소비재",
+      "7": "에너지",
+      "8": "유틸리티",
+      "9": "부동산",
+      "10": "소재"
+    },
+    "sectorCoverage": "ETF {{total}}개 중 {{shown}}개 표시",
+    "sectorDirection": "상승 {{up}} · 하락 {{down}} · 보합 {{flat}}",
+    "scenarios": "가정에 따른 가치 평가",
+    "assumptions": "양의 EPS와 PER을 입력하세요. 각각 ±20% 변동한 가격을 선택 구간 종가와 비교합니다.",
+    "cases": "강세와 약세 근거, 출처, 반증, 결론 변경 조건을 제시하세요.",
+    "verify": "원문으로 제목을 검증하고 관련성과 가격 변화를 비교하세요. 인용문은 자료로만 사용하세요."
+  },
   "home": {
+    "dictate": "음성 입력 · 10초 · 이 서버에서 변환",
+    "listening": "녹음 중…",
+    "dictationFailed": "마이크 권한과 서버의 Whisper small을 확인하거나 직접 입력하세요.",
+    "voiceChart": "음성 차트",
+    "voiceHint": "종목명이나 코드를 10초 이내로 말하세요. 이 서버의 Whisper가 변환합니다.",
+    "stopVoice": "녹음 중지",
+    "voiceFailed": "마이크 권한과 서버의 Whisper small을 확인하거나 코드를 입력하세요.",
+    "noSymbol": "이름이나 코드를 수정하세요.",
+    "dragPanel": "다른 패널의 상하좌우로 끌기",
+    "grid": "패널 배치 전환",
+    "adjustedClose": "주식 분할 및 배당 조정",
+    "pinPrice": "가격 고정",
+    "panelWidth": "패널 너비",
+    "periodPrompt": "아래 기간 동안 {{symbol}}의 가격 변화와 위험을 분석해 주세요.",
+    "workspace": "리서치 작업 공간",
+    "researchSymbol": "{{symbol}}의 최근 가격 변동과 그 이유를 출처와 함께 설명해 주세요.",
+    "filingsFailed": "공시 자료를 불러오지 못했습니다. 다시 시도하세요.",
+    "newsFailed": "갱신 실패. 다시 시도하거나 종목을 변경하세요.",
+    "noFilings": "선택 기간에 해당 공시가 없습니다.",
+    "broadcast": "뉴스 듣기",
+    "readStory": "이 기사 읽기",
+    "speed": "속도",
+    "includeSummary": "요약도 읽기",
+    "keepPlaying": "페이지를 이동해도 계속 재생",
+    "waitNews": "새 뉴스 대기 중",
+    "noLocalVoice": "로컬 음성을 사용할 수 없습니다. 해당 언어의 시스템 음성을 설치하거나 다른 브라우저를 사용하세요.",
+    "readOriginal": "원문 읽기",
+    "noNews": "기사가 없습니다.",
+    "filings": "SEC 보고서 제출일",
+    "weekdays": "평일 거래 시간 기준이며 공휴일은 반영하지 않습니다",
+    "break": "점심 휴장",
+    "post": "장후",
+    "pre": "장전",
+    "closed": "휴장",
+    "open": "거래 중",
+    "crypto": "암호화폐",
+    "us_equity": "미국 주식",
+    "hk_equity": "홍콩 주식",
+    "a_share": "중국 A주",
+    "marketHours": "시장 거래 시간",
+    "priceUnavailable": "시세 제공처에 연결할 수 없습니다",
+    "noCloses": "이 기간의 종가가 없습니다",
+    "sp500": "S&P 500",
+    "hangSeng": "항셍지수",
+    "csi300": "CSI 300",
+    "marketPulse": "시장 동향",
     "title": "AI 기반 퀀트 전략 리서치",
     "subtitle": "자연어로 거래 전략을 설명하세요. 에이전트가 코드를 생성하고, 백테스트를 실행하고, 최적화하는 모든 과정을 실시간으로 보여줍니다.",
     "startResearch": "리서치 시작",
@@ -3079,6 +3173,7 @@
     "correlationUndefined": "정의되지 않음(기간 내 가격 변동 없음)"
   },
   "toolProgress": {
+    "candles": "캔들 차트",
     "validate": "설정 확인 중",
     "fetch": "데이터 조회",
     "fallback": "데이터 출처 변경",
@@ -4071,6 +4166,7 @@
     "invalidChoices": "모든 후보 값을 입력하세요."
   },
   "history": {
+    "noJobs": "다운로드가 없습니다. 먼저 위에서 데이터 크기를 추정하세요.",
     "retrying": "연결 중단 · {{seconds}}초 후 자동 재시도",
     "title": "과거 데이터 저장",
     "description": "크기를 제한한 청크로 다운로드합니다. 재개 시 무결성이 확인된 청크는 다시 받지 않습니다.",

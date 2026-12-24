@@ -23,3 +23,11 @@ it("preserves zoom, MACD warmup gaps and the original OHLC values", () => {
   fireEvent.click(screen.getByRole("button", { name: "1M" }));
   expect(chart.setOption.mock.calls.at(-1)![0].dataZoom[0].end).toBe(100);
 });
+
+it("distinguishes absent volume from zero and retains small quotes", () => {
+  render(<CandlestickChart data={[{ time: "2026-01-01", open: 0.0003, close: 0.0004, low: 0.0002, high: 0.0005, volume: null }]} />);
+  const format = chart.setOption.mock.calls.at(-1)![0].tooltip.formatter;
+  expect(format([{ seriesName: "Vol", value: null }])).toContain("Vol: —");
+  expect(format([{ seriesName: "Vol", value: 0 }])).toContain("Vol: 0");
+  expect(format([{ seriesName: "K", value: [], dataIndex: 0 }])).toContain("O: 0.0003");
+});

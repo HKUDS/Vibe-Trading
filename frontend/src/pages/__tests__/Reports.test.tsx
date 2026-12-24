@@ -47,6 +47,13 @@ describe("Reports page", () => {
     return {items, total: items.length, statuses: ["unknown"], errors: []};
   }
 
+  it("opens comparison with the reviewed version of this backtest", async () => {
+    apiMock.reports.mockResolvedValue(page([{ ...row, variant: "", status: "success" }]));
+    render(<Reports />, { wrapper: MemoryRouter });
+    expect(await screen.findByRole("link", { name: /compare/i })).toHaveAttribute("href",
+      "/compare?version=abc&report_sha256=def&baseline=old-report");
+  });
+
   it("names exports by instrument and selected version without including the prompt", async () => {
     const save = vi.spyOn(downloads, "downloadBlob").mockImplementation(() => {});
     try {

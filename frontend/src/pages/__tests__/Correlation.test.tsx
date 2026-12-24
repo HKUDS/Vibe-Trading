@@ -93,3 +93,15 @@ it("ranks peers by absolute correlation, preserves signs and distinguishes zero 
   fireEvent.click(screen.getByRole("button", { name: /B —/ }));
   expect(screen.getByText("—", { selector: "strong" })).toBeVisible();
 });
+
+it("keeps request diagnostics private and allows recomputing", async () => {
+  apiMock.getCorrelationAnalysis.mockRejectedValueOnce(new Error("/private/config"))
+    .mockResolvedValueOnce(response("VALID"));
+  render(<Correlation />);
+  const compute = screen.getByRole("button", { name: "Compute" });
+  fireEvent.click(compute);
+  expect(await screen.findByRole("alert")).not.toHaveTextContent("/private/config");
+  fireEvent.click(compute);
+  expect(await screen.findByTestId("correlation-result")).toHaveTextContent("VALID");
+  expect(screen.queryByRole("alert")).toBeNull();
+});

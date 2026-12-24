@@ -1,3 +1,4 @@
+import { deskPage } from "@/components/desk/ui";
 import { reportNumber } from "@/lib/tearsheet";
 import i18n from "@/i18n";
 import { ShadowEvidence } from "@/components/portfolio/ShadowEvidence";
@@ -221,7 +222,7 @@ export function PaperTrading() {
         JSON.stringify({ snapshot_id: snapshot, portfolio_source: source })
       : t("paper.newAccount");
   return (
-    <main className="mx-auto max-w-5xl space-y-6 p-4 pb-16 text-sm sm:p-8">
+    <main className={`${deskPage} pb-16 text-sm lg:pb-16`}>
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-2">
           <h1 className="text-2xl font-semibold">{t("paper.title")}</h1>

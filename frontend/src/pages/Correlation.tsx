@@ -1,3 +1,4 @@
+import { userError } from "@/lib/presentation/errors";
 import i18n from '@/i18n';
 import { useEffect, useRef, useState } from "react";
 import { BarChart3 } from "lucide-react";
@@ -90,7 +91,7 @@ function CorrelationAnalysis() {
       }
     } catch (e) {
       if (!pending.signal.aborted && requestGeneration.current === generation) {
-        setError(e instanceof Error ? e.message : i18n.t("correlation.failedToCompute"));
+        setError(userError(e, i18n.t("correlation.failedToCompute")));
       }
     } finally {
       if (requestGeneration.current === generation) setLoading(false);
@@ -111,6 +112,8 @@ function CorrelationAnalysis() {
           <label htmlFor="correlation-codes" className="text-sm font-medium">{i18n.t("correlation.assetCodes")}</label>
           <input
             id="correlation-codes"
+            aria-invalid={!inputValid}
+            aria-describedby={inputValid ? undefined : "correlation-validation"}
             type="text"
             value={codes}
             onChange={(e) => {
@@ -198,12 +201,12 @@ function CorrelationAnalysis() {
         >
           {loading ? i18n.t("correlation.loading") : i18n.t("correlation.compute")}
         </button>
-        {!inputValid && <p role="alert" className="text-sm text-warning">{i18n.t("analysis.assetsValidation")}</p>}
+        {!inputValid && <p id="correlation-validation" role="alert" className="text-sm text-warning">{i18n.t("analysis.assetsValidation")}</p>}
       </div>
 
       {/* Error */}
       {error && (
-        <div className="text-sm text-danger border border-danger/30 rounded p-3 bg-danger/5">
+        <div role="alert" className="text-sm text-danger border border-danger/30 rounded p-3 bg-danger/5">
           {error}
         </div>
       )}

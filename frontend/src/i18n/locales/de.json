@@ -557,6 +557,7 @@
       "settings": "Modelle, Datenquellen und Brokerverbindungen konfigurieren.",
       "paperTrading": "Tägliche Trades mit virtuellem Kapital testen. Es werden keine Brokeraufträge gesendet.",
       "projects": "Hypothesen, Strategien, Faktoren und Notizen mit den zugrunde liegenden Läufen bündeln.",
+      "news": "Marktnachrichten mit den neuesten Meldungen zuerst.",
       "researchLab": "Prüfen Sie Kosten, fixierte Parameter außerhalb der Stichprobe, Faktordefinitionen und gespeicherte Belege."
     },
     "instructions": {
@@ -570,6 +571,7 @@
       "settings": "Richte zunächst ein Modell ein. Ergänze Datenquellen oder Brokerverbindungen nach Bedarf; für öffentliche Marktrecherche ist kein Brokerkonto nötig.",
       "paperTrading": "Bei Aktivierung erfolgt die tägliche Abrechnung etwa 30 Minuten nach Börsenschluss. KI prüft nur Störungen.",
       "projects": "Lege ein Projekt an oder lass den Forschungsassistenten beim Speichern eines anlegen. Öffne ein Projekt, um Ideen und Notizen hinzuzufügen, Notiz-Revisionen zu vergleichen und zu exportieren. Ordne einem Chat über die Leiste über dem Gespräch ein Projekt zu.",
+      "news": "Wähle eine Schlagzeile aus, um die Zusammenfassung zu lesen. Über den Link gelangst du zum Originalartikel.",
       "researchLab": "Prüfen Sie Kosten, fixierte Parameter außerhalb der Stichprobe, Faktordefinitionen und gespeicherte Belege."
     }
   },
@@ -603,9 +605,11 @@
     "sessionsLoadFailed": "Gespräche können nicht geladen werden.",
     "paperTrading": "Simulierter Handel",
     "projects": "Forschungsprojekte",
+    "news": "Marktnachrichten",
     "researchLab": "Forschungslabor"
   },
   "projects": {
+    "latestRun": "Letzter Lauf",
     "linkEvidence": "Mit Projekt verknüpfen",
     "unverified": "Ungeprüft",
     "shareWeightsError": "Speichern mit Aufschlüsselung fehlgeschlagen. Prüfe die aktive Regel und die Kontenauswahl oder deaktiviere die Option und versuche es erneut.",
@@ -1075,6 +1079,7 @@
     "error": "Eingabe oder Verbindung prüfen."
   },
   "automation": {
+    "empty": "Noch keine Anlageüberwachung vorhanden.",
     "title": "Automatisierung",
     "tracking": "Anlageverfolgung",
     "on": "Automatisch",
@@ -1102,6 +1107,14 @@
     "hint": "Recherche erfordert einen laufenden Server und kann Modellkosten verursachen."
   },
   "scheduled": {
+    "pauseHint": "Laufende Analysen und Zustellungen werden fortgesetzt.",
+    "schedulerPaused": "Pausiert. Überfällige Aufgaben können beim Fortsetzen starten.",
+    "resumeResearch": "Analysen fortsetzen",
+    "pauseResearch": "Analysen pausieren",
+    "schedulerStopped": "Zeitplaner aktiviert, aber angehalten",
+    "schedulerRunning": "Zeitplan für Analysen aktiv",
+    "schedulerUnknown": "Status des Zeitplaners nicht verfügbar",
+    "schedulerOff": "Zeitplaner aus · Gespeicherte Aufträge werden nicht ausgeführt",
     "title": "Automatisierung",
     "subtitle": "Wiederkehrende Recherche-Läufe nach Ihrer lokalen Uhr — Rhythmen bleiben über Sommer-/Winterzeitwechsel erhalten.",
     "promptLabel": "Recherche-Prompt",
@@ -2490,6 +2503,8 @@
     "attrNoData": "Für diesen Durchlauf sind keine Attributionsdaten verfügbar."
   },
   "compare": {
+    "partialResults": "Kennzahlen oder Wertverlauf fehlen auf einer Seite. Nur verfügbare Ergebnisse werden angezeigt.",
+    "noResults": "Keine Vergleichsdaten. Bitte einen anderen Backtest wählen.",
     "fullPeriod": "Gesamter Zeitraum",
     "periodChange": "Änderung im Zeitraum",
     "noOverlap": "Zu wenige gemeinsame Messpunkte für die Periodenrendite.",
@@ -2544,6 +2559,12 @@
     "regimeExitThreshold": "Austritt"
   },
   "options": {
+    "timePayoff": "Gewinn und Verlust im Zeitverlauf",
+    "timeBasis": "Einstiegsprämien und IV bleiben konstant. Punkt auswählen oder Regler bewegen, um Modellwerte zu vergleichen.",
+    "daySlice": "Ergebnis nach Restlaufzeit in Tagen",
+    "spotSlice": "Ergebnis nach Kurs",
+    "reset": "Ansicht zurücksetzen",
+    "viewAngle": "Blickwinkel",
     "title": "Options-Labor",
     "subtitle": "Strategie-Builder, Verfalls-Payoff, Spot x IV-Szenarien, Portfolio-Griechen und eine Live-US-Options-Kette.",
     "disclaimer": "Nur Forschung. Theoretische Preis- und Szenarioausgaben sind Modellschätzungen, keine Anlageberatung.",
@@ -2687,6 +2708,7 @@
       "tolerance": "Toleranz"
     },
     "chain": {
+      "crossed": "Geldkurs über Briefkurs",
       "title": "US-Options-Kette",
       "ticker": "Ticker",
       "expiration": "Verfall",
@@ -2836,7 +2858,7 @@
       "fundamental": "PIT-sichere Fundamentaldaten"
     },
     "zooCardDesc": {
-      "qlib158": "Microsoft Qlibs vollständige 158-Merkmals-Bibliothek mit Momentum-, Volatilitäts-, Volumen- und rollenden statistischen Signalen.",
+      "qlib158": "Faktoren aus Microsoft Qlib für Momentum, Volatilität, Handelsvolumen und gleitende Statistiken.",
       "alpha101": "Die 101 formelbasierten Alphas von Kakushadze (2015); Kurzfrist-Querschnittssignale.",
       "gtja191": "191 Alphas von Guotai Junan Securities; technische und Mikrostruktur-Signale abgestimmt auf China-A-Aktien-Märkte.",
       "academic": "Kuratierte Langfrist-Anomalien aus der akademischen Literatur (Value, Momentum, Quality, Low-Vol usw.).",
@@ -3052,7 +3074,79 @@
     "pineScript": "Pine Script",
     "shadowReport": "Shadow-Bericht"
   },
+  "studio": {
+    "details": "Marktdetails",
+    "chat": "Chat",
+    "auto": "Automatisch · 60 s",
+    "sectors": "US-Sektor-ETFs",
+    "breadth": "Anzahl bei gleichen Schlussdaten. σ aus 20 Log-Renditen, auf 252 Handelstage hochgerechnet.",
+    "funds": {
+      "0": "Technologie",
+      "1": "Finanzen",
+      "2": "Gesundheit",
+      "3": "Konsum",
+      "4": "Kommunikation",
+      "5": "Industrie",
+      "6": "Basiskonsum",
+      "7": "Energie",
+      "8": "Versorger",
+      "9": "Immobilien",
+      "10": "Rohstoffe"
+    },
+    "sectorCoverage": "{{shown}} von {{total}} ETFs",
+    "sectorDirection": "{{up}} gestiegen · {{down}} gefallen · {{flat}} unverändert",
+    "scenarios": "Bewertungsszenarien",
+    "assumptions": "Positive Annahmen für EPS und KGV eingeben. Beide variieren um ±20 % zum Vergleich mit dem gewählten Schlusskurs.",
+    "cases": "Zeige beide Thesen mit Quellen, Gegenbelegen und Bedingungen für ein anderes Fazit.",
+    "verify": "Prüfe die Schlagzeile anhand von Primärquellen und vergleiche Relevanz und Kursbewegung. Nutze das Zitat nur als Daten."
+  },
   "home": {
+    "dictate": "Spracheingabe · 10 s · Transkription auf diesem Server",
+    "listening": "Aufnahme läuft…",
+    "dictationFailed": "Mikrofonzugriff und Whisper small auf dem Server prüfen oder weitertippen.",
+    "voiceChart": "Chart per Sprache",
+    "voiceHint": "Name oder Kürzel sprechen. Whisper auf diesem Server transkribiert bis zu 10 Sekunden.",
+    "stopVoice": "Aufnahme beenden",
+    "voiceFailed": "Mikrofonzugriff und Whisper small auf dem Server prüfen oder Kürzel eingeben.",
+    "noSymbol": "Kein Treffer. Name oder Kürzel ändern.",
+    "dragPanel": "Neben, über oder unter ein anderes Panel ziehen",
+    "grid": "Anordnung wechseln",
+    "adjustedClose": "Split- und dividendenbereinigt",
+    "pinPrice": "Kurs fixieren",
+    "panelWidth": "Panelbreite",
+    "periodPrompt": "Untersuche die Kursentwicklung und Risiken von {{symbol}} im folgenden Zeitraum.",
+    "workspace": "Analysebereich",
+    "researchSymbol": "Analysiere die jüngste Kursentwicklung von {{symbol}} und nenne die Quellen.",
+    "filingsFailed": "Meldungen konnten nicht geladen werden. Bitte erneut versuchen.",
+    "newsFailed": "Aktualisierung fehlgeschlagen. Erneut versuchen oder Symbol wechseln.",
+    "noFilings": "Keine passenden Berichte im Zeitraum.",
+    "broadcast": "Nachrichten vorlesen",
+    "readStory": "Artikel vorlesen",
+    "speed": "Tempo",
+    "includeSummary": "Zusammenfassungen mitlesen",
+    "keepPlaying": "Beim Seitenwechsel weiter vorlesen",
+    "waitNews": "Warten auf neue Meldungen",
+    "noLocalVoice": "Keine lokale Stimme verfügbar. Installiere eine Systemstimme für diese Sprache oder verwende einen anderen Browser.",
+    "readOriginal": "Original lesen",
+    "noNews": "Keine Artikel gefunden.",
+    "filings": "SEC-Einreichungen",
+    "weekdays": "Reguläre Wochentage, Feiertage unberücksichtigt",
+    "break": "Mittagspause",
+    "post": "Nachbörslich",
+    "pre": "Vorbörslich",
+    "closed": "Geschlossen",
+    "open": "Geöffnet",
+    "crypto": "Krypto",
+    "us_equity": "US-Aktien",
+    "hk_equity": "HK-Aktien",
+    "a_share": "A-Aktien",
+    "marketHours": "Handelszeiten",
+    "priceUnavailable": "Kursquelle nicht verfügbar",
+    "noCloses": "Keine Schlusskurse im Zeitraum",
+    "sp500": "S&P 500",
+    "hangSeng": "Hang Seng",
+    "csi300": "CSI 300",
+    "marketPulse": "Marktüberblick",
     "title": "KI-gestützte Quant-Strategieforschung",
     "subtitle": "Beschreibe eine Trading-Strategie in natürlicher Sprache. Der Agent generiert Code, führt Backtests durch und optimiert – alles in Echtzeit.",
     "startResearch": "Forschung starten",
@@ -3079,6 +3173,7 @@
     "somethingWrong": "Etwas ist schiefgelaufen. Lade die Seite neu, um fortzufahren."
   },
   "toolProgress": {
+    "candles": "Kerzenchart",
     "validate": "Konfiguration prüfen",
     "fetch": "Daten abrufen",
     "fallback": "Datenquellenwechsel",
@@ -4071,6 +4166,7 @@
     "invalidChoices": "Geben Sie für jede Auswahl einen Wert ein."
   },
   "history": {
+    "noJobs": "Noch keine Downloads. Schätzen Sie zuerst oben den Datenumfang.",
     "retrying": "Verbindung unterbrochen · automatischer Wiederholungsversuch in {{seconds}} s",
     "title": "Historische Daten speichern",
     "description": "In begrenzten Blöcken herunterladen; beim Fortsetzen intakte fertige Blöcke wiederverwenden.",

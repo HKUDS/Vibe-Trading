@@ -1,3 +1,4 @@
+import { MemoryRouter } from "react-router";
 vi.mock("@/hooks/useChartLifecycle", () => ({ useChartLifecycle: vi.fn() }));
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Compare } from "../Compare";
@@ -36,6 +37,48 @@ describe("Compare page", () => {
     apiMock.listRuns.mockResolvedValue(runs);
   });
 
+  it("preserves a pinned report outside the latest list, even on swap", async () => {
+    apiMock.listRuns.mockResolvedValueOnce([runs[0], { ...runs[1], total_return: 0 }]);
+    apiMock.getRun.mockResolvedValue({ metrics: { sharpe: 1 } });
+    render(<MemoryRouter initialEntries={["/compare?baseline=pinned&version=v1&report_sha256=verified"]}><Compare /></MemoryRouter>);
+    const selectors = screen.getAllByRole("combobox");
+    expect(selectors[0]).toHaveValue("pinned");
+    await waitFor(() => expect(selectors[1]).toHaveValue("old"));
+    fireEvent.click(screen.getByRole("button", { name: /swap/i }));
+    await waitFor(() => expect(selectors[1]).toHaveValue("pinned"));
+    expect(apiMock.getRun.mock.calls.filter(([id]) => id === "pinned")).toEqual(
+      Array(2).fill(["pinned", { version: "v1", report_sha256: "verified" }]),
+    );
+    expect(apiMock.getRun).toHaveBeenCalledWith("old", undefined);
+  });
+
+  it("defaults to measured runs including zero while leaving incomplete reports selectable", async () => {
+    apiMock.listRuns.mockResolvedValueOnce([
+      { ...runs[0], status: "failed", sharpe: 3 }, runs[1],
+      { ...runs[2], total_return: 0 }, { ...runs[0], run_id: "other", status: "completed", sharpe: 1 },
+    ]);
+    apiMock.getRun.mockResolvedValue({ status: "success" });
+    render(<Compare />, { wrapper: MemoryRouter });
+    await waitFor(() => expect(screen.getAllByRole("combobox").map(select => (select as HTMLSelectElement).value))
+      .toEqual(["other", "new"]));
+    expect(screen.getAllByRole("option", { name: /Old/ })).toHaveLength(2);
+  });
+
+  it("keeps curve-only results visible without asking for another selection", async () => {
+    apiMock.getRun.mockResolvedValue({ equity_curve: [{ time: "2026-01-02", equity: 100 }] });
+    render(<Compare />, { wrapper: MemoryRouter });
+    expect(await screen.findByText(/Only available results/)).toBeVisible();
+    expect(screen.queryByText(/Select two runs/)).toBeNull();
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  it("distinguishes a blank report from measured zero", async () => {
+    apiMock.getRun.mockImplementation(async (id: string) => ({ metrics: { sharpe: id === "right" ? 0 : " " } }));
+    render(<Compare />, { wrapper: MemoryRouter });
+    expect(await screen.findByText(/no comparison data/)).toBeVisible();
+    expect(screen.getByText("0.000")).toBeVisible();
+  });
+
   it.each([0, 1])("keeps side %s's newest result when an older request resolves later", async (side) => {
     const previousId = side === 0 ? "old" : "right";
     const oldRequest = deferred<RunData>();
@@ -46,7 +89,7 @@ describe("Compare page", () => {
       return Promise.resolve({ status: "success", run_id: runId });
     });
 
-    render(<Compare />);
+    render(<Compare />, { wrapper: MemoryRouter });
     const selectors = await screen.findAllByRole("combobox");
     await waitFor(() => expect(selectors[side]).toHaveValue(previousId));
     fireEvent.change(selectors[side], { target: { value: "new" } });
@@ -76,7 +119,7 @@ describe("Compare page", () => {
       return Promise.resolve({ status: "success", run_id: runId });
     });
 
-    const { container } = render(<Compare />);
+    const { container } = render(<Compare />, { wrapper: MemoryRouter });
     const selectors = await screen.findAllByRole("combobox");
     await waitFor(() => expect(selectors[side]).toHaveValue(previousId));
     fireEvent.change(selectors[side], { target: { value: "new" } });
@@ -106,7 +149,7 @@ describe("Compare page", () => {
       runId === clearedId ? clearedRequest.promise : remainingRequest.promise,
     );
 
-    render(<Compare />);
+    render(<Compare />, { wrapper: MemoryRouter });
     const selectors = await screen.findAllByRole("combobox");
     await waitFor(() => expect(selectors[side]).toHaveValue(clearedId));
     fireEvent.change(selectors[side], { target: { value: "" } });
@@ -138,7 +181,7 @@ describe("Compare page", () => {
       metrics: { max_drawdown: runId === "right" ? rightDrawdown : -0.1 },
     }));
 
-    render(<Compare />);
+    render(<Compare />, { wrapper: MemoryRouter });
 
     expect(await screen.findByText(delta)).toBeInTheDocument();
     if (verdict) {
@@ -188,7 +231,7 @@ describe("Compare page", () => {
       metrics: runId === "right" ? rightMetrics : leftMetrics,
     }));
 
-    render(<Compare />);
+    render(<Compare />, { wrapper: MemoryRouter });
     const row = (await screen.findByText("Annualized Return")).closest("tr");
     expect(row).not.toBeNull();
 
@@ -211,7 +254,7 @@ describe("Compare page", () => {
     apiMock.getRun.mockImplementation((id: string) => Promise.resolve({
       status: "success", run_id: id, metrics: { total_return: 0.1, sortino: id === "right" ? 1 : sortino },
     }));
-    render(<Compare />);
+    render(<Compare />, { wrapper: MemoryRouter });
     const row = (await screen.findByText("Sortino Ratio")).closest("tr")!;
     expect(row.cells[1].textContent).toBe(sortino === null ? "—" : "0.000");
     expect(row.cells[3].textContent).toContain(sortino === null ? "—" : "Better:");
@@ -227,7 +270,7 @@ describe("Compare page", () => {
         : { total_return: 0.1, volatility: 0.1 },
     }));
 
-    render(<Compare />);
+    render(<Compare />, { wrapper: MemoryRouter });
 
     expect(screen.getByRole("heading", { level: 1, name: "Strategy Comparison" })).toHaveClass("text-2xl", "font-semibold");
     expect(await screen.findByText("Better:")).toHaveClass("sr-only");
@@ -246,7 +289,7 @@ it("uses only common closes for interval changes and keeps the full-run metrics"
       time: "2026-01-0" + (i + 1), equity, drawdown: 0,
     })),
   }));
-  render(<Compare />);
+  render(<Compare />, { wrapper: MemoryRouter });
   const start = await screen.findByRole("slider", { name: "Start date" });
   expect(screen.getByText(/3 aligned observations/)).toBeVisible();
   expect(screen.getByText("+1.00")).toBeVisible();

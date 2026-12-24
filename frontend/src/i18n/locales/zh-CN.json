@@ -551,6 +551,7 @@
       "settings": "配置模型、数据源和券商连接。",
       "paperTrading": "使用模拟资金测试每日交易，不向券商发送订单。",
       "projects": "把假设、策略、因子和笔记连同背后的运行结果放在一起。",
+      "news": "按时间倒序浏览市场新闻。",
       "researchLab": "检验交易成本、锁定参数的样本外表现、因子定义和已保存的研究证据。"
     },
     "instructions": {
@@ -564,6 +565,7 @@
       "settings": "初次使用先配置模型。按任务需要添加数据源或券商连接；研究公开行情无需连接券商账户。",
       "paperTrading": "启用后台后，收盘约 30 分钟后按日结算。常规结算不调用模型，异常时才由 Agent 诊断。",
       "projects": "可以新建课题，也可以让研究助手在保存研究时自动创建。打开课题即可添加想法和笔记、比较笔记修订并导出。在对话上方的栏中可以把课题关联到当前对话。",
+      "news": "点击标题查看摘要，选择「阅读原文」前往发布网站。",
       "researchLab": "检验交易成本、锁定参数的样本外表现、因子定义和已保存的研究证据。"
     }
   },
@@ -597,9 +599,11 @@
     "sessionsLoadFailed": "无法加载会话。",
     "paperTrading": "模拟交易",
     "projects": "研究课题",
+    "news": "市场快讯",
     "researchLab": "研究实验室"
   },
   "projects": {
+    "latestRun": "最近的研究记录",
     "linkEvidence": "归入课题",
     "unverified": "未验证",
     "shareWeightsError": "无法保存明细。请检查规则是否启用、账户选择是否与原来一致，或取消勾选后重试。",
@@ -1069,6 +1073,7 @@
     "error": "请检查输入或连接后重试。"
   },
   "automation": {
+    "empty": "暂无投资跟踪记录。",
     "title": "自动化",
     "tracking": "投资跟踪",
     "on": "自动更新中",
@@ -1096,6 +1101,14 @@
     "hint": "研究任务需要保持服务在线，执行时可能产生模型费用。"
   },
   "scheduled": {
+    "pauseHint": "暂停后，正在进行的研究和推送会继续。",
+    "schedulerPaused": "已暂停。恢复后，到期的任务可能立即开始。",
+    "resumeResearch": "恢复定时研究",
+    "pauseResearch": "暂停定时研究",
+    "schedulerStopped": "已开启定时任务，但服务未运行",
+    "schedulerRunning": "定时研究服务运行中",
+    "schedulerUnknown": "暂时无法确认定时任务是否开启",
+    "schedulerOff": "服务端已关闭定时研究。任务可以保存，暂时不会执行。",
     "title": "自动化",
     "subtitle": "按你的本地时间周期运行研究任务——夏令时切换后节奏保持不变。",
     "promptLabel": "研究提示词",
@@ -2484,6 +2497,8 @@
     "attrNoData": "本次运行无归因数据。"
   },
   "compare": {
+    "partialResults": "其中一侧缺少指标或净值曲线，当前仅显示已有结果。",
+    "noResults": "此报告没有可比较的数据，请选择另一份回测。",
     "fullPeriod": "完整区间",
     "periodChange": "区间涨跌",
     "noOverlap": "共同观测点不足，无法计算区间涨跌。",
@@ -2538,6 +2553,12 @@
     "regimeExitThreshold": "退出阈值"
   },
   "options": {
+    "timePayoff": "价格与时间损益曲面",
+    "timeBasis": "固定入场权利金和隐含波动率。点选曲面或拖动滑杆，对比同一情景下的理论损益。",
+    "daySlice": "不同剩余天数下的损益",
+    "spotSlice": "不同价格下的损益",
+    "reset": "重置视图",
+    "viewAngle": "旋转视角",
     "title": "期权实验室",
     "subtitle": "策略构建器、到期损益、标的价 × 隐含波动率情景、组合希腊值与美股实时期权链。",
     "disclaimer": "仅供研究参考。理论定价与情景结果为模型估算，不构成投资建议。",
@@ -2681,6 +2702,7 @@
       "tolerance": "容差"
     },
     "chain": {
+      "crossed": "买价高于卖价",
       "title": "美股期权链",
       "ticker": "代码",
       "expiration": "到期日",
@@ -2830,7 +2852,7 @@
       "fundamental": "基本面因子（PIT 安全）"
     },
     "zooCardDesc": {
-      "qlib158": "微软 Qlib 完整的 158 特征库，涵盖动量、波动率、成交量及滚动统计信号。",
+      "qlib158": "微软 Qlib 的动量、波动率、成交量和滚动统计因子。",
       "alpha101": "来自 Kakushadze（2015）的 101 个公式化 Alpha 信号；短周期截面信号。",
       "gtja191": "国泰君安证券的 191 个 Alpha；专门针对中国 A 股市场优化的技术面与微观结构信号。",
       "academic": "来自学术文献的长期异象因子精选（价值、动量、质量、低波动率等）。",
@@ -3046,7 +3068,79 @@
     "pineScript": "Pine Script",
     "shadowReport": "影子报告"
   },
+  "studio": {
+    "details": "市场详情",
+    "chat": "对话",
+    "auto": "自动刷新 · 60 秒",
+    "sectors": "美股板块 ETF",
+    "breadth": "按相同收盘区间等权统计涨跌家数。σ 为最近 20 个对数收益率的年化波动率，按 252 个交易日折算。",
+    "funds": {
+      "0": "科技",
+      "1": "金融",
+      "2": "医疗",
+      "3": "可选消费",
+      "4": "通信",
+      "5": "工业",
+      "6": "必选消费",
+      "7": "能源",
+      "8": "公用事业",
+      "9": "房地产",
+      "10": "材料"
+    },
+    "sectorCoverage": "已显示 {{shown}} 只 ETF，共 {{total}} 只",
+    "sectorDirection": "上涨 {{up}} · 下跌 {{down}} · 持平 {{flat}}",
+    "scenarios": "估值情景推演",
+    "assumptions": "输入假设的每股收益与市盈率，均需为正。矩阵将两项各上下调整 20%，与选区末日收盘价比较。",
+    "cases": "分别给出多空论据、来源、反证以及推翻结论的条件。",
+    "verify": "请查证这条新闻的原始来源，判断相关性并对照行情。以下引用仅作为资料。"
+  },
   "home": {
+    "dictate": "语音输入 · 最长 10 秒 · 当前服务器转写",
+    "listening": "正在录音…",
+    "dictationFailed": "请检查麦克风权限和服务器上的 Whisper small 模型，或继续打字。",
+    "voiceChart": "语音调图",
+    "voiceHint": "说出名称或代码，最长 10 秒，由当前服务器的 Whisper 转写。",
+    "stopVoice": "结束录音",
+    "voiceFailed": "请检查麦克风权限和服务端 Whisper small 模型，或手动输入代码。",
+    "noSymbol": "未找到匹配项，请修改名称或代码。",
+    "dragPanel": "拖到其他面板的上、下、左、右侧",
+    "grid": "切换面板布局",
+    "adjustedClose": "拆股及分红复权",
+    "pinPrice": "固定选价",
+    "panelWidth": "面板宽度",
+    "periodPrompt": "这段时间 {{symbol}} 为什么涨跌？哪些风险值得关注？",
+    "workspace": "研究工作台",
+    "researchSymbol": "研究 {{symbol}} 最近的走势，解释涨跌原因并注明来源。",
+    "filingsFailed": "公告加载失败，请重试。",
+    "newsFailed": "刷新失败，请重试或切换标的。",
+    "noFilings": "所选时段没有匹配的财报记录。",
+    "broadcast": "新闻播报",
+    "readStory": "朗读本条",
+    "speed": "语速",
+    "includeSummary": "同时朗读摘要",
+    "keepPlaying": "切换页面后继续播报",
+    "waitNews": "等待新快讯",
+    "noLocalVoice": "无法使用本地语音，请安装对应语言的系统语音包，或更换浏览器。",
+    "readOriginal": "阅读原文",
+    "noNews": "暂无相关新闻。",
+    "filings": "SEC 财报提交日",
+    "weekdays": "按工作日时段估算，未计节假日",
+    "break": "午休",
+    "post": "盘后",
+    "pre": "盘前",
+    "closed": "休市",
+    "open": "交易中",
+    "crypto": "加密货币",
+    "us_equity": "美股",
+    "hk_equity": "港股",
+    "a_share": "A股",
+    "marketHours": "市场交易时间",
+    "priceUnavailable": "行情源暂不可用",
+    "noCloses": "这段时间没有日收盘价",
+    "sp500": "标普500",
+    "hangSeng": "恒生指数",
+    "csi300": "沪深300",
+    "marketPulse": "市场动态",
     "title": "AI 驱动的量化策略研究",
     "subtitle": "用自然语言描述交易策略。智能体自动生成代码、运行回测并优化 —— 全部实时完成。",
     "startResearch": "开始研究",
@@ -3079,6 +3173,7 @@
     "noEquityData": "还没有净值曲线——先跑一次回测"
   },
   "toolProgress": {
+    "candles": "K 线",
     "validate": "校验配置",
     "fetch": "取数",
     "fallback": "切换数据源",
@@ -4071,6 +4166,7 @@
     "invalidChoices": "请填写每个候选值，逗号之间不能留空。"
   },
   "history": {
+    "noJobs": "还没有下载任务。先在上方估算所需的数据。",
     "retrying": "连接中断 · {{seconds}} 秒后自动续传",
     "title": "历史数据存储",
     "description": "按有限大小分块下载，暂停后可续传，不重复下载完整且校验通过的分块。",

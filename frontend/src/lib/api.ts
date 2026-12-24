@@ -5,6 +5,7 @@ import { fetchWithTimeout, RequestTimeoutError, REQUEST_TIMEOUT_MS } from "@/lib
 import type {
   OptionsChainResponse,
   OptionsPayoffRequest,
+  TimeSurface,
   OptionsPayoffResponse,
   VolatilitySurfaceRequest,
   VolatilitySurfaceResponse,
@@ -115,6 +116,7 @@ export interface CorrelationRegimeResponse {
 }
 
 export interface PortfolioPosition {
+  listing_symbol?: string | null;
   contract_exposure_usd?: number | null;
   portfolio_id?: string;
   portfolio_name?: string;
@@ -521,6 +523,8 @@ export interface ProjectSummary extends ResearchProject {
   idea_count: number;
   note_count: number;
   run_count: number;
+  latest_run?: { run_id: string; codes?: string[] } &
+    Partial<Record<"total_return" | "annual_return" | "sharpe" | "max_drawdown", number>>;
 }
 
 export interface ProjectIdeaSummary {
@@ -990,6 +994,10 @@ export const api = {
   downloadResearchLabFoldSummary: (id: string, digest?: string): Promise<Blob> =>
     performRequest(`/api/research-lab/jobs/${encodeURIComponent(id)}/report?format=folds_csv${digest == null ? "" : "&report_sha256=" + encodeURIComponent(digest)}`, { headers: authHeaders() }, (response) => response.blob()),
   uploadFile,
+  transcribeVoice: (audio: ArrayBuffer, language: string, signal: AbortSignal) =>
+    performRequest<{ text: string }>('/api/market/transcribe?language=' + encodeURIComponent(language), {
+      method: "POST", headers: { ...authHeaders(), "Content-Type": "application/octet-stream" }, body: audio, signal,
+    }, res => res.json(), 60000),
   listProjects: (status: ProjectStatus | "all" = "active") =>
     request<{ projects: ProjectSummary[] }>(`/api/projects?status=${status}`),
   getProject: (projectId: string) => request<ProjectDetail>(`/api/projects/${encodeURIComponent(projectId)}`),
@@ -1340,6 +1348,10 @@ export const api = {
     withAuthTicket(`${BASE}/alpha/compare/${encodeURIComponent(jobId)}/stream`),
 
   // Options Lab
+  optionsTimeSurface: (body: OptionsPayoffRequest, signal: AbortSignal) =>
+    request<TimeSurface>("/options/time-surface", {
+      method: "POST", body: JSON.stringify(body), signal,
+    }),
   analyzeOptionsPayoff: (body: OptionsPayoffRequest, signal?: AbortSignal) =>
     request<OptionsPayoffResponse>("/options/payoff", {
       method: "POST",
@@ -1878,7 +1890,7 @@ export interface RunDetailParams {
   chart_symbol?: string;
 }
 
-export interface PriceBar {
+export interface ObservedBar {
   time: string;
   timestamp?: string;
   code?: string;
@@ -1886,6 +1898,10 @@ export interface PriceBar {
   high: number;
   low: number;
   close: number;
+  volume: number | null;
+}
+
+export interface PriceBar extends ObservedBar {
   volume: number;
 }
 
@@ -1900,8 +1916,13 @@ export interface TradeMarker {
   text?: string;
 }
 
-export interface EquityPoint {
+export interface EquitySample {
   time: string;
+  equity: string | number | null;
+  benchmark_equity?: string | number | null;
+}
+
+export interface EquityPoint extends EquitySample {
   equity: string | number;
   drawdown: string | number;
 }

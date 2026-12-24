@@ -479,3 +479,22 @@ def test_pending_control_rejects_recreated_or_reverted_job(tmp_path, monkeypatch
         with pytest.raises(proposals.ProposalError, match="new proposal"):
             proposals.commit_proposal(pending["proposal_id"])
         assert not store.get(job.id).paused
+
+
+def test_global_pause_preserves_reviewed_cancellation_but_not_when_stopped(tmp_path, monkeypatch):
+    import pytest
+    from src.scheduled_research import proposals
+    from src.scheduled_research.playbooks import get_playbook
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    runtime = {"enabled": True, "running": False, "paused": True, "executable": False}
+    monkeypatch.setattr(proposals, "scheduler_status", lambda: runtime)
+    store = proposals.default_store()
+    job = get_playbook("premarket-brief").to_job(job_id="paused-cancel")
+    store.create(job)
+    pending = proposals.propose_cancel(job.id)["proposal_id"]
+    with pytest.raises(proposals.ProposalError, match="not enabled and running"):
+        proposals.commit_proposal(pending)
+    runtime["running"] = True
+    proposals.commit_proposal(pending)
+    assert store.get(job.id) is None

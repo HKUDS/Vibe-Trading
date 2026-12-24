@@ -31,7 +31,12 @@ it("keeps old chart parameters consistent and restores completed results without
   fireEvent.click(screen.getByText("Edit spot"));
   expect(screen.getByTestId("payoff")).toHaveTextContent("100:7");
   expect(screen.getByText("Showing the previous parameters’ result")).toBeInTheDocument();
-  await tick(); page.unmount(); render(<OptionsLab />); await tick();
+  const previous = screen.getByRole("region", { name: "Showing the previous parameters’ result" });
+  expect(previous).toHaveTextContent("Entry spot 100");
+  expect(previous).toHaveTextContent("Strike");
+  await tick();
+  expect(previous).not.toBeInTheDocument();
+  page.unmount(); render(<OptionsLab />); await tick();
   expect(screen.getByTestId("payoff")).toHaveTextContent("110:7");
   expect(api.analyzeOptionsPayoff).toHaveBeenCalledTimes(2);
   expect(screen.queryByText("chain loaded")).not.toBeInTheDocument();
@@ -105,4 +110,13 @@ it("keeps scenario comparison on the completed request while the builder changes
   fireEvent.click(screen.getByText("Edit spot")); await tick();
   expect(api.analyzeOptionsPayoff).toHaveBeenCalledTimes(3);
   expect(vi.mocked(api.analyzeOptionsPayoff).mock.lastCall![0].entry_spot).toBe(110);
+});
+
+it("retries a failed analysis without showing backend diagnostics", async () => {
+  vi.mocked(api.analyzeOptionsPayoff).mockRejectedValueOnce(new Error("/private/path")).mockResolvedValueOnce(output);
+  render(<OptionsLab />); await tick();
+  expect(screen.getByRole("alert")).not.toHaveTextContent("/private/path");
+  fireEvent.click(screen.getByRole("button", { name: "Retry" })); await tick();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByTestId("payoff")).toHaveTextContent("100:7");
 });

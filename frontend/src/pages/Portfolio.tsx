@@ -1,3 +1,4 @@
+import { deskPage } from "@/components/desk/ui";
 import { NoMatchingRecords } from "@/components/NoMatchingRecords";
 import { ResearchObject } from "@/components/ui/ResearchObject";
 import { downloadBlob } from "@/lib/download";
@@ -457,15 +458,15 @@ export function Portfolio() {
 
   const missingSettings = !portfolioSettings && !!error;
   return (
-    <div className="min-h-screen p-4 sm:p-6 lg:p-8">
-      <div className="mx-auto flex w-full max-w-[1500px] flex-col gap-6">
+    <div className="min-h-screen">
+      <div className={deskPage}>
         <header className="flex flex-col gap-4 border-b pb-6 xl:flex-row xl:items-end xl:justify-between">
           <div>
             <div className="mb-3 inline-flex items-center gap-2 rounded-full border bg-card px-3 py-1 text-xs text-muted-foreground">
               <ShieldCheck className="h-3.5 w-3.5 text-positive" />
               {t("portfolio.page.badge")}
             </div>
-            <h1 className="text-3xl font-semibold tracking-tight">{t("portfolio.page.title")}</h1>
+            <h1 className="text-2xl font-semibold tracking-tight">{t("portfolio.page.title")}</h1>
             <p className="mt-2 text-sm text-muted-foreground">{t("portfolio.page.subtitle")}</p>
             {snapshot?.fx && referenceRate != null ? (
               <p className="mt-2 text-xs text-muted-foreground">

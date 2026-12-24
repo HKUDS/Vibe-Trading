@@ -1,3 +1,5 @@
+import { userError } from "@/lib/presentation/errors";
+import { toast } from "sonner";
 import { downloadBlob } from "@/lib/download";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -22,6 +24,7 @@ import { OptionsChainTable } from "@/components/options/OptionsChainTable";
 import { OptionsPayoffChart } from "@/components/charts/OptionsPayoffChart";
 import { OptionsScenarioMatrix } from "@/components/charts/OptionsScenarioMatrix";
 import { ScenarioInspector } from "@/components/options/ScenarioInspector";
+import { TimePayoff } from "@/components/options/TimePayoff";
 import { VolatilitySurfaceGrid } from "@/components/options/VolatilitySurfaceGrid";
 import { useAnalysisState } from "@/hooks/useAnalysisState";
 import { buildOptionsAnalysisJson, buildOptionsScenarioCsv } from "@/lib/optionsExport";
@@ -63,7 +66,7 @@ function MetricCard({
 }
 
 export function OptionsLab() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
 
   const [draft, setDraft] = useAnalysisState("options", {
     label: null as string | null,
@@ -80,6 +83,7 @@ export function OptionsLab() {
   const alternatives = draft.alternatives ?? [];
   const setParams = (params: OptionsLabParams) => setDraft((d) => ({ ...d, params }));
   const [retry, setRetry] = useState(0);
+  const [timeOpen, setTimeOpen] = useState(false);
   const [chainOpen, setChainOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -92,6 +96,7 @@ export function OptionsLab() {
   const currentSignature = useRef(signature);
   currentSignature.current = signature;
   const fresh = signature !== null && signature === JSON.stringify(resultRequest);
+  const analysisStatus = !req ? t("analysis.invalid") : loading ? t("analysis.updating") : error ? t("analysis.failed") : fresh ? t("analysis.updated") : t("analysis.editing");
   const comparisonCurves = useMemo(
     () => result?.alternatives?.flatMap((alternative) =>
       alternative.status === "ok" && alternative.expiry_curve
@@ -114,7 +119,7 @@ export function OptionsLab() {
           setDraft((d) => ({ ...d, result: res, resultRequest: req, updatedAt: new Date().toISOString() }));
         }
       } catch (e) {
-        if (!controller.signal.aborted && generation.current === gen) setError(e instanceof Error ? e.message : t("options.errorGeneric"));
+        if (!controller.signal.aborted && generation.current === gen) setError(userError(e, t("options.errorGeneric")));
       } finally {
         if (generation.current === gen) setLoading(false);
       }
@@ -141,8 +146,8 @@ export function OptionsLab() {
       const content = json ? buildOptionsAnalysisJson(resultRequest, result) : buildOptionsScenarioCsv(result, resultRequest);
       const blob = new Blob([content], { type: json ? "application/json;charset=utf-8" : "text/csv;charset=utf-8" });
       downloadBlob(blob, json ? "options-analysis.json" : "options-scenarios.csv");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : t("options.errorGeneric"));
+    } catch {
+      toast.error(t("projects.exportError"));
     }
   };
 
@@ -184,7 +189,7 @@ export function OptionsLab() {
 
       {/* Builder + results */}
       <div role="status" aria-live="polite" className="rounded-lg border bg-card px-3 py-2 text-sm">
-        {!req ? t("analysis.invalid") : loading ? t("analysis.updating") : error ? t("analysis.failed") : fresh ? t("analysis.updated") : t("analysis.editing")}
+        {analysisStatus}
         {result && !fresh && <span className="ms-2 text-warning">{t("analysis.previousResult")}</span>}
         {updatedAt && <span className="ms-2 text-xs text-muted-foreground">{t("analysis.lastComputed", { time: new Date(updatedAt).toLocaleTimeString() })}</span>}
       </div>
@@ -201,6 +206,24 @@ export function OptionsLab() {
         </div>
 
         <div className="flex min-w-0 flex-col gap-4">
+          {result && resultRequest && !fresh && (
+            <section aria-label={t("analysis.previousResult")} className="rounded-lg border bg-muted/30 p-3 text-sm">
+              <p className="font-medium">
+                {t("options.builder.entrySpot")} <bdi>{resultRequest.entry_spot.toLocaleString(i18n.language, { maximumSignificantDigits: 15 })}</bdi>
+                {" · "}{t("options.builder.expiryDays")} {resultRequest.expiry_days}
+                {resultRequest.multiplier != null && <> · {t("options.builder.multiplier")} {resultRequest.multiplier}</>}
+                {!!resultRequest.underlying_qty && <> · {t("options.builder.underlyingQty")} {resultRequest.underlying_qty}</>}
+              </p>
+              <ul className="mt-1 text-muted-foreground">
+                {resultRequest.legs.map((leg, i) => (
+                  <li key={i}>
+                    {t(`options.builder.${leg.option_type}`)} · {t("options.builder.qty")} <bdi>{leg.qty.toLocaleString(i18n.language, { signDisplay: "always", maximumSignificantDigits: 15 })}</bdi>
+                    {" · "}{t("options.builder.strike")} <bdi>{leg.strike.toLocaleString(i18n.language, { maximumSignificantDigits: 15 })}</bdi>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           {/* Key-metrics strip */}
           <div className={cn("grid grid-cols-2 gap-3 2xl:grid-cols-4", (loading || !fresh) && "opacity-60")}>
             <MetricCard
@@ -230,7 +253,7 @@ export function OptionsLab() {
 
           {/* Backend error banner */}
           {error && (
-            <div role="alert" className="flex items-center justify-between rounded border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{error}<button onClick={() => setRetry((n) => n + 1)}>{t("connection.retry")}</button></div>
+            <div role="alert" className="flex items-center justify-between rounded border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{error}<button onClick={() => setRetry((n) => n + 1)}>{t("runtime.retry")}</button></div>
           )}
 
           {/* Payoff diagram */}
@@ -310,6 +333,14 @@ export function OptionsLab() {
           </ul>
         )}
       </section>
+
+      <details className="rounded-xl border bg-card p-4" onToggle={e => setTimeOpen(e.currentTarget.open)}>
+        <summary className="cursor-pointer font-semibold">{t("options.timePayoff")}</summary>
+        {timeOpen && resultRequest && fresh && <TimePayoff key={signature} request={resultRequest} />}
+        {timeOpen && !fresh && <p role="status" className="text-sm text-muted-foreground">
+          {analysisStatus}
+        </p>}
+      </details>
 
       {/* Observed and interpolated volatility surface */}
       <VolatilitySurfaceGrid />

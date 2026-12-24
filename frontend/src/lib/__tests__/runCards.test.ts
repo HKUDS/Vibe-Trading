@@ -16,9 +16,9 @@ describe("runCardFields", () => {
     };
     expect(runCardFields({
       metrics,
-      equity_curve: [{ time: "2025-01-01", equity: "100", drawdown: "0" }],
+      equity_curve: [{ time: "2025-01-01", equity: "100", benchmark_equity: "99", drawdown: "0" }],
       report_worthy: true,
-    })).toEqual({ metrics, equityCurve: [{ time: "2025-01-01", equity: 100 }] });
+    })).toEqual({ metrics, equityCurve: [{ time: "2025-01-01", equity: 100, benchmark_equity: 99 }] });
   });
 });
 

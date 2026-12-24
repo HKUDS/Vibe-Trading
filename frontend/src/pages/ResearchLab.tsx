@@ -1,3 +1,4 @@
+import { deskPage } from "@/components/desk/ui";
 import { downloadBlob } from "@/lib/download";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router";
@@ -55,6 +56,7 @@ export function ResearchLab() {
 
   useEffect(() => {
     let active = true;
+    const initial = generation.current;
     api.getResearchLabCatalog().then((data) => {
       if (!active) return;
       setCatalog(data);
@@ -65,11 +67,11 @@ export function ResearchLab() {
         (run.id === requested && (expected === null || expected === run.source_card_sha256))));
       setSource(match?.id ?? "");
       if (requested !== null && !match) setError(t("projects.changedEvidence"));
-      setCaseId(data.cases[0]?.id ?? "");
+      setCaseId(data.cases.length === 1 ? data.cases[0].id : "");
       const saved = query.get("job");
       const pin = query.get("report_sha256");
-      if (saved) api.getResearchLabJob(saved).then((value) => {
-        if (!active) return;
+      if (saved && generation.current === initial) api.getResearchLabJob(saved).then((value) => {
+        if (!active || generation.current !== initial) return;
         if (pin !== null && (value.status !== "completed" || value.report_sha256 !== pin)) {
           setError(t("projects.changedEvidence"));
           return;
@@ -83,8 +85,8 @@ export function ResearchLab() {
           setSource("");
           if (!value.source_check) setError(t("projects.changedEvidence"));
         }
-      }).catch((err: Error) => { if (active) setError(err.message); });
-    }).catch((err: Error) => { if (active) setError(err.message); });
+      }).catch(() => { if (active && generation.current === initial) setError(t("connection.requestFailed")); });
+    }).catch(() => { if (active) setError(t("connection.requestFailed")); });
     return () => { active = false; generation.current += 1; };
   }, []);
 
@@ -137,11 +139,23 @@ export function ResearchLab() {
   useEffect(() => {
     if (!job || !["pending", "running"].includes(job.status)) return;
     let active = true;
-    const timer = window.setInterval(() => {
-      api.getResearchLabJob(job.id).then((next) => { if (active) { setJob(next); setError(null); } })
-        .catch((err: Error) => { if (active) setError(err.message); });
-    }, 1000);
-    return () => { active = false; clearInterval(timer); };
+    const id = job.id;
+    let timer: number;
+    const poll = async () => {
+      try {
+        const next = await api.getResearchLabJob(id);
+        if (!active) return;
+        setJob(next);
+        setError(null);
+        if (next.status !== "running" && next.status !== "pending") return;
+      } catch {
+        if (!active) return;
+        setError(t("connection.requestFailed"));
+      }
+      timer = window.setTimeout(poll, document.hidden ? 10000 : 1000);
+    };
+    timer = window.setTimeout(poll, 1000);
+    return () => { active = false; clearTimeout(timer); };
   }, [job?.id, job?.status]);
 
   async function submit(event: FormEvent) {
@@ -245,7 +259,7 @@ export function ResearchLab() {
     }
   }
 
-  return <div className="mx-auto max-w-7xl space-y-6 p-6 lg:p-8">
+  return <div className={deskPage}>
     <header className="border-b pb-6"><h1 className="flex items-center gap-3 text-2xl font-semibold"><FlaskConical className="h-6 w-6 text-primary" />{t("researchLab.title")}</h1><p className="mt-2 max-w-3xl text-sm text-muted-foreground">{t("researchLab.subtitle")}</p></header>
     <div role="tablist" aria-label={t("researchLab.title")} className="flex flex-wrap gap-2">{(["cost_sensitivity", "walk_forward", "execution", "factor_audit", "replay"] as const).map((name) =>
       <button key={name} role="tab" aria-selected={action === name} disabled={busy} onClick={() => { generation.current += 1; setAction(name); history.replaceState(null, "", location.pathname); if ((name === "replay" && !sourceRun?.has_trace) || (name !== "replay" && !sourceRun?.has_prices)) setSource(catalog.runs.find((run) => name === "replay" ? run.has_trace : run.has_prices)?.id ?? ""); setJob(null); setError(null); }} className={`rounded-full border px-4 py-2 text-sm ${action === name ? "border-primary/40 bg-primary/10 text-primary" : "text-muted-foreground"}`}>{t(`researchLab.${name}`)}</button>)}</div>
@@ -306,7 +320,16 @@ export function ResearchLab() {
             placeholder={'{"symbol":"XYZ","kind":"equity","tick":0.01,"initial_cash":10000,"fee_per_unit":0.01,"observations":[{"at":"1733153400000000000","decided_at":"1733153340000000000","target":20,"open":95,"prior_volume":3500}]}'} />}
         </div>}
         {action === "factor_audit" && <><label className="block text-sm">{t("researchLab.alphaIds")}<input className={`${field} mt-1`} value={alphaIds} onChange={(event) => setAlphaIds(event.target.value)} placeholder="gtja191_149, alpha101_001" /></label><p className="text-xs text-muted-foreground">{t("researchLab.auditHint")}</p></>}
-        {action === "replay" && <><label className="block text-sm">{t("researchLab.task")}<select className={`${field} mt-1`} value={caseId} onChange={(event) => setCaseId(event.target.value)}>{catalog.cases.map((entry) => <option key={entry.id} value={entry.id}>{entry.id}</option>)}</select></label><p className="rounded-lg bg-muted/40 p-3 text-sm leading-relaxed">{catalog.cases.find((entry) => entry.id === caseId)?.prompt}</p><p className="text-xs text-muted-foreground">{t("researchLab.replayHint")}</p></>}
+        {action === "replay" && <>
+          <label className="block text-sm">{t("researchLab.task")}
+            <select className={`${field} mt-1`} required={catalog.cases.length > 0} value={caseId} onChange={(event) => setCaseId(event.target.value)}>
+              <option value="">{t("compare.select")}</option>
+              {catalog.cases.map(entry => <option key={entry.id} value={entry.id}>{entry.id}</option>)}
+            </select>
+          </label>
+          {caseId && <p className="rounded-lg bg-muted/40 p-3 text-sm leading-relaxed">{catalog.cases.find(entry => entry.id === caseId)?.prompt}</p>}
+          <p className="text-xs text-muted-foreground">{t("researchLab.replayHint")}</p>
+        </>}
         <button type="submit" className="inline-flex items-center gap-2 rounded-lg bg-primary px-5 py-2.5 text-sm font-medium text-primary-foreground" disabled={busy || (action !== "factor_audit" && action !== "execution" && !source)}>{busy && <Loader2 className="h-4 w-4 animate-spin" />}{t(busy ? "researchLab.running" : "researchLab.start")}</button>
       </fieldset>
     </form>

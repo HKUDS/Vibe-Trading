@@ -529,3 +529,14 @@ it("offers only supported recovery actions for history without a compatible chec
   expect(await screen.findByRole("button", { name: "Run again from scratch" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Resume unfinished work" })).toBeNull();
 });
+
+it.each(["catalog", "runs"] as const)("retries only the failed Desk %s read", async (source) => {
+  desk[source].mockRejectedValueOnce(new Error("Offline"));
+  render(<MemoryRouter><Desk /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("button", { name: "Investment Committee" })).toBeVisible();
+  expect(await screen.findByRole("link", { name: /Investment Committee/ })).toBeVisible();
+  expect(desk.catalog).toHaveBeenCalledTimes(source === "catalog" ? 2 : 1);
+  expect(desk.runs).toHaveBeenCalledTimes(source === "runs" ? 2 : 1);
+  expect(desk.launch).not.toHaveBeenCalled();
+});

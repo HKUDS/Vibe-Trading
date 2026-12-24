@@ -1,3 +1,4 @@
+import { StrikeLadder } from "./StrikeLadder";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2 } from "lucide-react";
@@ -104,7 +105,7 @@ function WingTable({ title, rows, atmStrike, showAll }: WingTableProps) {
                   <td className="py-1.5 pe-3 text-end tabular-nums">{fmt(row.bid)}</td>
                   <td className="py-1.5 pe-3 text-end tabular-nums">{fmt(row.ask)}</td>
                   <td className="py-1.5 pe-3 text-end tabular-nums text-muted-foreground">
-                    {fmtSpread(row.bid, row.ask)}
+                    {row.bid != null && row.ask != null && row.bid > row.ask ? <span className="text-warning">{t("options.chain.crossed")}</span> : fmtSpread(row.bid, row.ask)}
                   </td>
                   <td className="py-1.5 pe-3 text-end tabular-nums">{fmtInt(row.volume)}</td>
                   <td className="py-1.5 pe-3 text-end tabular-nums">{fmtInt(row.open_interest)}</td>
@@ -137,7 +138,7 @@ function SkeletonRows() {
 }
 
 export function OptionsChainTable() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [draft, setDraft] = useAnalysisState("options-chain", { tickerInput: DEFAULT_TICKER, data: null as OptionsChainData | null, fetchedAt: "", showAll: false });
   const { tickerInput, data, fetchedAt, showAll } = draft;
   const setTickerInput = (tickerInput: string) => setDraft((d) => ({ ...d, tickerInput }));
@@ -183,7 +184,7 @@ export function OptionsChainTable() {
     e.preventDefault();
     const ticker = tickerInput.trim().toUpperCase();
     if (!ticker) return;
-    void load(ticker);
+    void load(ticker, ticker === data?.ticker ? data.expiration : undefined);
   };
 
   const atmStrike = data?.atm_strike != null && Number.isFinite(data.atm_strike)
@@ -208,13 +209,13 @@ export function OptionsChainTable() {
               const exp = e.target.value === "" ? undefined : Number(e.target.value);
               if (data) void load(data.ticker, exp);
             }}
-            disabled={!data || loading}
+            disabled={!data || loading || data.ticker !== tickerInput.trim().toUpperCase()}
             aria-label={t("options.chain.expiration")}
             className="rounded-md border border-border/60 bg-background px-2 py-1.5 text-sm outline-none focus:ring-2 focus:ring-primary/40 disabled:opacity-50"
           >
             {(data?.expirations ?? []).map((exp) => (
               <option key={exp} value={exp}>
-                {expirationLabel(exp)}
+                {expirationLabel(exp, i18n.language)}
               </option>
             ))}
           </select>
@@ -230,7 +231,7 @@ export function OptionsChainTable() {
 
       {data && <div className="mb-3 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
         <span>{t("analysis.chainQuote", { ticker: data.ticker, price: fmt(data.underlying_price ?? null) })}</span>
-        <span>{t("analysis.lastFetched", { time: fetchedAt ? new Date(fetchedAt).toLocaleString() : "–" })}</span>
+        <span>{t("analysis.lastFetched", { time: fetchedAt ? new Date(fetchedAt).toLocaleString(i18n.language) : "–" })}</span>
         {atmStrike !== null && <button type="button" className="text-primary underline" onClick={() => setDraft((d) => ({ ...d, showAll: !d.showAll }))}>{t(showAll ? "analysis.nearAtm" : "analysis.allStrikes")}</button>}
       </div>}
 
@@ -262,6 +263,7 @@ export function OptionsChainTable() {
           <p className="text-sm text-muted-foreground">{t("options.chain.noData")}</p>
         ) : (
           <div className="flex flex-col gap-5">
+            <StrikeLadder key={data.ticker + ":" + data.expiration} data={data} showAll={showAll}/>
             {data.calls.length > 0 && (
               <WingTable title={t("options.chain.calls")} rows={data.calls} atmStrike={atmStrike} showAll={showAll} />
             )}
