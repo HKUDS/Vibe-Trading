@@ -13,6 +13,7 @@ from src.paper.calendar import execution_time, probe_status, session
 from src.paper.fees import calculate, snapshot
 from src.paper.fill import decide, size_allowed
 from src.paper.ledger import Ledger
+from src.paper.matching.limits_cn_a import heuristic_limit_prices
 from src.paper.orders import cancel, submit
 from src.paper.prices import Bar, Instrument, InstrumentError, Prices
 from src.paper.settle import settle
@@ -137,6 +138,42 @@ def test_three_limit_paths_and_no_close_order_lookahead(side):
     assert decide(inst, side, "open", touched, bar, None).price == touched
     assert decide(inst, side, "close", touched, bar, None).reason == "limit_not_reached"
     assert decide(inst, side, "close", Decimal(12), bar, None).price == Decimal(12)
+
+
+@pytest.mark.parametrize("symbol", ["301269.SZ", "302132.SZ"])
+def test_chinext_saved_account(symbol: str) -> None:
+    inst = _instrument(symbol, "cn_a", None)
+    prior = _bar("2020-08-20", ("10",) * 4)
+    before = _bar("2020-08-21", ("11.5",) * 4)
+    after = _bar("2020-08-24", ("11.5",) * 4)
+    assert decide(inst, "buy", "open", None, before, prior).reason == "limit_up"
+    assert decide(inst, "buy", "open", None, after, prior).price == Decimal("11.5")
+
+
+@pytest.mark.parametrize(
+    "symbol,day,is_etf,upper",
+    [
+        ("600519.SH", "2026-07-03", False, 11),
+        ("302132.SZ", "2020-08-21", False, 11),
+        ("302132.SZ", "2020-08-24", False, 12),
+        ("688001.SH", "2020-08-21", False, 12),
+        ("510300.SH", "2020-08-24", True, 11),
+        ("588000.SH", "2020-08-20", True, 11),
+        ("588000.SH", "2020-08-21", True, 12),
+        ("159915.SZ", "2020-08-21", True, 11),
+        ("159915.SZ", "2020-08-24", True, 12),
+    ],
+)
+def test_ordinary_limits_across_execution_paths(symbol: str, day: str, is_etf: bool, upper: int) -> None:
+    inst = Instrument(symbol, "cn_a", "CNY", None, is_etf)
+    engine = ChinaAEngine({"slippage": 0})
+    assert heuristic_limit_prices(symbol, 10, False, day) == (upper, 20 - upper)
+    for price, allowed in [(upper - 0.01, True), (upper, False)]:
+        bar = pd.Series({"trade_date": day, "open": price, "close": price, "pre_close": 10})
+        assert engine.can_execute(symbol, 1, bar) == allowed
+        result = decide(inst, "buy", "open", None, _bar(day, (str(price),) * 4), None, reference_close=Decimal(10))
+        assert result.reason == (None if allowed else "limit_up")
+        assert result.price == (Decimal(str(price)) if allowed else None)
 
 
 def test_historical_limit_decimal_tie_and_ipo_sessions():

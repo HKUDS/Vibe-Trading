@@ -102,6 +102,60 @@ def _match(request, market_data, **kwargs) -> engine.MatchOutcome:
 _FRAMES = {"600519.SH": _frame([(_PREV, 1418.0), (_DAY, 1421.0)])}
 
 
+@pytest.mark.parametrize("symbol", ["300059.SZ", "302132.SZ"])
+@pytest.mark.parametrize(
+    "previous,day,prices,reasons",
+    [
+        ("2020-08-20", "2020-08-21", [], ["limit_up"]),
+        ("2020-08-21", "2020-08-24", [11.5], []),
+    ],
+)
+def test_chinext_without_limits_client(
+    symbol: str, previous: str, day: str, prices: list[float], reasons: list[str]
+) -> None:
+    frames = {symbol: _frame([(previous, 10.0), (day, 11.5)])}
+    request = _request(
+        10000.0, [], [{"symbol": symbol, "side": "buy", "qty": 100}], day
+    )
+    outcome = _match(
+        request,
+        _fetch(frames, [symbol], day),
+        calendar_client=FakeCalendarClient((day,)),
+        limits_client=None,
+    )
+    assert outcome.error is None
+    assert [fill.price for fill in outcome.fills] == prices
+    assert [order.reason_code for order in outcome.rejected_orders] == reasons
+
+
+def test_without_limits_client_uses_the_ordinary_main_board_limit() -> None:
+    symbol, day = "600519.SH", "2026-07-03"
+    # Six earlier sessions, so the symbol cannot pass for a new listing.
+    earlier = pd.bdate_range(end="2026-07-02", periods=6).strftime("%Y-%m-%d")
+    frames = {symbol: _frame([(stamp, 10.0) for stamp in earlier] + [(day, 10.7)])}
+    request = _request(10000.0, [], [{"symbol": symbol, "side": "buy", "qty": 100}], day)
+    calendar_client = FakeCalendarClient((day,))
+    outcome = _match(
+        request, _fetch(frames, [symbol], day), calendar_client=calendar_client, limits_client=None
+    )
+    assert outcome.error is None
+    assert [fill.price for fill in outcome.fills] == [10.7]
+
+
+def test_missing_dated_limit_warns_without_blaming_previous_close() -> None:
+    symbol, day = "300059.SZ", "2009-10-29"
+    frames = {symbol: _frame([("2009-10-28", 10.0), (day, 11.0)])}
+    request = _request(10000.0, [], [{"symbol": symbol, "side": "buy", "qty": 100}], day)
+    outcome = _match(
+        request, _fetch(frames, [symbol], day), calendar_client=FakeCalendarClient((day,)), limits_client=None
+    )
+    assert outcome.error is None
+    assert [fill.price for fill in outcome.fills] == [11.0]
+    assert f"{symbol}@{day}:limits:unavailable" in outcome.limit_provenance
+    assert any("no applicable dated rule" in warning for warning in outcome.warnings)
+    assert all("no previous close" not in warning for warning in outcome.warnings)
+
+
 def test_cn_a_buy_golden_fee_hand_computed_to_the_cent() -> None:
     # Hand computation (VD-9, Decimal ROUND_HALF_UP):
     #   notional   = 100 × 1421.00            = 142100.00

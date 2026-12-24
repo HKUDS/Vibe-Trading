@@ -27,7 +27,7 @@ import pandas as pd
 
 from . import calendar, corporate_actions, data, session_5m, state_hash, wire
 from .limits_cn_a import (
-    PROV_LIMITS_HEURISTIC, CnALimitsClient, get_limit_status, heuristic_limit_prices)
+    PROV_LIMITS_HEURISTIC, PROV_LIMITS_UNAVAILABLE, CnALimitsClient, get_limit_status, heuristic_limit_prices)
 from .cancellation import (
     CancelRequest,
     CancelResult,
@@ -459,7 +459,7 @@ class _MatchSession:
 
     def _band(self, symbol: str, day: str, sym_data: data.SymbolData) -> tuple[float | None, float | None]:
         # VD-11: CH table first (injected client), heuristic board-ratio
-        # fallback (china_a._price_limit via limits_cn_a), provenance tokens
+        # fallback (price_limits.daily_limit via limits_cn_a), provenance tokens
         # recorded per symbol-day.  A band is never fabricated: with no table
         # row and no previous close the check is SKIPPED with a warning —
         # the reused _blocked_by_limit primitive's unknown-band semantics.
@@ -474,13 +474,17 @@ class _MatchSession:
             up, down = status.up_limit, status.down_limit
             self.limit_provenance.extend(f"{symbol}@{day}:{token}" for token in status.provenance)
         elif prev_close is not None:
-            up, down = heuristic_limit_prices(symbol, prev_close, is_st=False)
-            self.limit_provenance.append(f"{symbol}@{day}:{PROV_LIMITS_HEURISTIC}")
+            up, down = heuristic_limit_prices(
+                symbol, prev_close, is_st=False, trade_date=day
+            )
+            token = PROV_LIMITS_HEURISTIC if up is not None else PROV_LIMITS_UNAVAILABLE
+            self.limit_provenance.append(f"{symbol}@{day}:{token}")
         else:
             up, down = None, None
         if up is None and down is None:
+            reason = "no previous close in the fetch window" if prev_close is None else "no applicable dated rule"
             self.warnings.append(f"limit band unavailable for {symbol} on {day}: no table row "
-                                 "and no previous close in the fetch window; price-limit check skipped")
+                                 f"and {reason}; price-limit check skipped")
         self._band_cache[key] = (up, down)
         return up, down
 

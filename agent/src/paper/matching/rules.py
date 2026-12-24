@@ -31,7 +31,7 @@ VD-2: engine primitives are reused BY IMPORT (``ChinaAEngine.round_size``,
 ``china_a_can_execute`` is deliberately NOT consumed: it tests bands against
 the bar OPEN plus slippage (backtest fill semantics), while the paper contract
 fills at the CLOSE with zero slippage (§4) — the band derivation primitive
-(``_price_limit`` via limits_cn_a) is the reused half.  Determinism: no clock,
+(daily_limit via limits_cn_a) is the reused half.  Determinism: no clock,
 no randomness, no I/O; every input is injected.
 """
 
@@ -62,7 +62,7 @@ __all__ = [
 #: price-limit / settlement / order-status / matching semantics change, so a stored fingerprint can never
 #: claim a rule set the engine no longer implements.  It is a constant only: no
 #: fee, lot or matching behaviour in this module depends on it.
-RULES_VERSION = "pt-rules-v6"
+RULES_VERSION = "pt-rules-v7"
 
 #: AM-14 frozen rejection decision order — first match wins (REQUIREMENTS §2
 #: hard semantics 3a).  ``limit_up``/``limit_down`` share one frozen slot and

@@ -43,6 +43,7 @@ def factor_versions(ids):
         "../../backtest/engines/base.py",
         "../../backtest/paper_replay.py",
         "fees.yaml",
+        "price_limits.py",
         "price_limits.yaml",
         "calendars_extra.yaml",
         "fees.py",

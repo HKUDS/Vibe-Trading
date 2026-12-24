@@ -2778,7 +2778,8 @@ def bar_date(bar: pd.Series):
             if hasattr(val, "date"):
                 return val.date()
             try:
-                return pd.Timestamp(val).date()
+                # As a number, 20240308 would be nanoseconds after 1970.
+                return pd.Timestamp(str(val)).date()
             except Exception:
                 pass
     # Fall back to bar name (index timestamp)

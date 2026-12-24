@@ -10,12 +10,19 @@ boards:
   star:
     # https://star.sse.com.cn/star/media/news/c/c_20190719_4866789.shtml
     - {from: 2019-07-22, band: "0.20"}
+  bse:
+    # NEEQ Select opened with the same limit as its successor.
+    # https://www.csrc.gov.cn/csrc/c100029/cb7acea9e3b6c4c94bef46eb0ff3e5525/content.shtml
+    - {from: 2020-07-27, band: "0.30"}
+  # The 1996 notice covered both stocks and funds.
   etf:
-    - {from: 2004-12-30, band: "0.10"}
+    - {from: 1996-12-16, band: "0.10"}
   star_etf:
-    - {from: 2020-09-28, band: "0.20"}
+    - {from: 1996-12-16, band: "0.10"}
+    # 上证发〔2020〕61号 https://www.yicai.com/news/100743795.html
+    - {from: 2020-08-21, band: "0.20"}
   chinext_etf:
-    - {from: 2004-12-30, band: "0.10"}
+    - {from: 1996-12-16, band: "0.10"}
     - {from: 2020-08-24, band: "0.20"}
   main_st:
     # https://www.sse.com.cn/aboutus/mediacenter/hotandd/c/c_20260424_10816474.shtml
