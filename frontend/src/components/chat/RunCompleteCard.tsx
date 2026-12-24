@@ -43,7 +43,7 @@ function RunPreview({ msg }: Props) {
     setCurveLoading(true);
     api.getRunPreview(msg.runId).then(r => {
       if (!cancelled) {
-        setCurve(r.equity_curve.map(e => ({ time: e.time, equity: e.equity })));
+        setCurve(r.equity_curve);
       }
     }).catch(() => {}).finally(() => {
       if (!cancelled) setCurveLoading(false);

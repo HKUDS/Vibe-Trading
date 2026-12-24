@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { ResearchLab } from "../ResearchLab";
 
@@ -36,6 +36,23 @@ it("exposes training objective and windows with bounded constructor choices",asy
   fireEvent.click(screen.getByRole("button",{name:"Run study"}));
   await waitFor(()=>expect(mock.startResearchLabJob).toHaveBeenCalledWith("walk_forward",expect.objectContaining({objective:"total_return",training:"expanding",holdout_bars:20,
     candidates:[{name:"candidate-1",parameters:{fast:10,slow:40}},{name:"candidate-2",parameters:{fast:20,slow:40}}]})));
+});
+
+it("does not silently replay the first of several evaluation tasks", async () => {
+  mock.getResearchLabCatalog.mockResolvedValueOnce({ ...catalog, cases: [
+    ...catalog.cases, { ...catalog.cases[0], id: "other", prompt: "Second task" },
+  ] });
+  render(<ResearchLab />, { wrapper: MemoryRouter });
+  await screen.findByRole("option", { name: /AAPL.US/ });
+  fireEvent.click(screen.getByRole("tab", { name: "Task replay" }));
+  const task = screen.getByLabelText("Evaluation task");
+  expect(task).toBeInvalid();
+  fireEvent.click(screen.getByRole("button", { name: "Run study" }));
+  expect(mock.startResearchLabJob).not.toHaveBeenCalled();
+  fireEvent.change(task, { target: { value: "other" } });
+  expect(screen.getByText("Second task")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Run study" }));
+  await waitFor(() => expect(mock.startResearchLabJob).toHaveBeenCalledWith("replay", { run_dir: "research-run", case_ids: ["other"] }));
 });
 
 it("replays actual trace runs and keeps the selected task prompt",async()=>{
@@ -349,4 +366,36 @@ it("keeps large tapes available and pages both fill lists together", async () =>
   expect(screen.getAllByText("125 USD")).toHaveLength(2);
   fireEvent.click(screen.getByRole("button", { name: /Expand.*JSON/ }));
   expect(JSON.parse((screen.getByRole("textbox") as HTMLTextAreaElement).value)).toEqual(request);
+});
+
+it("ignores a saved study that arrives after switching tabs", async () => {
+  history.replaceState(null, "", "/?job=saved");
+  let finish!: (value: unknown) => void;
+  mock.getResearchLabJob.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  render(<ResearchLab />, { wrapper: MemoryRouter });
+  await waitFor(() => expect(mock.getResearchLabJob).toHaveBeenCalledWith("saved"));
+  const tab = screen.getByRole("tab", { name: "Out-of-sample testing" });
+  fireEvent.click(tab);
+  await act(async () => finish({ id: "saved", action: "factor_audit", status: "completed" }));
+  expect(tab).toHaveAttribute("aria-selected", "true");
+});
+
+it("waits for a slow status read before polling the study again", async () => {
+  history.replaceState(null, "", "/?job=saved");
+  const running = { id: "saved", action: "factor_audit", status: "running" };
+  let finish!: (value: unknown) => void;
+  mock.getResearchLabJob.mockResolvedValueOnce(running)
+    .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce({ ...running, status: "completed" });
+  vi.useFakeTimers();
+  try {
+    await act(async () => { render(<ResearchLab />, { wrapper: MemoryRouter }); });
+    await act(async () => vi.advanceTimersByTimeAsync(4000));
+    expect(mock.getResearchLabJob).toHaveBeenCalledTimes(2);
+    await act(async () => finish(running));
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(mock.getResearchLabJob).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -581,6 +581,7 @@ describe("email format editing", () => {
     mocked.updateScheduledRun.mockResolvedValue(run());
     render(<Scheduled />, { wrapper: MemoryRouter });
     fireEvent.click(await screen.findByRole("button", { name: /Edit scheduled run/ }));
+    expect(document.getElementById("scheduled-prompt")).toHaveFocus();
     expect(screen.getByLabelText("Email report format")).toHaveValue("pdf");
     fireEvent.change(screen.getByLabelText("Email report format"), { target: { value: "html" } });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
@@ -595,6 +596,7 @@ describe("email format editing", () => {
     mocked.listScheduledRuns.mockResolvedValue([run({ delivery_status: "sending" })]);
     render(<Scheduled />, { wrapper: MemoryRouter });
     expect(await screen.findByRole("button", { name: /Edit scheduled run/ })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: /^Pause$/ })).toBeNull();
   });
 
   it("drafts a pinned project review without scheduling or enabling delivery", async () => {

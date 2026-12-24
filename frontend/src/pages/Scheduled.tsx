@@ -237,6 +237,7 @@ export function Scheduled() {
     const cadence = describeCadence(run.schedule);
     setPendingDelete(null);
     setEditing(run);
+    document.getElementById("scheduled-prompt")?.focus();
     setPrompt(run.prompt);
     setTimezone(displayZone(run));
     setDeliveryChannel(run.delivery_channel ?? "");
@@ -799,6 +800,7 @@ export function Scheduled() {
           <ul className="divide-y">
             {runs.map((run) => {
               const status = statusLabel(run);
+              const active = run.status === "running" || run.delivery_status === "sending";
               const latest = run.run_history?.[0];
               const zone = displayZone(run);
               return (
@@ -923,14 +925,14 @@ export function Scheduled() {
                     )}
                   </div>
                   {run.source_type!=="system"&&<div className="flex flex-wrap items-center gap-1.5">
-                    {!["expired","cancelled","running"].includes(run.status)&&<ResearchControls id={run.id} revision={run.revision} paused={run.paused} failed={run.status==="failed"} refresh={refresh} />}
+                    {!active && !["expired", "cancelled"].includes(run.status) && <ResearchControls id={run.id} revision={run.revision} paused={run.paused} failed={run.status==="failed"} refresh={refresh} />}
                     <button
                       type="button"
                       onClick={() => beginEdit(run)}
-                      disabled={(run.status === "running" || run.delivery_status === "sending")}
+                      disabled={active}
                       aria-label={t("scheduled.editAria", { prompt: run.prompt })}
                       title={
-                        (run.status === "running" || run.delivery_status === "sending")
+                        active
                           ? t("scheduled.editRunningDisabled")
                           : undefined
                       }

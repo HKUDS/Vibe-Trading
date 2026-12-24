@@ -332,7 +332,8 @@ it("shows global recorded usage and keeps missing limits distinct from zero", as
   getDeskRun.mockResolvedValue({
     ...runFixture, status: "completed",
     lead: {
-      status: "partial", subtasks: [], evidence_ids: [],
+      status: "partial", subtasks: [], evidence_ids: ["e1", "e2"],
+      required_progress: { completed: 1, total: 3 }, missing_steps: ["risk", "valuation"],
       usage: { tokens_used: 12480, token_budget: null, requests: 8, unavailable_requests: 0 },
     },
   });
@@ -341,6 +342,9 @@ it("shows global recorded usage and keeps missing limits distinct from zero", as
   </MemoryRouter>);
 
   expect((await screen.findByText("Total tokens recorded")).nextElementSibling).toHaveTextContent("12,480");
+  expect(screen.getByRole("progressbar", { name: "Required steps completed" })).toHaveAttribute("value", "1");
+  expect(screen.getByText("risk")).toBeVisible();
+  expect(screen.getByText("Evidence · 2")).toBeVisible();
   expect(screen.getByText("Token limit").nextElementSibling).toHaveTextContent("—");
   expect(screen.getByText("Requests", { exact: true }).nextElementSibling).toHaveTextContent("8");
   expect(screen.getByText("Requests with unknown usage").nextElementSibling).toHaveTextContent("0");
@@ -524,4 +528,15 @@ it("offers only supported recovery actions for history without a compatible chec
   </Routes></MemoryRouter>);
   expect(await screen.findByRole("button", { name: "Run again from scratch" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Resume unfinished work" })).toBeNull();
+});
+
+it.each(["catalog", "runs"] as const)("retries only the failed Desk %s read", async (source) => {
+  desk[source].mockRejectedValueOnce(new Error("Offline"));
+  render(<MemoryRouter><Desk /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("button", { name: "Investment Committee" })).toBeVisible();
+  expect(await screen.findByRole("link", { name: /Investment Committee/ })).toBeVisible();
+  expect(desk.catalog).toHaveBeenCalledTimes(source === "catalog" ? 2 : 1);
+  expect(desk.runs).toHaveBeenCalledTimes(source === "runs" ? 2 : 1);
+  expect(desk.launch).not.toHaveBeenCalled();
 });

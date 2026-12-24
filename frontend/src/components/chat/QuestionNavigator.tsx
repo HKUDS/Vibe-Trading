@@ -4,15 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { StoredAgentMessage } from "@/stores/agent";
 import { createPortal } from "react-dom";
 import { useDialogFocus } from "@/components/command/useDialogFocus";
-// Keep the exact editable attachment in the message. Only collapse the suffix
-// used by the paper-account links, never arbitrary JSON in ordinary prompts.
-function paperContext(text: string) {
-  const at = text.lastIndexOf(" · ");
-  if (at < 1) return "";
-  const ref = text.slice(at + 3);
-  return /^(?:run_id="[^"\n]+"|id=[\w-]+|\{"(?:strategy_ref|source_id|snapshot_id)":.*\})$/.test(ref)
-    ? text.slice(at) : "";
-}
+import { paperContext } from "@/lib/presentation/paperDraft";
 
 interface Props {
   messages: StoredAgentMessage[];

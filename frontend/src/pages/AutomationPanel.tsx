@@ -3,6 +3,8 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { request } from "@/lib/api";
 
+const PAGE_SIZE = 25;
+
 interface Task {
   id: string;
   revision: string;
@@ -34,7 +36,7 @@ interface Task {
 type State = {
   total: number;
   tasks: Task[];
-  research: { executable: boolean };
+  research?: { enabled?: boolean; running?: boolean; paused?: boolean; executable?: boolean };
   allowed: boolean;
   paper_allowed: boolean;
 };
@@ -80,6 +82,10 @@ export function AutomationPanel({
               : "?offset=" + offset),
         );
         if (disposed) return;
+        if (!account && offset > 0 && offset >= data.total) {
+          setOffset(Math.max(0, Math.ceil(data.total / PAGE_SIZE) - 1) * PAGE_SIZE);
+          return;
+        }
         setState(data);
         setError(false);
         pending = data.tasks.some((task) => task.running || task.queued);
@@ -108,6 +114,21 @@ export function AutomationPanel({
       document.removeEventListener("visibilitychange", focus);
     };
   }, [account, revision, offset]);
+  async function pauseResearch(paused: boolean) {
+    setBusy("research");
+    try {
+      const research = await request<State["research"]>("/scheduled-runs/status", {
+        method: "PUT", body: JSON.stringify({ paused }),
+      });
+      setState(current => current && { ...current, research });
+      setError(false);
+      refresh(n => n + 1);
+    } catch {
+      setError(true);
+    } finally {
+      setBusy("");
+    }
+  }
   async function act(task: Task, action: string) {
     setBusy(task.id);
     try {
@@ -156,10 +177,19 @@ export function AutomationPanel({
     return (
       <p className="text-sm text-muted-foreground">{t("scheduled.loading")}</p>
     );
-  if (!state || (account && !state.tasks.length))
-    return (
-      <p className="text-sm text-muted-foreground">{t("automation.unknown")}</p>
-    );
+  if (!state) return (
+    <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+      {t("connection.requestFailed")}
+      <button type="button" className={button} onClick={() => refresh(n => n + 1)}>{t("scheduled.retry")}</button>
+    </div>
+  );
+  const service = state.research;
+  const scheduler = service?.enabled === false ? "schedulerOff"
+    : service?.enabled && service.running === false ? "schedulerStopped"
+    : service?.running && service.paused ? "schedulerPaused"
+    : service?.executable === true ? "schedulerRunning" : "schedulerUnknown";
+  const empty = <p className="px-5 py-3 text-sm text-muted-foreground">{t("automation.empty")}</p>;
+  if (account && !state.tasks.length) return empty;
   const attention = (item: Task) =>
     Boolean(
       item.enabled &&
@@ -174,14 +204,16 @@ export function AutomationPanel({
           <h2 className="font-semibold">
             {t("automation.tracking")} · {state.total}
           </h2>
-          <span className="text-xs text-muted-foreground">
-            {t("scheduled.listTitle")} ·{" "}
-            {t(
-              state.research.executable
-                ? "automation.api"
-                : "automation.offline",
-            )}
-          </span>
+          <span role="status" className="text-xs text-muted-foreground">{t(`scheduled.${scheduler}`)}</span>
+          {service?.enabled && service.running && typeof service.paused === "boolean" && (
+            <>
+              <button type="button" className={button} disabled={!!busy}
+                onClick={() => void pauseResearch(!service.paused)}>
+                {t(service.paused ? "scheduled.resumeResearch" : "scheduled.pauseResearch")}
+              </button>
+              {!service.paused && <p className="w-full text-xs text-muted-foreground">{t("scheduled.pauseHint")}</p>}
+            </>
+          )}
         </header>
       )}
       {error && (
@@ -189,6 +221,7 @@ export function AutomationPanel({
           {t("scheduled.statusFailed")}
         </p>
       )}
+      {state.total === 0 && empty}
       <div className="divide-y">
         {[...state.tasks]
           .sort((a, b) => Number(attention(b)) - Number(attention(a)))
@@ -411,20 +444,22 @@ export function AutomationPanel({
             );
           })}
       </div>
-      {state.total > 25 && (
+      {state.total > PAGE_SIZE && (
         <div className="flex items-center justify-end gap-3 px-5 py-2">
           <button
             className={button}
+            aria-label={t("reports.previous")}
             disabled={!offset}
-            onClick={() => setOffset(offset - 25)}
+            onClick={() => setOffset(offset - PAGE_SIZE)}
           >
             ‹
           </button>
           {offset + 1}–{offset + state.tasks.length} / {state.total}
           <button
             className={button}
-            disabled={offset + 25 >= state.total}
-            onClick={() => setOffset(offset + 25)}
+            aria-label={t("reports.next")}
+            disabled={offset + PAGE_SIZE >= state.total}
+            onClick={() => setOffset(offset + PAGE_SIZE)}
           >
             ›
           </button>

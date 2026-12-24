@@ -70,13 +70,20 @@ export function Desk() {
   }
 
   useEffect(() => {
+    if (loadError) return;
     let active = true;
     api.desk.catalog().then((data) => { if (active) setCatalog(data); })
       .catch((error) => { if (active) setLoadError(deskErrorKey(error)); });
+    return () => { active = false; };
+  }, [loadError]);
+
+  useEffect(() => {
+    if (runError) return;
+    let active = true;
     api.desk.runs().then((data) => { if (active) setRuns(data); })
       .catch((error) => { if (active) setRunError(deskErrorKey(error)); });
     return () => { active = false; };
-  }, []);
+  }, [runError]);
 
   useEffect(() => {
     setPlan(undefined);
@@ -212,7 +219,7 @@ export function Desk() {
       </header>
       <div className="grid min-w-0 gap-5 md:grid-cols-[minmax(12rem,1fr)_minmax(0,2fr)]">
         <div className="min-w-0 space-y-5">
-          {loadError && <p role="alert" className="text-sm text-destructive">{t(loadError)}</p>}
+          {loadError && <p role="alert" className="text-sm text-destructive">{t(loadError)} <button type="button" className="underline" onClick={() => setLoadError(undefined)}>{t("runtime.retry")}</button></p>}
           {!catalog && !loadError && <p role="status">{t("desk.loading")}</p>}
           {catalog && <form className="grid gap-2" onSubmit={composeWorkflow} aria-busy={composing}>
             <label className="grid gap-2 text-sm font-semibold">{t("desk.playbook.task")}
@@ -277,7 +284,7 @@ export function Desk() {
           )}
           <section className="space-y-2">
             <h2 className="text-sm font-semibold">{t("desk.runs")}</h2>
-            {runError && <p role="alert" className="text-sm text-destructive">{t(runError)}</p>}
+            {runError && <p role="alert" className="text-sm text-destructive">{t(runError)} <button type="button" className="underline" onClick={() => setRunError(undefined)}>{t("runtime.retry")}</button></p>}
             {runs?.length === 0 && <p className="text-sm text-muted-foreground">{t("desk.empty")}</p>}
             {runs?.map((run) => {
               const definitionId = deskDefinitionRef(run.definition_id);

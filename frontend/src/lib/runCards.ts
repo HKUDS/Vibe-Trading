@@ -17,6 +17,8 @@ export function runCardFields(
   if (preview && !preview.report_worthy) return null;
   return {
     metrics: preview?.metrics ?? undefined,
-    equityCurve: preview?.equity_curve.map((e) => ({ time: e.time, equity: reportNumber(e.equity) })),
+    equityCurve: preview?.equity_curve.map((e) => ({
+      time: e.time, equity: reportNumber(e.equity), benchmark_equity: reportNumber(e.benchmark_equity) ?? undefined,
+    })),
   };
 }

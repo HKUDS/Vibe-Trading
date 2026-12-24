@@ -1,3 +1,4 @@
+import { NewsPlayer } from "@/components/chat/NewsPlayer";
 import "./sidebar.css";
 import { userError } from "@/lib/presentation/errors";
 import { ComposerDrafts } from "@/components/chat/ComposerDrafts";
@@ -224,6 +225,7 @@ export function Layout() {
           style={{ "--empty-date": JSON.stringify(t("reports.chooseDate")) } as React.CSSProperties}>
             <ComposerDrafts><Outlet /></ComposerDrafts>
         </main>
+        <NewsPlayer/>
       </div>
     </div>
   );

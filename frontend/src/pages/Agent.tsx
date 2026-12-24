@@ -1,3 +1,4 @@
+import { ResearchWorkspace } from "@/components/chat/ResearchWorkspace";
 import { downloadBlob } from "@/lib/download";
 import { useTranslation } from 'react-i18next';
 import i18n from "@/i18n";
@@ -1462,8 +1463,11 @@ export function Agent() {
       endLiveTurn();
       return;
     }
+    const generation = genRef.current;
+    const turnId = act().activity?.attemptId;
     try {
       const result = await api.cancelSession(sessionId);
+      if (generation !== genRef.current || act().sessionId !== sessionId || act().activity?.attemptId !== turnId) return;
       // Cancelling the session only stops the ReAct loop; a Desk tool call that
       // already returned keeps its workers running. Tell the Desk endpoint too
       // and settle the cards locally, so the user sees "cancelled" immediately
@@ -1480,7 +1484,6 @@ export function Agent() {
       }
       // The turn shows as stopped now; its recorded end confirms it. Events
       // still in flight for it no longer restart the live view.
-      const turnId = act().activity?.attemptId;
       if (turnId) act().setTurnMeta(turnId, { stopRequested: true, localEndedAt: Date.now() });
       endLiveTurn();
       const pending = result?.pending_inputs;
@@ -1496,12 +1499,14 @@ export function Agent() {
   useEffect(() => {
     if (status !== "streaming") return;
     const cancelOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.repeat) return;
+      if (event.key !== "Escape" || event.repeat || event.defaultPrevented ||
+          event.isComposing || event.keyCode === 229) return;
       event.preventDefault();
       void handleCancel();
     };
-    document.addEventListener("keydown", cancelOnEscape);
-    return () => document.removeEventListener("keydown", cancelOnEscape);
+    // Dialogs and menus handle Escape first, including document-level listeners.
+    window.addEventListener("keydown", cancelOnEscape);
+    return () => window.removeEventListener("keydown", cancelOnEscape);
   }, [handleCancel, status]);
 
   const handleDiscardQueued = useCallback(async (inputId: string) => {
@@ -1737,7 +1742,8 @@ export function Agent() {
         onClearSelection={clearSessionModel}
       />;
   return (
-    <div className="flex flex-col flex-1 min-w-0 overflow-hidden h-full">
+    <ResearchWorkspace session={sessionId} ask={fillComposer}>
+    <div className="flex flex-col flex-1 min-w-0 min-h-0 overflow-hidden">
       {!showWelcome && <div className="flex justify-end px-4">
         <QuestionNavigator key={sessionId} messages={messages} onJump={jumpToQuestion} />
         {modelControl}
@@ -2004,5 +2010,6 @@ export function Agent() {
       </WelcomeScreen>
       </div>
     </div>
+    </ResearchWorkspace>
   );
 }

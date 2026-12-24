@@ -129,3 +129,45 @@ def test_enabled_mid_turn_nudge_is_injected_after_data_without_commentary(
         for request in llm.requests
         for message in request
     )
+
+
+def test_price_check_keeps_original_and_reconciles_the_active_turn(tmp_path, monkeypatch):
+    from src.data_gateway.bar_summary import summarize_bars
+    from src.product.price_check import reconcile_comparison
+
+    payload = {
+        "AAA.US": [{"trade_date": f"2026-11-0{day}", "close": value}
+                   for day, value in enumerate([200, 100, 120, 90, 105], 1)],
+        "_request_window": {"analysis_start": "2026-11-02", "analysis_end": "2026-11-05"},
+        "_provenance": {"AAA.US": {"source": "yahoo"}},
+    }
+    payload["_summary"] = summarize_bars(payload, "1D")
+    draft = "| 标的 | 区间收益 | 回撤 |\n|---|---|---|\n| AAA.US | -1% | -9% |\n\n样本只有四个交易日，不能外推。数据来源待复核。"
+    message = {"role": "tool", "name": "get_market_data", "content": json.dumps(payload)}
+    good = draft.replace("-1%", "5%").replace("-9%", "-25%")
+    assert reconcile_comparison(good, [message]) == good
+    assert reconcile_comparison(draft, []) == draft
+    unrelated = dict(message, content=json.dumps({"_summary": {"OTHER.US": {"sampled": False}}}))
+    assert reconcile_comparison(draft, [unrelated, message]) == reconcile_comparison(draft, [message])
+    assert reconcile_comparison(draft, [dict(message, name="read_file")]) == draft
+    assert reconcile_comparison(draft, [dict(message, content="bad")]) == draft
+    fenced = "```\n" + draft + "\n```"
+    assert reconcile_comparison(fenced, [message]) == fenced
+    payload["_summary"]["AAA.US"]["sampled"] = True
+    assert reconcile_comparison(draft, [dict(message, content=json.dumps(payload))]) == draft
+
+    monkeypatch.setattr(_MarketObservation, "execute", lambda *args, **kwargs: message["content"])
+    registry = ToolRegistry(policy=ToolPolicy.from_config(get_env_config()))
+    registry.register(_MarketObservation())
+    llm = _ScriptedLLM()
+    llm.responses = [LLMResponse(tool_calls=[ToolCallRequest(
+        id="c1", name="get_market_data", arguments={"symbol": "AAA.US"},
+    )]), LLMResponse(content=draft)]
+    loop = AgentRuntime(registry=registry, llm=llm, max_iterations=4)
+    loop.memory.run_dir = str(tmp_path)
+    result = loop.run("AAA.US 2026-11-02 至 2026-11-05 的区间涨跌和最大收盘回撤")
+    assert result["status"] == "success"
+    assert result["content"].startswith(draft)
+    assert "+5.0000% / 25.0000%" in result["content"]
+    assert "交易日覆盖未核实" in result["content"]
+    assert len(llm.requests) == 2
