@@ -8,14 +8,16 @@ Table-first, heuristic-fallback, provenance-recorded:
   ``stk_limit_list_d`` (auxiliary: which side the symbol locked, ``limit``
   column ``U``/``D``/``Z``; the engine — Step 3 — decides consumption).
 * **Heuristic (fallback)** — when ``stk_limit`` lacks the day, the band is
-  derived from the previous close and the dated board limit, using
-  the ST flag from stk_st_daily when available.
+  derived from the previous close and the dated board limit
+  (``src.paper.price_limits``), with the ST flag taken from
+  ``stk_st_daily``.
 * **Provenance** — every lookup records which path served each facet, so
   the tool output can state table vs heuristic per symbol-day inside
-  data_provenance (VD-11). Missing reference prices or dated rules
-  leave the fallback unavailable. The engine warns and skips the check.
+  ``data_provenance`` (VD-11).  An unknown band is never fabricated: with
+  no table row and no previous close or dated rule, limits stay ``None``
+  and the engine skips the check with a warning.
 
-Money discipline (VD-9): heuristic bands quantize to 0.01 with Decimal
+Money discipline (VD-9): heuristic bands quantize to the symbol's tick with Decimal
 ROUND_HALF_UP — Python's builtin rounding function is banned on money paths
 (banker's rounding: 2.675 to 2dp yields 2.67, not 2.68).
 
@@ -31,7 +33,7 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, Protocol
 
-from ..price_limits import daily_limit
+from ..price_limits import daily_limit, tick
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -57,8 +59,6 @@ PROV_ST_NO_ROW = "st:stk_st_daily-no-row"
 PROV_SUSPEND_ROW = "suspend:stk_suspend"
 PROV_SUSPEND_NO_ROW = "suspend:stk_suspend-no-row"
 PROV_LIMIT_LIST_ROW = "limit_list:stk_limit_list_d"
-
-_TICK = Decimal("0.01")
 
 
 class CnALimitsClient(Protocol):
@@ -112,7 +112,7 @@ def heuristic_limit_prices(
         trade_date: ISO trading date.
 
     Returns:
-        Upper and lower prices rounded half up to cents, or (None, None)
+        Upper and lower prices rounded half up to the symbol's tick, or (None, None)
         before the first applicable rule.
 
     Raises:
@@ -124,8 +124,9 @@ def heuristic_limit_prices(
     if ratio is None:
         return None, None
     base = Decimal(str(prev_close))
-    up = (base * (Decimal(1) + ratio)).quantize(_TICK, rounding=ROUND_HALF_UP)
-    down = (base * (Decimal(1) - ratio)).quantize(_TICK, rounding=ROUND_HALF_UP)
+    price_tick = tick(ts_code)
+    up = (base * (Decimal(1) + ratio)).quantize(price_tick, rounding=ROUND_HALF_UP)
+    down = (base * (Decimal(1) - ratio)).quantize(price_tick, rounding=ROUND_HALF_UP)
     return float(up), float(down)
 
 

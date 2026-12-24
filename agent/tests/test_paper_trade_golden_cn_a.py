@@ -17,6 +17,7 @@ from src.paper.matching import engine
 from src.paper.matching.data import fetch_market_data
 from src.paper.matching.rules import MarketRules
 from src.paper.matching.schema import parse_request
+from tests.test_paper_trade_limits_cn_a import FakeLimitsClient
 
 # §4 cn_a default fee matrix (state_hash._DEFAULT_FEE_MODELS terminal values).
 _FEE_MODEL = {
@@ -140,6 +141,48 @@ def test_without_limits_client_uses_the_ordinary_main_board_limit() -> None:
     )
     assert outcome.error is None
     assert [fill.price for fill in outcome.fills] == [10.7]
+
+
+@pytest.mark.parametrize("source", ["heuristic", "stk_limit"])
+@pytest.mark.parametrize(
+    "side,close,detail",
+    [
+        ("buy", 1.102, ""),
+        ("buy", 1.103, "close 1.103 at or above up limit 1.103; buy rejected"),
+        ("sell", 0.904, ""),
+        ("sell", 0.903, "close 0.903 at or below down limit 0.903; sell rejected"),
+    ],
+)
+def test_fund_band_matching(source: str, side: str, close: float, detail: str) -> None:
+    symbol = "510300.SH"
+    frames = {symbol: _frame([(_PREV, 1.003), (_DAY, close)])}
+    positions = [{"symbol": symbol, "qty": 100, "avg_cost": 1.003}]
+    request = _request(10000.0, positions, [{"symbol": symbol, "side": side, "qty": 100}])
+    client = FakeLimitsClient(stk_limit=[{"up_limit": 1.103, "down_limit": 0.903}])
+    outcome = _match(
+        request, _fetch(frames, [symbol]), limits_client=client if source == "stk_limit" else None
+    )
+    assert outcome.error is None
+    assert f"{symbol}@{_DAY}:limits:{source}" in outcome.limit_provenance
+    assert [fill.price for fill in outcome.fills] == ([] if detail else [close])
+    assert [order.detail for order in outcome.rejected_orders] == ([detail] if detail else [])
+
+
+@pytest.mark.parametrize(
+    "symbol,previous,close,limit,detail",
+    [
+        ("510300.SH", 1.003, 1.102, 1.101, "close 1.102 > limit 1.101"),
+        ("600519.SH", 10.05, 11.06, None, "close 11.06 at or above up limit 11.06; buy rejected"),
+    ],
+)
+def test_rejection_price_precision(
+    symbol: str, previous: float, close: float, limit: float | None, detail: str
+) -> None:
+    frames = {symbol: _frame([(_PREV, previous), (_DAY, close)])}
+    order = {"symbol": symbol, "side": "buy", "qty": 100, "limit": limit}
+    outcome = _match(_request(10000.0, [], [order]), _fetch(frames, [symbol]))
+    assert outcome.error is None
+    assert [order.detail for order in outcome.rejected_orders] == [detail]
 
 
 def test_missing_dated_limit_warns_without_blaming_previous_close() -> None:

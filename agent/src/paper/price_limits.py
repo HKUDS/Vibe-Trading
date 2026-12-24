@@ -30,13 +30,26 @@ def board(symbol: str) -> str:
     # historical data.
     if len(code) == 6 and code.startswith(("4", "8", "920")):
         return "bse"
-    if code.startswith("588"):
-        return "star_etf"
     if code in CONFIG["chinext_etfs"]:
         return "chinext_etf"
     if code.startswith(("5", "15", "16", "18")):
-        return "etf"
+        # 506 covers STAR closed-end funds and LOFs. SSE reserved 587 for
+        # STAR ETFs on 2026-07-13, ahead of the first listing.
+        return "star_etf" if code.startswith(("506", "587", "588", "589")) else "etf"
     return "main"
+
+
+def tick(symbol: str) -> Decimal:
+    """Look up the minimum price increment in yuan.
+
+    Args:
+        symbol: Security code with an optional exchange suffix.
+
+    Returns:
+        The configured fund or stock tick.
+    """
+    is_fund = board(symbol) in ("etf", "star_etf", "chinext_etf")
+    return Decimal(CONFIG["ticks"]["cn_etf" if is_fund else "cn_stock"])
 
 
 def daily_limit(

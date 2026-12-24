@@ -289,7 +289,7 @@ The exact quoted basis is:
 
 ### Compatibility and rule versioning
 
-Stored results retain their original rule version and fingerprint. New five-minute matches use `pt-rules-v7` for shared bar liquidity, dated ChiNext limits, and the main-board ST change from 5% to 10% on 2026-07-06. The fingerprint includes `order_volume_ratio` for a
+Stored results retain their original rule version and fingerprint. New five-minute matches use `pt-rules-v7` for shared bar liquidity, dated ChiNext limits, and the main-board ST change from 5% to 10% on 2026-07-06. Daily matching also uses 20% limits for STAR and listed ChiNext funds and a ¥0.001 tick for all mainland funds. The fingerprint includes `order_volume_ratio` for a
 `volume_share` call, so archived results retain the rule set that produced
 them.
 
@@ -365,7 +365,9 @@ state and writes nothing.
   by a 5m strategy step; use the 1d step for that.
 - **Matching changes are versioned.** `pt-rules-v7` applies the 10% ChiNext limit
   before 2020-08-24 and recognizes 302 codes. It raises the main-board ST limit
-  from 5% to 10% on 2026-07-06. `pt-rules-v6` shares bar volume across orders.
+  from 5% to 10% on 2026-07-06. STAR funds have a 20% limit from
+  2020-08-21 and funds on the SZSE ChiNext list from 2020-08-24. Mainland
+  fund bands use a ¥0.001 tick. `pt-rules-v6` shares bar volume across orders.
   `pt-rules-v5` used independent caps. `pt-rules-v4` identifies chronological
   matching across symbols and submission order at shared timestamps.
   `pt-rules-v3` identified the immediate price-limit market cancellation;

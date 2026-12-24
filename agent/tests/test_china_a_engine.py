@@ -24,7 +24,7 @@ from backtest.engines.china_a import (
     _order_grid,
 )
 from backtest.models import Position
-from src.paper.price_limits import board, daily_limit
+from src.paper.price_limits import CONFIG, board, daily_limit
 
 
 # ---------------------------------------------------------------------------
@@ -155,6 +155,14 @@ class TestPriceLimits:
             )
             is False
         )
+
+    @pytest.mark.parametrize("price,fills", [(11.5, [11.5]), (12.0, [])])
+    def test_chinext_etf_buy(self, price: float, fills: list[float]) -> None:
+        engine = _make_engine(slippage=0)
+        day = pd.Timestamp("2026-12-24")
+        bars = pd.DataFrame([_make_bar(price, 10, trade_date="2026-12-24")], index=[day])
+        engine._rebalance("159781.SZ", 0.1, bars, day, 1_000_000)
+        assert [position.entry_price for position in engine.positions.values()] == fills
 
     @pytest.mark.parametrize("symbol,limit", [
         ("301269.SZ", 0.20), ("689009.SH", 0.20),
@@ -325,6 +333,32 @@ class TestPriceLimit:
         assert daily_limit(symbol, date(2020, 8, 21)) == Decimal(str(before))
         assert daily_limit(symbol, date(2020, 8, 24)) == Decimal(str(expected))
 
+    @pytest.mark.parametrize(
+        "symbol,expected",
+        [
+            ("588000", "0.20"),
+            ("589000", "0.20"),
+            ("587000", "0.20"),
+            ("506000", "0.20"),
+            ("159915", "0.20"),
+            ("159781", "0.20"),
+            ("160223", "0.20"),
+            ("510300", "0.10"),
+            ("159919", "0.10"),
+            ("501075", "0.10"),
+        ],
+    )
+    def test_fund_limits(self, symbol: str, expected: str) -> None:
+        assert daily_limit(symbol, date(2026, 12, 24)) == Decimal(expected)
+
+    def test_chinext_fund_codes(self) -> None:
+        codes = CONFIG["chinext_etfs"]
+        assert codes and len(codes) == len(set(codes))
+        assert all(
+            len(code) == 6 and code.isdigit() and code.startswith(("15", "16"))
+            for code in codes
+        )
+
     @pytest.mark.parametrize("day", [None, "NaT"])
     def test_missing_day_uses_latest_band(self, day: str | None) -> None:
         engine = _make_engine(slippage=0)
@@ -375,7 +409,7 @@ class TestPriceLimit:
             ("83079", "main", (100, 100)),
             ("510300.SH", "etf", (100, 100)),
             ("159919", "etf", (100, 100)),
-            ("160223", "etf", (100, 100)),
+            ("160223", "chinext_etf", (100, 100)),
             ("180001", "etf", (100, 100)),
             ("588000.SH", "star_etf", (100, 100)),
             ("159915.SZ", "chinext_etf", (100, 100)),

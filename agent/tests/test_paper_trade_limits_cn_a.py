@@ -171,6 +171,18 @@ def test_st_keeps_the_board_ratio_outside_the_main_board(
     assert (status.up_limit, status.down_limit) == expected
 
 
+@pytest.mark.parametrize(
+    "symbol,expected",
+    [
+        ("510300.SH", (1.103, 0.903)),
+        ("589000.SH", (1.204, 0.802)),
+        ("160223.SZ", (1.204, 0.802)),
+    ],
+)
+def test_fund_tick(symbol: str, expected: tuple[float, float]) -> None:
+    assert heuristic_limit_prices(symbol, 1.003, False, "2026-12-24") == expected
+
+
 def test_heuristic_quantizes_half_up_not_banker() -> None:
     # VD-9 trap pin: 10.05 × 1.1 = 11.055 → HALF_UP → 11.06.
     # Builtin round(11.055, 2) gives 11.05 (float 11.0549999… + banker's).

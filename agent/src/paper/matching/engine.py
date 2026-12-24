@@ -25,6 +25,7 @@ from typing import Callable, Collection, Mapping
 
 import pandas as pd
 
+from ..price_limits import tick
 from . import calendar, corporate_actions, data, session_5m, state_hash, wire
 from .limits_cn_a import (
     PROV_LIMITS_HEURISTIC, PROV_LIMITS_UNAVAILABLE, CnALimitsClient, get_limit_status, heuristic_limit_prices)
@@ -323,11 +324,13 @@ class _MatchSession:
                     f"limit band check skipped for {symbol} on {day.date}: no daily close to anchor the band")
             else:
                 up, down = self._band(symbol, day.date, sym_data)
-                code = self.rules.band_rejection(order.side, close, up, down)
+                price_tick = tick(symbol)
+                code = self.rules.band_rejection(order.side, close, up, down, price_tick)
+                places = -price_tick.adjusted()
                 if code == "limit_up":
-                    return (code, f"close {close:.2f} at or above up limit {up:.2f}; buy rejected")
+                    return (code, f"close {close:.{places}f} at or above up limit {up:.{places}f}; buy rejected")
                 if code == "limit_down":
-                    return (code, f"close {close:.2f} at or below down limit {down:.2f}; sell rejected")
+                    return (code, f"close {close:.{places}f} at or below down limit {down:.{places}f}; sell rejected")
         return None
 
     def _execution(
@@ -346,17 +349,20 @@ class _MatchSession:
         if self._five_minute and self.rules.has_price_limits:
             sym_data = self.market_data.data[order.symbol]
             up, down = self._band(order.symbol, day.date, sym_data)
-            code = self.rules.band_rejection(order.side, price, up, down)
+            price_tick = tick(order.symbol)
+            code = self.rules.band_rejection(order.side, price, up, down, price_tick)
+            places = -price_tick.adjusted()
             if code == "limit_up":
-                return (code, f"price {price:.2f} at or above up limit {up:.2f}; buy blocked")
+                return (code, f"price {price:.{places}f} at or above up limit {up:.{places}f}; buy blocked")
             if code == "limit_down":
-                return (code, f"price {price:.2f} at or below down limit {down:.2f}; sell blocked")
+                return (code, f"price {price:.{places}f} at or below down limit {down:.{places}f}; sell blocked")
         if order.limit is not None and price_rejection(order.side, money(price), money(order.limit)):
             anchor = "price" if self._five_minute else "close"
+            places = -tick(order.symbol).adjusted() if self.rules.has_price_limits else 2
             detail = (
-                f"{anchor} {price:.2f} > limit {order.limit:.2f}"
+                f"{anchor} {price:.{places}f} > limit {order.limit:.{places}f}"
                 if order.side == "buy"
-                else f"{anchor} {price:.2f} < limit {order.limit:.2f}"
+                else f"{anchor} {price:.{places}f} < limit {order.limit:.{places}f}"
             )
             return ("limit_not_marketable", detail)
         if gate_qty <= 0:
