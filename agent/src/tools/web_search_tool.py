@@ -16,6 +16,7 @@ import logging
 import time
 from typing import Any
 
+from backtest.loaders.acquisition import source_deadline
 from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
 from src.config.accessor import get_env_config
@@ -26,9 +27,74 @@ logger = logging.getLogger(__name__)
 # Free, no-key engines aggregated by ddgs, tried in order. A single engine
 # returning nothing or being rate-limited no longer fails the whole search.
 # Override (or pin to one engine) via VIBE_TRADING_SEARCH_BACKENDS.
-_DEFAULT_BACKENDS = "duckduckgo, google, bing, brave, mojeek, yahoo"
+_DEFAULT_BACKENDS = "duckduckgo, brave, startpage, mojeek, yahoo"
 _MAX_ATTEMPTS = 3
 _BACKOFF_BASE_SECONDS = 0.8
+_DEFAULT_DDGS_TIMEOUT = 5.0
+_DEFAULT_HTTP_TIMEOUT = 10.0
+_FALLBACK_RESERVE_SECONDS = 2.0
+_MIN_FALLBACK_BUDGET_SECONDS = 0.25
+_NON_RETRYABLE_ERROR_MARKERS = (
+    "timeout",
+    "timed out",
+    "unreachable",
+    "connection",
+    "max retries",
+    "tls",
+    "ssl",
+    "handshake",
+    "error sending request",
+    "requesterror",
+    "eof",
+    "dns",
+    "name or service not known",
+    "nodename nor servname",
+    "network",
+)
+
+
+def _remaining_budget() -> float | None:
+    """Return remaining seconds under the active data-gateway source deadline, if any."""
+    until = source_deadline.get()
+    if until is None:
+        return None
+    return max(0.0, until - time.monotonic())
+
+
+def _socket_timeout(default: float = _DEFAULT_HTTP_TIMEOUT) -> float:
+    """Cap an outbound HTTP socket timeout to the remaining source deadline."""
+    remaining = _remaining_budget()
+    if remaining is None:
+        return default
+    if remaining <= 0:
+        raise TimeoutError("Acquisition deadline reached")
+    return min(default, remaining)
+
+
+def _ddgs_timeout(*, fallback_enabled: bool) -> float:
+    """Choose a per-batch ddgs timeout that leaves room for CN fallbacks inside the gateway deadline."""
+    remaining = _remaining_budget()
+    if remaining is None:
+        return _DEFAULT_DDGS_TIMEOUT
+    if remaining <= 0:
+        raise TimeoutError("Acquisition deadline reached")
+    reserve = min(_FALLBACK_RESERVE_SECONDS, remaining * 0.35) if fallback_enabled else 0.0
+    ddgs_budget = max(0.5, remaining - reserve)
+    return round(min(_DEFAULT_DDGS_TIMEOUT, max(0.5, ddgs_budget / 2.0)), 2)
+
+
+def _open_ddgs(ddgs_cls: Any, *, timeout: float) -> Any:
+    """Instantiate DDGS with an explicit timeout, falling back for legacy/stub clients."""
+    try:
+        return ddgs_cls(timeout=timeout)
+    except TypeError:
+        return ddgs_cls()
+
+
+def _is_non_retryable_network_error(exc: BaseException) -> bool:
+    """Return True when an error reflects transport/egress failure unlikely to recover on immediate retry."""
+    err_msg = str(exc).lower()
+    return any(marker in err_msg for marker in _NON_RETRYABLE_ERROR_MARKERS)
 
 
 def _aliyun_iqs_search(query: str, max_results: int = 5) -> list[dict] | None:
@@ -53,7 +119,7 @@ def _aliyun_iqs_search(query: str, max_results: int = 5) -> list[dict] | None:
         data=body,
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
     )
-    resp = urllib.request.urlopen(req, timeout=10)
+    resp = urllib.request.urlopen(req, timeout=_socket_timeout(_DEFAULT_HTTP_TIMEOUT))
     data = _json.loads(resp.read().decode("utf-8"))
     out: list[dict] = []
     for item in data.get("pageItems", [])[:max_results]:
@@ -81,7 +147,12 @@ def _bing_cn_search(query: str, max_results: int = 5) -> list[dict]:
     req = urllib.request.Request(
         url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
     )
-    html = urllib.request.urlopen(req, timeout=10).read().decode("utf-8", "ignore")
+    resp = urllib.request.urlopen(req, timeout=_socket_timeout(_DEFAULT_HTTP_TIMEOUT))
+    final_url = (getattr(resp, "geturl", lambda: "")() or "")
+    parsed_final = urllib.parse.urlsplit(final_url)
+    if parsed_final.path and not parsed_final.path.rstrip("/").endswith("/search"):
+        raise RuntimeError(f"redirected away from search ({final_url})")
+    html = resp.read().decode("utf-8", "ignore")
     blocks = _re.findall(r'<li class="b_algo"[^>]*>(.*?)</li>', html, _re.S)
     out: list[dict] = []
     for b in blocks[:max_results]:
@@ -117,7 +188,16 @@ def _sogou_search(query: str, max_results: int = 5) -> list[dict]:
     req = urllib.request.Request(
         url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
     )
-    html = urllib.request.urlopen(req, timeout=10).read().decode("utf-8", "ignore")
+    resp = urllib.request.urlopen(req, timeout=_socket_timeout(_DEFAULT_HTTP_TIMEOUT))
+    final_url = (getattr(resp, "geturl", lambda: "")() or "").lower()
+    html = resp.read().decode("utf-8", "ignore")
+    if (
+        "/captcha" in final_url
+        or "antip=" in final_url
+        or "tcaptcha=" in final_url
+        or "anticaptcha" in html.lower()
+    ):
+        raise RuntimeError("blocked by anti-bot captcha")
     blocks = _re.split(r'<div class="vrwrap"', html)[1:]
     out: list[dict] = []
     for b in blocks[:max_results]:
@@ -239,11 +319,14 @@ class WebSearchTool(BaseTool):
         except ImportError:
             return json.dumps({"status": "error", "error": "Install ddgs to enable web search."})
 
+        fallback_enabled = bool(get_env_config().agent_tuning.vibe_trading_search_bing_fallback)
         search_options = {"backend": backends}
         last_error: Exception | None = None
+        attempt = 0
         for attempt in range(1, _MAX_ATTEMPTS + 1):
             try:
-                with DDGS() as client:
+                ddgs_wait = _ddgs_timeout(fallback_enabled=fallback_enabled)
+                with _open_ddgs(DDGS, timeout=ddgs_wait) as client:
                     try:
                         hits = client.text(query, max_results=max_results, **search_options)
                     except TypeError as exc:
@@ -262,14 +345,18 @@ class WebSearchTool(BaseTool):
                     break
                 last_error = exc
                 logger.warning("web_search attempt %d/%d failed: %s", attempt, _MAX_ATTEMPTS, exc)
-                # Network/egress errors (timeout, connection refused, unreachable)
+                # Network/egress/TLS errors (timeout, TLS handshake EOF, unreachable)
                 # won't recover on retry — stop retrying ddgs and fall through to
-                # the cn.bing fallback instead of wasting ~20-30s on more timeouts.
-                err_msg = str(exc).lower()
-                if any(s in err_msg for s in ("timeout", "timed out", "unreachable", "connection", "max retries")):
+                # the CN fallbacks instead of exhausting the gateway deadline.
+                if _is_non_retryable_network_error(exc):
                     break
                 if attempt < _MAX_ATTEMPTS:
-                    time.sleep(_BACKOFF_BASE_SECONDS * attempt)
+                    sleep_seconds = _BACKOFF_BASE_SECONDS * attempt
+                    remaining = _remaining_budget()
+                    min_needed = sleep_seconds + (_FALLBACK_RESERVE_SECONDS if fallback_enabled else 0.5)
+                    if remaining is not None and remaining <= min_needed:
+                        break
+                    time.sleep(sleep_seconds)
                 continue
 
             if not raw:
@@ -301,8 +388,13 @@ class WebSearchTool(BaseTool):
         # VIBE_TRADING_SEARCH_BING_FALLBACK (default on).
         fb_err = "disabled"
         fb_errors: list[str] = []
-        if get_env_config().agent_tuning.vibe_trading_search_bing_fallback:
+        fb_empty: list[str] = []
+        if fallback_enabled:
             for fb_name, fb_fn in (("sogou", _sogou_search), ("bing_cn", _bing_cn_search)):
+                remaining = _remaining_budget()
+                if remaining is not None and remaining <= _MIN_FALLBACK_BUDGET_SECONDS:
+                    fb_errors.append(f"{fb_name}: skipped (deadline exhausted)")
+                    break
                 try:
                     raw = fb_fn(query, max_results=max_results)
                     if raw:
@@ -319,11 +411,10 @@ class WebSearchTool(BaseTool):
                             payload, fields=("results.*.title", "results.*.snippet")
                         )
                         return json.dumps(payload, ensure_ascii=False)
-                    fb_err = f"{fb_name} returned no results"
+                    fb_empty.append(f"{fb_name} returned no results")
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("%s fallback failed: %s", fb_name, exc)
-                    fb_err = f"{fb_name}: {exc}"
-                    fb_errors.append(fb_err)
+                    fb_errors.append(f"{fb_name}: {exc}")
                     continue
         if last_error is None and not fb_errors:
             return json.dumps(
@@ -336,12 +427,13 @@ class WebSearchTool(BaseTool):
                 },
                 ensure_ascii=False,
             )
+        fallback_summary = "; ".join([*fb_errors, *fb_empty]) or fb_err
         payload = {
             "status": "error",
             "error": (
                 f"Web search failed after {attempt} ddgs attempts "
                 f"(backends: {backends}): {last_error or 'no results'}. "
-                f"CN fallbacks (sogou, bing_cn): {'; '.join(fb_errors) or fb_err}. "
+                f"CN fallbacks (sogou, bing_cn): {fallback_summary}. "
                 "Retry shortly, set VIBE_TRADING_SEARCH_BACKENDS to a different engine list, "
                 "set VIBE_TRADING_SEARCH_BING_FALLBACK=0 to disable CN fallback, or read a "
                 "known URL directly with read_url."
