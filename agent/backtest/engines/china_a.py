@@ -4,7 +4,9 @@ Market rules:
   - T+1: cannot sell shares bought today
   - No short selling for retail investors
   - Dated ordinary stock and fund limits from the shared price-limit table.
-    Bars lack ST status and listing dates, so these exceptions are unavailable.
+    A new listing's first sessions without a limit are recognized from its
+    bars. ST status and the first day of a delisting period or a relisting,
+    which has no limit either, are not in the bars and are not applied.
   - Order size: 100-share lots on the main board and ChiNext; at least 200
     shares on the STAR Market and 100 on the Beijing exchange, then 1-share
     steps (odd lots can only be sold, not bought)
@@ -15,10 +17,12 @@ Market rules:
 
 from __future__ import annotations
 
+from datetime import date
+
 import pandas as pd
 
 from backtest.engines.base import BaseEngine, bar_date as _bar_date
-from src.paper.price_limits import board, daily_limit
+from src.paper.price_limits import NO_LIMIT_MARGIN, board, daily_limit, unrestricted_sessions
 
 
 class ChinaAEngine(BaseEngine):
@@ -143,6 +147,35 @@ def _blocked_by_limit(
     return fill <= lower + tol
 
 
+def _new_listing_without_limit(
+    state: BaseEngine, symbol: str, bar: pd.Series, day: date | None, limit: float
+) -> bool:
+    """Whether the bar belongs to a new listing's first sessions, which have no limit.
+
+    Bars carry no listing date, and a series can also start late after a
+    suspension. So the session must be among the first in the loaded bars, and
+    its open must lie clearly outside the band, where an exchange that applied
+    the limit would have rejected the orders. Unadjusted bars without pre_close
+    can look the same when an ex-date falls in those first sessions.
+
+    Args:
+        state: Engine that owns the loaded bars and the previous closes.
+        symbol: Stock code.
+        bar: Current bar. Only its open is read, never the later prices.
+        day: Trading date of the bar.
+        limit: Band half-width as a fraction.
+
+    Returns:
+        True when the limit should not block this bar.
+    """
+    frame = (state._data_map or {}).get(symbol)
+    band = state.limit_band(symbol, bar, limit + float(NO_LIMIT_MARGIN))
+    if frame is None or band is None or band[0] <= float(bar["open"]) <= band[1]:
+        return False
+    sessions = pd.unique(frame.index.date)
+    return day in sessions[:unrestricted_sessions(symbol, sessions[0])]
+
+
 def _order_grid(symbol: str) -> tuple[int, int]:
     """Smallest buy order and its step, in shares, on the symbol's board.
 
@@ -185,8 +218,10 @@ def china_a_can_execute(state, rules, symbol: str, direction: int, bar: pd.Serie
                 return False
 
     # 3. Price limits, tested at execution time (see _blocked_by_limit).
-    limit = daily_limit(symbol, bar_date if pd.notna(bar_date) else None)
-    if _blocked_by_limit(state, symbol, direction, bar, float(limit or 0)):
+    limit = float(daily_limit(symbol, bar_date if pd.notna(bar_date) else None) or 0)
+    if _blocked_by_limit(state, symbol, direction, bar, limit) and not _new_listing_without_limit(
+        state, symbol, bar, bar_date, limit
+    ):
         return False
 
     return True

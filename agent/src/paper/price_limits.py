@@ -6,6 +6,11 @@ from pathlib import Path
 
 import yaml
 
+# How far beyond a limit, as a fraction of the previous close, a price must be to
+# show that no limit applied. Rounding moves a stock's limit by at most 0.005
+# yuan, which stays under 1% for any price of 0.50 yuan or more.
+NO_LIMIT_MARGIN = Decimal("0.01")
+
 CONFIG = yaml.safe_load(
     Path(__file__).with_name("price_limits.yaml").read_text(encoding="utf-8")
 )
@@ -37,6 +42,29 @@ def board(symbol: str) -> str:
         # STAR ETFs on 2026-07-13, ahead of the first listing.
         return "star_etf" if code.startswith(("506", "587", "588", "589")) else "etf"
     return "main"
+
+
+def unrestricted_sessions(symbol: str, listing_day: date) -> int:
+    """Look up the IPO exemption under the rules in force at listing.
+
+    Args:
+        symbol: Security code with an optional exchange suffix.
+        listing_day: First trading day of the security.
+
+    Returns:
+        Number of sessions without a daily band, or zero if none apply.
+    """
+    ipo_board = board(symbol)
+    if ipo_board == "main":
+        ipo_board = "main_sh" if symbol.startswith(("6", "9")) else "main_sz"
+    return next(
+        (
+            row.get("unrestricted_sessions", 0)
+            for row in reversed(CONFIG["ipo"].get(ipo_board, ()))
+            if row["from"] <= listing_day
+        ),
+        0,
+    )
 
 
 def tick(symbol: str) -> Decimal:

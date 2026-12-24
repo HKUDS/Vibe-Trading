@@ -23,8 +23,9 @@ from backtest.engines.china_a import (
     _bar_date,
     _order_grid,
 )
+from backtest.engines.composite import CompositeEngine
 from backtest.models import Position
-from src.paper.price_limits import CONFIG, board, daily_limit
+from src.paper.price_limits import CONFIG, board, daily_limit, unrestricted_sessions
 
 
 # ---------------------------------------------------------------------------
@@ -121,6 +122,87 @@ class TestTPlusOne:
 
 
 class TestPriceLimits:
+
+    @pytest.mark.parametrize(
+        "symbol,listing,expected",
+        [
+            ("920001.BJ", "2020-07-24", 0),
+            ("830799.BJ", "2020-07-27", 1),
+            ("688001.SH", "2019-07-22", 5),
+            ("300001.SZ", "2020-08-21", 0),
+            ("300001.SZ", "2020-08-24", 5),
+            ("600000", "2013-12-13", 0),
+            ("900901.SH", "2013-12-13", 0),
+            ("000001.SZ", "2013-12-13", 1),
+            ("588000.SH", "2024-03-08", 0),
+            ("159915.SZ", "2024-03-08", 0),
+            ("510300.SH", "2024-03-08", 0),
+        ],
+    )
+    def test_unrestricted_sessions(self, symbol: str, listing: str, expected: int) -> None:
+        assert unrestricted_sessions(symbol, date.fromisoformat(listing)) == expected
+
+    @pytest.mark.parametrize(
+        "symbol,listing,session,previous,opening,allowed",
+        [
+            ("688001.SH", "2024-03-08", 2, 10, 13.1, True),
+            ("688001.SH", "2024-03-01", 7, 10, 13.1, False),
+            ("300001.SZ", "2020-08-24", 5, 10, 13.1, True),
+            ("300001.SZ", "2020-08-24", 6, 10, 13.1, False),
+            ("600001.SH", "2023-04-07", 2, 10, 11.5, False),
+            ("600001.SH", "2023-04-10", 2, 10, 11.5, True),
+            ("000001.SZ", "2023-04-10", 2, 10.05, 11.06, False),
+            ("000001.SZ", "2023-04-10", 2, 10, 11.09, False),
+            ("000001.SZ", "2023-04-10", 2, 10, 11.10, False),
+            ("000001.SZ", "2023-04-10", 2, 10, 11, False),
+            ("588000.SH", "2024-03-08", 2, 10, 13.1, False),
+        ],
+    )
+    def test_new_listing_buy(
+        self, symbol: str, listing: str, session: int, previous: float, opening: float, allowed: bool
+    ) -> None:
+        engine = _make_engine()
+        dates = pd.bdate_range(listing, periods=session)
+        bars = pd.DataFrame({"open": previous, "close": previous}, index=dates, dtype=float)
+        bars.loc[dates[-1], ["open", "high", "low", "close"]] = [opening, 15, 6, 14]
+        weights = pd.DataFrame({symbol: 0.0}, index=dates)
+        weights.loc[dates[-1], symbol] = 0.5
+        close = pd.DataFrame({symbol: bars["close"]})
+        engine._execute_bars(dates, {symbol: bars}, close, weights, [symbol])
+        assert any(fill.action == "open" for fill in engine.fill_records) is allowed
+
+    @pytest.mark.parametrize("warmup,allowed", [(0, True), (5, False)])
+    def test_composite_first_evaluated_open(self, warmup: int, allowed: bool) -> None:
+        symbol, other = "688001.SH", "RELIANCE.NS"
+        codes = [symbol, other]
+        engine = CompositeEngine({"initial_cash": 1000000}, codes)
+        history = pd.bdate_range(end="2024-03-11", periods=max(2, warmup + 1))
+        dates = history[warmup:]
+        bars = pd.DataFrame({"open": 10.0, "close": 10.0, "pre_close": 10.0}, index=history)
+        bars.loc[dates[-1], "open"] = 13.1
+        frames = {symbol: bars, other: bars.loc[dates]}
+        close = pd.DataFrame(10.0, index=dates, columns=codes)
+        weights = pd.DataFrame(0.0, index=dates, columns=codes)
+        weights.loc[dates[-1], symbol] = 0.5
+        engine._execute_bars(dates, frames, close, weights, codes)
+        assert [fill.symbol for fill in engine.fill_records if fill.action == "open"] == (
+            [symbol] if allowed else []
+        )
+        assert not engine.can_execute(symbol, 1, bars.iloc[-1])
+
+    def test_third_session_sell_counts_distinct_days(self) -> None:
+        symbol = "688001.SH"
+        engine = _make_engine()
+        dates = pd.to_datetime([f"2024-03-08 {hour}:00" for hour in range(10, 15)] + [
+            "2024-03-11 10:00", "2024-03-12 10:00", "2024-03-13 10:00"
+        ])
+        bars = pd.DataFrame({"open": 10.0, "close": 10.0}, index=dates)
+        bars.loc[dates[-2], "open"] = 7.0
+        close = pd.DataFrame({symbol: bars["close"]})
+        weights = pd.DataFrame({symbol: 0.0}, index=dates)
+        weights.loc[dates[-3], symbol] = 0.5
+        engine._execute_bars(dates, {symbol: bars}, close, weights, [symbol])
+        assert [fill.timestamp for fill in engine.fill_records if fill.action == "close"] == [dates[-2]]
 
     @pytest.mark.parametrize("symbol", ["300059.SZ", "302132.SZ"])
     @pytest.mark.parametrize(

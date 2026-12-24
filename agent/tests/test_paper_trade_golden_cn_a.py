@@ -143,6 +143,47 @@ def test_without_limits_client_uses_the_ordinary_main_board_limit() -> None:
     assert [fill.price for fill in outcome.fills] == [10.7]
 
 
+@pytest.mark.parametrize(
+    "symbol,session,source,price,released",
+    [
+        ("600519.SH", 2, "heuristic", 11.5, True),
+        ("600519.SH", 2, "stk_limit", 11.5, False),
+        ("600519.SH", 6, "heuristic", 11.5, False),
+        ("600519.SH", 2, "heuristic", 11.1, False),
+        ("510300.SH", 2, "heuristic", 11.5, False),
+    ],
+)
+def test_estimated_new_listing_limit(
+    symbol: str, session: int, source: str, price: float, released: bool
+) -> None:
+    days = pd.bdate_range(end=_PREV, periods=session - 1).strftime("%Y-%m-%d")
+    frames = {symbol: _frame([(day, 10.0) for day in days] + [(_DAY, price)])}
+    request = _request(10000.0, [], [{"symbol": symbol, "side": "buy", "qty": 100}] * 2)
+    rows = [{"up_limit": 11.0, "down_limit": 9.0}] if source == "stk_limit" else []
+    outcome = _match(request, _fetch(frames, [symbol]), limits_client=FakeLimitsClient(stk_limit=rows))
+    assert outcome.error is None
+    assert f"{symbol}@{_DAY}:limits:{source}" in outcome.limit_provenance
+    assert [fill.price for fill in outcome.fills] == ([price, price] if released else [])
+    assert [order.reason_code for order in outcome.rejected_orders] == ([] if released else ["limit_up"] * 2)
+    warnings = [warning for warning in outcome.warnings if "estimated limit" in warning]
+    assert len(warnings) == int(released)
+    assert all(symbol in warning and _DAY in warning for warning in warnings)
+
+
+@pytest.mark.parametrize("price,fills,reasons", [(8.5, [8.5], []), (8.9, [], ["limit_down"])])
+def test_new_listing_sell_below_an_estimated_limit(
+    price: float, fills: list[float], reasons: list[str]
+) -> None:
+    symbol = "600519.SH"
+    positions = [{"symbol": symbol, "qty": 100, "avg_cost": 10.0}]
+    request = _request(10000.0, positions, [{"symbol": symbol, "side": "sell", "qty": 100}])
+    frames = {symbol: _frame([(_PREV, 10.0), (_DAY, price)])}
+    outcome = _match(request, _fetch(frames, [symbol]), limits_client=FakeLimitsClient())
+    assert outcome.error is None
+    assert [fill.price for fill in outcome.fills] == fills
+    assert [order.reason_code for order in outcome.rejected_orders] == reasons
+
+
 @pytest.mark.parametrize("source", ["heuristic", "stk_limit"])
 @pytest.mark.parametrize(
     "side,close,detail",

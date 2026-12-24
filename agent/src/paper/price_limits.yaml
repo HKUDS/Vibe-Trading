@@ -53,6 +53,8 @@ ipo:
     - {from: 2020-08-24, unrestricted_sessions: 5}
   star:
     - {from: 2019-07-22, unrestricted_sessions: 5}
+  bse:
+    - {from: 2020-07-27, unrestricted_sessions: 1}
 # SZSE publishes a list because it has no dedicated code range.
 # All Shenzhen funds quoted with a 20% band on 2026-12-24 (ETFs, index LOFs
 # and other LOFs), plus 159955 from SZSE's original list.

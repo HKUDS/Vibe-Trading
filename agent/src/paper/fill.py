@@ -1,7 +1,7 @@
 """Pure daily-bar execution rules and order-size validation."""
 
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from functools import lru_cache
 
@@ -10,7 +10,7 @@ from backtest.engines.china_a import _order_grid
 from .calendar import session
 from .fees import decimal
 from .matching.execution import price_rejection
-from .price_limits import CONFIG as _CONFIG, board, daily_limit
+from .price_limits import CONFIG as _CONFIG, daily_limit, unrestricted_sessions
 from .prices import Bar, Instrument
 
 RULES_VERSION = _CONFIG["version"]
@@ -62,13 +62,11 @@ def size_allowed(instrument: Instrument, side: str, qty: int, held: int,
     return qty >= minimum and qty % step == 0
 
 
-def _ipo_exempt(instrument, day, board):
+def _ipo_exempt(instrument: Instrument, day: date) -> bool:
     listing = instrument.listing_date
     if not listing or day < listing or instrument.is_etf:
         return False
-    key = f"main_{instrument.symbol[-2:].lower()}" if board == "main" else board
-    regime = next((period for period in reversed(_CONFIG["ipo"][key]) if listing >= period["from"]), {})
-    unbounded = regime.get("unrestricted_sessions", 0)
+    unbounded = unrestricted_sessions(instrument.symbol, listing)
     if not unbounded:
         return False
     # Count scheduled sessions independently of bar availability.
@@ -114,7 +112,7 @@ def decide(instrument: Instrument, side: str, phase: str, limit: Decimal | None,
         first_day = instrument.listing_date == bar.day
         if instrument.listing_date is not None and bar.day < instrument.listing_date:
             return Decision(reason="no_data")
-        if not _ipo_exempt(instrument, bar.day, board(instrument.symbol)):
+        if not _ipo_exempt(instrument, bar.day):
             if first_day and side == "buy":
                 return Decision(reason="limit_up")
             if not first_day and width is not None:
