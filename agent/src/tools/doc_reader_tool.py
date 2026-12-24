@@ -31,6 +31,7 @@ from src.tools.ocr import get_ocr_engine, get_ocr_install_hint
 from src.tools.path_utils import safe_document_path
 
 _MAX_CHARS = 15000
+_MAX_SHEET_ROWS = 100
 _MIN_TEXT_PER_PAGE = 50
 _ENCODING_FALLBACK = ("utf-8", "utf-8-sig", "gbk", "gb2312", "big5", "latin-1")
 
@@ -91,9 +92,14 @@ def _truncate(text: str) -> tuple[str, bool]:
     return text[:_MAX_CHARS] + f"\n\n... (truncated, total {len(text)} chars)", True
 
 
-def _envelope(path: Path, fmt: str, text: str, **extra: Any) -> str:
-    """Build the standard JSON response."""
-    body, truncated = _truncate(text)
+def _envelope(
+    path: Path, fmt: str, text: str, *, omitted: bool = False, **extra: Any
+) -> str:
+    """Build the standard JSON response.
+
+    ``omitted`` marks content a handler already left out of ``text``.
+    """
+    body, clipped = _truncate(text)
     payload: dict[str, Any] = {
         "status": "ok",
         "file": path.name,
@@ -101,7 +107,7 @@ def _envelope(path: Path, fmt: str, text: str, **extra: Any) -> str:
         "collected_at": datetime.now(UTC).isoformat(),
         "time_basis": "Local read completed at collected_at; this is not the document publication time.",
         "char_count": len(text),
-        "truncated": truncated,
+        "truncated": clipped or omitted,
         "text": body,
     }
     payload.update(extra)
@@ -314,6 +320,7 @@ def _read_excel(path: Path) -> str:
                 path, read_only=True, data_only=False, keep_links=False)))
         parts: list[str] = []
         sheet_info: list[dict[str, Any]] = []
+        omitted = False
         total_sheets = len(xls.sheet_names)
         for idx, name in enumerate(xls.sheet_names, start=1):
             emit_progress(
@@ -323,8 +330,12 @@ def _read_excel(path: Path) -> str:
                 message=f"sheet {name}",
             )
             df = xls.parse(name, dtype=str, keep_default_na=False, na_values=[""])
-            preview = df.head(100).to_string(index=False)
-            parts.append(f"--- Sheet: {name} ({len(df)} rows × {len(df.columns)} cols) ---\n{preview}")
+            preview = df.head(_MAX_SHEET_ROWS).to_string(index=False)
+            size = f"{len(df)} rows × {len(df.columns)} cols"
+            if len(df) > _MAX_SHEET_ROWS:
+                omitted = True
+                size += f", first {_MAX_SHEET_ROWS} rows shown"
+            parts.append(f"--- Sheet: {name} ({size}) ---\n{preview}")
             sheet_info.append({"name": name, "rows": len(df), "cols": len(df.columns)})
             if formulas is not None:
                 # pandas can omit an entire column if a formula lacks a cached value.
@@ -343,7 +354,9 @@ def _read_excel(path: Path) -> str:
                 if lines:
                     parts.append("Formulas in A1:IV101 (up to 20 shown, results unverified):\n"
                                  + "\n".join(lines[:20]) + ("\n[more formulas]" if len(lines) > 20 else ""))
-    return _envelope(path, "excel", "\n\n".join(parts), sheets=sheet_info)
+    return _envelope(
+        path, "excel", "\n\n".join(parts), omitted=omitted, sheets=sheet_info
+    )
 
 
 # ---------------- PPTX ----------------

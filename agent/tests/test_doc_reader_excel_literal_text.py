@@ -68,3 +68,21 @@ def test_existing_hundred_row_preview_is_unchanged(tmp_path, monkeypatch):
     result = read_workbook(tmp_path, monkeypatch, rows)
     assert result["sheets"][0]["rows"] == 101
     assert "ROW-099" in result["text"] and "ROW-100" not in result["text"]
+
+
+def test_rows_left_out_of_the_preview_are_reported(tmp_path, monkeypatch):
+    rows = [[f"ROW-{i:03d}", "Ordinary", i] for i in range(101)]
+    result = read_workbook(tmp_path, monkeypatch, rows, second_sheet=True)
+    assert result["truncated"] is True
+    assert (
+        "--- Sheet: Regions (101 rows × 3 cols, first 100 rows shown) ---"
+        in result["text"]
+    )
+    assert "--- Sheet: Second (0 rows × 1 cols) ---" in result["text"]
+
+
+def test_a_sheet_that_fits_the_preview_is_complete(tmp_path, monkeypatch):
+    rows = [[f"ROW-{i:03d}", "Ordinary", i] for i in range(100)]
+    result = read_workbook(tmp_path, monkeypatch, rows)
+    assert result["truncated"] is False
+    assert "ROW-099" in result["text"] and "rows shown" not in result["text"]
