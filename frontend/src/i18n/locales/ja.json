@@ -1,5 +1,7 @@
 {
   "desk": {
+    "outstanding": "未完了のステップ",
+    "attempts": "実行回数",
     "leadRequiredProgress": "必須ステップの完了状況",
     "leadTotalTokens": "記録済みの総トークン数",
     "leadTokenLimit": "トークン上限",
@@ -1217,6 +1219,7 @@
     "projectSummary": "プロジェクト："
   },
   "reports": {
+    "noMatchingRecords": "表示中の一覧に該当する記録はありません。",
     "dataPeriod": "データ期間：{{period}}",
     "evaluation": "評価期間 {{period}}",
     "observedPeriod": "評価対象データ：{{period}}",
@@ -1392,6 +1395,8 @@
     }
   },
   "settings": {
+    "noMatches": "一致する設定がありません",
+    "findSetting": "設定を検索",
     "title": "設定",
     "authRequired": "認証が必要です",
     "authDesc": "設定のロックを解除するには API 認証キーを入力してください。",
@@ -2243,6 +2248,8 @@
     "uploadFileFailed": "アップロードできませんでした。再試行するか別のファイルを選択してください。"
   },
   "runDetail": {
+    "endOfTest": "バックテスト終了",
+    "signal": "シグナル",
     "title": "実行詳細",
     "runNotFound": "実行が見つかりません",
     "runNotFoundDesc": "実行ディレクトリが削除されたか、ブラウザに API アクセスが設定されていない可能性があります。リモートでアクセスする場合は、設定で API 認証キーが設定されているか確認してください。",
@@ -2477,6 +2484,9 @@
     "attrNoData": "この実行にはアトリビューションデータがありません。"
   },
   "compare": {
+    "fullPeriod": "全期間",
+    "periodChange": "期間騰落率",
+    "noOverlap": "共通の観測点が不足しているため期間リターンを計算できません。",
     "title": "戦略比較",
     "baseline": "ベースライン",
     "compare": "比較",
@@ -2508,6 +2518,7 @@
     "swapRuns": "入れ替え"
   },
   "correlation": {
+    "linkLegend": "太線ほど相関の絶対値が大きく、破線は負の相関、横棒は推定不可を示します。",
     "title": "相関行列",
     "assetCodes": "アセットコード",
     "assetCodesHint": "カンマ区切りのティッカーシンボル（例: 000001.SZ,600519.SH,000858.SZ）",
@@ -2609,7 +2620,7 @@
     },
     "scenario": {
       "title": "原資産価格 × IV シナリオマトリクス",
-      "spotAxis": "満期時の原資産価格",
+      "spotAxis": "シナリオ原資産価格",
       "ivAxis": "想定ボラティリティ",
       "pnl": "損益",
       "noData": "シナリオグリッドは返されませんでした。"
@@ -3273,6 +3284,8 @@
   },
   "portfolio": {
     "attribution": {
+      "sourceVersion": "ソースとバージョン",
+      "recordLabel": "取引記録 {{index}}",
       "check": "明細書と照合",
       "holdingsHint": "保有残高の照合は任意です。各取引日の保有銘柄数に続けて各銘柄コードと大引け時の数量を入力します。保有なしは 0 です。",
       "addHoldings": "{{days}} 取引日分の保有残高行を追加",
@@ -3486,6 +3499,7 @@
       "retryRead": "再読み込み"
     },
     "holdings": {
+      "empty": "表示する保有銘柄がありません。",
       "title": "保有明細",
       "count": "{{count}} 件の保有",
       "search": "証券会社・銘柄・市場で検索",
@@ -3761,6 +3775,8 @@
     "stopToEdit": "変更する前にランナーを停止してください。"
   },
   "paper": {
+    "replaySpeed": "再生速度：{{speed}}倍",
+    "replay": "再生",
     "snapshot": "口座スナップショット",
     "previewOnly": "保存せず試算",
     "matchInterval": "約定間隔",

@@ -1,3 +1,4 @@
+vi.mock("@/hooks/useChartLifecycle", () => ({ useChartLifecycle: vi.fn() }));
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Compare } from "../Compare";
 import type { RunData } from "@/lib/api";
@@ -235,4 +236,26 @@ describe("Compare page", () => {
     expect(screen.getByText("\u2193")).toHaveAttribute("aria-hidden", "true");
     expect(screen.getByRole("table").parentElement).toHaveClass("overflow-x-auto");
   });
+});
+
+it("uses only common closes for interval changes and keeps the full-run metrics", async () => {
+  apiMock.listRuns.mockResolvedValue(runs);
+  apiMock.getRun.mockImplementation(async (id: string) => ({
+    run_id: id, status: "success", metrics: { total_return: 0.41 },
+    equity_curve: (id === "right" ? [100, 999, 110, 121] : [100, "", 120, 120]).map((equity, i) => ({
+      time: "2026-01-0" + (i + 1), equity, drawdown: 0,
+    })),
+  }));
+  render(<Compare />);
+  const start = await screen.findByRole("slider", { name: "Start date" });
+  expect(screen.getByText(/3 aligned observations/)).toBeVisible();
+  expect(screen.getByText("+1.00")).toBeVisible();
+  fireEvent.change(start, { target: { value: "1" } });
+  expect(start).toHaveAttribute("aria-valuetext", "2026-01-03");
+  expect(screen.getByText("+10.00%")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Raw" }));
+  expect(screen.getByText("+10.00")).toBeVisible();
+  expect(screen.getAllByText("41.00%")).toHaveLength(2);
+  fireEvent.click(screen.getByRole("button", { name: "Full period" }));
+  expect(screen.getByText("+1.00")).toBeVisible();
 });

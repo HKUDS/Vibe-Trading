@@ -147,6 +147,20 @@ describe("Settings with the claude-cli provider", () => {
     apiMock.listLLMModels.mockResolvedValue(modelList);
   });
 
+  it("finds a translated label without searching or updating field values", async () => {
+    apiMock.getLLMSettings.mockResolvedValue(llmSettings());
+    render(<Settings />);
+    const field = await screen.findByRole("combobox", { name: "Model" });
+    const search = screen.getByRole("searchbox", { name: "Find a setting" });
+    fireEvent.change(search, { target: { value: "claude-opus-5-5" } });
+    expect(await screen.findByText("No matching settings")).toBeVisible();
+    fireEvent.change(search, { target: { value: "model" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Model" }));
+    expect(field).toHaveFocus();
+    expect(search).toHaveValue("");
+    expect(apiMock.updateLLMSettings).not.toHaveBeenCalled();
+  });
+
   it("offers registry model candidates before online discovery and saves the selection", async () => {
     const provider = {
       ...providers.find((entry) => entry.name === "openrouter")!,

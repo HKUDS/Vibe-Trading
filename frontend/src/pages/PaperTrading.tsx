@@ -206,8 +206,6 @@ export function PaperTrading() {
     query.getAll("account").length !== 1 || query.getAll("binding").length !== 1 || query.getAll("version").length !== 1 ||
     binding.binding_id !== query.get("binding") || binding.sha256 !== query.get("version")
   );
-  const balance = (row: PaperAccount["nav"][number]) =>
-    row.gap || row.provisional || row.hindsight ? null : row.nav_base;
   const latestBalance = last && balance(last);
   const confirmed = nav.filter(row => balance(row) != null);
   const latestConfirmed = confirmed[confirmed.length - 1];
@@ -502,33 +500,7 @@ export function PaperTrading() {
                   </tbody>
                 </table>
               </section>
-              <details>
-                <summary className="cursor-pointer font-semibold">
-                  {t("paper.history")}
-                </summary>
-                {nav
-                  .slice()
-                  .reverse()
-                  .map((r) => (
-                    <p
-                      className="flex flex-wrap justify-between gap-x-3 border-b border-border py-2 tabular-nums"
-                      key={r.date}
-                    >
-                      <span>{r.date}</span>
-                      <span>
-                        {r.gap === "invalid" ? t("portfolio.comparison.invalidClose")
-                          : r.gap === "pending" ? t("portfolio.comparison.pending")
-                          : r.isolation_level === "legacy"
-                          ? t("paper.legacy")
-                          : r.hindsight || r.provisional
-                            ? t("paper.excluded")
-                            : ""}
-                      </span>
-                      <span>{r.nav_base == null ? "—" : fmt(r.nav_base)}</span>
-                      {account.drawdowns && <span>{t("runDashboard.seriesDrawdown")} <bdi>{percent(account.drawdowns[r.date] ?? null)}</bdi></span>}
-                    </p>
-                  ))}
-              </details>
+              <PaperHistory account={account} />
               <details>
                 <summary className="cursor-pointer font-semibold">
                   {t("paper.events")}
@@ -545,6 +517,72 @@ export function PaperTrading() {
       )}
     </main>
   );
+}
+
+type NavRow = PaperAccount["nav"][number];
+
+function balance(row: NavRow) {
+  return row.gap || row.provisional || row.hindsight ? null : row.nav_base;
+}
+
+function PaperHistory({ account }: { account: PaperAccount }) {
+  const { t } = useTranslation();
+  const { nav, drawdowns } = account;
+  const [playing, play] = useState(false);
+  const [speed, setSpeed] = useState(1);
+  const [day, select] = useState<string>();
+  const index = day ? nav.findIndex(row => row.date === day) : -1;
+  const current = nav[index];
+  const next = nav[index + 1];
+  useEffect(() => {
+    if (!playing || !current || !next || document.hidden) return;
+    const stop = () => play(false);
+    const timer = window.setTimeout(() => {
+      if (document.hidden) return stop();
+      select(next.date);
+      if (index + 2 === nav.length) stop();
+    }, 1200 / speed);
+    document.addEventListener("visibilitychange", stop);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", stop);
+    };
+  }, [playing, current, next, speed, index, nav.length]);
+
+  const status = (row: NavRow) => row.gap === "invalid" ? t("portfolio.comparison.invalidClose")
+    : row.gap === "pending" ? t("portfolio.comparison.pending")
+    : row.provisional || row.hindsight ? t("paper.excluded")
+    : row.isolation_level === "legacy" ? t("paper.legacy") : "";
+  return <details onToggle={event => { if (!event.currentTarget.open) play(false); }}>
+    <summary className="cursor-pointer font-semibold">{t("paper.history")}</summary>
+    {nav.length > 1 && <div className="my-3 space-y-2 rounded-lg bg-muted/40 p-3 tabular-nums">
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="button" className={button} onClick={() => {
+          if (!playing && (!current || !next)) select(nav[0].date);
+          play(!playing);
+        }}>{t(playing ? "history.pause" : "paper.replay")}</button>
+        <input type="range" className="h-9 min-w-24 flex-1 accent-primary" aria-label={t("paper.date")}
+          min={0} max={nav.length - 1} value={index < 0 ? nav.length - 1 : index}
+          aria-valuetext={(current ?? nav[nav.length - 1]).date}
+          onChange={event => { play(false); select(nav[event.target.valueAsNumber].date); }} />
+        <button type="button" className={button} aria-label={t("paper.replaySpeed", { speed })}
+          onClick={() => setSpeed(speed === 4 ? 1 : speed * 2)}>{speed}×</button>
+      </div>
+      {current && <div className="flex flex-wrap gap-x-4 text-sm">
+        <bdi>{current.date}</bdi>
+        <span>{status(current)}</span>
+        <span>{t("paper.nav")} · <bdi>{fmt(balance(current))} {account.base_currency}</bdi></span>
+        <span>{t("runDashboard.seriesDrawdown")} · <bdi>{percent(drawdowns?.[current.date] ?? null)}</bdi></span>
+      </div>}
+    </div>}
+    {nav.slice().reverse().map(row => <p key={row.date} aria-current={current === row ? "date" : undefined}
+      className="flex flex-wrap justify-between gap-x-3 border-b border-border py-2 tabular-nums aria-[current=date]:bg-muted">
+      <span>{row.date}</span>
+      <span>{status(row)}</span>
+      <span>{fmt(row.nav_base)}</span>
+      {drawdowns && <span>{t("runDashboard.seriesDrawdown")} <bdi>{percent(drawdowns[row.date] ?? null)}</bdi></span>}
+    </p>)}
+  </details>;
 }
 
 function ShadowAmounts({ group, currency }: {

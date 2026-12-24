@@ -23,7 +23,7 @@
 
 <p align="center">
   <a href="https://www.star-history.com/HKUDS/Vibe-Trading"><img src="https://api.star-history.com/badge?repo=HKUDS/Vibe-Trading&amp;type=trending" height="55" alt="Star History: GitHub Trending"/></a>
-  <a href="https://trendshift.io/repositories/25527"><img src="https://trendshift.io/api/badge/trendshift/repositories/25527/daily" height="55" alt="Trendshift: daily ranking"/></a>
+  <a href="https://trendshift.io/repositories/25527"><img src="https://trendshift.io/api/badge/repositories/25527" width="250" height="55" alt="HKUDS/Vibe-Trading | GitHub Trending via Trendshift"/></a>
   <a href="https://www.star-history.com/HKUDS/Vibe-Trading"><img src="https://api.star-history.com/badge?repo=HKUDS/Vibe-Trading" height="55" alt="Star History: global star ranking"/></a>
 </p>
 
@@ -74,6 +74,11 @@
 </p>
 
 ## 📰 Berita
+- **2026-12-24** 📊 **Bandingkan strategi dan harga penutupan pada tanggal yang sama.** Pilih periode di bawah kurva ekuitas untuk melihat imbal hasil tiap strategi dan selisihnya dalam poin persentase. Di obrolan, geser tanggal akhir untuk membandingkan harga penutupan harian terverifikasi dalam mata uang asal. Hanya tanggal dengan data untuk semua seri yang digunakan.
+  - **Riset dan opsi.** Telusuri pasangan dengan korelasi positif atau negatif terkuat. Desk menampilkan progres langkah wajib, jumlah percobaan, dan langkah yang belum selesai. Di lab opsi, pilih harga aset acuan dan volatilitas tersirat untuk melihat laba rugi sebelum jatuh tempo dan selisihnya dari strategi acuan.
+  - **Transaksi dan akun.** Filter transaksi uji balik menurut alasan, kode aset, dan arah jual atau beli, lalu ekspor hasilnya. Putar ulang riwayat nilai akun simulasi dan penurunan dari puncak pada kecepatan 1×, 2×, atau 4×. Cari posisi menurut akun atau mata uang dan buka detail jurnal untuk memeriksa ID sumber dan versi lengkap.
+  - **Pengaturan dan berkas.** Cari nama pengaturan untuk langsung membukanya. Pesan dalam antrean menampilkan nama lampiran. Nama berkas laporan menyertakan kode aset dan versi.
+
 - **2026-12-23** 🔎 **Temukan analisis lama meski Anda lupa judul percakapan.** Cari isi pesan lewat bilah sisi atau Ctrl+K (⌘K di Mac). Dalam percakapan panjang, buka **Lompat ke pertanyaan** di samping pemilih model, ketik kata kunci, lalu tekan Enter untuk membuka pertanyaan terbaru yang cocok.
   - **Harga penutupan harian di obrolan.** Jika data harian lengkap dan terverifikasi, grafik menampilkan sumber, tanggal, serta harga penutupan pertama dan terakhir. Data persiapan indikator dan data setelah tanggal akhir tidak disertakan.
   - **Backtest dan laporan.** Pantau jumlah instrumen yang datanya sudah tersedia dan kapan sumber data berganti. Laporan membedakan periode data masukan, periode evaluasi, dan rentang tanggal aktual kurva ekuitas. Baca versi Markdown yang dipilih langsung di halaman laporan atau buka PDF di tab baru.
@@ -84,10 +89,10 @@
   - **Ruang kerja riset.** Halaman laporan, perbandingan strategi, portofolio, dan riset terjadwal kini menampilkan ilustrasi masing-masing saat belum ada data. Jika Anda membatalkan permintaan saat model mulai dimuat, Anda bisa langsung bertanya lagi di obrolan yang sama.
   - **Catatan kesalahan dan pengamanan trading.** Agen menyamarkan informasi sensitif sebelum menyimpan alasan kegagalan. Di [CLI interaktif](guides/cli-and-api.md), ketik `yes` untuk mengonfirmasi `/resume`. Jika seluruh aktivitas trading kembali dihentikan selama Anda mempertimbangkan konfirmasi, penghentian terbaru tetap berlaku.
 
-- **2026-12-21** 📊 **Penyempurnaan antarmuka web untuk riset dan trading.** Kami menyempurnakan laporan backtest, grafik interaktif, perbandingan strategi, simulasi trading, pengelolaan portofolio, dan pengaturan. Grafik mempertahankan tingkat zoom saat Anda beralih indikator. Kurva ekuitas mencakup seluruh periode meski backtest berlangsung lama, dan data keuangan ditampilkan dengan lebih presisi. Kami juga memperbaiki masalah pengelolaan sesi obrolan dan pelaporan kesalahan di CLI serta mengurangi beban saat backend dijalankan.
-
 <details>
 <summary>Berita sebelumnya</summary>
+
+- **2026-12-21** 📊 **Penyempurnaan antarmuka web untuk riset dan trading.** Kami menyempurnakan laporan backtest, grafik interaktif, perbandingan strategi, simulasi trading, pengelolaan portofolio, dan pengaturan. Grafik mempertahankan tingkat zoom saat Anda beralih indikator. Kurva ekuitas mencakup seluruh periode meski backtest berlangsung lama, dan data keuangan ditampilkan dengan lebih presisi. Kami juga memperbaiki masalah pengelolaan sesi obrolan dan pelaporan kesalahan di CLI serta mengurangi beban saat backend dijalankan.
 
 - **2026-12-20** 🎨 **Tampilan baru untuk beranda, bilah samping, dan obrolan di versi web.** Ketik pertanyaan di kolom tengah, pilih contoh, atau cari percakapan lama di bilah samping yang dapat dilipat. Anda bisa mengganti model saat mengobrol tanpa mengubah model bawaan. Tautan mengikuti bahasa yang tersimpan dan grafik diperbarui saat bahasa berubah. Zona waktu tersinkron antar tab dan tabel penggunaan token dalam laporan backtest lebih mudah dibaca di ponsel.
 

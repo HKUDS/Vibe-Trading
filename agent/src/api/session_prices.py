@@ -154,6 +154,7 @@ def _series(payload, symbol, stamp):
     currency = stamp.get("quote_currency")
     return {
         "symbol": symbol, "source": stamp["source"],
+        "dates": [day for day, _ in bars],
         "start": bars[0][0], "end": bars[-1][0], "closes": [close for _, close in bars],
         "currency": currency if isinstance(currency, str) and re.fullmatch("[A-Za-z]{3,5}", currency) else None,
     }

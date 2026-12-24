@@ -1,3 +1,4 @@
+import { downloadBlob } from "@/lib/download";
 import { ResearchObject } from "@/components/ui/ResearchObject";
 import { formatBarTime, useBarTimeMode } from "@/lib/barTime";
 import { useReportStatus } from "@/lib/runReports";
@@ -290,11 +291,9 @@ function ReportRow({ run }: { run: PublishedReport }) {
     setFailed(false);
     try {
       const file = await api.reportFile(run, part);
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(file);
-      a.download = `${run.source}-${title.replace(" / ", "-")}-${part}.${extension[part]}`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      const name = [run.source, run.codes?.slice(0, 3).join("-") ?? "", run.run_id, run.variant, run.version.slice(0, 12), part]
+        .filter(Boolean).map(value => value.replace(/[^\p{L}\p{N}._-]+/gu, "_").slice(0, 48)).join("-");
+      downloadBlob(file, name + "." + extension[part], 1000);
     } catch {
       setFailed(true);
     } finally { setBusy(false); }

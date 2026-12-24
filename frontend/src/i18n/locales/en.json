@@ -1,5 +1,7 @@
 {
   "desk": {
+    "outstanding": "Outstanding steps",
+    "attempts": "Step attempts",
     "leadRequiredProgress": "Required steps completed",
     "leadTotalTokens": "Total tokens recorded",
     "leadTokenLimit": "Token limit",
@@ -1223,6 +1225,7 @@
     "projectSummary": "Project:"
   },
   "reports": {
+    "noMatchingRecords": "No matching records in this view.",
     "dataPeriod": "Data period: {{period}}",
     "evaluation": "Evaluation window: {{period}}",
     "observedPeriod": "Evaluated observations: {{period}}",
@@ -1398,6 +1401,8 @@
     }
   },
   "settings": {
+    "noMatches": "No matching settings",
+    "findSetting": "Find a setting",
     "title": "Settings",
     "authRequired": "Authentication Required",
     "authDesc": "Enter the API auth key to unlock settings.",
@@ -2249,6 +2254,8 @@
     "uploadFileFailed": "Could not upload this file. Try again or choose another file."
   },
   "runDetail": {
+    "endOfTest": "End of backtest",
+    "signal": "Signal",
     "title": "Run Detail",
     "runNotFound": "Run not found",
     "runNotFoundDesc": "The run directory may have been removed, or your browser may not have API access configured. Check that the API authentication key is set in Settings if accessing remotely.",
@@ -2483,6 +2490,9 @@
     "attrNoData": "No attribution data is available for this run."
   },
   "compare": {
+    "fullPeriod": "Full period",
+    "periodChange": "Period change",
+    "noOverlap": "Not enough matching observations to calculate period returns.",
     "title": "Strategy Comparison",
     "baseline": "Baseline",
     "compare": "Compare",
@@ -2514,6 +2524,7 @@
     "swapRuns": "Swap"
   },
   "correlation": {
+    "linkLegend": "Thicker lines show stronger absolute correlation. Dashed lines are negative. A dash means no estimate.",
     "title": "Correlation Matrix",
     "assetCodes": "Asset codes",
     "assetCodesHint": "Comma-separated ticker symbols, e.g. 000001.SZ,600519.SH,000858.SZ",
@@ -2615,7 +2626,7 @@
     },
     "scenario": {
       "title": "Spot x IV Scenario Matrix",
-      "spotAxis": "Spot at expiry",
+      "spotAxis": "Scenario spot",
       "ivAxis": "Implied volatility",
       "pnl": "P&L",
       "noData": "No scenario grid returned."
@@ -3273,6 +3284,8 @@
   },
   "portfolio": {
     "attribution": {
+      "sourceVersion": "Source and version",
+      "recordLabel": "Journal {{index}}",
       "check": "Compare statement",
       "holdingsHint": "Optional holdings check. For each session enter the number of distinct symbols, then each symbol and its closing quantity. Enter 0 when empty.",
       "addHoldings": "Add holdings rows for {{days}} sessions",
@@ -3486,6 +3499,7 @@
       "retryRead": "Retry read"
     },
     "holdings": {
+      "empty": "No positions to display.",
       "title": "Holdings",
       "count": "{{count}} positions",
       "search": "Search broker, symbol or market",
@@ -3761,6 +3775,8 @@
     "stopToEdit": "Stop the runner before editing these settings."
   },
   "paper": {
+    "replaySpeed": "Replay speed: {{speed}}×",
+    "replay": "Replay",
     "snapshot": "Account snapshot",
     "previewOnly": "Simulate without saving",
     "matchInterval": "Matching interval",

@@ -1,5 +1,7 @@
 {
   "desk": {
+    "outstanding": "Pasos pendientes",
+    "attempts": "Intentos de ejecución",
     "leadRequiredProgress": "Pasos obligatorios completados",
     "leadTotalTokens": "Total de tokens registrados",
     "leadTokenLimit": "Límite de tokens",
@@ -1223,6 +1225,7 @@
     "projectSummary": "Proyecto:"
   },
   "reports": {
+    "noMatchingRecords": "No hay registros coincidentes en esta vista.",
     "dataPeriod": "Período de datos: {{period}}",
     "evaluation": "Periodo evaluado {{period}}",
     "observedPeriod": "Datos evaluados: {{period}}",
@@ -1398,6 +1401,8 @@
     }
   },
   "settings": {
+    "noMatches": "No se encontraron ajustes",
+    "findSetting": "Buscar ajuste",
     "title": "Configuración",
     "authRequired": "Autenticación requerida",
     "authDesc": "Ingresa la clave de autenticación de la API para desbloquear la configuración.",
@@ -2249,6 +2254,8 @@
     "uploadFileFailed": "No se pudo subir el archivo. Inténtalo de nuevo o elige otro."
   },
   "runDetail": {
+    "endOfTest": "Fin del backtest",
+    "signal": "Señal",
     "title": "Detalle de ejecución",
     "runNotFound": "Ejecución no encontrada",
     "runNotFoundDesc": "El directorio de la ejecución puede haberse eliminado, o tu navegador puede no tener el acceso a la API configurado. Verifica que la clave de autenticación de la API esté configurada en Configuración si accedes de forma remota.",
@@ -2483,6 +2490,9 @@
     "attrNoData": "No hay datos de atribución disponibles para esta ejecución."
   },
   "compare": {
+    "fullPeriod": "Todo el período",
+    "periodChange": "Variación del periodo",
+    "noOverlap": "No hay suficientes puntos comunes para calcular la rentabilidad del período.",
     "title": "Comparación de estrategias",
     "baseline": "Base",
     "compare": "Comparar",
@@ -2514,6 +2524,7 @@
     "swapRuns": "Intercambiar"
   },
   "correlation": {
+    "linkLegend": "El grosor indica la magnitud de la correlación. Las líneas discontinuas indican valores negativos y un guion indica que no hay estimación.",
     "title": "Matriz de correlación",
     "assetCodes": "Códigos de activos",
     "assetCodesHint": "Símbolos separados por comas, ej. 000001.SZ,600519.SH,000858.SZ",
@@ -2615,7 +2626,7 @@
     },
     "scenario": {
       "title": "Matriz de escenarios spot × IV",
-      "spotAxis": "Spot a vencimiento",
+      "spotAxis": "Precio al contado del escenario",
       "ivAxis": "Volatilidad implícita",
       "pnl": "P&G",
       "noData": "No se devolvió la cuadrícula de escenarios."
@@ -3273,6 +3284,8 @@
   },
   "portfolio": {
     "attribution": {
+      "sourceVersion": "Origen y versión",
+      "recordLabel": "Diario de operaciones {{index}}",
       "check": "Comparar extracto",
       "holdingsHint": "Comprobación opcional de posiciones. Para cada sesión indica cuántos símbolos distintos hay y luego cada símbolo con su cantidad al cierre. Si no hay posiciones, escribe 0.",
       "addHoldings": "Añadir filas de posiciones para {{days}} sesiones",
@@ -3486,6 +3499,7 @@
       "retryRead": "Reintentar lectura"
     },
     "holdings": {
+      "empty": "No hay posiciones que mostrar.",
       "title": "Posiciones",
       "count": "{{count}} posiciones",
       "search": "Buscar bróker, símbolo o mercado",
@@ -3761,6 +3775,8 @@
     "stopToEdit": "Detenga el ejecutor antes de cambiar estos ajustes."
   },
   "paper": {
+    "replaySpeed": "Velocidad de reproducción: {{speed}}×",
+    "replay": "Reproducir",
     "snapshot": "Instantánea de cuenta",
     "previewOnly": "Simular sin guardar",
     "matchInterval": "Intervalo de ejecución",

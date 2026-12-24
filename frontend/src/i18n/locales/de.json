@@ -1,5 +1,7 @@
 {
   "desk": {
+    "outstanding": "Offene Schritte",
+    "attempts": "Ausführungsversuche",
     "leadRequiredProgress": "Abgeschlossene Pflichtschritte",
     "leadTotalTokens": "Erfasste Token insgesamt",
     "leadTokenLimit": "Token-Limit",
@@ -1223,6 +1225,7 @@
     "projectSummary": "Projekt:"
   },
   "reports": {
+    "noMatchingRecords": "Keine passenden Einträge in dieser Ansicht.",
     "dataPeriod": "Datenzeitraum: {{period}}",
     "evaluation": "Auswertungszeitraum {{period}}",
     "observedPeriod": "Ausgewertete Daten: {{period}}",
@@ -1398,6 +1401,8 @@
     }
   },
   "settings": {
+    "noMatches": "Keine passenden Einstellungen",
+    "findSetting": "Einstellung suchen",
     "title": "Einstellungen",
     "authRequired": "Authentifizierung erforderlich",
     "authDesc": "Geben Sie den API-Authentifizierungsschlüssel ein, um die Einstellungen freizuschalten.",
@@ -2249,6 +2254,8 @@
     "uploadFileFailed": "Upload fehlgeschlagen. Versuchen Sie es erneut oder wählen Sie eine andere Datei."
   },
   "runDetail": {
+    "endOfTest": "Ende des Backtests",
+    "signal": "Signal",
     "title": "Durchlauf-Details",
     "runNotFound": "Durchlauf nicht gefunden",
     "runNotFoundDesc": "Das Durchlauf-Verzeichnis wurde möglicherweise entfernt oder Ihrem Browser fehlt die API-Zugriffskonfiguration. Prüfen Sie, ob der API-Authentifizierungsschlüssel in den Einstellungen gesetzt ist, falls Sie remote zugreifen.",
@@ -2483,6 +2490,9 @@
     "attrNoData": "Für diesen Durchlauf sind keine Attributionsdaten verfügbar."
   },
   "compare": {
+    "fullPeriod": "Gesamter Zeitraum",
+    "periodChange": "Änderung im Zeitraum",
+    "noOverlap": "Zu wenige gemeinsame Messpunkte für die Periodenrendite.",
     "title": "Strategievergleich",
     "baseline": "Basislinie",
     "compare": "Vergleichen",
@@ -2514,6 +2524,7 @@
     "swapRuns": "Tauschen"
   },
   "correlation": {
+    "linkLegend": "Je dicker die Linie, desto größer der Betrag der Korrelation. Gestrichelt bedeutet negativ, ein Strich steht für fehlende Werte.",
     "title": "Korrelationsmatrix",
     "assetCodes": "Anlage-Codes",
     "assetCodesHint": "Durch Komma getrennte Ticker-Symbole, z. B. 000001.SZ,600519.SH,000858.SZ",
@@ -2615,7 +2626,7 @@
     },
     "scenario": {
       "title": "Spot x IV-Szenariomatrix",
-      "spotAxis": "Spot bei Verfall",
+      "spotAxis": "Szenario-Kassakurs",
       "ivAxis": "Implizite Volatilität",
       "pnl": "P&L",
       "noData": "Keine Szenariomatrix zurückgegeben."
@@ -3273,6 +3284,8 @@
   },
   "portfolio": {
     "attribution": {
+      "sourceVersion": "Quelle und Version",
+      "recordLabel": "Handelsjournal {{index}}",
       "check": "Abrechnung abgleichen",
       "holdingsHint": "Optionaler Bestandsabgleich. Je Handelstag zuerst die Anzahl verschiedener Titel und dann jedes Symbol mit der Stückzahl zum Handelsschluss eintragen. Bei leerem Depot 0 eintragen.",
       "addHoldings": "Bestandszeilen für {{days}} Handelstage hinzufügen",
@@ -3486,6 +3499,7 @@
       "retryRead": "Lesen wiederholen"
     },
     "holdings": {
+      "empty": "Keine Positionen anzuzeigen.",
       "title": "Positionen",
       "count": "{{count}} Positionen",
       "search": "Broker, Symbol oder Markt suchen",
@@ -3761,6 +3775,8 @@
     "stopToEdit": "Vor Änderungen den Runner stoppen."
   },
   "paper": {
+    "replaySpeed": "Wiedergabegeschwindigkeit: {{speed}}×",
+    "replay": "Wiedergabe",
     "snapshot": "Kontostand importieren",
     "previewOnly": "Ohne Speichern simulieren",
     "matchInterval": "Ausführungsintervall",

@@ -1,5 +1,7 @@
 {
   "desk": {
+    "outstanding": "未完成步骤",
+    "attempts": "步骤执行次数",
     "leadRequiredProgress": "必做步骤完成进度",
     "leadTotalTokens": "已统计 Token 总量",
     "leadTokenLimit": "Token 上限",
@@ -1217,6 +1219,7 @@
     "projectSummary": "课题："
   },
   "reports": {
+    "noMatchingRecords": "当前列表没有匹配的记录。",
     "dataPeriod": "数据区间：{{period}}",
     "evaluation": "评估区间 {{period}}",
     "observedPeriod": "实际评估数据：{{period}}",
@@ -1392,6 +1395,8 @@
     }
   },
   "settings": {
+    "noMatches": "没有匹配的设置",
+    "findSetting": "查找设置",
     "title": "设置",
     "authRequired": "需要认证",
     "authDesc": "请输入 API 认证密钥以解锁设置。",
@@ -2243,6 +2248,8 @@
     "uploadFileFailed": "文件上传失败，请重试或选择其他文件。"
   },
   "runDetail": {
+    "endOfTest": "回测结束",
+    "signal": "策略信号",
     "title": "运行详情",
     "runNotFound": "运行记录未找到",
     "runNotFoundDesc": "运行目录可能已被删除，或者浏览器未配置 API 访问。如果远程访问，请检查设置中的 API 认证密钥是否已设置。",
@@ -2477,6 +2484,9 @@
     "attrNoData": "本次运行无归因数据。"
   },
   "compare": {
+    "fullPeriod": "完整区间",
+    "periodChange": "区间涨跌",
+    "noOverlap": "共同观测点不足，无法计算区间涨跌。",
     "title": "策略对比",
     "baseline": "基准",
     "compare": "对比",
@@ -2508,6 +2518,7 @@
     "swapRuns": "交换"
   },
   "correlation": {
+    "linkLegend": "线越粗，相关性越强。虚线表示负相关，横杠表示无法估算。",
     "title": "相关性矩阵",
     "assetCodes": "资产代码",
     "assetCodesHint": "逗号分隔的标的代码，如 BTC-USDT,ETH-USDT,AAPL,SPY",
@@ -2609,7 +2620,7 @@
     },
     "scenario": {
       "title": "标的价 × 隐含波动率情景矩阵",
-      "spotAxis": "到期标的价",
+      "spotAxis": "情景标的价",
       "ivAxis": "隐含波动率",
       "pnl": "损益",
       "noData": "未返回情景矩阵数据。"
@@ -3273,6 +3284,8 @@
   },
   "portfolio": {
     "attribution": {
+      "sourceVersion": "来源与版本",
+      "recordLabel": "交割记录 {{index}}",
       "check": "核对账单",
       "holdingsHint": "可选核对每日持仓。每个交易日先填持仓标的数，再逐一填代码和收盘数量。空仓填 0。",
       "addHoldings": "添加 {{days}} 个交易日的持仓行",
@@ -3486,6 +3499,7 @@
       "retryRead": "重试读取"
     },
     "holdings": {
+      "empty": "暂无可显示的持仓。",
       "title": "持仓明细",
       "count": "{{count}} 项持仓",
       "search": "搜索账户、标的或市场",
@@ -3761,6 +3775,8 @@
     "stopToEdit": "请先停止 runner，再修改设置。"
   },
   "paper": {
+    "replaySpeed": "回放速度：{{speed}}×",
+    "replay": "回放",
     "snapshot": "账户快照",
     "previewOnly": "单次试算（不保存）",
     "matchInterval": "撮合周期",

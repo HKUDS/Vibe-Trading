@@ -605,7 +605,11 @@ export function DeskEditor({ initial, library }: Props) {
             <h3 className="font-medium">{t("desk.data")}</h3>
             <ul className="space-y-1 text-xs text-muted-foreground">
               {(activeCard.modes.find((mode) => mode.name === activeNode.mode)?.data_requirements ?? activeCard.data_requirements ?? []).map((need) =>
-                <li key={need.need_id} className="break-all"><bdi>{need.data_surface}</bdi></li>)}
+                <li key={need.need_id} className="flex flex-wrap items-baseline gap-2 break-all">
+                  <bdi>{need.data_surface}</bdi>
+                  {need.tool_name && <code>{need.tool_name}</code>}
+                  {need.required && <span className="font-medium text-foreground">{t("desk.required")}</span>}
+                </li>)}
             </ul>
           </div>}
         </>}

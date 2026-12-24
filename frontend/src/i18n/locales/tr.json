@@ -1,5 +1,7 @@
 {
   "desk": {
+    "outstanding": "Tamamlanmamış adımlar",
+    "attempts": "Adım denemeleri",
     "leadRequiredProgress": "Tamamlanan zorunlu adımlar",
     "leadTotalTokens": "Kaydedilen toplam belirteç",
     "leadTokenLimit": "Belirteç sınırı",
@@ -1185,6 +1187,7 @@
     "projectSummary": "Proje:"
   },
   "reports": {
+    "noMatchingRecords": "Bu görünümde eşleşen kayıt yok.",
     "dataPeriod": "Veri dönemi: {{period}}",
     "evaluation": "Değerlendirme dönemi {{period}}",
     "observedPeriod": "Değerlendirilen veriler: {{period}}",
@@ -1360,6 +1363,8 @@
     }
   },
   "settings": {
+    "noMatches": "Eşleşen ayar bulunamadı",
+    "findSetting": "Ayar ara",
     "title": "Ayarlar",
     "authRequired": "Kimlik doğrulaması gerekli",
     "authDesc": "Ayarları açmak için API doğrulama anahtarını girin.",
@@ -2211,6 +2216,8 @@
     "uploadFileFailed": "Dosya yüklenemedi. Tekrar deneyin veya başka bir dosya seçin."
   },
   "runDetail": {
+    "endOfTest": "Geri test sonu",
+    "signal": "Sinyal",
     "title": "Çalışma ayrıntıları",
     "runNotFound": "Çalışma bulunamadı",
     "runNotFoundDesc": "Çalışma dizini kaldırılmış veya tarayıcınızın API erişimi ayarlanmamış olabilir. Uzaktan erişiyorsanız ayarlardaki API doğrulama anahtarını kontrol edin.",
@@ -2445,6 +2452,9 @@
     }
   },
   "compare": {
+    "fullPeriod": "Tüm dönem",
+    "periodChange": "Dönem değişimi",
+    "noOverlap": "Dönem getirisini hesaplamak için yeterli ortak gözlem yok.",
     "title": "Strateji karşılaştırması",
     "baseline": "Temel strateji",
     "compare": "Karşılaştır",
@@ -2476,6 +2486,7 @@
     "swapRuns": "Yer değiştir"
   },
   "correlation": {
+    "linkLegend": "Kalın çizgiler daha yüksek mutlak korelasyonu gösterir. Kesikli çizgi negatif korelasyonu, tire ise tahmin olmadığını belirtir.",
     "title": "Korelasyon Matrisi",
     "assetCodes": "Varlık kodları",
     "assetCodesHint": "Virgülle ayrılmış semboller; örn. 000001.SZ,600519.SH,000858.SZ",
@@ -2577,7 +2588,7 @@
     },
     "scenario": {
       "title": "Spot × zımni oynaklık senaryo matrisi",
-      "spotAxis": "Vade sonu spot fiyatı",
+      "spotAxis": "Senaryo spot fiyatı",
       "ivAxis": "Zımni oynaklık",
       "pnl": "Kâr/zarar",
       "noData": "Senaryo tablosu döndürülmedi."
@@ -3235,6 +3246,8 @@
   },
   "portfolio": {
     "attribution": {
+      "sourceVersion": "Kaynak ve sürüm",
+      "recordLabel": "İşlem günlüğü {{index}}",
       "check": "Ekstreyi karşılaştır",
       "holdingsHint": "İsteğe bağlı pozisyon kontrolü. Her seans için farklı sembollerin sayısını, ardından her sembolü ve kapanıştaki adedini girin. Pozisyon yoksa 0 girin.",
       "addHoldings": "{{days}} seans için pozisyon satırları ekle",
@@ -3448,6 +3461,7 @@
       "retryRead": "Okumayı yeniden dene"
     },
     "holdings": {
+      "empty": "Gösterilecek pozisyon yok.",
       "title": "Varlıklar",
       "count": "{{count}} pozisyon",
       "search": "Aracı kurum, sembol veya piyasa ara",
@@ -3761,6 +3775,8 @@
     "stopToEdit": "Ayarları değiştirmeden önce çalıştırıcıyı durdurun."
   },
   "paper": {
+    "replaySpeed": "Oynatma hızı: {{speed}}×",
+    "replay": "Tekrar oynat",
     "snapshot": "Hesap anlık görüntüsü",
     "previewOnly": "Kaydetmeden simüle et",
     "matchInterval": "Eşleştirme aralığı",

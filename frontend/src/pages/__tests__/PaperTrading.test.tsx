@@ -1,5 +1,5 @@
 import { MemoryRouter, Routes, Route, useLocation } from "react-router";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { PaperTrading } from "../PaperTrading";
 import { paperApi, personalApi, combineShadows } from "@/lib/api";
 
@@ -319,6 +319,8 @@ test("holdout links the generated report only for the selected journal version",
   });
   fireEvent.change(screen.getByRole("combobox", { name: /paper.personal/ }), { target: { value: "v2" } });
   expect(screen.queryByText(/reports.fullReport/)).toBeNull();
+  expect(screen.queryByText("journal / v1")).toBeNull();
+  expect(screen.getByText("journal / v2")).toBeInTheDocument();
   expect(paperApi.write).not.toHaveBeenCalled();
 });
 
@@ -396,8 +398,8 @@ test("an invalid latest journal cannot supply a tracking balance or hide a valid
   renderPage();
   fireEvent.click(screen.getByRole("button", { name: "paper.personal" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("paper.journalUnavailable");
-  expect(screen.getByRole("alert")).toHaveTextContent("journa / bad");
-  expect(screen.getByRole("option", { name: /journa.*v1/ })).toBeInTheDocument();
+  expect(screen.getByRole("alert")).toHaveTextContent("journal / bad");
+  expect(screen.getByRole("option", { name: /portfolio.attribution.recordLabel/ })).toHaveValue("v1");
   expect(screen.queryByRole("option", { name: /bad|paper.journalExtend/ })).toBeNull();
   expect(screen.queryByRole("link", { name: /paper.track/ })).toBeNull();
   expect(screen.getByRole("button", { name: "paper.journalBacktest" })).toBeInTheDocument();
@@ -569,4 +571,36 @@ test("shows the funded drawdown for each date and keeps missing values distinct 
   for (const [day, value] of [["01", "—"], ["02", "0%"], ["03", "-25%"]]) {
     expect(screen.getByText("2026-12-" + day).closest("p")).toHaveTextContent("runDashboard.seriesDrawdown " + value);
   }
+});
+
+test("replays account dates locally, pauses on seek and stops at the final observation", async () => {
+  const point = { cash_base: "100", provisional: 0, hindsight: 0, isolation_level: "builtin" };
+  vi.mocked(paperApi.get).mockResolvedValue({ ...account,
+    nav: ["01", "03", "04"].map(day => ({ ...point, date: "2026-12-" + day, nav_base: "100", provisional: day === "03" ? 1 : 0 })),
+    drawdowns: { "2026-12-01": 0, "2026-12-04": -0.25 },
+  });
+  renderPage();
+  fireEvent.click(await screen.findByText("paper.history"));
+  const slider = screen.getByRole("slider", { name: "paper.date" });
+  vi.useFakeTimers();
+  try {
+    const replay = () => fireEvent.click(screen.getByRole("button", { name: "paper.replay" }));
+    const tick = () => act(() => { vi.advanceTimersByTime(600); });
+    fireEvent.click(screen.getByRole("button", { name: "paper.replaySpeed" }));
+    replay();
+    expect(slider).toHaveValue("0");
+    tick();
+    expect(slider).toHaveAttribute("aria-valuetext", "2026-12-03");
+    expect(screen.getByText("— USD")).toBeVisible();
+    fireEvent.change(slider, { target: { value: "0" } });
+    tick();
+    expect(slider).toHaveValue("0");
+    replay();
+    tick();
+    tick();
+    expect(slider).toHaveValue("2");
+    expect(screen.getByRole("button", { name: "paper.replay" })).toBeVisible();
+    expect(paperApi.write).not.toHaveBeenCalled();
+    expect(paperApi.get).toHaveBeenCalledTimes(1);
+  } finally { vi.useRealTimers(); }
 });

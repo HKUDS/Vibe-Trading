@@ -1,5 +1,7 @@
 {
   "desk": {
+    "outstanding": "Langkah yang belum selesai",
+    "attempts": "Percobaan eksekusi",
     "leadRequiredProgress": "Langkah wajib yang selesai",
     "leadTotalTokens": "Total token tercatat",
     "leadTokenLimit": "Batas token",
@@ -1223,6 +1225,7 @@
     "projectSummary": "Proyek:"
   },
   "reports": {
+    "noMatchingRecords": "Tidak ada catatan yang cocok di tampilan ini.",
     "dataPeriod": "Periode data: {{period}}",
     "evaluation": "Periode evaluasi {{period}}",
     "observedPeriod": "Data yang dievaluasi: {{period}}",
@@ -1398,6 +1401,8 @@
     }
   },
   "settings": {
+    "noMatches": "Tidak ada pengaturan yang cocok",
+    "findSetting": "Cari pengaturan",
     "title": "Pengaturan",
     "authRequired": "Autentikasi Diperlukan",
     "authDesc": "Masukkan API auth key untuk mengakses pengaturan.",
@@ -2249,6 +2254,8 @@
     "uploadFileFailed": "File gagal diunggah. Coba lagi atau pilih file lain."
   },
   "runDetail": {
+    "endOfTest": "Akhir uji balik",
+    "signal": "Sinyal",
     "title": "Detail Run",
     "runNotFound": "Run tidak ditemukan",
     "runNotFoundDesc": "Direktori run mungkin telah dihapus, atau browser Anda belum memiliki akses API yang dikonfigurasi. Jika mengakses secara remote, pastikan API authentication key telah diatur di Pengaturan.",
@@ -2483,6 +2490,9 @@
     "attrNoData": "Tidak ada data atribusi yang tersedia untuk run ini."
   },
   "compare": {
+    "fullPeriod": "Seluruh periode",
+    "periodChange": "Perubahan periode",
+    "noOverlap": "Titik pengamatan bersama tidak cukup untuk menghitung imbal hasil periode ini.",
     "title": "Perbandingan Strategi",
     "baseline": "Garis Acuan",
     "compare": "Bandingkan",
@@ -2514,6 +2524,7 @@
     "swapRuns": "Tukar"
   },
   "correlation": {
+    "linkLegend": "Garis tebal menunjukkan korelasi absolut yang lebih kuat. Garis putus-putus berarti negatif dan tanda pisah berarti estimasi tidak tersedia.",
     "title": "Matriks Korelasi",
     "assetCodes": "Kode aset",
     "assetCodesHint": "Simbol ticker dipisahkan koma, mis. 000001.SZ,600519.SH,000858.SZ",
@@ -2615,7 +2626,7 @@
     },
     "scenario": {
       "title": "Matriks Skenario Spot x IV",
-      "spotAxis": "Spot saat kedaluwarsa",
+      "spotAxis": "Harga spot skenario",
       "ivAxis": "Volatilitas tersirat",
       "pnl": "P&L",
       "noData": "Tidak ada grid skenario yang dikembalikan."
@@ -3273,6 +3284,8 @@
   },
   "portfolio": {
     "attribution": {
+      "sourceVersion": "Sumber dan versi",
+      "recordLabel": "Jurnal transaksi {{index}}",
       "check": "Cocokkan laporan",
       "holdingsHint": "Pemeriksaan posisi opsional. Untuk setiap sesi, masukkan jumlah simbol berbeda, lalu setiap simbol dan kuantitas saat penutupan. Masukkan 0 jika kosong.",
       "addHoldings": "Tambahkan baris posisi untuk {{days}} sesi",
@@ -3486,6 +3499,7 @@
       "retryRead": "Coba baca lagi"
     },
     "holdings": {
+      "empty": "Tidak ada posisi untuk ditampilkan.",
       "title": "Kepemilikan",
       "count": "{{count}} posisi",
       "search": "Cari broker, simbol, atau market",
@@ -3761,6 +3775,8 @@
     "stopToEdit": "Hentikan runner sebelum mengubah pengaturan."
   },
   "paper": {
+    "replaySpeed": "Kecepatan pemutaran: {{speed}}×",
+    "replay": "Putar ulang",
     "snapshot": "Snapshot akun",
     "previewOnly": "Simulasi tanpa menyimpan",
     "matchInterval": "Interval eksekusi",
