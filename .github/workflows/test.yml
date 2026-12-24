@@ -10,6 +10,9 @@ on:
   # verdict on main short of pushing an empty commit.
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 # `npm ci` runs a security audit after installing and blocks on the response.
 # npmjs.com's advisory endpoint is currently answering 503 (it prints "This
 # endpoint is being retired"), so npm retries it: on 2026-09-04 that turned a
@@ -87,6 +90,8 @@ jobs:
       # actions/checkout v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: needs.change-scope.outputs.scope == 'full'
+        with:
+          persist-credentials: false
 
       # actions/setup-python v7.1.0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
@@ -131,6 +136,8 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.change-scope.outputs.scope == 'full'
+        with:
+          persist-credentials: false
 
       # Desk A/B tests use git archive on the original D1 implementation.
       # Keep the checkout shallow and fetch just that extra snapshot.
@@ -283,6 +290,8 @@ jobs:
           esac
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         if: needs.change-scope.outputs.scope == 'readme'
@@ -307,7 +316,7 @@ jobs:
         if: needs.change-scope.outputs.scope == 'full'
         run: |
           cd frontend
-          npm ci
+          npm ci --ignore-scripts
           npm run build
 
       - name: Frontend tests
@@ -340,6 +349,8 @@ jobs:
       # actions/checkout v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: needs.change-scope.outputs.scope == 'full'
+        with:
+          persist-credentials: false
 
       # actions/setup-python v7.1.0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
@@ -393,6 +404,8 @@ jobs:
     steps:
       # actions/checkout v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
 
       # actions/setup-python v7.1.0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
@@ -413,7 +426,7 @@ jobs:
 
       - name: Install desktop dependencies
         working-directory: desktop/electron
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Prepare verified Electron runtime
         working-directory: desktop/electron
