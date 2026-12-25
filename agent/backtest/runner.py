@@ -244,6 +244,8 @@ class BacktestConfigSchema(BaseModel):
     def valid_event_feeds(cls, v: Optional[List[Dict[str, Any]]]) -> Optional[List[Dict[str, Any]]]:
         if v is None:
             return v
+        from backtest.loaders.rsshub_events import validate_route_template
+
         for entry in v:
             if not isinstance(entry, dict):
                 raise ValueError(
@@ -252,6 +254,7 @@ class BacktestConfigSchema(BaseModel):
             for key in ("name", "route_template", "event_type"):
                 if not str(entry.get(key, "")).strip():
                     raise ValueError(f"event_feeds entry missing required field: {key}")
+            validate_route_template(str(entry["route_template"]))
         return v
 
     @model_validator(mode="after")

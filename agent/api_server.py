@@ -149,6 +149,7 @@ async def _run_startup_preflight() -> None:
 @asynccontextmanager
 async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
     """Run API startup and guaranteed reverse-order shutdown."""
+    install_access_log_redaction_filter()
     try:
         await _run_startup_preflight()
         yield

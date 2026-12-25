@@ -34,6 +34,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from src.api._compat import _api_host
+from src.tools.redaction import redact_internal_paths, redact_text
 from src.trading.verification import (
     _CREDENTIAL_SOURCES, _ENVIRONMENT_IDENTITIES, _CONNECTION_STATES, _ERROR_CODES,
     _closed_vocabulary, _canonical_utc_timestamp, _verification_scope, diagnostic_summary,
@@ -1395,9 +1396,11 @@ def register_live_routes(
         try:
             runner = h._build_live_runner(broker)
         except LiveRunnerUnavailable as exc:
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
+            safe_exc = redact_text(redact_internal_paths(str(exc)))
+            raise HTTPException(status_code=503, detail=safe_exc) from exc
         except Exception as exc:
-            raise HTTPException(status_code=500, detail=f"could not construct runner: {exc}") from exc
+            safe_exc = redact_text(redact_internal_paths(str(exc)))
+            raise HTTPException(status_code=500, detail=f"could not construct runner: {safe_exc}") from exc
 
         task = asyncio.ensure_future(h._drive_runner(runner))
         tasks[broker] = task

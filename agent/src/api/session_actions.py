@@ -26,6 +26,7 @@ from src.api.session_http import (
 from src.session.input_rules import MAX_MESSAGE_CHARS
 from src.session.pending_inputs import PendingInputLimitError
 from src.session.models import SessionBusyError
+from src.tools.redaction import redact_internal_paths, redact_text
 
 
 logger = logging.getLogger(__name__)
@@ -382,7 +383,8 @@ def register_session_actions(app: FastAPI, host) -> None:
         try:
             raw = await asyncio.to_thread(_generate)
         except Exception as exc:
-            raise HTTPException(status_code=502, detail=f"title generation failed: {exc}")
+            safe_exc = redact_text(redact_internal_paths(str(exc)))
+            raise HTTPException(status_code=502, detail=f"title generation failed: {safe_exc}")
 
         title = raw.splitlines()[0].strip().strip("\"'“”「」『』").strip() if raw else ""
         chars = list(title)

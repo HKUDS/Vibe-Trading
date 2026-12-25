@@ -451,6 +451,11 @@ def _ftd_urls() -> List[str]:
     return [f"https://www.sec.gov{h}" for h in ordered[:wanted]]
 
 
+_MAX_FTD_ARCHIVE_BYTES = 50 * 1024 * 1024  # 50 MB compressed archive cap
+_MAX_FTD_UNCOMPRESSED_BYTES = 100 * 1024 * 1024  # 100 MB decompressed payload cap
+_MAX_FTD_MEMBERS = 16
+
+
 def _load_ftd_map(url: str, into: Dict[str, Tuple[str, str]]) -> None:
     """Merge one fails-to-deliver archive into ``into`` as ticker -> (cusip, description).
 
@@ -465,16 +470,46 @@ def _load_ftd_map(url: str, into: Dict[str, Tuple[str, str]]) -> None:
     Raises:
         requests.RequestException: On transport failure.
         zipfile.BadZipFile: If the payload is not a zip archive.
+        ValueError: If the archive or its decompressed members exceed size limits.
     """
-    archive = zipfile.ZipFile(io.BytesIO(_sec_get(url).content))
-    for member in archive.namelist():
-        for line in archive.read(member).decode("utf-8", "replace").splitlines()[1:]:
-            parts = line.split("|")
-            if len(parts) < 5:
-                continue
-            symbol, cusip = parts[2].strip().upper(), parts[1].strip().upper()
-            if symbol and cusip and symbol not in into:
-                into[symbol] = (cusip, parts[4].strip())
+    payload = _sec_get(url).content
+    if len(payload) > _MAX_FTD_ARCHIVE_BYTES:
+        raise ValueError(
+            f"SEC FTD archive exceeds maximum size ({len(payload)} > {_MAX_FTD_ARCHIVE_BYTES} bytes)"
+        )
+    with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+        infos = archive.infolist()
+        if len(infos) > _MAX_FTD_MEMBERS:
+            raise ValueError(
+                f"SEC FTD archive contains too many members ({len(infos)} > {_MAX_FTD_MEMBERS})"
+            )
+        total_decompressed = 0
+        for info in infos:
+            if info.file_size > _MAX_FTD_UNCOMPRESSED_BYTES:
+                raise ValueError(
+                    f"SEC FTD member {info.filename!r} exceeds maximum uncompressed size "
+                    f"({info.file_size} > {_MAX_FTD_UNCOMPRESSED_BYTES} bytes)"
+                )
+            with archive.open(info) as raw:
+                header = raw.readline(_MAX_FTD_UNCOMPRESSED_BYTES + 1)
+                total_decompressed += len(header)
+                if total_decompressed > _MAX_FTD_UNCOMPRESSED_BYTES:
+                    raise ValueError("SEC FTD archive exceeds maximum uncompressed size")
+                while True:
+                    remaining = _MAX_FTD_UNCOMPRESSED_BYTES - total_decompressed
+                    raw_line = raw.readline(remaining + 1)
+                    if not raw_line:
+                        break
+                    total_decompressed += len(raw_line)
+                    if total_decompressed > _MAX_FTD_UNCOMPRESSED_BYTES:
+                        raise ValueError("SEC FTD archive exceeds maximum uncompressed size")
+                    line = raw_line.decode("utf-8", "replace").rstrip("\r\n")
+                    parts = line.split("|")
+                    if len(parts) < 5:
+                        continue
+                    symbol, cusip = parts[2].strip().upper(), parts[1].strip().upper()
+                    if symbol and cusip and symbol not in into:
+                        into[symbol] = (cusip, parts[4].strip())
 
 
 def _cusip_map() -> Tuple[Dict[str, Tuple[str, str]], List[str]]:

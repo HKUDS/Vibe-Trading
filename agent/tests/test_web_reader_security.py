@@ -69,5 +69,6 @@ def test_read_url_allows_public_http_targets(monkeypatch: pytest.MonkeyPatch) ->
             "url": "https://r.jina.ai/https://example.com/docs?x=1",
             "headers": {"Accept": "text/markdown"},
             "timeout": 30,
+            "stream": True,
         }
     ]

@@ -25,6 +25,7 @@ import time
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 from typing import Any, Callable, Iterable, Mapping
+from urllib.parse import quote, urlsplit
 from xml.etree.ElementTree import ParseError
 
 import numpy as np
@@ -111,6 +112,30 @@ def format_code_for_route(code: str, style: str) -> str:
     return f"{suffix.upper()}{symbol}" if suffix else symbol
 
 
+def validate_route_template(route_template: str) -> str:
+    """Validate that an RSSHub route template is a safe relative path.
+
+    Requires a leading ``/`` and rejects scheme prefixes, protocol-relative
+    prefixes (``//``), backslashes, userinfo delimiters (``@``), whitespace,
+    and control characters so concatenating onto ``base_url`` can never pivot
+    to another host.
+    """
+    route = route_template.strip()
+    if not route.startswith("/") or route.startswith("//") or route.startswith("/\\"):
+        raise ValueError(
+            f"route_template {route_template!r} must be a relative path starting with '/'"
+        )
+    if "://" in route or "@" in route or "\\" in route:
+        raise ValueError(
+            f"route_template {route_template!r} contains disallowed URL characters"
+        )
+    if any(ord(ch) < 32 or ch.isspace() for ch in route):
+        raise ValueError(
+            f"route_template {route_template!r} must not contain whitespace or control characters"
+        )
+    return route
+
+
 @dataclass(frozen=True)
 class FeedSpec:
     """Machine-readable metadata for one RSSHub feed route.
@@ -134,6 +159,7 @@ class FeedSpec:
     code_style: str = "raw"
 
     def __post_init__(self) -> None:
+        validate_route_template(self.route_template)
         if self.code_style not in CODE_STYLES:
             raise ValueError(
                 f"FeedSpec {self.name!r}: unknown code_style {self.code_style!r}; "
@@ -436,13 +462,24 @@ class RSSHubEventProvider:
         complete within the budget — the caller logs and counts that as a failed
         feed so an all-feeds-unreachable run can be surfaced loudly.
         """
+        route_template = validate_route_template(spec.route_template)
         if spec.is_per_symbol:
-            route = spec.route_template.format(
-                code=format_code_for_route(code, spec.code_style)
-            )
+            formatted_code = quote(format_code_for_route(code, spec.code_style), safe=".-_")
+            route = route_template.replace("{code}", formatted_code)
         else:
-            route = spec.route_template
+            route = route_template
         url = f"{self.base_url}{route}"
+        parsed_base = urlsplit(self.base_url)
+        parsed_url = urlsplit(url)
+        if (
+            not parsed_base.scheme
+            or not parsed_base.netloc
+            or parsed_url.scheme != parsed_base.scheme
+            or parsed_url.netloc != parsed_base.netloc
+        ):
+            raise ValueError(
+                f"RSSHub feed URL {url!r} does not match configured base_url host {self.base_url!r}"
+            )
         timeout = positive_env_float(RSSHUB_TIMEOUT_ENV, DEFAULT_TIMEOUT_S)
         budget = positive_env_float(RSSHUB_BUDGET_ENV, DEFAULT_BUDGET_S)
         client = self._client or self._default_client()
@@ -477,7 +514,7 @@ class RSSHubEventProvider:
         """Construct a default httpx client (imported lazily)."""
         import httpx
 
-        return httpx.Client(follow_redirects=True)
+        return httpx.Client(follow_redirects=False)
 
     def _parse_items(
         self,

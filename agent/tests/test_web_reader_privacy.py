@@ -28,9 +28,10 @@ class _Resp:
 def captured(monkeypatch):
     box = {}
 
-    def fake_get(url, headers=None, timeout=None):
+    def fake_get(url, headers=None, timeout=None, stream=False):
         box["url"] = url
         box["headers"] = headers or {}
+        box["stream"] = stream
         r = box["resp"]
         if isinstance(r, BaseException):
             raise r
