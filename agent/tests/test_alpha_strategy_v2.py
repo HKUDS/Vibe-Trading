@@ -940,6 +940,8 @@ def test_python_cash_uses_native_ledger_and_action_cutoff(local_universe):
     })
     assert study["status"] == "completed", study.get("error")
     assert study["result"]["rows"][0]["replay"]["identical"]
+    capacity = study["result"]["rows"][0]["capacity"]
+    assert capacity["status"] == "limited" and capacity["first"] == rows[0]
     (run / "config.json").write_text(json.dumps(dict(config, initial_cash=1)))
     with pytest.raises(ValueError, match="configuration"):
         _account(run, pin)

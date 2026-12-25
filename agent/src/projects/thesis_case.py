@@ -265,6 +265,10 @@ def write(store, idea, config, source):
     """
     schema = config.get("schema")
     data = config.get("input")
+    if schema == "verify-report/v1" and isinstance(data, dict):
+        from src.reports.verification import verify
+
+        return verify(data)
     if schema == "research-watch/v1" and isinstance(data, dict):
         from .watch import confirm, preview
 
@@ -330,6 +334,7 @@ def research(store, idea):
         Original versions, outcomes and source material.
     """
     from .observations import SCHEMAS, calibration
+    from src.config.paths import get_runtime_root
     from src.memory.store import MemoryStore
     from src.memory.theses import get_thesis
 
@@ -338,14 +343,14 @@ def research(store, idea):
     for note in store.list_notes(idea.project_id):
         for rev in store.revisions(note.note_id):
             if rev.schema not in (*SCHEMAS, CASE, REVIEW, FACTS, "research-watch/v1", "watch-day/v1") or (
-                rev.idea_id != idea.idea_id and rev.schema != FACTS
+                rev.idea_id != idea.idea_id and (rev.schema != FACTS or idea.kind != "hypothesis")
             ):
                 continue
             doc = json.loads(rev.content)
             documents.append(dict(revision=rev.revision_id, schema=rev.schema, document=doc, created_at=rev.created_at))
             if rev.schema == CASE:
                 symbol = doc["input"]["instrument"]
-                memory = get_thesis(MemoryStore(), symbol)
+                memory = get_thesis(MemoryStore(get_runtime_root() / "memory"), symbol)
                 if memory:
                     prices[symbol] = dict(
                         opened_at=memory.opened_at.isoformat(),
@@ -358,6 +363,20 @@ def research(store, idea):
         from .strategy_stages import stages
 
         extra = stages(store, idea)
+        from .strategy_stages import paired
+
+        for row in documents:
+            if row["schema"] == "forward-pair/v1":
+                row["comparison"] = paired(store, row["document"])
+            elif row["schema"] == "factor-increment/v1":
+                extra["attempts"].append(
+                    dict(
+                        revision=row["revision"],
+                        candidate=row["document"]["input"]["candidate"],
+                        status=row["document"]["result"]["status"],
+                        biased=row["document"]["result"].get("biased"),
+                    )
+                )
     return dict(
         **extra,
         calibration=calibration(documents),

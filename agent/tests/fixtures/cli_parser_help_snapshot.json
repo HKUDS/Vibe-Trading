@@ -12472,6 +12472,21 @@
    },
    {
     "choices": null,
+    "const": "True",
+    "default": "False",
+    "dest": "history_audit",
+    "help": "Compare a shorter history and an earlier cutoff",
+    "kind": "_StoreTrueAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "--history-audit"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
     "const": "None",
     "default": "0",
     "dest": "holdout_bars",
@@ -12585,6 +12600,7 @@
      "parameter",
      "train_bars",
      "test_bars",
+     "history_audit",
      "holdout_bars",
      "max_folds",
      "objective",

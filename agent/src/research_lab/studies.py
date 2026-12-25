@@ -73,6 +73,9 @@ def cost_sensitivity(request: CostRequest, root: Path, progress: Progress) -> di
             trial_evidence[name] = measured["evidence"]
         row = {**scenario.model_dump(exclude_none=True), **measured["metrics"], "run_dir": measured["run_dir"]}
         if measured.get("execution"):
+            from .diagnostics import capacity
+            if "evidence" in measured:
+                row["capacity"] = capacity(root / "trials" / name, measured["evidence"]["card_sha256"])
             row.update(initial_cash=settings["initial_cash"], execution=measured["execution"])
             if all(settings[k] == config.get(k, default) for k, default in (
                 ("initial_cash", None), ("execution_cost_multiplier", 1), ("extra_slippage_bps", 0)
@@ -268,11 +271,16 @@ def walk_forward(request: WalkForwardRequest, root: Path, progress: Progress) ->
     if request.holdout_bars:
         holdout_result, holdout_returns = fit_and_test(len(folds) + 1, limit, len(calendar), True)
         holdout_result["total_return"] = float((1 + holdout_returns).prod() - 1)
+    diagnostics = {}
+    if request.history_audit:
+        from .diagnostics import audit
+        diagnostics["history_audit"] = audit(root, config, manifest, calendar[:limit], input_hash, trial_evidence, progress)
     combined = pd.concat(test_returns)
     equity = float(config.get("initial_cash", 1_000_000)) * (1 + combined).cumprod()
     pd.DataFrame({"return": combined, "equity": equity}).to_csv(root / "oos_equity.csv")
     return {
         "kind": "walk_forward",
+        **diagnostics,
         **({"trial_evidence": trial_evidence} if trial_evidence else {}),
         "mode": "locked" if request.holdout_bars else "strict",
         "plan_sha256": seal,

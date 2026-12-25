@@ -485,7 +485,7 @@ class ProjectWriteTool(_ProjectStoreAccess, FileBoundTool, BaseTool):
             "action": {"type": "string",
                        "enum": ["save", "link", "attach", "detach", "adapt", "refresh_evidence", "enable",
                                 "disable", "scan", "research"],
-                       "description": "research with hypothesis id and config {schema, input} files financial-facts/v1 (+as_of), thesis-case/v1 or thesis-review/v1 (case_ref, observations, as_of). See research-projects."},
+                       "description": "research with idea id and config {schema, input} files financial-facts/v1 (+as_of), thesis-case/v1, thesis-review/v1, event-forecast/v1, event-outcome/v1, macro-vintages/v1, data-coverage/v1, factor-increment/v1, forward-pair/v1 or desk-comparison/v1. See research-projects."},
             "target": {"type": "string", "enum": ["project", "idea", "note"], "description": "What save writes"},
             "id": {"type": "string", "description": "Existing prj_, idea_ or note_ id; omit to create"},
             "project_id": {"type": "string",
@@ -523,7 +523,7 @@ class ProjectWriteTool(_ProjectStoreAccess, FileBoundTool, BaseTool):
                      "description": ("link: [{run_id, report_sha256?}, {study_id, report_sha256?}, {paper_account_id, binding_id + version optional together}] or [{run_dir, metrics?, notes?}], read run_card.json when "
                                      "omitted; refresh_evidence: [{strategy_id, run_dir}]")},
             "thesis_symbol": {"type": "string", "description": "Memory thesis symbol to link"},
-            "config": {"type": "object", "description": "adapt: backtest config with source, codes, dates"},
+            "config": {"type": "object", "description": "research: {schema, input}. adapt: backtest config with source, codes, dates"},
             "position_sizing": {"type": "string", "description": "adapt: new position sizing"},
             "manifest_path": {"type": "string", "description": "Evidence manifest; give this or runs"},
             "evidence_scope": {"type": "string", "enum": ["strategies", "all"],

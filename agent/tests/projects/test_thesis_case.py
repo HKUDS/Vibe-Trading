@@ -136,6 +136,7 @@ def setup_case(store, project):
 def test_full_bridge(store, project):
     idea, save, spec = setup_case(store, project)
     a = save(dict(schema=CASE, input=spec))
+    assert not save(dict(schema=CASE, input=spec))["created"]
     rows = a["document"]["valuation"]["scenarios"]
     assert [r["per_share"] for r in rows] == pytest.approx([29.69067, 29.53418, 26.81835], abs=0.00001)
     for row in rows[1:]:
@@ -300,3 +301,123 @@ def test_guards(store, project):
     _, save, spec = setup_case(store, project)
     with pytest.raises(ProjectRefused):
         save(dict(schema=CASE, input=dict(spec, claim="4111111111111111")))
+
+
+def test_preliminary_vintages_and_future_redaction(store, project):
+    from datetime import datetime
+    from src.projects.disclosure import compare
+
+    _, save, spec = setup_case(store, project)
+    a = save(dict(schema=CASE, input=spec))
+    refs = []
+    for at, stage, bounds in [
+        ("2024-12-10T00:00:00Z", "forecast", [-30, -20]),
+        ("2025-01-02T00:00:00Z", "amendment", [-20, -10]),
+        ("2025-01-10T00:00:00Z", "flash", None),
+        ("2025-02-08T00:00:00Z", "final", None),
+    ]:
+        doc = filing(at)
+        f = doc["input"]["facts"][0]
+        f.update(metric="parent_profit", stage=stage, value=-15)
+        if bounds:
+            f.update(range=bounds, value=None, verification_status="partial")
+        refs.append(store.get_revision(save(doc)["revision"]))
+    for n, ref in enumerate(refs, 1):
+        result = compare(refs, datetime.fromisoformat(ref.data_as_of))
+        assert len(result["announcements"][0]["history"]) == n
+        assert bool(result["matrix"]) == (n == 4)
+    new = filing(SECOND, [39, 39], 11234)
+    new["input"]["sources"][0]["excerpt"] = "Unpublished paragraph"
+    future = save(new)
+    review = save(
+        dict(schema=REVIEW, input=dict(case_ref=a["revision"], observations=[future["revision"]], as_of=FIRST))
+    )
+    assert "Unpublished paragraph" not in str(review) and "11234" not in str(review)
+    assert review["document"]["alignment"]["test"]["outcome"] == "pending"
+    new["input"]["facts"][-1]["stage"] = "flash"
+    flash = save(new)
+    review = save(
+        dict(schema=REVIEW, input=dict(case_ref=a["revision"], observations=[flash["revision"]], as_of=SECOND))
+    )
+    assert review["document"]["alignment"]["test"]["outcome"] == "unknown"
+
+
+def test_peers_and_claims(store, project):
+    from datetime import datetime
+    from src.projects.disclosure import compare
+
+    refs = []
+    for symbol, currency in (("AAA", "USD"), ("BBB", "EUR"), ("CCC", "USD")):
+        idea = store.create_idea(project.project_id, kind="hypothesis", title=symbol, instruments=[symbol])
+        data = filing(currency=currency)
+        data["input"]["subject"] = symbol
+        data["input"]["sources"][0]["excerpt"] = "revenue 1000. revenue 11000."
+        refs.append(store.get_revision(write(store, idea, data, "user")["revision"]))
+    c = dict(
+        issuer="AAA",
+        metric="revenue",
+        end="2024-12-31",
+        scope="consolidated",
+        definition="GAAP",
+        currency="USD",
+        quote="revenue 1000",
+        revision=refs[0].revision_id,
+        op="eq",
+        value=1000000,
+    )
+    result = compare(
+        refs,
+        datetime.fromisoformat(SECOND),
+        [c, dict(c, op="lt"), dict(c, issuer="BBB"), dict(c, quote="revenue 11000"), dict(c, revision="unavailable")],
+    )
+    assert result["matrix"][0]["ranking"] == ["AAA", "CCC"] and result["matrix"][0]["cells"]["BBB"] is None
+    assert [r["status"] for r in result["checks"]] == [
+        "supported",
+        "contradicted",
+        "wrong_issuer",
+        "unsupported",
+        "insufficient",
+    ]
+
+
+def test_desk_recomputes_only_visible_runs(store, project):
+    from types import SimpleNamespace
+    from datetime import datetime
+    from src.projects.research_hooks import desk_case
+
+    _, save, spec = setup_case(store, project)
+    doc = save(dict(schema=CASE, input=spec))
+    run = SimpleNamespace(
+        playbook=SimpleNamespace(goal="thesis:" + doc["revision"], supplied_only=False),
+        frozen=False,
+        cutoff=datetime.fromisoformat(SECOND),
+        registry=SimpleNamespace(policy=SimpleNamespace(denies=lambda _: False)),
+    )
+    assert desk_case(run)["scenarios"][0]["per_share"] == pytest.approx(29.69067, abs=0.00001)
+    run.cutoff = datetime.fromisoformat("2024-01-01T00:00:00Z")
+    assert "gap" in desk_case(run)
+    run.playbook.supplied_only = True
+    assert not desk_case(run)
+
+
+def test_binary_calibration_exclusions():
+    from src.projects.observations import EVENT, SETTLE, calibration
+
+    records = []
+    for key, p, y, market in [
+        ("A", 0.8, "yes", 0.6),
+        ("B", 0.3, "no", None),
+        ("C", 0.7, None, 0.5),
+        ("D", 0.1, "cancelled", 0.3),
+    ]:
+        records.append(dict(schema=EVENT, revision=key, document=dict(input=dict(probability=p, market=market))))
+        if y:
+            records.append(dict(schema=SETTLE, document=dict(input=dict(forecast=key, result=y))))
+    result = calibration(records)
+    assert result["brier"] == pytest.approx(0.065)
+    assert (
+        result["settled"] == 2
+        and result["missing_market"] == result["paired"] == result["pending"] == result["cancelled"] == 1
+    )
+    assert result["paired_brier"] == pytest.approx(0.04)
+    assert result["market_brier"] == pytest.approx(0.16)

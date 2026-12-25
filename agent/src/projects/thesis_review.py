@@ -59,7 +59,7 @@ def _normalize(f):
     raise ValueError("unit")
 
 
-def _rows(revisions, instrument, cutoff):
+def _rows(revisions, instrument, cutoff, *, include_preliminary=False):
     result = {}
     for revision in revisions:
         doc = decode_financial_facts(revision.content)
@@ -72,10 +72,20 @@ def _rows(revisions, instrument, cutoff):
             key = _key(fact)
             try:
                 disclosed, fetched = (instant(source.get(k)) for k in ("available_at", "retrieved_at"))
-                if disclosed > fetched or disclosed.date() < date.fromisoformat(key[3]):
+                stage = raw.get("stage", "final")
+                if fetched > cutoff or disclosed > cutoff:
+                    fact = dict(metric=key[0], revision=revision.revision_id, issue="not_visible")
+                elif disclosed > fetched or (stage == "final" and disclosed.date() < date.fromisoformat(key[3])):
                     fact["issue"] = "chronology"
-                elif fetched > cutoff:
-                    fact["issue"] = "not_visible"
+                elif stage != "final" and not include_preliminary:
+                    fact["issue"] = "preliminary"
+                elif (
+                    stage in ("forecast", "amendment")
+                    and raw.get("range") is not None
+                    and source.get("method")
+                    and raw["verification_status"] == "partial"
+                ):
+                    pass
                 elif raw["verification_status"] != "verified" or not source.get("method"):
                     fact["issue"] = "unverified"
                 else:
@@ -91,9 +101,12 @@ def _rows(revisions, instrument, cutoff):
                 disclosed = None
             prior = result.get(key)
             if prior:
-                if fact["issue"] == "not_visible" and prior["issue"] != "not_visible":
+                if fact["issue"] in ("not_visible", "preliminary") and prior["issue"] not in (
+                    "not_visible",
+                    "preliminary",
+                ):
                     continue
-                if disclosed and prior["issue"] not in ("timestamp", "not_visible"):
+                if disclosed and prior["issue"] not in ("timestamp", "not_visible", "preliminary"):
                     earlier = instant(prior["source"]["available_at"])
                     if earlier > disclosed:
                         continue
@@ -143,7 +156,7 @@ def align(case, originals, observations, cutoff):
         prior = [k for k in combined if k[:2] == key[:2] and k[3] < (key[2] or key[3]) and k[4] == key[4]]
         before = combined[max(prior, key=lambda k: k[3])] if prior else None
         row = _difference(before, new)
-        if before and key[2]:
+        if before and key[2] and not row["issue"]:
 
             def span(item):
                 return (date.fromisoformat(item["period_end"]) - date.fromisoformat(item["period_start"])).days

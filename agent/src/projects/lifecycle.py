@@ -301,11 +301,12 @@ def _close_fingerprint(db, account_id, binding_id, currency, baseline, *, eligib
     return result
 
 
-def paper_evidence(account_id: str, *, progress: dict | None = None, baseline: dict | None = None) -> dict:
+def paper_evidence(account_id: str, *, forward: dict | None = None, progress: dict | None = None, baseline: dict | None = None) -> dict:
     """Check a visible simulation against its currently bound frozen strategy.
 
     Args:
         account_id: Explicit local simulation ID.
+        forward: Optional daily decision audit for stage comparisons.
         progress: Optional sink for confirmed session counts on this binding.
         baseline: Previous review link, or an empty dict for a first filing.
             Other reads omit this to avoid scanning historical decision payloads.
@@ -350,6 +351,9 @@ def paper_evidence(account_id: str, *, progress: dict | None = None, baseline: d
                    WHERE t.account_id=? AND t.binding_id=? AND {_confirmed_close(db)}""",
                 (account_id, binding_id) * 2 + (eligible,),
             ).fetchone()
+            if forward is not None:
+                from .forward import trace
+                forward.update(trace(db, account, binding, through))
             performance = binding_performance(db, account, binding) if progress is not None else {}
             fingerprint = _close_fingerprint(
                 db, account_id, binding_id, account["base_currency"], baseline, eligible=eligible,

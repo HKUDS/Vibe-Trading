@@ -80,7 +80,7 @@ def compare(revisions, as_of, claims=()):
             sources[key] = source
             if source.get("section") and isinstance(source.get("excerpt"), str):
                 sections[symbol, source["section"]].append(dict(source, revision=rev.revision_id))
-        for key, fact in _rows([rev], symbol, as_of).items():
+        for key, fact in _rows([rev], symbol, as_of, include_preliminary=True).items():
             if fact["issue"]:
                 gaps.append(dict(issuer=symbol, revision=rev.revision_id, metric=key[0], issue=fact["issue"]))
                 continue
@@ -95,10 +95,11 @@ def compare(revisions, as_of, claims=()):
                 or bounds[0] > bounds[1]
             ):
                 raise ValueError("invalid forecast range")
-            events[symbol, *key, fact["definition"]].append(fact)
+            events[symbol, *key, fact["definition"], fact["currency"]].append(fact)
             if stage != "final":
                 continue
-            facts[rev.revision_id, key[0], key[3], key[4]] = (symbol, fact)
+            identity = (rev.revision_id, key[0], key[3], key[4])
+            facts[identity] = None if identity in facts else (symbol, fact)
             group = (*key, fact["definition"], fact["currency"], fact["dimension"])
             old = cells[group].get(symbol)
             if not old or instant(old["source"]["available_at"]) < instant(fact["source"]["available_at"]):
@@ -119,7 +120,12 @@ def compare(revisions, as_of, claims=()):
             differences.append(dict(issuer=symbol, section=section, **_sections(left, right)))
     checks = []
     for c in claims:
-        if not isinstance(c, dict) or not isinstance(c.get("quote"), str) or c.get("op") not in ("lt", "gt", "eq"):
+        if (
+            not isinstance(c, dict)
+            or type(c.get("value")) not in (float, int)
+            or not isinstance(c.get("quote"), str)
+            or c.get("op") not in ("lt", "gt", "eq")
+        ):
             raise ValueError("cite a claim with quote, op and normalized value")
         hit = facts.get((c["revision"], c["metric"], c["end"], c["scope"]))
         status = "insufficient"
@@ -133,7 +139,10 @@ def compare(revisions, as_of, claims=()):
                 or (
                     c["definition"] != f["definition"]
                     or c.get("currency") != f["currency"]
-                    or str(f["value"]) not in c["quote"]
+                    or not any(
+                        float(token) == f["value"]
+                        for token in re.findall(r"(?<![\w.,+-])[+-]?\d+(?:\.\d+)?(?!\w|[.,]\d)", c["quote"])
+                    )
                     or f["metric"].casefold() not in c["quote"].casefold()
                 )
             ):

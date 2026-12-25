@@ -883,3 +883,41 @@ def test_same_run_redirect_cannot_reverify_a_filed_replay(client, tmp_path, rela
     file.unlink()
     copied.rename(file)
     assert client.get(detail).json()["review_checks"][edge]["status"] == "matches"
+
+
+def test_research_cross_surface(client):
+    import mcp_server
+    pid = _project(client)
+    idea = client.post(f"/api/projects/{pid}/ideas", json={"kind": "hypothesis", "title": "Revisions"}).json()["idea"]
+    key = idea["idea_id"]
+    path = f"/api/projects/ideas/{key}/research"
+    config = dict(schema="data-coverage/v1", input=dict(market="us", symbol="X", source="local",
+        start="2026-01-05", end="2026-01-05", observed=["2026-01-05"]))
+    pin = client.post(path, json=config).json()["revision"]
+    result = json.loads(mcp_server.project(action="research", id=key))
+    assert result["documents"][0]["revision"] == pin
+    config["input"]["observed"] = []
+    second = json.loads(mcp_server.project_write(action="research", id=key, config=config))
+    assert second["status"] == "ok"
+    docs = client.get(path).json()["documents"]
+    assert len(docs) == 2 and not docs[0]["document"]["result"]["comparable"]
+    assert client.post(path, json={"schema":"data-coverage/v1","input":{}}).status_code == 422
+
+
+def test_desk_offline_packet_round_trip(client):
+    pid = _project(client)
+    idea = client.post(f"/api/projects/{pid}/ideas", json={"kind": "hypothesis", "title": "Audit"}).json()["idea"]
+    path = f"/api/projects/ideas/{idea['idea_id']}/research"
+    config = dict(schema="desk-comparison/v1", input={})
+    reply = client.post(path, json=config)
+    assert reply.status_code == 200, reply.text
+    catalog = reply.json()["document"]["result"]
+    key = catalog["tasks"][0]
+    assert len(catalog["tasks"]) == 12
+    config["input"][key["task"]] = {arm: dict(
+        receipt=dict(task_sha256=key["task_sha256"], roles=roles, model="control", usd=.1, seconds=12),
+        answer=dict(answer=-2.87232)
+    ) for arm, roles in catalog["arms"].items()}
+    scored = client.post(path, json=config)
+    assert scored.status_code == 200, scored.text
+    assert scored.json()["document"]["result"]["summary"]["single"]["correct"] == 1

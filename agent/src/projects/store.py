@@ -1316,7 +1316,7 @@ class ProjectStore:
                     return latest, False
             if any(not isinstance(item, dict) for item in evidence):
                 raise ValueError("evidence must contain JSON objects")
-            from .observations import SCHEMAS, validate
+            from .research_schemas import SCHEMAS
             if latest and latest.schema in (*SCHEMAS,"research-watch/v1","watch-day/v1"):
                 raise ValueError("immutable observation")
             submitted_content = content
@@ -1353,7 +1353,10 @@ class ProjectStore:
                 if schema == CASE:
                     if latest and (latest.schema != schema or latest.idea_id != idea_id):
                         raise ValueError("case series mismatch")
-                    for prior in history:
+                    candidates = history if latest else (
+                        n for n in self.list_notes(project_id) if n.schema == CASE and n.idea_id == idea_id
+                    )
+                    for prior in candidates:
                         if prior.content == content:
                             return prior, False
                     review_id = doc["input"]["review_ref"]
@@ -1362,6 +1365,8 @@ class ProjectStore:
                         if not latest or not review or json.loads(review.content)["input"]["case_ref"] != latest.revision_id:
                             raise ValueError("review the current case before revising")
             elif schema in SCHEMAS:
+                from .observations import validate
+
                 idea = self.get_idea(idea_id) if idea_id else None
                 if latest or not idea or idea.project_id != project_id:
                     raise ValueError("observation needs original idea")

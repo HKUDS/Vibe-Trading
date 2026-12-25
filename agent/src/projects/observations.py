@@ -9,10 +9,7 @@ from .thesis_case import _Model, Ratio, Text
 from .thesis_review import instant
 from .store import now_iso
 
-EVENT = "event-forecast/v1"
-SETTLE = "event-outcome/v1"
-MACRO = "macro-vintages/v1"
-SCHEMAS = (EVENT, SETTLE, MACRO)
+from .research_schemas import EVENT, SETTLE, MACRO, SCHEMAS as SCHEMAS
 
 
 class Forecast(_Model):
@@ -46,6 +43,22 @@ def validate(store, idea, schema, data):
     Returns:
         Validated record and derived results.
     """
+    if schema == "desk-comparison/v1":
+        from evals.harness.research_arms import evaluate_recordings
+
+        return dict(input=data, result=evaluate_recordings(data))
+    if schema == "factor-increment/v1":
+        from src.factors.incremental import compare_increment
+
+        return dict(input=data, result=compare_increment(data))
+    if schema == "data-coverage/v1":
+        from .data_coverage import coverage
+
+        return dict(input=data, result=coverage(data))
+    if schema == "forward-pair/v1":
+        from .strategy_stages import lock_pair
+
+        return dict(input=data, result=lock_pair(store, idea, data))
     if schema == MACRO:
         from src.data_gateway.vintages import replay
 
@@ -59,6 +72,7 @@ def validate(store, idea, schema, data):
             not prediction.market_at or not 0 <= (now - instant(prediction.market_at)).total_seconds() <= 300
         ):
             raise ValueError("cite a contemporaneous market quote within five minutes")
+        data = prediction.model_dump()
         key = "event"
     elif schema == SETTLE:
         outcome = Outcome.model_validate(data)
@@ -73,6 +87,7 @@ def validate(store, idea, schema, data):
         closes = instant(json.loads(original.content)["input"]["closes"])
         if not instant(original.created_at) < closes <= instant(outcome.published) <= now:
             raise ValueError("unsettled event or invalid settlement date")
+        data = outcome.model_dump()
         key = "forecast"
     else:
         raise ValueError("unknown observation")

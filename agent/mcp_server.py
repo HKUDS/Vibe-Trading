@@ -1614,7 +1614,7 @@ def project_write(
     places or cancels an order. research files financial-facts/v1 (+as_of), thesis-case/v1 or thesis-review/v1 (case_ref, observations, as_of).
 
     Args:
-        action: adapt, refresh_evidence or research (hypothesis id, config with schema and input).
+        action: adapt, refresh_evidence or research (idea id, config with schema and input).
         id: adapt: the parent strategy idea id; refresh_evidence: an idea whose linked runs are used.
         name: adapt: the child's name.
         universe: adapt: the child's universe.
@@ -1628,7 +1628,7 @@ def project_write(
         JSON envelope.
     """
     if action not in ("adapt", "refresh_evidence", "research"):
-        return json.dumps({"status": "error", "error": "action must be adapt, refresh_evidence or research"})
+        return json.dumps({"status": "error", "error": "Use adapt or refresh_evidence for strategies, or research for an idea"})
     args = {k: v for k, v in locals().items() if v is not None}
     from src.tools.path_utils import FileRoots
     from src.tools.project_tool import ProjectWriteTool
