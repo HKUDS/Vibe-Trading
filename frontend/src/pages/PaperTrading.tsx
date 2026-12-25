@@ -325,6 +325,7 @@ export function PaperTrading() {
                 <code className="break-all text-xs text-muted-foreground">
                   {account.id}
                 </code>
+                {pinned && project && idea && <Link className="text-xs underline" to={`/projects/${encodeURIComponent(project)}?idea=${encodeURIComponent(idea)}`}>{t("casebook.trail")}</Link>}
                 {account.mode === "strategy" && !account.hidden && !account.comparison && binding?.sha256 &&
                   <LinkResearch origin={pinned && project && query.get("source_run") && query.get("source_report")
                     ? { project, idea, run: query.get("source_run")!, report: query.get("source_report")! }

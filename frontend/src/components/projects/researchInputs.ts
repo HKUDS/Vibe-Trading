@@ -1,0 +1,204 @@
+import type { ProjectIdea } from "@/lib/api";
+import type { Entry } from "../research/Evidence";
+
+export type Field = string | number | boolean | null | Field[] | { [key: string]: Field };
+export type Data = Record<string, Field>;
+export const schemas = {
+  facts: "financial-facts/v1",
+  thesis: "thesis-case/v1",
+  review: "thesis-review/v1",
+  watch: "research-watch/v1",
+  forecast: "event-forecast/v1",
+  settle: "event-outcome/v1",
+  macro: "macro-vintages/v1",
+  factors: "factor-increment/v1",
+  coverage: "data-coverage/v1",
+  pair: "forward-pair/v1",
+  verify: "verify-report/v1",
+  arms: "desk-comparison/v1",
+};
+export type Mode = keyof typeof schemas;
+export interface DocumentRow {
+  schema: string;
+  revision: string;
+  created_at: string;
+  document: Data;
+  comparison?: Data;
+}
+export const list = (v: Field | undefined): Data[] => (Array.isArray(v) ? (v as Data[]) : []);
+export const obj = (v: Field | undefined): Data => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
+export const is = (mode: Mode) => (d: DocumentRow) => d.schema === schemas[mode];
+const blank = (keys: string, vector = false): Data =>
+  Object.fromEntries(keys.split(" ").map((k) => [k, vector ? [null, null, null] : null]));
+const instant = () => new Date().toISOString();
+const quarter = () => ({ start: "", end: "", due: "" });
+export function draft(mode: Mode, idea: ProjectIdea, history: DocumentRow[], entries: Entry[] = []): Data {
+  const instrument = entries[0]?.symbol || idea.instruments?.[0] || "";
+  const facts = history.filter(is("facts")).filter((r) => !instrument || r.document.subject === instrument);
+  const revision = facts[0]?.revision || "";
+  const source = list(facts[0]?.document.sources)[0];
+  const yr = new Date().getFullYear();
+  switch (mode) {
+    case "facts":
+      return {
+        schema_version: schemas.facts,
+        subject: instrument,
+        sources: (entries.length ? entries.filter((e) => e.symbol === instrument) : [undefined]).map(
+          (e, i) => ({
+            id: "S" + (i + 1),
+            url: e?.url || "",
+            available_at: "",
+            retrieved_at: instant(),
+            method: "",
+            excerpt: e?.text || "",
+            section: "",
+            complete: false,
+          }),
+        ),
+        facts: [
+          {
+            metric: "revenue",
+            period_kind: "duration",
+            period_start: "",
+            period_end: "",
+            scope: "consolidated",
+            definition: "",
+            verification_status: "verified",
+            value: null,
+            currency: "",
+            unit: "thousands",
+            source_id: "S1",
+            source_section: "",
+            stage: "final",
+          },
+        ],
+      };
+    case "thesis":
+      return {
+        instrument: instrument || String(facts[0]?.document.subject || ""),
+        claim: idea.thesis || "",
+        alternative: "",
+        as_of: instant(),
+        valuation_date: "",
+        currency: "",
+        scale: "thousands",
+        facts: [revision],
+        mapped: ["revenue"],
+        evidence_refs: ["for", "against"].map((side) => ({
+          revision,
+          locator: source?.id || "",
+          quote: "",
+          side,
+        })),
+        driver: "gross_margin",
+        unit: "ratio",
+        periods: [yr, yr + 1, yr + 2],
+        kind: "stress",
+        basis: "",
+        baseline_basis: "",
+        scenarios: ["base", "recovery", "persistent"].map((id) => ({ id, values: [null, null, null] })),
+        test: {
+          metric: "gross_margin",
+          frequency: "quarter",
+          scope: "consolidated",
+          definition: "",
+          mode: "alert",
+          op: "lt",
+          consecutive: 2,
+          value: null,
+          window: [quarter(), quarter()],
+        },
+        opening: blank(
+          "revenue cash net_working_capital ppe revolver_balance paid_in_capital retained_earnings",
+        ),
+        drivers: blank(
+          "revenue_growth opex_pct_revenue capex_pct_revenue nwc_pct_revenue tax_rate dividend_payout_ratio depreciation_amortization interest_rate minimum_cash",
+          true,
+        ),
+        dcf: blank(
+          "diluted_shares minority_interest preferred_equity associate_investments risk_free_rate beta equity_risk_premium size_premium country_risk_premium pretax_cost_of_debt target_equity_weight target_debt_weight terminal_growth exit_multiple",
+        ),
+      };
+    case "review":
+      return {
+        case_ref: history.find(is("thesis"))?.revision || "",
+        as_of: instant(),
+        observations: [revision],
+        peers: [],
+        claims: [],
+      };
+    case "macro":
+      return {
+        as_of: instant(),
+        series: "",
+        source: "",
+        license: "",
+        unit: "",
+        definition: "",
+        zone: "America/New_York",
+        rows: [{ period: "", published: "", retrieved: instant(), vintage: "", value: null }],
+      };
+    case "watch":
+      return { rule: "", account: "" };
+    case "forecast":
+      return {
+        event: "",
+        probability: null,
+        closes: "",
+        rule: "",
+        market: null,
+        market_at: "",
+        source: "",
+        locator: "",
+      };
+    case "settle":
+      return {
+        forecast: history.find(is("forecast"))?.revision || "",
+        result: "yes",
+        published: "",
+        source: "",
+        locator: "",
+      };
+    case "coverage":
+      return { symbol: instrument, market: "us", source: "", start: "", end: "", observed: [""] };
+    case "pair":
+      return {
+        candidate: "",
+        original: "",
+        replacement: "",
+        start: "",
+        end: "",
+        min_sessions: null,
+        margin: null,
+      };
+    case "factors":
+      return {
+        universe: "SP500",
+        base: [""],
+        candidate: "",
+        locked_through: "",
+        test_start: "",
+        cost_bps: null,
+        membership: [{ day: "", known_on: "", members: [""] }],
+        bars: [{ day: "", symbol: "", open: null, close: null }],
+      };
+    case "arms":
+      return {};
+    case "verify":
+      return { summary: {}, sha256: "" };
+  }
+}
+export function revise(review: DocumentRow, history: DocumentRow[]): Data {
+  const input = obj(review.document.input);
+  const previous = obj(history.find((d) => d.revision === input.case_ref)?.document.input);
+  const alignment = obj(review.document.alignment);
+  return {
+    ...previous,
+    as_of: instant(),
+    review_ref: review.revision,
+    reason: "",
+    opening: alignment.opening,
+    facts: [...new Set([...(previous.facts as string[]), ...(input.observations as string[])])],
+    test: { ...obj(previous.test), window: list(obj(previous.test).window).map(quarter) },
+  };
+}

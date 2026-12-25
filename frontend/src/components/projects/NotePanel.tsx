@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { NoteResearch } from "./ResearchResults";
 import { StageBadge } from "./badges";
 import { BasketWarning, PaperResults } from "./ResearchRecords";
 import { WeightBreakdown, WeightChange } from "@/components/portfolio/WeightBreakdown";
@@ -410,7 +411,8 @@ export function NotePanel({ noteId, projectId, onClose, onChanged }: { noteId: s
           )}
           {note.evidence.map((record, index) => <InvestigationEvidence key={index} record={record} check={detail.investigation_check} />)}
           {note.evidence_missing && <p className="flex items-center gap-1 text-xs text-warning"><AlertTriangle className="h-3.5 w-3.5" aria-hidden />{t("projects.evidenceMissing")}</p>}
-          <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-md bg-muted/40 p-3 font-sans text-sm">{note.content}</pre>
+          {note.schema ? <NoteResearch idea={note.idea_id} schema={note.schema} text={note.content} /> :
+            <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-md bg-muted/40 p-3 font-sans text-sm">{note.content}</pre>}
           {note.evidence.length > 0 && (
             <details className="text-sm">
               <summary className="cursor-pointer">{t("projects.evidence")}</summary>
@@ -424,6 +426,8 @@ export function NotePanel({ noteId, projectId, onClose, onChanged }: { noteId: s
               <Link to={`?note=${encodeURIComponent(series)}`} className="me-auto text-sm text-primary underline">
                 {t("projects.openLatest")}
               </Link>
+            ) : note.schema && note.idea_id ? (
+              <Link className={button} to={`?idea=${encodeURIComponent(note.idea_id)}`}>{t("projects.ideas")}</Link>
             ) : (
               <button type="button" className={button} aria-expanded={revising} onClick={() => setRevising((open) => !open)}>{t("projects.addRevision")}</button>
             )}

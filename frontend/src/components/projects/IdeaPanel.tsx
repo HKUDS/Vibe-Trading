@@ -1,3 +1,4 @@
+import { ResearchBook } from "./ResearchBook";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
@@ -68,7 +69,7 @@ export function IdeaPanel({ ideaId, onClose, onChanged }: { ideaId: string; onCl
   const idea = detail?.idea;
   const evidenceRows = detail?.evidence?.rows ?? [];
   return (
-    <section aria-label={idea?.title ?? ideaId} className="space-y-4 rounded-lg border bg-card p-4">
+    <section aria-label={idea?.title ?? ideaId} className="min-w-0 space-y-4 rounded-lg border bg-card p-4">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-xs text-muted-foreground">{idea ? t(`projects.kind_${idea.kind}`) : null}</p>
@@ -88,6 +89,7 @@ export function IdeaPanel({ ideaId, onClose, onChanged }: { ideaId: string; onCl
             {idea.universe && <span className="text-xs text-muted-foreground">{idea.universe}</span>}
           </div>
           {idea.thesis && <p className="whitespace-pre-wrap text-sm">{idea.thesis}</p>}
+          <ResearchBook idea={idea} changed={onChanged} />
           {idea.signal_definition && (
             <div className="text-sm"><p className="text-xs text-muted-foreground">{t("projects.signalDefinition")}</p><p className="whitespace-pre-wrap">{idea.signal_definition}</p></div>
           )}

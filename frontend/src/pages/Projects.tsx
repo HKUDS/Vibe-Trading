@@ -310,10 +310,10 @@ function ProjectDetailView({ projectId }: { projectId: string }) {
               {project.status === "archived" && <p className="mt-3 rounded-md border border-warning/40 bg-warning/10 p-2 text-xs">{t("projects.archivedBanner")}</p>}
             </section>
 
-            <ResearchRecords detail={detail} />
+            {!ideaId && <ResearchRecords detail={detail} />}
 
-            <div className="grid gap-6 lg:grid-cols-[minmax(280px,0.8fr)_minmax(0,1.6fr)]">
-              <div className="space-y-6">
+            <div className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-[minmax(280px,0.8fr)_minmax(0,1.6fr)]">
+              <div className="min-w-0 space-y-6">
                 <section aria-labelledby="project-ideas" className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <h2 id="project-ideas" className="flex items-center gap-2 font-medium"><Lightbulb className="h-4 w-4 text-primary" aria-hidden />{t("projects.ideas")}</h2>
@@ -387,7 +387,7 @@ function ProjectDetailView({ projectId }: { projectId: string }) {
                 )}
               </div>
 
-              <div>
+              <div className={ideaId ? "order-first min-w-0 lg:order-last" : "min-w-0"}>
                 {ideaId ? (
                   <IdeaPanel key={ideaId} ideaId={ideaId} onClose={() => select(null)} onChanged={() => void load()} />
                 ) : notePanel || (

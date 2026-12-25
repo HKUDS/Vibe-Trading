@@ -92,7 +92,14 @@ export function Scheduled() {
   const [channelLoadError, setChannelLoadError] = useState(false);
 
   const [projectId, setProjectId] = useState(() => new URLSearchParams(location.search).get("project") ?? "");
-  const [prompt, setPrompt] = useState(() => projectId ? t("scheduled.projectReviewPrompt") : "");
+  const [prompt, setPrompt] = useState(() => {
+    const params = new URLSearchParams(location.search);
+    const watch = params.get("watch");
+    const review = params.get("review");
+    if (projectId && watch && /^note_[a-f0-9]{12}_r[1-9]\d*$/.test(watch)) return "watch:" + watch;
+    if (projectId && review && /^note_[a-f0-9]{12}_r[1-9]\d*$/.test(review)) return "review:" + review + "\n" + t("casebook.scheduleHint");
+    return projectId ? t("scheduled.projectReviewPrompt") : "";
+  });
   const [mode, setMode] = useState<ComposerMode>("time");
   const [time, setTime] = useState("09:00");
   const [days, setDays] = useState<DaysChoice>("weekdays");
