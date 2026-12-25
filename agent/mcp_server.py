@@ -2616,6 +2616,7 @@ def get_macro_series(
     start_date: str | None = None,
     end_date: str | None = None,
     limit: int = 2000,
+    vintage_date: str | None = None,
 ) -> str:
     """Fetch a FRED macroeconomic time series from the St. Louis Fed.
 
@@ -2629,6 +2630,7 @@ def get_macro_series(
         series_id: FRED series identifier (e.g. "CPIAUCSL", "UNRATE").
         start_date: Inclusive window start, YYYY-MM-DD. Omit for full history.
         end_date: Inclusive window end, YYYY-MM-DD. Omit for the latest date.
+        vintage_date: FRED real-time date, YYYY-MM-DD. Day precision only.
         limit: Maximum number of most-recent observations to return (max
             5000). A series longer than that is capped and says so in the
             result: truncated, observations_available, and a hint. The shared
@@ -2639,6 +2641,8 @@ def get_macro_series(
         params["start_date"] = start_date
     if end_date:
         params["end_date"] = end_date
+    if vintage_date is not None:
+        params["vintage_date"] = vintage_date
     return _execute_key_gated("get_macro_series", params)
 
 @mcp.tool

@@ -7,9 +7,8 @@ from hashlib import sha256
 import math
 
 from src.config.paths import get_runs_dir
-from src.research_lab.provenance import study_inputs
 from src.research_lab.execution import constructor_defaults
-from src.research_lab.provenance import check_artifacts, evidence_json
+from src.research_lab.provenance import check_artifacts, evidence_json, study_inputs
 from .evidence_models import EvidenceRow
 from .lifecycle import _document, local_run, paper_evidence, research_records
 from .store import canonical_json, idea_definition_sha256
@@ -329,7 +328,11 @@ def stages(store, idea):
             row["reason"] = "test_used"
         if row["stage"] == "holdout":
             source_row = next((r for r in rows if r["stage"] == "backtest" and r["run"] == row["run"]), None)
-            if not source_row or any(not c["comparable"] for c in source_row.get("coverage", [])):
+            if (
+                not source_row
+                or not source_row.get("coverage")
+                or any(not c["comparable"] for c in source_row["coverage"])
+            ):
                 row["reason"] = row["reason"] or "missing_data"
         if not row["reason"]:
             row["evidence"] = _evidence(idea, row)
