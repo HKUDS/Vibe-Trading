@@ -33,13 +33,14 @@ function Palette({ open, onClose }: { open: boolean; onClose: () => void }) {
   const panel = useRef<HTMLDivElement>(null);
   useDialogFocus(open, panel, onClose);
   const streamingSessionId = useAgentStore(state => state.streamingSessionId);
-  const matches = useSessionSearch(query);
+  const { results: matches, failed, loading } = useSessionSearch(query);
   const term = query.trim().toLocaleLowerCase();
   const pages = [
     { id: "new", icon: SquarePen, label: t("layout.newChat"), to: "/agent" },
     ...NAVIGATION_ITEMS.map(item => ({ id: item.to, icon: item.icon, label: t(item.id === "desk" ? "desk.title" : `layout.${item.id}`), to: item.to })),
     { id: "about", icon: Info, label: t("layout.about"), to: "/about" },
   ].filter(page => page.label.toLocaleLowerCase().includes(term) ||
+    (page.to === "/news" && t("desk.modes.news").toLocaleLowerCase().includes(term)) ||
     (term.length > 1 && page.to.slice(1).includes(term)));
   const settingsTitle = t("settings.title");
   const settings = [
@@ -107,7 +108,7 @@ function Palette({ open, onClose }: { open: boolean; onClose: () => void }) {
         </div>
       </div>
       <div role="status" className="shrink-0 border-t px-5 py-3 text-xs text-muted-foreground">
-        {count === 0 ? t("shell.noResults") :
+        {failed ? t("shell.searchFailed") : loading ? t("shell.searching") : count === 0 ? t("shell.noResults") :
           t("shell.paletteHint").split(/(↑|↓|Enter|Esc)/).map((part, i) =>
             /^(↑|↓|Enter|Esc)$/.test(part) ? <kbd key={i} dir="ltr">{part}</kbd> : part)}
       </div>

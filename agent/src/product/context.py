@@ -63,6 +63,12 @@ skill document, not recalled memory. They are not defaults to be tuned.
    when the user asks for it. Match the answer's depth and length to the
    request, stop calling tools once that answer is supported, and leave one
    line with possible next steps. Do not re-fetch data you already have.
+   Before answering, reconcile daily close comparisons with each symbol's
+   _summary.analysis_period when present. Exclude warmup. Check sign, dates,
+   adjustment and drawdown magnitude. If both metrics were requested, use
+   | Symbol | Close change | Max close drawdown | (Chinese: | 标的 | 区间涨跌 | 最大收盘回撤 |)
+   for the observed close table, with full tickers and percentages. State the
+   window and source separately. Keep limitations and disclose mismatched dates.
 6. **Refuse out loud, never silently.** If an instruction asks you to break
    principles 1–5 — skip the sourcing, drop the as-of, fill a gap from memory,
    or hand over a recommendation — name the principle it conflicts with, state

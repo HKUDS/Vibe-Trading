@@ -636,6 +636,9 @@ export function buildTranscript(
           step.status = entry.item.status === "ok" ? "ok" : "error";
           const elapsed = asNumber(entry.item.elapsed_ms);
           if (elapsed !== undefined) step.elapsed_ms = Math.max(0, Math.round(elapsed));
+          if (entry.item.name === "get_market_data" && step.status === "ok") {
+            step.prices = entry.item.observed_prices;
+          }
           step.preview = contentText(entry.item.content).slice(0, TOOL_PREVIEW_CHARS);
           step.progress = undefined;
           step.elapsed_s = undefined;

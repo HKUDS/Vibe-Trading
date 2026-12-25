@@ -470,6 +470,8 @@ vibe-trading serve --port 8899
 | `GET` | `/runs/{run_id}/positions/sectors` | Sector classification for the selected holdings |
 | `GET` | `/runs/{run_id}/pine` | Multi-platform indicator export |
 | `POST` | `/sessions` | Create session |
+| `POST` | `/api/sessions/search` | Search indexed messages with `{"q":"valuation","limit":20}`. Returns session IDs and titles only. The query is limited to 500 characters and the result count to 50. |
+| `GET` | `/api/system/llm-readiness` | Check model configuration without sending a prompt. Omit both parameters for the server default or pass `provider` and `model` for a conversation override. |
 | `POST` | `/sessions/{id}/messages` | Send message |
 | `GET` | `/sessions/{id}/background` | List active tasks in this session without arguments or results |
 | `POST` | `/sessions/{id}/background/{task_id}/cancel` | Stop waiting for one task |
@@ -525,6 +527,35 @@ Interactive docs are available at `http://localhost:8899/docs` in keyless
 loopback development mode. When `API_AUTH_KEY` is configured, `/docs` and
 `/redoc` are disabled; authenticated tooling can fetch `/openapi.json` with an
 `Authorization: Bearer <key>` header.
+
+### Market pulse and the research workspace
+
+On the home page, headlines and daily index candles share a row. On narrow screens, switch between Market news and Market pulse above the feed. Headlines include publisher excerpts when available. The Chinese interface requests the China news feed. Other languages show SPY headlines. Each index has its own trading date. If any session lacks a valid open, high or low, the chart shows closing prices as a line. Select a chart to draft a question or select an index name to open its chart in the workspace.
+
+The home timeline shows the three most recent results by publication time. Open Market news below Research projects in the sidebar, or press Cmd+K or Ctrl+K and search for news. Select Market news on the home page for the full feed or a headline to read its publisher excerpt and open the original. Each refresh requests up to 20 results from Eastmoney (财经 search, newest first) or Yahoo (SPY), removes duplicate URLs and sorts the results by publication time. This is a provider search, not a complete news archive. A selected story stays open when new results arrive. Open Market details using the globe icon to rotate the map, check market hours, look up company news or inspect SEC filing dates.
+
+In Web and Desktop, select the speaker beside Market news to hear the latest three headlines and then new arrivals. Read aloud on a story plays just that item and replaces any ongoing broadcast. The player stays available across pages. Use Settings → Market pulse to start or stop the broadcast, change speed, include summaries or stop playback on navigation. Speech starts only on request and stops on reload. The microphone pauses playback during recording. The app uses a local system voice for Chinese or English, depending on the feed. If no matching local voice is available, install one on the device or try another browser. Hidden tabs pick up new headlines when they become visible again.
+
+Public index snapshots can be reused for 30 seconds. Refresh bypasses that cache. Home index prices refresh every minute by default. Switch Auto off under Market pulse in Settings to stop periodic price requests. The choice is saved in this browser. Workspace chart refresh remains opt-in. Active news feeds and market clocks refresh once a minute. Timers skip hidden tabs and offline periods. Historical chat charts and selected prices stay fixed.
+
+Switch between Chat and Research workspace above the conversation. Drag the divider or use Panel width. Drag a panel by its handle to reorder it or dock it beside another panel. The browser saves layout preferences. Returning to a conversation restores its symbol, chart range and evidence from memory for up to 20 conversations while the chat page stays mounted. Reloading clears those observations.
+
+For supported daily close comparison tables, the agent checks the reported percentages against the current turn's market data summaries. A discrepancy adds a dated, sourced calculation below the original answer. Unverified session coverage is labelled. This check does not validate free-form claims or predictions.
+
+### Voice input in chat and the research workspace
+
+Install the optional model in the API server environment and download its weights once as the server user.
+
+```bash
+python -m pip install ".[voice]"
+python -c "from faster_whisper.utils import download_model; download_model('small')"
+```
+
+Restart the server. In the main chat, click the microphone to dictate up to ten seconds. Click Stop recording to finish early or Cancel to discard the recording. The transcript is appended to the current draft for review. Existing attachments stay in place. Changing conversations discards pending dictation.
+
+For a chart, open Research workspace → Voice chart on localhost or HTTPS and allow microphone access. Say a name or ticker in the interface language. Stop recording or wait ten seconds. Check the editable search term, choose Search, then select a listing to load its chart.
+
+The browser sends mono 16 kHz signed 16-bit little-endian PCM to `POST /api/market/transcribe?language=en`. **Audio goes to your configured API server**, which may run on another machine. The server uses cached Whisper small on CPU, accepts one recording at a time and does not save the recording. The first request loads the model. Only the search step sends the edited term to the configured symbol resolver via `POST /api/market/symbols`. A recording never submits a chat message or order. Typed chart codes work without the voice extra.
 
 ### Migrating Swarm API clients to Desk
 

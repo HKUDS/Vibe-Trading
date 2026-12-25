@@ -130,6 +130,7 @@ class TestExecuteSuccess:
         http.assert_called_once()
         _, kwargs = http.call_args
         assert kwargs["host_key"] == "eastmoney"
+        assert json.loads(kwargs["params"]["param"])["param"]["cmsArticleWebOld"]["sort"] == "default"
 
         assert out["ok"] is True
         assert out["market"] == "a_share"
@@ -145,8 +146,11 @@ class TestExecuteSuccess:
         tool = StockNewsTool()
         with patch.object(
             eastmoney_client, "throttled_get_json", return_value=_em_news_payload()
-        ):
+        ) as http:
             out = json.loads(tool.execute(scope="global"))
+
+        params = http.call_args.kwargs["params"]
+        assert json.loads(params["param"])["param"]["cmsArticleWebOld"]["sort"] == "time"
 
         assert out["ok"] is True
         assert out["market"] == "global"

@@ -1,3 +1,5 @@
+import { deskPage } from "@/components/desk/ui";
+import { formatMetricVal } from "@/lib/formatters";
 import { ResearchRecords } from "@/components/projects/ResearchRecords";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
@@ -85,8 +87,8 @@ function ProjectList() {
   }
 
   return (
-    <div className="min-h-screen p-6 lg:p-8">
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
+    <div className="min-h-screen">
+      <div className={deskPage}>
         <section className="flex flex-wrap items-end justify-between gap-4 border-b pb-6">
           <div>
             <h1 className="flex items-center gap-3 text-2xl font-semibold tracking-tight"><FolderKanban className="h-6 w-6 text-primary" aria-hidden />{t("projects.title")}</h1>
@@ -154,6 +156,7 @@ function ProjectList() {
                     ))}
                     {project.updated_at && <div className="flex gap-1"><dt>{t("projects.updated")}</dt><dd>{new Date(project.updated_at).toLocaleString(i18n.language)}</dd></div>}
                   </dl>
+                  {project.latest_run && <LatestRun run={project.latest_run} />}
                 </div>
                 {project.status === "active" ? (
                   <button type="button" className={button} disabled={busyId === project.project_id}
@@ -251,8 +254,8 @@ function ProjectDetailView({ projectId }: { projectId: string }) {
   );
   const standaloneFiling = !detail && !ideaId && noteId?.includes("@");
   return (
-    <div className="min-h-screen p-6 lg:p-8">
-      <div className="mx-auto flex w-full max-w-7xl flex-col gap-6">
+    <div className="min-h-screen">
+      <div className={deskPage}>
         <Link to="/projects" className="inline-flex w-fit items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
           <ArrowLeft className="h-4 w-4 rtl:rotate-180" aria-hidden />{t("projects.back")}
         </Link>
@@ -524,4 +527,20 @@ function NoteForm({ projectId, ideas, onDone }: {
       </button>
     </form>
   );
+}
+
+function LatestRun({ run }: { run: NonNullable<ProjectSummary["latest_run"]> }) {
+  const { t } = useTranslation();
+  return <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums">
+    <div className="flex gap-1"><dt className="text-muted-foreground">{t("projects.latestRun")}</dt>
+      <dd className="break-all"><bdi>{run.run_id}</bdi> {run.codes?.join(" · ")}</dd></div>
+    {([["total_return", "totalReturn"], ["annual_return", "annualizedReturn"],
+      ["sharpe", "sharpeRatio"], ["max_drawdown", "maxDrawdown"]] as const).map(([key, label]) => {
+      const value = run[key];
+      return value != null && Number.isFinite(value) && <div key={key} className="flex gap-1">
+        <dt className="text-muted-foreground">{t(`compare.${label}`)}</dt>
+        <dd dir="ltr">{formatMetricVal(key, value)}</dd>
+      </div>;
+    })}
+  </dl>;
 }

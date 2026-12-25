@@ -115,7 +115,7 @@ class ScheduledResearchJobStore:
             # Delivery metadata has the same private permissions as the old JSON file.
             self.path.touch(mode=0o600, exist_ok=True)
         with closing(sqlite3.connect(self.path)) as db, db:
-            if not db.execute("PRAGMA user_version").fetchone()[0]:
+            if db.execute("PRAGMA user_version").fetchone()[0] < 2:
                 db.execute("BEGIN IMMEDIATE")
                 if not db.execute("PRAGMA user_version").fetchone()[0]:
                     db.execute("CREATE TABLE jobs(id TEXT PRIMARY KEY, row TEXT NOT NULL)")
@@ -142,9 +142,30 @@ class ScheduledResearchJobStore:
                                     "and destination before sending the briefing manually."
                                 )
                         self._put(db, job)
-                    db.execute("PRAGMA user_version=1")
+                db.execute("CREATE TABLE IF NOT EXISTS research_pause (id INTEGER PRIMARY KEY)")
+                db.execute("PRAGMA user_version=2")
                 db.commit()
             yield db
+
+    @property
+    def research_paused(self) -> bool:
+        """Return whether new user research dispatches are suspended."""
+        if not self._has_store():
+            return False
+        with self._connection() as db:
+            return db.execute("SELECT 1 FROM research_pause").fetchone() is not None
+
+    def set_research_paused(self, paused: bool) -> None:
+        """Persist dispatch policy without changing individual jobs.
+
+        Args:
+            paused: Block new user research, leaving deliveries and internal jobs active.
+        """
+        with self._connection() as db:
+            if paused:
+                db.execute("INSERT OR IGNORE INTO research_pause VALUES (1)")
+            else:
+                db.execute("DELETE FROM research_pause")
 
     @staticmethod
     def _decode(raw: str) -> ScheduledResearchJob:
@@ -165,16 +186,17 @@ class ScheduledResearchJobStore:
         job._stored_row = raw
         return job
 
-    def update_current(self, job: ScheduledResearchJob, *, validate: bool = True, notification=None) -> bool:
+    def update_current(self, job: ScheduledResearchJob, *, validate: bool = True, notification=None, dispatch: bool = False) -> bool:
         """Update a loaded job only if another writer has not changed it.
 
         Args:
             job: Mutable snapshot returned by get or load.
             validate: Validate authored schedules. Lifecycle writes skip this.
             notification: Optional event committed with the winning row.
+            dispatch: Require research to remain unpaused in this same write.
 
         Returns:
-            False if the SQLite row was edited, replaced or deleted since the read.
+            False if the row changed or dispatch was paused.
         """
         if validate:
             validate_schedule(job.schedule)
@@ -182,7 +204,8 @@ class ScheduledResearchJobStore:
         raw = _encode(job, updating=True)
         with self._connection() as db:
             changed = db.execute(
-                "UPDATE jobs SET row=? WHERE id=? AND row=?",
+                "UPDATE jobs SET row=? WHERE id=? AND row=?"
+                + (" AND NOT EXISTS (SELECT 1 FROM research_pause)" if dispatch else ""),
                 (raw, job.id, getattr(job, "_stored_row", None)),
             ).rowcount
             if changed and notification:

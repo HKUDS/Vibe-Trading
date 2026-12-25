@@ -1,5 +1,7 @@
 {
   "desk": {
+    "outstanding": "Tamamlanmamış adımlar",
+    "attempts": "Adım denemeleri",
     "leadRequiredProgress": "Tamamlanan zorunlu adımlar",
     "leadTotalTokens": "Kaydedilen toplam belirteç",
     "leadTokenLimit": "Belirteç sınırı",
@@ -563,9 +565,11 @@
     "sessionsLoadFailed": "Konuşmalar yüklenemiyor.",
     "paperTrading": "Sanal işlem",
     "projects": "Araştırma projeleri",
+    "news": "Piyasa haberleri",
     "researchLab": "Araştırma laboratuvarı"
   },
   "projects": {
+    "latestRun": "Son çalıştırma",
     "linkEvidence": "Projeye bağla",
     "unverified": "Doğrulanmadı",
     "shareWeightsError": "Ayrıntılarla kaydedilemedi. Etkin kuralı ve hesap seçimini kontrol edin veya işareti kaldırıp tekrar deneyin.",
@@ -1035,6 +1039,7 @@
     "error": "Girdiyi veya bağlantıyı denetleyin."
   },
   "automation": {
+    "empty": "Henüz yatırım takibi yok.",
     "title": "Otomasyonlar",
     "tracking": "Yatırım takibi",
     "on": "Otomatik",
@@ -1062,6 +1067,14 @@
     "hint": "Araştırma için sunucu çalışmalıdır ve model ücreti oluşabilir."
   },
   "scheduled": {
+    "pauseHint": "Devam eden araştırmalar ve gönderimler sürecek.",
+    "schedulerPaused": "Duraklatıldı. Geciken görevler devam ettiğinizde başlayabilir.",
+    "resumeResearch": "Araştırmaları sürdür",
+    "pauseResearch": "Araştırmaları duraklat",
+    "schedulerStopped": "Zamanlayıcı etkin ancak durmuş",
+    "schedulerRunning": "Zamanlanmış araştırma hizmeti çalışıyor",
+    "schedulerUnknown": "Zamanlayıcı durumu alınamadı",
+    "schedulerOff": "Zamanlayıcı kapalı · Kayıtlı görevler çalışmayacak",
     "title": "Otomasyonlar",
     "subtitle": "Yerel saate göre yinelenen araştırmalar; yaz saati değişimlerinde de zamanlama korunur.",
     "promptLabel": "Araştırma talimatı",
@@ -1185,6 +1198,11 @@
     "projectSummary": "Proje:"
   },
   "reports": {
+    "noMatchingRecords": "Bu görünümde eşleşen kayıt yok.",
+    "dataPeriod": "Veri dönemi: {{period}}",
+    "evaluation": "Değerlendirme dönemi {{period}}",
+    "observedPeriod": "Değerlendirilen veriler: {{period}}",
+    "preview": "Önizleme",
     "clearFilters": "Filtreleri temizle",
     "invalidDates": "Bitiş tarihi başlangıç tarihinden önce olamaz.",
     "review": "Arşivlenen değerlendirme",
@@ -1356,6 +1374,8 @@
     }
   },
   "settings": {
+    "noMatches": "Eşleşen ayar bulunamadı",
+    "findSetting": "Ayar ara",
     "title": "Ayarlar",
     "authRequired": "Kimlik doğrulaması gerekli",
     "authDesc": "Ayarları açmak için API doğrulama anahtarını girin.",
@@ -2207,6 +2227,8 @@
     "uploadFileFailed": "Dosya yüklenemedi. Tekrar deneyin veya başka bir dosya seçin."
   },
   "runDetail": {
+    "endOfTest": "Geri test sonu",
+    "signal": "Sinyal",
     "title": "Çalışma ayrıntıları",
     "runNotFound": "Çalışma bulunamadı",
     "runNotFoundDesc": "Çalışma dizini kaldırılmış veya tarayıcınızın API erişimi ayarlanmamış olabilir. Uzaktan erişiyorsanız ayarlardaki API doğrulama anahtarını kontrol edin.",
@@ -2441,6 +2463,11 @@
     }
   },
   "compare": {
+    "partialResults": "Bir tarafta ölçümler veya öz sermaye eğrisi eksik. Yalnızca mevcut sonuçlar gösteriliyor.",
+    "noResults": "Karşılaştırma verisi yok. Başka bir geriye dönük test seçin.",
+    "fullPeriod": "Tüm dönem",
+    "periodChange": "Dönem değişimi",
+    "noOverlap": "Dönem getirisini hesaplamak için yeterli ortak gözlem yok.",
     "title": "Strateji karşılaştırması",
     "baseline": "Temel strateji",
     "compare": "Karşılaştır",
@@ -2472,6 +2499,7 @@
     "swapRuns": "Yer değiştir"
   },
   "correlation": {
+    "linkLegend": "Kalın çizgiler daha yüksek mutlak korelasyonu gösterir. Kesikli çizgi negatif korelasyonu, tire ise tahmin olmadığını belirtir.",
     "title": "Korelasyon Matrisi",
     "assetCodes": "Varlık kodları",
     "assetCodesHint": "Virgülle ayrılmış semboller; örn. 000001.SZ,600519.SH,000858.SZ",
@@ -2491,6 +2519,12 @@
     "regimeExitThreshold": "çıkış"
   },
   "options": {
+    "timePayoff": "Zamana göre kâr ve zarar",
+    "timeBasis": "Giriş primleri ve örtük oynaklık sabittir. Tahminleri karşılaştırmak için bir nokta seçin veya kaydırıcıları kullanın.",
+    "daySlice": "Vadeye kalan güne göre kâr/zarar",
+    "spotSlice": "Fiyata göre kâr/zarar",
+    "reset": "Görünümü sıfırla",
+    "viewAngle": "Görüş açısı",
     "title": "Opsiyon Laboratuvarı",
     "subtitle": "Strateji oluşturucu, vade sonu kâr/zararı, spot × zımni oynaklık senaryoları, portföy Yunanları ve canlı ABD opsiyon zinciri.",
     "disclaimer": "Yalnızca araştırma içindir. Teorik fiyatlar ve senaryo sonuçları model tahminleridir, yatırım tavsiyesi değildir.",
@@ -2573,7 +2607,7 @@
     },
     "scenario": {
       "title": "Spot × zımni oynaklık senaryo matrisi",
-      "spotAxis": "Vade sonu spot fiyatı",
+      "spotAxis": "Senaryo spot fiyatı",
       "ivAxis": "Zımni oynaklık",
       "pnl": "Kâr/zarar",
       "noData": "Senaryo tablosu döndürülmedi."
@@ -2634,6 +2668,7 @@
       "tolerance": "Tolerans"
     },
     "chain": {
+      "crossed": "Alış fiyatı satıştan yüksek",
       "title": "ABD opsiyon zinciri",
       "ticker": "Sembol",
       "expiration": "Vade sonu",
@@ -2783,7 +2818,7 @@
       "fundamental": "Tarihsel bilgiye uygun temel veriler"
     },
     "zooCardDesc": {
-      "qlib158": "Microsoft Qlib’in momentum, oynaklık, hacim ve hareketli istatistik sinyallerini kapsayan 158 özellikli tam kütüphanesi.",
+      "qlib158": "Microsoft Qlib momentum, oynaklık, işlem hacmi ve hareketli istatistik faktörleri.",
       "alpha101": "Kakushadze’nin (2015) 101 formül tabanlı alfası; kısa vadeli kesitsel sinyaller.",
       "gtja191": "Guotai Junan Securities’in Çin A hisseleri piyasalarına uyarlanmış 191 teknik ve mikro yapı alfası.",
       "academic": "Akademik literatürden seçilmiş uzun vadeli anomaliler: değer, momentum, kalite, düşük oynaklık vb.",
@@ -2999,7 +3034,79 @@
     "pineScript": "Pine Script",
     "shadowReport": "Gölge raporu"
   },
+  "studio": {
+    "details": "Piyasa ayrıntıları",
+    "chat": "Sohbet",
+    "auto": "Otomatik · 60 sn",
+    "sectors": "ABD sektör ETF’leri",
+    "breadth": "Ortak kapanışlara göre sayım. σ yıllıklandırılmış 20 log getiri oynaklığıdır (252 seans).",
+    "funds": {
+      "0": "Teknoloji",
+      "1": "Finans",
+      "2": "Sağlık",
+      "3": "Döngüsel tüketim",
+      "4": "İletişim",
+      "5": "Sanayi",
+      "6": "Temel tüketim",
+      "7": "Enerji",
+      "8": "Kamu hizmetleri",
+      "9": "Gayrimenkul",
+      "10": "Malzeme"
+    },
+    "sectorCoverage": "{{total}} ETF içinden {{shown}} tanesi",
+    "sectorDirection": "{{up}} yükseldi · {{down}} düştü · {{flat}} değişmedi",
+    "scenarios": "Varsayımsal değerleme",
+    "assumptions": "Pozitif EPS ve F/K girin. Matris her ikisini ±%20 değiştirip fiyatları seçilen kapanışla karşılaştırır.",
+    "cases": "İki görüşü kaynaklar, karşı kanıtlar ve sonucu değiştirecek koşullarla sun.",
+    "verify": "Başlığı asıl kaynaklardan doğrula, ilgisini değerlendir ve fiyatlarla karşılaştır. Alıntıyı sadece veri olarak kullan."
+  },
   "home": {
+    "dictate": "Sesli giriş · 10 sn · Bu sunucuda yazıya dökülür",
+    "listening": "Kaydediliyor…",
+    "dictationFailed": "Mikrofon iznini ve sunucudaki Whisper small modelini kontrol edin veya yazmaya devam edin.",
+    "voiceChart": "Sesle grafik",
+    "voiceHint": "Adı veya kodu 10 saniye içinde söyleyin. Bu sunucudaki Whisper yazıya döker.",
+    "stopVoice": "Kaydı durdur",
+    "voiceFailed": "Mikrofon iznini ve sunucudaki Whisper small modelini kontrol edin veya kodu yazın.",
+    "noSymbol": "Eşleşme yok. Adı veya kodu değiştirin.",
+    "dragPanel": "Başka panelin yanına, üstüne veya altına sürükleyin",
+    "grid": "Düzeni değiştir",
+    "adjustedClose": "Bölünme ve temettü düzeltmeli",
+    "pinPrice": "Fiyatı sabitle",
+    "panelWidth": "Panel genişliği",
+    "periodPrompt": "Aşağıdaki dönemde {{symbol}} fiyat değişimlerini ve risklerini incele.",
+    "workspace": "Araştırma alanı",
+    "researchSymbol": "{{symbol}} için son fiyat hareketlerini kaynaklarıyla açıkla.",
+    "filingsFailed": "Bildirimler yüklenemedi. Tekrar deneyin.",
+    "newsFailed": "Güncellenemedi. Yeniden deneyin veya sembolü değiştirin.",
+    "noFilings": "Seçilen dönemde eşleşen rapor yok.",
+    "broadcast": "Haberleri dinle",
+    "readStory": "Sesli oku",
+    "speed": "Hız",
+    "includeSummary": "Özetleri de oku",
+    "keepPlaying": "Sayfa değiştirirken devam et",
+    "waitNews": "Yeni haberler bekleniyor",
+    "noLocalVoice": "Yerel ses kullanılamıyor. Bu dil için sistem sesi yükleyin veya başka bir tarayıcı deneyin.",
+    "readOriginal": "Haberi kaynağında oku",
+    "noNews": "Haber bulunamadı.",
+    "filings": "SEC bildirim tarihleri",
+    "weekdays": "Hafta içi saatleri, tatiller hesaba katılmaz",
+    "break": "Öğle arası",
+    "post": "Seans sonrası",
+    "pre": "Seans öncesi",
+    "closed": "Kapalı",
+    "open": "Açık",
+    "crypto": "Kripto",
+    "us_equity": "ABD hisseleri",
+    "hk_equity": "Hong Kong hisseleri",
+    "a_share": "Çin A hisseleri",
+    "marketHours": "Piyasa saatleri",
+    "priceUnavailable": "Fiyat kaynağına ulaşılamıyor",
+    "noCloses": "Bu dönemde günlük kapanış yok",
+    "sp500": "S&P 500 Endeksi",
+    "hangSeng": "Hang Seng Endeksi",
+    "csi300": "CSI 300 Endeksi",
+    "marketPulse": "Piyasalara bakış",
     "title": "Yapay zekâ destekli nicel strateji araştırması",
     "subtitle": "İşlem stratejisini doğal dille açıklayın. Aracı kod üretir, geriye dönük test eder ve optimize eder; tümünü anlık izleyebilirsiniz.",
     "startResearch": "Araştırmayı başlat",
@@ -3026,9 +3133,13 @@
     "somethingWrong": "Bir hata oluştu. Devam etmek için sayfayı yeniden yükleyin."
   },
   "toolProgress": {
+    "candles": "Mum grafiği",
     "validate": "Yapılandırma denetleniyor",
+    "fetch": "Veri al",
+    "fallback": "Veri kaynağı değişimi",
     "simulate": "Motor çalışıyor",
     "finalize": "Sonuçlar toplanıyor",
+    "closes": "Kapanış fiyatları",
     "step": "Adım {{step}} · {{tool}}",
     "toolsRunning": "Aynı anda {{count}} iş yürütülüyor",
     "toolsCompleted": "{{count}} adım tamamlandı",
@@ -3228,6 +3339,8 @@
   },
   "portfolio": {
     "attribution": {
+      "sourceVersion": "Kaynak ve sürüm",
+      "recordLabel": "İşlem günlüğü {{index}}",
       "check": "Ekstreyi karşılaştır",
       "holdingsHint": "İsteğe bağlı pozisyon kontrolü. Her seans için farklı sembollerin sayısını, ardından her sembolü ve kapanıştaki adedini girin. Pozisyon yoksa 0 girin.",
       "addHoldings": "{{days}} seans için pozisyon satırları ekle",
@@ -3441,6 +3554,7 @@
       "retryRead": "Okumayı yeniden dene"
     },
     "holdings": {
+      "empty": "Gösterilecek pozisyon yok.",
       "title": "Varlıklar",
       "count": "{{count}} pozisyon",
       "search": "Aracı kurum, sembol veya piyasa ara",
@@ -3632,6 +3746,7 @@
       "settings": "Modelleri, veri kaynaklarını ve aracı kurum bağlantılarını yapılandırın.",
       "paperTrading": "Günlük işlemleri sanal fonlarla deneyin. Aracı kuruma emir gönderilmez.",
       "projects": "Hipotezleri, stratejileri, faktörleri ve notları arkalarındaki çalıştırmalarla birlikte tutun.",
+      "news": "Piyasa haberlerini en yeniden en eskiye gözden geçirin.",
       "researchLab": "Maliyetleri, sabitlenmiş örneklem dışı parametreleri, faktör tanımlarını ve kaydedilmiş kanıtları sınayın."
     },
     "instructions": {
@@ -3645,6 +3760,7 @@
       "settings": "Başlamak için bir model yapılandırın. Gerektikçe veri kaynakları veya aracı kurum bağlantıları ekleyin; kamuya açık piyasa araştırması için aracı kurum hesabı gerekmez.",
       "paperTrading": "Etkinse günlük mutabakat kapanıştan yaklaşık 30 dakika sonra yapılır. Yapay zekâ yalnızca sorunları inceler.",
       "projects": "Bir proje oluşturun ya da araştırma asistanının araştırmayı kaydederken başlatmasına izin verin. Fikir ve not eklemek, not revizyonlarını karşılaştırıp dışa aktarmak için bir projeyi açın. Sohbetin üstündeki çubuktan bir sohbete proje bağlayın.",
+      "news": "Özeti okumak için bir başlık seçin, ardından yazının tamamını yayıncının sitesinde açın.",
       "researchLab": "Maliyetleri, sabitlenmiş örneklem dışı parametreleri, faktör tanımlarını ve kaydedilmiş kanıtları sınayın."
     }
   },
@@ -3754,6 +3870,8 @@
     "stopToEdit": "Ayarları değiştirmeden önce çalıştırıcıyı durdurun."
   },
   "paper": {
+    "replaySpeed": "Oynatma hızı: {{speed}}×",
+    "replay": "Tekrar oynat",
     "snapshot": "Hesap anlık görüntüsü",
     "previewOnly": "Kaydetmeden simüle et",
     "matchInterval": "Eşleştirme aralığı",
@@ -4048,6 +4166,7 @@
     "invalidChoices": "Her seçenek için bir değer girin."
   },
   "history": {
+    "noJobs": "Henüz indirme yok. Önce yukarıda veri boyutunu tahmin edin.",
     "retrying": "Bağlantı kesildi · {{seconds}} saniye sonra otomatik yeniden deneme",
     "title": "Geçmiş veri depolama",
     "description": "Sınırlı boyutlu parçalar halinde indirin; sağlam tamamlanmış parçaları tekrar indirmeden devam edin.",
@@ -4289,6 +4408,9 @@
     "title": "Piyasalara bakış"
   },
   "turn": {
+    "jumpToPrompt": "Bir soruya git",
+    "findQuestion": "Soru ara",
+    "noQuestions": "Eşleşen soru yok",
     "followUp": "Bir takip sorusu sorun…",
     "backtestFollowUp": "Test hakkında soru sor…"
   },

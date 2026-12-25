@@ -658,3 +658,36 @@ def test_chain_optional_near_spot_count_passes_through(monkeypatch):
     assert response.status_code == 200
     assert seen == {"ticker": "AAPL", "near_spot_count": 2}
     assert _client().get("/options/chain", params={"ticker": "AAPL", "near_spot_count": 61}).status_code == 422
+
+
+def test_time_surface_freezes_entry_and_matches_payoff_and_greeks():
+    body = _long_call_body(spot_points=33, spot_min=50, spot_max=150, underlying_qty=1,
+                           commission_rate=.01, multiplier=100, alternatives=[
+                               {"label": "short", "legs": [{"option_type": "put", "qty": -1,
+                                                           "premium": 4, "strike": 100}]}])
+    client = _client()
+    surface = client.post("/options/time-surface", json=body).json()
+    report = client.post("/options/payoff", json=body).json()
+    assert surface["spots"] == report["expiry_curve"]["spot"]
+    assert surface["days"][0] == 30 and surface["days"][-1] == 0
+    base, short = surface["strategies"]
+    assert base["greeks"][0][16] == report["greeks"]
+    assert base["pnl"][-1] == pytest.approx(report["expiry_curve"]["pnl"], abs=1e-5)
+    assert short["pnl"][-1] == pytest.approx(report["alternatives"][0]["expiry_curve"]["pnl"], abs=1e-5)
+    assert base["pnl"][0][16] == pytest.approx(-report["summary"]["entry_commission"], abs=1e-5)
+    assert base["pnl"][-1][16] == pytest.approx(-report["summary"]["entry_cost"], abs=1e-5)
+    assert base["greeks"][-1][16]["delta"] == 150
+    assert short["pnl"][-1][16] == 396
+
+
+def test_time_surface_immediate_expiry_and_invalid_bounds():
+    client = _client()
+    assert client.post("/options/time-surface", json=_long_call_body(expiry_days=0)).json()["days"] == [0]
+    assert client.post("/options/time-surface", json=_long_call_body(spot_min=120, spot_max=80)).status_code == 400
+
+@pytest.mark.parametrize("invalid", [{"label": " HIGHER_premium "}, {"baseline_index": 3}])
+def test_time_surface_rejects_the_same_ambiguous_comparisons_as_payoff(invalid):
+    client = _client()
+    body = _strategy_compare_body(**invalid)
+    for route in ("payoff", "time-surface"):
+        assert client.post("/options/" + route, json=body).status_code == 400

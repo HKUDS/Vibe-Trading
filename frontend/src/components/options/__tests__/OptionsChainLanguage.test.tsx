@@ -55,3 +55,20 @@ it("ignores a late response after unmount instead of overwriting a new chain", a
   expect(screen.getByText(/MSFT/)).toBeInTheDocument();
   expect(JSON.parse(sessionStorage.getItem("vibe-analysis-v1:options-chain")!).data.ticker).toBe("MSFT");
 });
+
+it("keeps the expiry on refresh, resets it on ticker changes and translates without refetching", async () => {
+  const read = vi.mocked(api.getOptionsChain).mockResolvedValue(chain);
+  render(<OptionsChainTable />);
+  await screen.findByText(i18n.t("options.chain.noData"));
+  await act(async () => { await i18n.changeLanguage("zh-CN"); });
+  expect(screen.getByRole("option")).toHaveTextContent("2026年11月13日");
+  expect(read).toHaveBeenCalledOnce();
+  const load = screen.getByRole("button", { name: "加载" });
+  fireEvent.click(load);
+  await waitFor(() => expect(load).toBeEnabled());
+  expect(read).toHaveBeenLastCalledWith("AAPL", 1794528000);
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "msft" } });
+  expect(screen.getByRole("combobox")).toBeDisabled();
+  fireEvent.click(load);
+  await waitFor(() => expect(read).toHaveBeenLastCalledWith("MSFT", undefined));
+});

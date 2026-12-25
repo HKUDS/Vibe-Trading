@@ -9,7 +9,7 @@ import { toast } from "sonner";
 import { MAX_MESSAGE_CHARS, DESK_PROMPT_PREFIX } from "@/lib/chatPrompt";
 
 vi.mock("@/lib/api", () => ({
-  api: { uploadFile: vi.fn() },
+  api: { uploadFile: vi.fn(), transcribeVoice: vi.fn() },
 }));
 
 vi.mock("sonner", () => ({
@@ -447,4 +447,76 @@ it("swaps untouched examples and preserves edited draft text", () => {
   fireEvent.change(input, {target: {value: "My draft\n\nEdited"}});
   act(() => ref.current?.fill("Third", "example"));
   expect(input).toHaveValue("My draft\n\nEdited\n\nThird");
+});
+
+describe("chat dictation", () => {
+  const mic = () => screen.getByRole("button", { name: i18n.t("home.dictate") });
+  const ready = () => screen.findByRole("button", { name: i18n.t("home.stopVoice") });
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal("navigator", Object.create(navigator, { mediaDevices: { value: {
+      getUserMedia: async () => ({ getTracks: () => [] }),
+    } } }));
+    vi.stubGlobal("MediaRecorder", class {
+      state = "recording";
+      onstop?: () => void;
+      start() {}
+      stop() { this.onstop?.(); }
+    });
+    vi.stubGlobal("Blob", class { async arrayBuffer() { return new ArrayBuffer(0); } });
+    vi.stubGlobal("OfflineAudioContext", class {
+      async decodeAudioData() { return { getChannelData: () => new Float32Array(6400) }; }
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("appends to edits made during capture, preserves a strategy and never auto-sends", async () => {
+    vi.mocked(api.transcribeVoice).mockResolvedValueOnce({ text: "Compare them." });
+    const onSubmit = vi.fn();
+    render(<Composer {...baseProps} onSubmit={onSubmit} paperLabel="ABC" initialDraft={'Start · run_id="abc"'}/>);
+    fireEvent.click(mic());
+    const stop = await ready();
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "Updated" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.click(stop);
+    await waitFor(() => expect(input).toHaveValue("Updated\nCompare them."));
+    expect(onSubmit).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith('Updated\nCompare them. · run_id="abc"', []));
+  });
+
+  it("keeps uploaded files with the dictated draft until explicit submission", async () => {
+    vi.mocked(api.transcribeVoice).mockResolvedValueOnce({ text: "Review the trades." });
+    vi.mocked(api.uploadFile).mockResolvedValueOnce({ status: "ok", filename: "orders.csv", file_path: "uploads/orders.csv" });
+    const onSubmit = vi.fn();
+    const { container } = render(<Composer {...baseProps} onSubmit={onSubmit}/>);
+    fireEvent.drop(container.querySelector("form")!, {
+      dataTransfer: { files: [new File(["ticker"], "orders.csv")], types: ["Files"] },
+    });
+    await screen.findByText("orders.csv");
+    fireEvent.click(mic());
+    fireEvent.click(await ready());
+    await screen.findByDisplayValue("Review the trades.");
+    expect(onSubmit).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    expect(onSubmit).toHaveBeenCalledWith("Review the trades.", [{ filename: "orders.csv", filePath: "uploads/orders.csv" }]);
+  });
+
+  it("ignores a late transcript after a session change and discards cancelled audio", async () => {
+    let finish!: (result: { text: string }) => void;
+    vi.mocked(api.transcribeVoice).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const view = render(<Composer {...baseProps} sessionKey="first"/>);
+    fireEvent.click(mic());
+    fireEvent.click(await ready());
+    await waitFor(() => expect(api.transcribeVoice).toHaveBeenCalledOnce());
+    view.rerender(<Composer {...baseProps} sessionKey="second" initialDraft="Keep"/>);
+    expect(vi.mocked(api.transcribeVoice).mock.calls[0][2].aborted).toBe(true);
+    await act(async () => finish({ text: "stale" }));
+    fireEvent.click(mic());
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: i18n.t("layout.cancel") }));
+    expect(screen.getByRole("textbox")).toHaveValue("Keep");
+    expect(api.transcribeVoice).toHaveBeenCalledOnce();
+  });
 });

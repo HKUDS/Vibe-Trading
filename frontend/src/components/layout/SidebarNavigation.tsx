@@ -48,7 +48,7 @@ export function SidebarNavigation({ expanded, drawerOpen, onToggleColumn, onSear
     </Link>
   );
   const toggleLabel = t(expanded ? "layout.collapse" : "layout.expand");
-  const primary = NAVIGATION_ITEMS.filter(item => ["projects", "portfolio", "scheduled"].includes(item.id));
+  const primary = NAVIGATION_ITEMS.filter(item => ["projects", "news", "portfolio", "scheduled"].includes(item.id));
   const extra = NAVIGATION_ITEMS.filter(item => !primary.includes(item) && item.id !== "settings");
   const [showFeatures, setShowFeatures] = useState(false);
   const inFeatures = extra.some(item => isNavigationActive(item.to, railPath));
@@ -57,11 +57,9 @@ export function SidebarNavigation({ expanded, drawerOpen, onToggleColumn, onSear
     data-expanded={expanded} data-drawer={drawerOpen} onScrollCapture={()=>setHint(undefined)}>
     {hint && createPortal(<div aria-hidden className="rail-hint" style={{top:hint.y, [hint.rtl?"right":"left"]:hint.x}}>{hint.text}</div>,document.body)}
     <header>
-      {expanded && <>
-        <Link to="/" aria-label="Vibe-Trading" className="sidebar-brand flex items-center gap-2 text-sm font-semibold">
-          <BrandMark className="size-5" /><span className="sr-only">Vibe-Trading</span>
-        </Link>
-      </>}
+      {expanded && <Link to="/" aria-label="Vibe-Trading" className="sidebar-brand flex items-center gap-2 text-sm font-semibold">
+        <BrandMark className="size-5" />Vibe-Trading
+      </Link>}
       {drawerOpen ? <button type="button" aria-label={t("shell.close")} onClick={onClose} className="rail-control"><X /></button>
         : <button type="button" onClick={onToggleColumn} className="rail-control"
           aria-expanded={expanded} aria-controls={expanded ? "sidebar-sessions" : undefined}
@@ -71,7 +69,7 @@ export function SidebarNavigation({ expanded, drawerOpen, onToggleColumn, onSear
     </header>
     <div className="rail-actions">
       <Link to="/agent" className="rail-control new-chat-pill" title={t("layout.newChat")} aria-label={t("layout.newChat")}>
-        <SquarePen />{expanded && t("layout.newChat")}
+        <SquarePen />{expanded && <span className="rail-name">{t("layout.newChat")}</span>}
       </Link>
       <button type="button" onClick={onSearch} className="rail-control" aria-label={t("shell.palette")}
         title={t("shell.palette") + " (⌘K / Ctrl+K)"} aria-keyshortcuts="Meta+K Control+K"><Search /></button>
@@ -82,7 +80,7 @@ export function SidebarNavigation({ expanded, drawerOpen, onToggleColumn, onSear
       </div>
       {expanded && <button type="button" className="rail-group sidebar-browse" aria-controls="rail-features"
         aria-expanded={showFeatures} onClick={() => setShowFeatures(!showFeatures)}>
-        <Grid2X2 aria-hidden="true" size={16} />{t("navigation.menu")}
+        <Grid2X2 aria-hidden="true" />{t("navigation.menu")}
         <FoldMark className="ms-auto" />
       </button>}
       <div id="rail-features" className="rail-links sidebar-features" hidden={expanded && !showFeatures}>{extra.map(link)}</div>

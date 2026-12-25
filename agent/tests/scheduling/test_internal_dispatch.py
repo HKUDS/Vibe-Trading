@@ -162,8 +162,10 @@ def test_stuck_internal_run_does_not_block_tick_and_terminal_written_by_backgrou
     assert prompt_calls == ["b-other", "b-other"]  # tick 2 fired b-other again
 
 
-def test_async_internal_callable_is_awaited_directly(tmp_path: Path, clean_registry) -> None:
+@pytest.mark.parametrize("paused", [False, True])
+def test_async_internal_callable_is_awaited_directly(paused, tmp_path: Path, clean_registry) -> None:
     store = _store(tmp_path)
+    store.set_research_paused(paused)
     store.upsert(_internal_job("async-job", callable_name="test.async"))
     done = asyncio.Event()
     calls: list[str] = []

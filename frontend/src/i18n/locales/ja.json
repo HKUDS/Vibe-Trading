@@ -1,5 +1,7 @@
 {
   "desk": {
+    "outstanding": "未完了のステップ",
+    "attempts": "実行回数",
     "leadRequiredProgress": "必須ステップの完了状況",
     "leadTotalTokens": "記録済みの総トークン数",
     "leadTokenLimit": "トークン上限",
@@ -549,6 +551,7 @@
       "settings": "モデル、データソース、ブローカー接続を設定します。",
       "paperTrading": "仮想資金で日次取引を検証します。証券会社へ注文は送りません。",
       "projects": "仮説・戦略・ファクター・ノートを、その根拠となる実行結果と一緒に保管します。",
+      "news": "市場ニュースを新着順に表示します。",
       "researchLab": "取引コスト、固定パラメータによるサンプル外成績、ファクター定義と保存済み証拠を検証します。"
     },
     "instructions": {
@@ -562,6 +565,7 @@
       "settings": "まずモデルを設定します。必要に応じてデータソースやブローカー接続を追加します。公開市場のリサーチにはブローカー口座は不要です。",
       "paperTrading": "有効にすると毎日取引終了の約30分後に精算し、異常時のみAIが診断します。",
       "projects": "プロジェクトを作成するか、リサーチアシスタントが保存時に作成するのに任せます。プロジェクトを開くと、アイデアやノートの追加、ノートのリビジョン比較とエクスポートができます。会話の上のバーからチャットにプロジェクトを紐づけられます。",
+      "news": "見出しを選択して要約を読み、原文へのリンクから配信元の記事を開けます。",
       "researchLab": "取引コスト、固定パラメータによるサンプル外成績、ファクター定義と保存済み証拠を検証します。"
     }
   },
@@ -595,9 +599,11 @@
     "sessionsLoadFailed": "会話を読み込めません。",
     "paperTrading": "模擬取引",
     "projects": "リサーチプロジェクト",
+    "news": "市場ニュース",
     "researchLab": "リサーチラボ"
   },
   "projects": {
+    "latestRun": "最新の実行",
     "linkEvidence": "プロジェクトに追加",
     "unverified": "未検証",
     "shareWeightsError": "内訳を保存できません。ルールが有効か、口座選択が同じか確認するか、チェックを外して再試行してください。",
@@ -1067,6 +1073,7 @@
     "error": "入力または接続を確認してください。"
   },
   "automation": {
+    "empty": "投資の追跡記録はまだありません。",
     "title": "自動化",
     "tracking": "投資追跡",
     "on": "自動更新中",
@@ -1094,6 +1101,14 @@
     "hint": "調査にはサーバーの稼働が必要で、モデル使用料が発生する場合があります。"
   },
   "scheduled": {
+    "pauseHint": "進行中の調査と配信は続行されます。",
+    "schedulerPaused": "一時停止中。再開時に期限を過ぎたタスクが始まる場合があります。",
+    "resumeResearch": "定期調査を再開",
+    "pauseResearch": "定期調査を一時停止",
+    "schedulerStopped": "スケジューラは有効ですが停止中です",
+    "schedulerRunning": "定期調査サービスは稼働中です",
+    "schedulerUnknown": "スケジューラの状態を取得できません",
+    "schedulerOff": "スケジューラは無効です。保存したジョブは実行されません",
     "title": "自動化",
     "subtitle": "ローカルの壁時計どおりに定期実行——夏時間の切り替え後もリズムは変わりません。",
     "promptLabel": "リサーチプロンプト",
@@ -1217,6 +1232,11 @@
     "projectSummary": "プロジェクト："
   },
   "reports": {
+    "noMatchingRecords": "表示中の一覧に該当する記録はありません。",
+    "dataPeriod": "データ期間：{{period}}",
+    "evaluation": "評価期間 {{period}}",
+    "observedPeriod": "評価対象データ：{{period}}",
+    "preview": "プレビュー",
     "clearFilters": "絞り込みを解除",
     "invalidDates": "終了日は開始日以降にしてください。",
     "review": "保存時のレビュー",
@@ -1388,6 +1408,8 @@
     }
   },
   "settings": {
+    "noMatches": "一致する設定がありません",
+    "findSetting": "設定を検索",
     "title": "設定",
     "authRequired": "認証が必要です",
     "authDesc": "設定のロックを解除するには API 認証キーを入力してください。",
@@ -2239,6 +2261,8 @@
     "uploadFileFailed": "アップロードできませんでした。再試行するか別のファイルを選択してください。"
   },
   "runDetail": {
+    "endOfTest": "バックテスト終了",
+    "signal": "シグナル",
     "title": "実行詳細",
     "runNotFound": "実行が見つかりません",
     "runNotFoundDesc": "実行ディレクトリが削除されたか、ブラウザに API アクセスが設定されていない可能性があります。リモートでアクセスする場合は、設定で API 認証キーが設定されているか確認してください。",
@@ -2473,6 +2497,11 @@
     "attrNoData": "この実行にはアトリビューションデータがありません。"
   },
   "compare": {
+    "partialResults": "一方の指標または資産曲線がないため、利用可能な結果のみ表示します。",
+    "noResults": "比較データがありません。別のバックテストを選択してください。",
+    "fullPeriod": "全期間",
+    "periodChange": "期間騰落率",
+    "noOverlap": "共通の観測点が不足しているため期間リターンを計算できません。",
     "title": "戦略比較",
     "baseline": "ベースライン",
     "compare": "比較",
@@ -2504,6 +2533,7 @@
     "swapRuns": "入れ替え"
   },
   "correlation": {
+    "linkLegend": "太線ほど相関の絶対値が大きく、破線は負の相関、横棒は推定不可を示します。",
     "title": "相関行列",
     "assetCodes": "アセットコード",
     "assetCodesHint": "カンマ区切りのティッカーシンボル（例: 000001.SZ,600519.SH,000858.SZ）",
@@ -2523,6 +2553,12 @@
     "regimeExitThreshold": "終了しきい値"
   },
   "options": {
+    "timePayoff": "価格と時間の損益曲面",
+    "timeBasis": "当初のプレミアムと IV を固定。曲面の点かスライダーで理論損益を比較できます。",
+    "daySlice": "満期までの日数別の損益",
+    "spotSlice": "価格別の損益",
+    "reset": "表示をリセット",
+    "viewAngle": "視点の角度",
     "title": "オプションラボ",
     "subtitle": "ストラテジービルダー、満期ペイオフ、原資産価格×IVシナリオ、ポートフォリオ・グリークス、米国オプションチェーン。",
     "disclaimer": "研究目的のみ。理論価格とシナリオ結果はモデルによる推定値であり、投資助言ではありません。",
@@ -2605,7 +2641,7 @@
     },
     "scenario": {
       "title": "原資産価格 × IV シナリオマトリクス",
-      "spotAxis": "満期時の原資産価格",
+      "spotAxis": "シナリオ原資産価格",
       "ivAxis": "想定ボラティリティ",
       "pnl": "損益",
       "noData": "シナリオグリッドは返されませんでした。"
@@ -2666,6 +2702,7 @@
       "tolerance": "許容誤差"
     },
     "chain": {
+      "crossed": "買値が売値を上回っています",
       "title": "米国オプションチェーン",
       "ticker": "ティッカー",
       "expiration": "満期日",
@@ -2815,7 +2852,7 @@
       "fundamental": "ファンダメンタル（PIT セーフ）"
     },
     "zooCardDesc": {
-      "qlib158": "Microsoft Qlib の全 158 特徴ライブラリ。モメンタム、ボラティリティ、出来高、ローリング統計シグナルをカバー。",
+      "qlib158": "Microsoft Qlib のモメンタム、ボラティリティ、出来高、ローリング統計の因子。",
       "alpha101": "Kakushadze (2015) の 101 個の定式 alpha シグナル。短期ホライゾンのクロスセクションシグナル。",
       "gtja191": "国泰君安証券の 191 個の Alpha。中国 A 株市場向けにチューニングされたテクニカルおよびマイクロストラクチャーシグナル。",
       "academic": "学術文献からの長期ホライズンアノマリーのキュレーション (バリュー、モメンタム、クオリティ、低ボラティリティなど)。",
@@ -3031,7 +3068,79 @@
     "pineScript": "Pine Script",
     "shadowReport": "シャドウレポート"
   },
+  "studio": {
+    "details": "市場の詳細",
+    "chat": "チャット",
+    "auto": "自動更新 · 60秒",
+    "sectors": "米国セクターETF",
+    "breadth": "同一期間の騰落数。σ は対数収益率20本の年率換算ボラティリティ（252営業日）。",
+    "funds": {
+      "0": "情報技術",
+      "1": "金融",
+      "2": "ヘルスケア",
+      "3": "一般消費財",
+      "4": "通信",
+      "5": "資本財",
+      "6": "生活必需品",
+      "7": "エネルギー",
+      "8": "公益",
+      "9": "不動産",
+      "10": "素材"
+    },
+    "sectorCoverage": "ETF {{total}} 件中 {{shown}} 件",
+    "sectorDirection": "上昇 {{up}} · 下落 {{down}} · 横ばい {{flat}}",
+    "scenarios": "仮定に基づく評価",
+    "assumptions": "正の EPS と PER を入力。両方を ±20% 変化させ、選択期間の終値と比較します。",
+    "cases": "強気・弱気の根拠、出典、反証、結論が変わる条件を示す。",
+    "verify": "見出しを一次情報で確認し、関連性と値動きを比較してください。引用は資料としてのみ扱ってください。"
+  },
   "home": {
+    "dictate": "音声入力 · 10秒 · このサーバーで文字起こし",
+    "listening": "録音中…",
+    "dictationFailed": "マイクの権限とサーバーのWhisper smallを確認するか、入力を続けてください。",
+    "voiceChart": "音声でチャート表示",
+    "voiceHint": "銘柄名かコードを10秒以内で話してください。このサーバーのWhisperで文字起こしします。",
+    "stopVoice": "録音停止",
+    "voiceFailed": "マイクの権限とサーバーのWhisper smallを確認するか、コードを入力してください。",
+    "noSymbol": "銘柄名かコードを修正してください。",
+    "dragPanel": "別のパネルの上下左右にドラッグ",
+    "grid": "レイアウト切替",
+    "adjustedClose": "株式分割・配当調整済み",
+    "pinPrice": "価格を固定",
+    "panelWidth": "パネル幅",
+    "periodPrompt": "以下の期間の {{symbol}} の価格変動とリスクを分析してください。",
+    "workspace": "リサーチ画面",
+    "researchSymbol": "{{symbol}} の最近の値動きとその要因を、出典を添えて説明してください。",
+    "filingsFailed": "開示資料を読み込めませんでした。再試行してください。",
+    "newsFailed": "更新できません。再試行するか銘柄を変更してください。",
+    "noFilings": "選択期間に該当する提出記録はありません。",
+    "broadcast": "ニュース読み上げ",
+    "readStory": "この記事を読み上げる",
+    "speed": "速度",
+    "includeSummary": "要約も読む",
+    "keepPlaying": "ページを移動しても再生を続ける",
+    "waitNews": "新着ニュースを待っています",
+    "noLocalVoice": "端末の音声を利用できません。対象言語の音声をインストールするか、別のブラウザをお試しください。",
+    "readOriginal": "原文を読む",
+    "noNews": "記事がありません。",
+    "filings": "SEC決算書提出日",
+    "weekdays": "平日の取引時間に基づく推定。祝日は未反映",
+    "break": "昼休み",
+    "post": "アフターマーケット",
+    "pre": "プレマーケット",
+    "closed": "休場",
+    "open": "取引中",
+    "crypto": "暗号資産",
+    "us_equity": "米国株",
+    "hk_equity": "香港株",
+    "a_share": "中国A株",
+    "marketHours": "市場の取引時間",
+    "priceUnavailable": "価格データを取得できません",
+    "noCloses": "期間内の終値がありません",
+    "sp500": "S&P 500",
+    "hangSeng": "香港ハンセン",
+    "csi300": "CSI 300",
+    "marketPulse": "市場概況",
     "title": "AI 駆動のクォント戦略リサーチ",
     "subtitle": "自然言語で取引戦略を記述してください。エージェントがコードを生成し、バックテストを実行し、最適化をリアルタイムで行います。",
     "startResearch": "リサーチを開始",
@@ -3064,9 +3173,13 @@
     "correlationUndefined": "未定義（期間内の価格変動なし）"
   },
   "toolProgress": {
+    "candles": "ローソク足",
     "validate": "設定を検証中",
+    "fetch": "データ取得",
+    "fallback": "データソースの切り替え",
     "simulate": "エンジンを実行中",
     "finalize": "結果を集計中",
+    "closes": "終値",
     "step": "ステップ {{step}} · {{tool}}",
     "toolsRunning": "{{count}} 件を同時に処理中",
     "toolsCompleted": "{{count}} ステップ完了",
@@ -3266,6 +3379,8 @@
   },
   "portfolio": {
     "attribution": {
+      "sourceVersion": "ソースとバージョン",
+      "recordLabel": "取引記録 {{index}}",
       "check": "明細書と照合",
       "holdingsHint": "保有残高の照合は任意です。各取引日の保有銘柄数に続けて各銘柄コードと大引け時の数量を入力します。保有なしは 0 です。",
       "addHoldings": "{{days}} 取引日分の保有残高行を追加",
@@ -3479,6 +3594,7 @@
       "retryRead": "再読み込み"
     },
     "holdings": {
+      "empty": "表示する保有銘柄がありません。",
       "title": "保有明細",
       "count": "{{count}} 件の保有",
       "search": "証券会社・銘柄・市場で検索",
@@ -3754,6 +3870,8 @@
     "stopToEdit": "変更する前にランナーを停止してください。"
   },
   "paper": {
+    "replaySpeed": "再生速度：{{speed}}倍",
+    "replay": "再生",
     "snapshot": "口座スナップショット",
     "previewOnly": "保存せず試算",
     "matchInterval": "約定間隔",
@@ -4048,6 +4166,7 @@
     "invalidChoices": "各候補に値を入力してください。"
   },
   "history": {
+    "noJobs": "ダウンロードはまだありません。まず上でデータ量を見積もってください。",
     "retrying": "接続が中断されました · {{seconds}}秒後に自動再試行",
     "title": "過去データの保存",
     "description": "サイズを制限して分割取得。再開時は正常な取得済みチャンクを再取得しません。",
@@ -4289,6 +4408,9 @@
     "title": "市場概況"
   },
   "turn": {
+    "jumpToPrompt": "質問に移動",
+    "findQuestion": "質問を検索",
+    "noQuestions": "該当する質問はありません",
     "followUp": "追加の質問を入力…",
     "backtestFollowUp": "この検証について質問…"
   },

@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { backtestStage, localizeToolName } from "@/lib/tools";
+import { LiveObservations } from "./LiveObservations";
 import { ToolProgressIndicator } from "@/components/chat/ToolProgressIndicator";
 import type { AgentActivity } from "@/stores/agent";
 
@@ -124,6 +125,13 @@ export const ActivityLine = memo(function ActivityLine({
   const stepsLabel = t("agent.activity.steps" as never, { count: stepCount });
   const verb = t(`agent.activity.verbs.${activity.verb}` as never);
   const newestStep = activity.steps[activity.steps.length - 1];
+  const prices = useMemo(() => {
+    if (!showSteps) return;
+    for (let i = activity.steps.length - 1; i >= 0; i--) {
+      const step = activity.steps[i];
+      if (step.tool === "get_market_data") return step.prices;
+    }
+  }, [activity.steps, showSteps]);
 
   const summary = useMemo(() => {
     if (activity.state === "stopped") {
@@ -204,6 +212,7 @@ export const ActivityLine = memo(function ActivityLine({
           : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}
       </button>
 
+      {prices && prices.length > 0 && <LiveObservations series={prices} />}
       <div id={detailsId} hidden={!expanded}>
         {/* Live reasoning whisper — DeepTutor-style sub-trace of the current
             thought; disappears once the attempt leaves its active states. */}

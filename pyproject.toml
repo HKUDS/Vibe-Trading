@@ -146,6 +146,7 @@ include = ["src*", "backtest*", "cli*", "evals.harness", "vibe_trading*"]
 "src.factors" = ["*.json", "zoo/**/*.yaml", "zoo/**/*.md", "zoo/**/NOTICE"]
 
 [project.optional-dependencies]
+voice = ["faster-whisper>=1.1,<2", "opencc-python-reimplemented>=0.1.7"]
 execution = ["nautilus-trader==1.231.0; python_version >= '3.12'"]
 shoonya = [
     "NorenRestApiPy==0.0.22",

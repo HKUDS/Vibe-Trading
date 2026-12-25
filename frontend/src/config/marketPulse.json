@@ -1,0 +1,5 @@
+{
+  "000300.SH": { "label": "home.csi300", "venue": "a_share" },
+  "^HSI": { "label": "home.hangSeng", "venue": "hk_equity" },
+  "^GSPC": { "label": "home.sp500", "venue": "us_equity" }
+}

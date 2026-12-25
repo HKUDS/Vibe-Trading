@@ -7,17 +7,13 @@
 .app-shell .desktop-sidebar[data-drawer=true] { width:100%; }
 .app-shell .desktop-sidebar[data-expanded=false] { width:3.625rem; }
 .app-shell .desktop-sidebar > header { height:3.5rem; padding-inline:.875rem; }
-.app-shell .desktop-sidebar > header .sidebar-brand { order:2; margin-inline-start:auto; }
-.app-shell .desktop-sidebar > header button { order:1; margin:0; }
-.app-shell .desktop-sidebar .rail-actions { margin-bottom:0; gap:.125rem; padding-inline:.75rem; }
+.app-shell .desktop-sidebar > header .sidebar-brand { padding-inline-start:.5rem; white-space:nowrap; }
+.app-shell .desktop-sidebar .rail-actions { margin-bottom:0; gap:.125rem; }
 .app-shell .desktop-sidebar .rail-actions .new-chat-pill {
-  justify-content:flex-start;
   background:transparent;
   color:hsl(var(--foreground));
   border:0;
   box-shadow:none;
-  padding-inline:.625rem;
-  font-size:.875rem;
   font-weight:450;
   min-height:2.5rem;
 }

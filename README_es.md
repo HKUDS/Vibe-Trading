@@ -23,7 +23,7 @@
 
 <p align="center">
   <a href="https://www.star-history.com/HKUDS/Vibe-Trading"><img src="https://api.star-history.com/badge?repo=HKUDS/Vibe-Trading&amp;type=trending" height="55" alt="Star History: GitHub Trending"/></a>
-  <a href="https://trendshift.io/repositories/25527"><img src="https://trendshift.io/api/badge/trendshift/repositories/25527/daily" height="55" alt="Trendshift: daily ranking"/></a>
+  <a href="https://trendshift.io/repositories/25527"><img src="https://trendshift.io/api/badge/repositories/25527" width="250" height="55" alt="HKUDS/Vibe-Trading | GitHub Trending via Trendshift"/></a>
   <a href="https://www.star-history.com/HKUDS/Vibe-Trading"><img src="https://api.star-history.com/badge?repo=HKUDS/Vibe-Trading" height="55" alt="Star History: global star ranking"/></a>
 </p>
 
@@ -74,6 +74,26 @@
 </p>
 
 ## 📰 Noticias
+- **2026-12-25** 🔎 **Pregunta por un precio desde el gráfico.** Abre el **Espacio de análisis** desde el chat, elige una posición y marca un cierre diario o un intervalo para preparar una pregunta. Arrastra los paneles para verlos en paralelo y ajusta el ancho del espacio. Si vuelves al chat antes de recargar la página, recuperarás la selección y las evidencias.
+  - **Mercados y noticias.** La portada muestra las velas diarias de los índices junto a los tres titulares más recientes. El globo abre los horarios de negociación, las noticias por empresa y los documentos presentados ante la SEC. En **Noticias de mercado** puedes leer el resumen y abrir la fuente original.
+  - **Voz.** En la web y en la aplicación de escritorio, activa **Escuchar noticias** en Ajustes → Pulso del mercado. La voz del sistema lee los tres últimos titulares y los que van llegando. La lectura está desactivada por defecto. Con [Whisper en el servidor de la API](guides/cli-and-api.md#voice-input-in-chat-and-the-research-workspace) también puedes dictar borradores o buscar gráficos por voz.
+  - **Análisis y opciones.** Compara ETF sectoriales en fechas comunes, prueba distintos beneficios por acción y múltiplos PER, y reúne argumentos a favor y en contra de una tesis. Compara calls y puts por precio de ejercicio, gira la superficie de volatilidad implícita y observa cómo varía el resultado con el precio y el tiempo.
+  - **Resultados y tareas.** Consulta el último backtest vinculado a cada proyecto y el desglose de la rentabilidad por cuenta. Puedes pausar los nuevos análisis programados sin interrumpir las entregas ni las tareas del sistema.
+
+- **2026-12-24** 📊 **Compara estrategias y precios de cierre en fechas comunes.** Elige el período bajo la curva de capital para ver la rentabilidad de cada estrategia y la diferencia en puntos porcentuales. En el chat, cambia la fecha final para comparar cierres diarios verificados en su moneda original. Solo se usan fechas con datos de todas las series.
+  - **Investigación y opciones.** Explora los pares con mayor correlación positiva o negativa. Desk muestra el progreso de los pasos obligatorios, los intentos y los pasos pendientes. En el laboratorio de opciones, selecciona el precio del subyacente y la volatilidad implícita para ver las ganancias o pérdidas antes del vencimiento y la diferencia frente a la estrategia base.
+  - **Operaciones y cuentas.** Filtra las ejecuciones por motivo, símbolo y sentido y exporta todas las coincidencias. Reproduce el valor de la cuenta simulada y sus caídas a 1×, 2× o 4×. Busca posiciones por cuenta o divisa y despliega el diario para comprobar los identificadores completos de origen y versión.
+  - **Ajustes y archivos.** Busca un ajuste por nombre, consulta los adjuntos en cola e identifica los informes exportados por símbolo y versión.
+
+- **2026-12-23** 🔎 **Recupera un análisis aunque hayas olvidado el título del chat.** Busca en los mensajes desde la barra lateral o con Ctrl+K (⌘K en Mac). En una conversación larga, abre **Ir a una pregunta** junto al selector de modelo, escribe una palabra clave y pulsa Intro para saltar a la coincidencia más reciente.
+  - **Cierres diarios en el chat.** Cuando la serie diaria está completa y verificada, el gráfico indica la fuente, las fechas y los precios de cierre inicial y final. Excluye el periodo de preparación de los indicadores y los datos posteriores a la fecha final.
+  - **Backtests e informes.** Puedes ver cuántos instrumentos ya tienen datos y cuándo cambia la fuente. Los informes distinguen el periodo de entrada, el de evaluación y las fechas reales de la curva de capital. Lee la versión elegida en Markdown o abre el PDF en otra pestaña.
+  - **Operaciones simuladas.** El precio de ejecución incluye la divisa del instrumento aunque difiera de la de la cuenta. Despliega el historial para ver la caída diaria desde el máximo anterior, ajustada por depósitos y retiradas. Un guion indica que falta el dato.
+  - **Configuración del modelo y CLI.** El selector comprueba la configuración sin enviar una consulta al modelo. La CLI distingue errores de autenticación, límites de solicitudes y saldo agotado sin mostrar la respuesta original del proveedor.
+
+<details>
+<summary>Noticias anteriores</summary>
+
 - **2026-12-22** 🧭 **Sigue el backtest en el chat y ve directamente a los resultados.** El chat destaca la fase actual del backtest (validación de la configuración, simulación o recopilación de resultados) en los 11 idiomas disponibles. Si la respuesta tiene al menos tres encabezados, abre el índice para ir a una sección como los costes de negociación o la caída máxima.
   - **Espacio de análisis.** Los informes, la comparación de estrategias, la cartera y los análisis programados tienen ilustraciones propias cuando aún no hay datos. Si cancelas una solicitud mientras se inicia el modelo, puedes volver a preguntar de inmediato en el mismo chat.
   - **Errores y protección de las operaciones.** El agente oculta los datos sensibles antes de guardar el motivo de un fallo. En la [CLI interactiva](guides/cli-and-api.md), escribe `yes` para confirmar `/resume`. Si se activa otra pausa global de operaciones mientras decides, esa nueva pausa sigue vigente.
@@ -81,9 +101,6 @@
 - **2026-12-21** 📊 **Mejoras en la interfaz web de análisis y negociación.** Mejoramos los informes de backtest, los gráficos interactivos, la comparación de estrategias, la simulación de operaciones, la gestión de carteras y la configuración. Los gráficos conservan el zoom al cambiar de indicador, la curva de capital abarca todo el período incluso en backtests largos y los datos financieros se muestran con mayor precisión. También corregimos problemas en la gestión de sesiones de chat y en los mensajes de error de la CLI, y redujimos el consumo de recursos al iniciar el backend.
 
 - **2026-12-20** 🎨 **Rediseñamos la página de inicio, la barra lateral y el chat de la versión web.** Escribe tu pregunta en el cuadro central, elige un ejemplo o busca una conversación anterior en la barra lateral plegable. Puedes cambiar de modelo durante el chat sin modificar el predeterminado. Los enlaces respetan el idioma guardado y los gráficos se actualizan al cambiarlo. La zona horaria se sincroniza entre pestañas y las tablas de consumo de tokens de los informes de backtest se leen mejor en el móvil.
-
-<details>
-<summary>Noticias anteriores</summary>
 
 - **2026-12-19** 🚀 **[v0.1.21](https://github.com/HKUDS/Vibe-Trading/releases/tag/v0.1.21) — Renovamos el motor de investigación y negociación.** `pip install -U vibe-trading-ai==0.1.21`
   - [La limpieza ha terminado. Volvemos a aceptar PR externos.](CONTRIBUTING.md)

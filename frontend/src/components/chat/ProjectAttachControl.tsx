@@ -12,8 +12,8 @@ import { errorText } from "@/lib/projects";
  */
 export function ProjectAttachControl({ sessionId, refreshKey }: { sessionId: string; refreshKey: number }) {
   const { t } = useTranslation();
-  const [attached, setAttached] = useState<SessionProject | null>(null);
-  const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
+  const [attached, setAttached] = useState<SessionProject | null | "loading" | "failed">("loading");
+  const [projects, setProjects] = useState<ProjectSummary[] | null | "loading">(null);
   const [choice, setChoice] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -21,11 +21,12 @@ export function ProjectAttachControl({ sessionId, refreshKey }: { sessionId: str
   const picker = useRef(0);
 
   const load = useCallback(() => {
+    setAttached("loading");
     const id = ++request.current;
     Promise.resolve()
       .then(() => api.getSessionProject(sessionId))
       .then((result) => { if (request.current === id) setAttached(result.project ?? null); })
-      .catch(() => { if (request.current === id) setAttached(null); });
+      .catch(() => { if (request.current === id) setAttached("failed"); });
   }, [sessionId]);
 
   useEffect(() => {
@@ -40,14 +41,14 @@ export function ProjectAttachControl({ sessionId, refreshKey }: { sessionId: str
   function openPicker() {
     const id = ++picker.current;
     setError(null);
-    setProjects([]);
+    setProjects("loading");
     Promise.resolve()
       .then(() => api.listProjects("active"))
       .then((result) => { if (picker.current === id) setProjects(result.projects); })
-      .catch((err) => {
+      .catch(() => {
         if (picker.current !== id) return;
         setProjects(null);
-        setError(errorText(err, t("projects.attach.error")));
+        setError(t("projects.loadError"));
       });
   }
 
@@ -68,6 +69,13 @@ export function ProjectAttachControl({ sessionId, refreshKey }: { sessionId: str
       if (request.current === id) setBusy(false);
     }
   }
+
+  if (attached === "loading") return <Loader2 role="status" aria-label={t("settings.loading")} className="h-3.5 w-3.5 animate-spin" />;
+  if (attached === "failed") return (
+    <span role="alert" className="text-xs text-muted-foreground">
+      {t("projects.loadError")} <button type="button" className="underline" onClick={load}>{t("runtime.retry")}</button>
+    </span>
+  );
 
   const name = attached ? attached.name ?? attached.project_id : null;
   return (
@@ -97,13 +105,13 @@ export function ProjectAttachControl({ sessionId, refreshKey }: { sessionId: str
         </button>
       ) : (
         <span className="inline-flex items-center gap-1">
-          <select aria-label={t("projects.attach.choose")} value={choice} onChange={(event) => setChoice(event.target.value)}
+          {projects === "loading" ? <Loader2 role="status" aria-label={t("settings.loading")} className="h-3 w-3 animate-spin" /> : <select aria-label={t("projects.attach.choose")} value={choice} onChange={(event) => setChoice(event.target.value)}
             className="max-w-[14rem] rounded border bg-background px-1.5 py-0.5 text-[11px] text-foreground">
             <option value="">{projects.length ? t("projects.attach.pick") : t("projects.attach.noActive")}</option>
             {projects.filter((project) => project.project_id !== attached?.project_id).map((project) => (
               <option key={project.project_id} value={project.project_id}>{project.name}</option>
             ))}
-          </select>
+          </select>}
           <button type="button" disabled={busy || !choice} onClick={() => void change(choice)}
             className="rounded border px-1.5 py-0.5 hover:bg-muted disabled:opacity-50">
             {busy ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden /> : t("projects.attach.attach")}

@@ -342,3 +342,18 @@ describe("Layout accessibility", () => {
     expect(window.localStorage.getItem("qa-sidebar")).toBe("expanded");
   });
 });
+
+it("searches recorded conversations through the API and navigates to a match", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.mocked(api.searchSessions).mockResolvedValue([{ session_id: "found", title: "Matching thesis" }]);
+    renderLayout();
+    fireEvent.change(screen.getByRole("searchbox", { name: "shell.searchSessions" }), { target: { value: "valuation" } });
+    await act(async () => { vi.advanceTimersByTime(250); });
+    const match = screen.getByRole("link", { name: /Matching thesis/ });
+    expect(api.searchSessions).toHaveBeenCalledWith("valuation", expect.any(AbortSignal));
+    expect(match).toHaveAttribute("href", "/agent?session=found");
+  } finally {
+    vi.useRealTimers();
+  }
+});

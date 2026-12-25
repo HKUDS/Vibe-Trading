@@ -8,6 +8,7 @@ from typing import Any
 from src.agent.tuning import _wrap_up_nudge_remaining
 from src.kernel import events as vocabulary
 from src.kernel.contracts import Continue, LLMResponse, Stop
+from src.product.price_check import reconcile_comparison
 from src.product.tool_results import _looks_like_tool_call_syntax
 
 MAX_CONSECUTIVE_EMPTY_RESPONSE_SKIPS = 1
@@ -61,6 +62,7 @@ class TurnPacing:
             return recovery
         if self.goals.continue_goal(state, self.conversation):
             return Continue.NEXT
+        state.final_content = reconcile_comparison(state.final_content, getattr(self.conversation, "delta", ()))
         self._release(state)
         return Stop("final_answer" if state.final_content else "empty_response")
 

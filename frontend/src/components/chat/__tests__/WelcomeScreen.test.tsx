@@ -1,3 +1,4 @@
+import { MemoryRouter } from "react-router";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18n from "../../../i18n";
@@ -45,7 +46,7 @@ describe("WelcomeScreen", () => {
       },
     ];
     const user = userEvent.setup();
-    render(<WelcomeScreen onExample={onExample} />);
+    render(<WelcomeScreen onExample={onExample} />, { wrapper: MemoryRouter });
 
     const quickActions = screen.getByRole("group", { name: "Quick actions" });
     expect(within(quickActions).getAllByRole("button")).toHaveLength(3);
@@ -61,7 +62,7 @@ describe("WelcomeScreen", () => {
 
   it("marks the clicked quick action as selected and moves the selection", async () => {
     const user = userEvent.setup();
-    render(<WelcomeScreen onExample={onExample} />);
+    render(<WelcomeScreen onExample={onExample} />, { wrapper: MemoryRouter });
 
     const quickActions = screen.getByRole("group", { name: "Quick actions" });
     const buttons = within(quickActions).getAllByRole("button");
@@ -91,7 +92,7 @@ describe("WelcomeScreen", () => {
 
   it("reveals eight category tabs and switches example cards from the disclosure", async () => {
     const user = userEvent.setup();
-    render(<WelcomeScreen onExample={onExample} />);
+    render(<WelcomeScreen onExample={onExample} />, { wrapper: MemoryRouter });
 
     const trigger = screen.getByRole("button", { name: "Browse all examples" });
     const library = document.getElementById("welcome-example-library");
@@ -140,7 +141,7 @@ describe("WelcomeScreen", () => {
 
   it("closes the example library with Escape and restores focus to its trigger", async () => {
     const user = userEvent.setup();
-    render(<WelcomeScreen onExample={onExample} />);
+    render(<WelcomeScreen onExample={onExample} />, { wrapper: MemoryRouter });
 
     const trigger = screen.getByRole("button", { name: "Browse all examples" });
     await user.click(trigger);
@@ -157,7 +158,7 @@ describe("WelcomeScreen", () => {
 
   it("lists featured examples under their own category and fills their prompts", async () => {
     const user = userEvent.setup();
-    render(<WelcomeScreen onExample={onExample} />);
+    render(<WelcomeScreen onExample={onExample} />, { wrapper: MemoryRouter });
 
     expect(screen.queryByRole("region", { name: "Featured examples" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Browse all examples" }));
@@ -187,14 +188,14 @@ describe("WelcomeScreen", () => {
   });
 
   it("states the fill hint once and leaves the page's main landmark to the page", () => {
-    const { container } = render(<WelcomeScreen onExample={onExample} />);
+    const { container } = render(<WelcomeScreen onExample={onExample} />, { wrapper: MemoryRouter });
 
     expect(screen.getAllByText(i18n.t("welcome.tasks.hint"))).toHaveLength(1);
     expect(container.querySelector("main")).toBeNull();
   });
 
   it("does not render capability chips", () => {
-    render(<WelcomeScreen onExample={onExample} />);
+    render(<WelcomeScreen onExample={onExample} />, { wrapper: MemoryRouter });
 
     expect(screen.queryByText("Finance Skills Library")).not.toBeInTheDocument();
     expect(screen.queryByText("Swarm Agent Teams")).not.toBeInTheDocument();

@@ -820,3 +820,30 @@ def test_legacy_model_cannot_replace_account_identity_or_balance(key):
     assert broken.get("error") == "journal_evidence_unavailable"
     assert broken["source_id"] == broken["version"] == "b" and "opening" not in broken
     assert healthy["source_id"] == "a" and "error" not in healthy
+
+
+def test_account_breakdown_reconciles_without_changing_combined_totals():
+    body = dict(versions=["a", "b"], currency="USD", fx_csv=FX, detail_date=HOLIDAY)
+    base = combined_attribution(**body)
+    app = FastAPI()
+    register_portfolio_routes(app)
+    app.dependency_overrides[require_auth] = lambda: None
+    with TestClient(app) as client:
+        response = client.post("/api/portfolio/attribution/combine", json={**body, "account_breakdown": True})
+    assert response.status_code == 200
+    result = response.json()
+    assert result["accounts"][0]["positions"][0]["net"] == 4
+    assert result["accounts"][1]["positions"][0]["net"] == 1
+    assert result["daily_detail"]["accounts"][0]["positions"] == []
+    assert result["daily_detail"]["accounts"][1]["cash_fx"] == -22.2
+    for period in (result, result["daily_detail"]):
+        for account in period["accounts"]:
+            assert sum(p["net"] for p in account.pop("positions")) + account.pop("cash_fx") == pytest.approx(account["net"])
+    assert result == base
+
+
+def test_same_instrument_stays_distinct_in_each_version():
+    _save("c", "us", [(FIRST, 100, 0, 0, 0), (LAST, 102, 0, 2, 0)])
+    report = combined_attribution(["a", "c"], "USD", account_breakdown=True)
+    assert report["positions"][0]["net"] == 6
+    assert [(a["version"], a["positions"][0]["net"]) for a in report["accounts"]] == [("a", 4), ("c", 2)]

@@ -16,6 +16,7 @@ def summarize_bars(payload, interval):
         The ending bars include the last two source bars if available.
     """
     summaries = {}
+    grids = {}
     seconds = {"1m": 60, "5m": 300, "15m": 900, "30m": 1800, "1H": 3600, "4H": 14400}.get(interval)
     for symbol, value in payload.items():
         if symbol.startswith("_"):
@@ -36,6 +37,10 @@ def summarize_bars(payload, interval):
             "provenance": payload.get("_provenance", {}).get(symbol, {}),
             "coverage": payload.get("_coverage", {}).get(symbol, {"coverage_verified": False, "reason": "calendar_not_checked_on_this_path"}),
         }
+        # Keep the default daily receipt byte-stable. Unverified exports
+        # need an explicit clock before a chart can check their calendar.
+        if interval != "1D" or (isinstance(summary["coverage"], dict) and summary["coverage"].get("status") == "unverified"):
+            summary["interval"] = interval
         if not sampled:
             def numeric(value):
                 return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
@@ -60,10 +65,10 @@ def summarize_bars(payload, interval):
                 "basis": "calculated_from_returned_rows; not_total_return; volume_unit_in_provenance",
             }
             window = payload.get("_request_window")
-            if interval == "1D" and isinstance(window, dict) and window.get("warmup_start_date"):
-                period = _analysis_period(rows, window)
-                if period:
-                    summary["analysis_period"] = period
+            if interval == "1D" and isinstance(window, dict):
+                analysis = _analysis_period(rows, window)
+                if analysis:
+                    summary["analysis_period"], grids[symbol] = analysis
         if not sampled and seconds:
             previous = None
             non_increasing = irregular = 0
@@ -86,6 +91,15 @@ def summarize_bars(payload, interval):
                 "basis": "returned_timestamps_only; exchange_breaks_can_cause_irregular_steps",
             }
         summaries[symbol] = summary
+    # Equal endpoints and counts can hide different holidays or missing bars.
+    # Matching observations alone do not establish calendar completeness.
+    symbols = {key for key in payload if not key.startswith("_")}
+    if grids and (len(symbols) > 1 or payload.get("_unresolved")):
+        aligned = None
+        if not payload.get("_unresolved") and grids.keys() == symbols:
+            aligned = len(set(grids.values())) == 1
+        for symbol in grids:
+            summaries[symbol]["analysis_period"]["same_observed_dates_across_symbols"] = aligned
     return summaries
 
 
@@ -95,7 +109,7 @@ def _analysis_period(rows, window):
         start = date.fromisoformat(window["analysis_start"])
         end = date.fromisoformat(window["analysis_end"])
         previous = None
-        first = last = None
+        observations = []
         for row in rows:
             day = date.fromisoformat(row["trade_date"][:10])
             if previous is not None and day <= previous:
@@ -105,13 +119,24 @@ def _analysis_period(rows, window):
                 close = row["close"]
                 if type(close) not in (int, float) or not math.isfinite(close) or close <= 0:
                     return None
-                last = (day, close)
-                first = first or last
-        if not first or first == last:
+                observations.append((day.isoformat(), close))
+        if len(observations) < 2:
             return None
+        first, last = observations[0], observations[-1]
         change = (last[1] / first[1] - 1) * 100
-        if math.isfinite(change):
-            return {"first_date": first[0].isoformat(), "last_date": last[0].isoformat(),
-                    "first_close": first[1], "last_close": last[1], "first_to_last_close_change_pct": change}
+        if not math.isfinite(change):
+            return None
+        from src.quantlib.risk import max_drawdown_analysis
+
+        risk = max_drawdown_analysis([close for _, close in observations])
+        period = {
+            "first_date": first[0], "last_date": last[0], "observed_rows": len(observations),
+            "first_close": first[1], "last_close": last[1], "first_to_last_close_change_pct": change,
+            "max_close_drawdown_magnitude_pct": risk["max_drawdown"] * 100,
+        }
+        if risk["max_drawdown"] > 0:
+            for key in ("peak_date", "trough_date"):
+                period[key] = observations[risk[key]][0]
+        return period, tuple(day for day, _ in observations)
     except (KeyError, TypeError, ValueError, OverflowError):
         return None

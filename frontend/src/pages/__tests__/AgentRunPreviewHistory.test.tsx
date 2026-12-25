@@ -1,4 +1,5 @@
-import { render, waitFor } from "@testing-library/react";
+import i18n from "@/i18n";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { Agent } from "../Agent";
 import { useAgentStore } from "@/stores/agent";
@@ -65,6 +66,31 @@ describe("Agent history run previews", () => {
     apiMock.getLLMSettings.mockResolvedValue({ sse_timeout_seconds: 90, providers: [] });
     apiMock.getRunPreview.mockReset();
     Object.defineProperty(HTMLElement.prototype, "scrollTo", { configurable: true, value: vi.fn() });
+  });
+
+  it("reveals a question outside the visible history window", async () => {
+    const rows = Array.from({ length: 82 }, (_, i) => {
+      const created_at = new Date(1700000000000 + i * 60000).toISOString();
+      return [
+        { message_id: "q" + i, role: "user", content: "Question " + i, created_at },
+        { message_id: "a" + i, role: "assistant", content: "Answer " + i, created_at },
+      ];
+    }).flat();
+    apiMock.getSessionThread.mockResolvedValue(rows);
+    const scroll = vi.fn();
+    const prior = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scroll;
+    try {
+      renderAgentAt("jump-history");
+      const jump = await screen.findByRole("button", { name: i18n.t("turn.jumpToPrompt") });
+      expect(screen.queryByText("Question 0")).toBeNull();
+      fireEvent.click(jump);
+      fireEvent.click(screen.getByRole("button", { name: "1 Question 0" }));
+      expect(screen.getByText("Question 0").closest("[data-msg-idx]")).toHaveFocus();
+      expect(scroll).toHaveBeenCalled();
+    } finally {
+      HTMLElement.prototype.scrollIntoView = prior;
+    }
   });
 
   it("cards only report-worthy or unknown runs and asks once per run", async () => {

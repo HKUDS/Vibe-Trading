@@ -4,6 +4,7 @@ import type { AgentActivity } from "@/stores/agent";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
+    i18n: { language: "en" },
     t: (key: string, values?: Record<string, string | number>) => {
       const labels: Record<string, string> = {
         "agent.activity.verbs.working": "Working",
@@ -45,6 +46,18 @@ function makeActivity(overrides: Partial<AgentActivity> = {}): AgentActivity {
 }
 
 describe("ActivityLine", () => {
+  it("shows a flat series without losing precision and retires it on the next lookup", () => {
+    const call = makeActivity().steps[0];
+    const observed = { ...call, tool: "get_market_data", status: "ok" as const, prices: [{
+      symbol: "ABC", source: "local", currency: "USD", start: "2026-01-05", end: "2026-01-07", closes: [0.001, 0.001],
+    }] };
+    const { rerender } = render(<ActivityLine activity={makeActivity({ steps: [observed] })} />);
+    expect(screen.getByText("0.001 → 0.001 USD")).toBeVisible();
+    expect(screen.getByRole("figure").querySelector("polyline")).toHaveAttribute("points", "0,16 160,16");
+    rerender(<ActivityLine activity={makeActivity({ steps: [observed, { ...call, id: "next", tool: "get_market_data" }] })} />);
+    expect(screen.queryByRole("figure")).toBeNull();
+  });
+
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();

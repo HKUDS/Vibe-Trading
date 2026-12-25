@@ -1,8 +1,9 @@
 """Read-only automation snapshots and authenticated user controls."""
 
+import sqlite3
 from typing import Literal, Optional
 
-from fastapi import Depends, HTTPException, Query
+from fastapi import Body, Depends, HTTPException, Query
 
 from src.api.security import require_settings_write_auth
 
@@ -23,6 +24,19 @@ def register_automation_routes(app, require_auth, get_store, response):
 
     register(app, require_auth)
     notification_routes.register(app, require_auth)
+
+    @app.put("/scheduled-runs/status", dependencies=[Depends(require_auth), Depends(require_settings_write_auth)])
+    async def set_research_pause(paused: bool = Body(embed=True, strict=True)):
+        from src.scheduled_research.service import scheduler_status
+
+        try:
+            state = scheduler_status()
+            if not state["enabled"] or not state["running"]:
+                raise HTTPException(409, "Scheduler unavailable")
+            get_store().set_research_paused(paused)
+            return scheduler_status()
+        except (OSError, sqlite3.Error) as exc:
+            raise HTTPException(503, "Cannot access scheduler preferences") from exc
 
     @app.post("/scheduled-runs/{job_id}/automation", dependencies=[Depends(require_auth), Depends(require_settings_write_auth)])
     async def change_research(job_id: str, action: Literal["pause", "resume", "retry"], revision: str | None = None):

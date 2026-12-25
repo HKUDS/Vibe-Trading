@@ -1,3 +1,4 @@
+import { useVoiceInput } from "./useVoiceInput";
 import { paperContext } from "@/lib/presentation/paperDraft";
 import { DeskIcon } from "@/components/layout/ResearchIcons";
 import { useComposerDrafts } from "./ComposerDrafts";
@@ -26,6 +27,7 @@ import {
   Landmark,
   ChartPie,
   Loader2,
+  Mic,
   Paperclip,
   Plus,
   Send,
@@ -192,9 +194,15 @@ export const Composer = memo(forwardRef<ComposerHandle, Props>(function Composer
     inputRef.current?.focus({ preventScroll: true });
   }, []);
 
+  const voice = useVoiceInput(text => {
+    lastExample.current = undefined;
+    edit(body + (body && !/\s$/.test(body) ? "\n" : "") + text);
+    requestAnimationFrame(focus);
+  }, sessionKey, initialDraft, inputLocked);
+
   const submitPrompt = useCallback(async (prompt: string, fromDraft = false) => {
     const attachments = fromDraft ? files.flatMap(item => item.uploaded ? [item.uploaded] : []) : [];
-    if ((!prompt.trim() && !attachments.length) || inputLocked || submitting.current || (fromDraft && incomplete)) return;
+    if ((!prompt.trim() && !attachments.length) || inputLocked || voice.busy || submitting.current || (fromDraft && incomplete)) return;
     if (goalComposerActive && (!prompt.trim() || attachments.length)) return;
     const submitted = prompt.trim();
     const limit = goalComposerActive ? MAX_GOAL_CHARS : MAX_MESSAGE_CHARS;
@@ -231,7 +239,7 @@ export const Composer = memo(forwardRef<ComposerHandle, Props>(function Composer
         if (!document.activeElement || document.activeElement === document.body) focus();
       }
     }
-  }, [drafts, files, goalComposerActive, incomplete, inputLocked, streaming, onSubmit, sessionKey, deskMode, t, focus]);
+  }, [drafts, files, goalComposerActive, incomplete, inputLocked, voice.busy, streaming, onSubmit, sessionKey, deskMode, t, focus]);
 
   const fill = useCallback((prompt: string, append: boolean | "example" = false) => {
     const previousExample = append === "example" ? lastExample.current : undefined;
@@ -445,6 +453,11 @@ export const Composer = memo(forwardRef<ComposerHandle, Props>(function Composer
       <LiveRuntimeStatus />
       <AttachmentTray files={files} locked={sending} remove={remove} retry={transfer} />
       <LiveRuntimeControl />
+      {voice.busy && <div className="flex items-center justify-between gap-2 px-3 text-xs" role="status">
+        <span>{voice.recording ? t("home.listening") : t("desk.loading")}</span>
+        <button type="button" className="rounded px-2 py-1 hover:bg-muted" onClick={voice.cancel}>{t("layout.cancel")}</button>
+      </div>}
+      {voice.failed && <p role="alert" className="px-3 text-xs text-danger">{t("home.dictationFailed")}</p>}
       <div className="composer-row flex items-end gap-2">
         <div className="relative" ref={uploadMenuRef}>
           <button
@@ -612,10 +625,18 @@ export const Composer = memo(forwardRef<ComposerHandle, Props>(function Composer
           readOnly={inputLocked}
         />
         {modelControl && <div className="welcome-model">{modelControl}</div>}
+        {!inputLocked && <button type="button" aria-pressed={voice.recording}
+          aria-label={voice.recording ? t("home.stopVoice") : t("home.dictate")}
+          title={voice.recording ? t("home.stopVoice") : t("home.dictate")}
+          disabled={voice.busy && !voice.recording} onClick={() => void voice.toggle()}
+          className="flex size-9 shrink-0 items-center justify-center rounded-full hover:bg-muted aria-pressed:bg-danger/10 aria-pressed:text-danger">
+          {voice.recording ? <Square className="size-4 fill-current" /> : voice.busy
+            ? <Loader2 className="size-4 motion-safe:animate-spin" /> : <Mic className="size-[18px]" />}
+        </button>}
         {streaming && canQueue && input.trim() && (
           <button
             type="submit"
-            disabled={incomplete || sending}
+            disabled={incomplete || sending || voice.busy}
             className="flex h-9 w-9 items-center justify-center rounded-full text-primary ring-1 ring-inset ring-primary/40 transition-colors hover:bg-primary/10 disabled:opacity-40"
             title={t("agent.queue.send" as never)}
             aria-label={t("agent.queue.send" as never)}
@@ -638,7 +659,7 @@ export const Composer = memo(forwardRef<ComposerHandle, Props>(function Composer
         ) : (
           <button
             type="submit"
-            disabled={sending || incomplete || (!input.trim() && !files.length)}
+            disabled={sending || voice.busy || incomplete || (!input.trim() && !files.length)}
             aria-busy={sending || uploading}
             className="composer-send flex h-9 w-9 items-center justify-center rounded-full bg-primary text-primary-foreground motion-safe:transition-colors duration-150 disabled:bg-transparent disabled:text-muted-foreground disabled:ring-1 disabled:ring-inset disabled:ring-border"
             title={t("agent.send")}

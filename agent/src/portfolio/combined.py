@@ -101,12 +101,14 @@ def _summary(parts, allocation=None):
     return report
 
 
-def _aggregate(books, days, rates, detail_date):
+def _aggregate(books, days, rates, detail_date, account_breakdown):
     parts = [Counter(opening=b["nav"] * rates[days[0]][b["currency"]]) for b in books]
     previous = sum(p["opening"] for p in parts)
     detail = {}
     for book in books:
         book["source_close"] = days[0]
+        if account_breakdown:
+            book["allocation"] = InstrumentAttribution()
     allocation = InstrumentAttribution()
     returns = JournalReturns()
     curve = [dict(date=days[0], nav=float(previous), flow=0, twr=0, closed=[])]
@@ -129,8 +131,12 @@ def _aggregate(books, days, rates, detail_date):
                 book["nav"] = mark["nav"]
                 book["source_close"] = day
                 book["close"] = mark["close"]
-            contributions.append(day, book["market"], old, new, book["nav"], book["close"],
-                                 mark["effects"] if mark else {})
+            account_day = InstrumentAttribution() if account_breakdown else contributions
+            account_day.append(day, book["market"], old, new, book["nav"], book["close"],
+                               mark["effects"] if mark else {})
+            if account_breakdown:
+                contributions.merge(account_day)
+                book["allocation"].merge(account_day)
             terms = {key: mark[key] * old if mark else _ZERO for key in _TERMS}
             terms["fx_effect"] = book["nav"] * (new - old)
             daily.update(terms)
@@ -148,7 +154,7 @@ def _aggregate(books, days, rates, detail_date):
                                  native_opening=str(native_opening), native_closing=str(book["nav"]),
                                  opening_rate=str(old), closing_rate=str(new), closed=mark is None,
                                  source_opening=source_opening, source_close=book["source_close"],
-                                 **_summary(terms)))
+                                 **_summary(terms, account_day if account_breakdown else None)))
         allocation.merge(contributions)
         if rows:
             detail["daily_detail"] = dict(
@@ -164,11 +170,12 @@ def _aggregate(books, days, rates, detail_date):
     for book, part in zip(books, parts, strict=True):
         total.update(part)
         accounts.append(dict(version=book["version"], market=book["market"], native_currency=book["currency"],
-                             sessions=len(book["marks"]), **_summary(part)))
+                             sessions=len(book["marks"]), **_summary(part, book.get("allocation"))))
     return dict(**_summary(total, allocation), accounts=accounts, curve=curve, **returns.summary(), **detail)
 
 
-def combined_attribution(versions, currency, *, anchor=None, through=None, fx_csv=None, detail_date=None):
+def combined_attribution(versions, currency, *, anchor=None, through=None, fx_csv=None, detail_date=None,
+                         account_breakdown=False):
     """Compare distinct personal journals in a chosen reporting currency.
 
     Args:
@@ -176,6 +183,7 @@ def combined_attribution(versions, currency, *, anchor=None, through=None, fx_cs
         currency: Portfolio reporting currency.
         anchor: Common closing date used as the opening mark.
         through: Last included common closing date.
+        account_breakdown: Include reconciled per-instrument amounts for each exact journal version.
         detail_date: Optional union session after the opening close to reconcile by account.
         fx_csv: Reporting currency first, then sorted foreign currencies.
             Each date supplies reporting units per foreign unit.
@@ -205,7 +213,7 @@ def combined_attribution(versions, currency, *, anchor=None, through=None, fx_cs
             template = "\n".join([",".join([currency, *foreign]), *(d + "," * len(foreign) for d in days)])
             return dict(**scope, status="rates_required", template=template)
         rates = _rates(fx_csv, currency, foreign, days)
-        return dict(**scope, status="ok", **_aggregate(accounts, days, rates, detail_date),
+        return dict(**scope, status="ok", **_aggregate(accounts, days, rates, detail_date, account_breakdown),
                     rates={d: {c: str(row[c]) for c in foreign} for d, row in rates.items()} if foreign else {})
     except (AttributeError, IndexError, KeyError, TypeError, DecimalException, sqlite3.Error,
             json.JSONDecodeError, zlib.error) as exc:

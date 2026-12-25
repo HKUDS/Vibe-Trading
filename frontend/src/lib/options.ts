@@ -652,8 +652,9 @@ export function bidAskSpreadPct(bid: number | null, ask: number | null): number 
 }
 
 /** Localized label for the UTC calendar date encoded by a chain expiration. */
-export function expirationLabel(epochSeconds: number): string {
-  return new Date(epochSeconds * 1000).toLocaleDateString(undefined, {
+export function expirationLabel(epochSeconds: number, locale?: string): string {
+  return new Date(epochSeconds * 1000).toLocaleDateString(locale, {
+    calendar: "gregory",
     year: "numeric",
     month: "short",
     day: "numeric",
@@ -665,4 +666,10 @@ export function expirationLabel(epochSeconds: number): string {
 export function ivLabel(iv: number): string {
   const pct = fractionToPct(iv);
   return `${Number(pct.toFixed(2)).toLocaleString()}%`;
+}
+
+export interface TimeSurface {
+  days: number[];
+  spots: number[];
+  strategies: { label: string; pnl: number[][]; greeks: OptionsGreeks[][] }[];
 }

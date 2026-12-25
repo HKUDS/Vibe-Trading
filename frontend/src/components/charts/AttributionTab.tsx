@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import i18n from "@/i18n";
+import { useTranslation } from "react-i18next";
+import { userError } from "@/lib/presentation/errors";
 import { Activity, AlertTriangle, BarChart3, Loader2, TrendingUp } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { api } from "@/lib/api";
@@ -20,13 +22,14 @@ type AttrState =
   | { status: "error"; message: string }
   | { status: "ready"; data: AttributionResponse };
 
-function fmtPct(v: number, digits = 2): string {
-  return `${(v * 100).toFixed(digits)}%`;
+function decimal(value: number, signed = false, style: "decimal" | "percent" = "decimal"): string {
+  return value.toLocaleString(i18n.language, {
+    style, minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: signed ? "exceptZero" : "auto",
+  });
 }
 
-function fmtSignedPct(v: number, digits = 2): string {
-  return `${v > 0 ? "+" : ""}${(v * 100).toFixed(digits)}%`;
-}
+const fmtPct = (value: number) => decimal(value, false, "percent");
+const fmtSignedPct = (value: number) => decimal(value, true, "percent");
 
 function signedTone(v: number): "positive" | "negative" | "neutral" {
   if (v > 0) return "positive";
@@ -99,45 +102,45 @@ function BrinsonTable({ brinson }: { brinson: AttributionBrinson }) {
     sectors.reduce((sum, s) => sum + s[pick], 0);
 
   return (
-    <div className="overflow-x-auto">
+    <div role="region" aria-label={i18n.t("runDetail.attrBrinsonTitle")} tabIndex={0} className="overflow-x-auto focus-visible:ring-2 focus-visible:ring-ring">
       <table className="w-full text-sm">
         <thead>
-          <tr className="border-b bg-muted/40 text-left text-[11px] uppercase tracking-wide text-muted-foreground [&_th]:font-medium">
-            <th className="py-2 ps-4 pr-4">{i18n.t("runDetail.attrSector")}</th>
-            <th className="py-2 pr-4 text-right">{i18n.t("runDetail.attrPortfolioWeight")}</th>
-            <th className="py-2 pr-4 text-right">{i18n.t("runDetail.attrBenchmarkWeight")}</th>
-            <th className="py-2 pr-4 text-right">{i18n.t("runDetail.attrPortfolioReturn")}</th>
-            <th className="py-2 pr-4 text-right">{i18n.t("runDetail.attrBenchmarkReturn")}</th>
-            <th className="py-2 pr-4 text-right">{i18n.t("runDetail.attrAllocation")}</th>
-            <th className="py-2 pr-4 text-right">{i18n.t("runDetail.attrSelection")}</th>
-            <th className="py-2 pr-4 text-right">{i18n.t("runDetail.attrInteraction")}</th>
-            <th className="py-2 text-right">{i18n.t("runDetail.attrTotal")}</th>
+          <tr className="border-b bg-muted/40 text-start text-[11px] uppercase tracking-wide text-muted-foreground [&_th]:font-medium">
+            <th className="py-2 ps-4 pe-4">{i18n.t("runDetail.attrSector")}</th>
+            <th className="py-2 pe-4 text-end">{i18n.t("runDetail.attrPortfolioWeight")}</th>
+            <th className="py-2 pe-4 text-end">{i18n.t("runDetail.attrBenchmarkWeight")}</th>
+            <th className="py-2 pe-4 text-end">{i18n.t("runDetail.attrPortfolioReturn")}</th>
+            <th className="py-2 pe-4 text-end">{i18n.t("runDetail.attrBenchmarkReturn")}</th>
+            <th className="py-2 pe-4 text-end">{i18n.t("runDetail.attrAllocation")}</th>
+            <th className="py-2 pe-4 text-end">{i18n.t("runDetail.attrSelection")}</th>
+            <th className="py-2 pe-4 text-end">{i18n.t("runDetail.attrInteraction")}</th>
+            <th className="py-2 text-end">{i18n.t("runDetail.attrTotal")}</th>
           </tr>
         </thead>
         <tbody>
           {sectors.map((s) => (
             <tr key={s.sector} className="border-b last:border-0 hover:bg-muted/40">
-              <td className="py-2 ps-4 pr-4 font-mono text-xs">{s.sector}</td>
-              <td className="py-2 pr-4 text-right font-mono tabular-nums">{fmtPct(s.portfolio_weight)}</td>
-              <td className="py-2 pr-4 text-right font-mono tabular-nums">{fmtPct(s.benchmark_weight)}</td>
-              <td className="py-2 pr-4 text-right font-mono tabular-nums">{fmtSignedPct(s.portfolio_return)}</td>
-              <td className="py-2 pr-4 text-right font-mono tabular-nums">{fmtSignedPct(s.benchmark_return)}</td>
-              <td className={cn("py-2 pr-4 text-right font-mono tabular-nums", signedNumberClass(s.allocation))}>{fmtSignedPct(s.allocation)}</td>
-              <td className={cn("py-2 pr-4 text-right font-mono tabular-nums", signedNumberClass(s.selection))}>{fmtSignedPct(s.selection)}</td>
-              <td className={cn("py-2 pr-4 text-right font-mono tabular-nums", signedNumberClass(s.interaction))}>{fmtSignedPct(s.interaction)}</td>
-              <td className={cn("py-2 text-right font-mono tabular-nums", signedNumberClass(s.total))}>{fmtSignedPct(s.total)}</td>
+              <td className="py-2 ps-4 pe-4 font-mono text-xs">{s.sector}</td>
+              <td className="py-2 pe-4 text-end font-mono tabular-nums">{fmtPct(s.portfolio_weight)}</td>
+              <td className="py-2 pe-4 text-end font-mono tabular-nums">{fmtPct(s.benchmark_weight)}</td>
+              <td className="py-2 pe-4 text-end font-mono tabular-nums">{fmtSignedPct(s.portfolio_return)}</td>
+              <td className="py-2 pe-4 text-end font-mono tabular-nums">{fmtSignedPct(s.benchmark_return)}</td>
+              <td className={cn("py-2 pe-4 text-end font-mono tabular-nums", signedNumberClass(s.allocation))}>{fmtSignedPct(s.allocation)}</td>
+              <td className={cn("py-2 pe-4 text-end font-mono tabular-nums", signedNumberClass(s.selection))}>{fmtSignedPct(s.selection)}</td>
+              <td className={cn("py-2 pe-4 text-end font-mono tabular-nums", signedNumberClass(s.interaction))}>{fmtSignedPct(s.interaction)}</td>
+              <td className={cn("py-2 text-end font-mono tabular-nums", signedNumberClass(s.total))}>{fmtSignedPct(s.total)}</td>
             </tr>
           ))}
           <tr className="border-t bg-muted/40 font-semibold">
-            <td className="py-2 ps-4 pr-4">{i18n.t("runDetail.attrTotal")}</td>
-            <td className="py-2 pr-4 text-right font-mono tabular-nums">{fmtPct(weightTotal("portfolio_weight"))}</td>
-            <td className="py-2 pr-4 text-right font-mono tabular-nums">{fmtPct(weightTotal("benchmark_weight"))}</td>
-            <td className="py-2 pr-4 text-right font-mono tabular-nums">{fmtSignedPct(brinson.portfolio_return)}</td>
-            <td className="py-2 pr-4 text-right font-mono tabular-nums">{fmtSignedPct(brinson.benchmark_return)}</td>
-            <td className={cn("py-2 pr-4 text-right font-mono tabular-nums", signedNumberClass(brinson.allocation))}>{fmtSignedPct(brinson.allocation)}</td>
-            <td className={cn("py-2 pr-4 text-right font-mono tabular-nums", signedNumberClass(brinson.selection))}>{fmtSignedPct(brinson.selection)}</td>
-            <td className={cn("py-2 pr-4 text-right font-mono tabular-nums", signedNumberClass(brinson.interaction))}>{fmtSignedPct(brinson.interaction)}</td>
-            <td className={cn("py-2 text-right font-mono tabular-nums", signedNumberClass(brinson.active_return))}>{fmtSignedPct(brinson.active_return)}</td>
+            <td className="py-2 ps-4 pe-4">{i18n.t("runDetail.attrTotal")}</td>
+            <td className="py-2 pe-4 text-end font-mono tabular-nums">{fmtPct(weightTotal("portfolio_weight"))}</td>
+            <td className="py-2 pe-4 text-end font-mono tabular-nums">{fmtPct(weightTotal("benchmark_weight"))}</td>
+            <td className="py-2 pe-4 text-end font-mono tabular-nums">{fmtSignedPct(brinson.portfolio_return)}</td>
+            <td className="py-2 pe-4 text-end font-mono tabular-nums">{fmtSignedPct(brinson.benchmark_return)}</td>
+            <td className={cn("py-2 pe-4 text-end font-mono tabular-nums", signedNumberClass(brinson.allocation))}>{fmtSignedPct(brinson.allocation)}</td>
+            <td className={cn("py-2 pe-4 text-end font-mono tabular-nums", signedNumberClass(brinson.selection))}>{fmtSignedPct(brinson.selection)}</td>
+            <td className={cn("py-2 pe-4 text-end font-mono tabular-nums", signedNumberClass(brinson.interaction))}>{fmtSignedPct(brinson.interaction)}</td>
+            <td className={cn("py-2 text-end font-mono tabular-nums", signedNumberClass(brinson.active_return))}>{fmtSignedPct(brinson.active_return)}</td>
           </tr>
         </tbody>
       </table>
@@ -158,17 +161,17 @@ function FactorStatCards({ factor, metrics }: { factor: AttributionFactor | null
           <AttrStat
             label={i18n.t("runDetail.attrAlpha")}
             value={fmtSignedPct(factor.alpha_annualized)}
-            sub={i18n.t("runDetail.attrTStat", { value: factor.alpha_t_stat.toFixed(2) })}
+            sub={i18n.t("runDetail.attrTStat", { value: decimal(factor.alpha_t_stat) })}
             tone={signedTone(factor.alpha_annualized)}
           />
-          <AttrStat label={i18n.t("runDetail.attrBeta")} value={factor.beta.toFixed(2)} />
-          <AttrStat label={i18n.t("runDetail.attrRSquared")} value={factor.r_squared.toFixed(2)} />
+          <AttrStat label={i18n.t("runDetail.attrBeta")} value={decimal(factor.beta)} />
+          <AttrStat label={i18n.t("runDetail.attrRSquared")} value={decimal(factor.r_squared)} />
         </>
       )}
       {informationRatio !== undefined && (
         <AttrStat
           label={i18n.t("runDetail.attrInformationRatio")}
-          value={`${informationRatio > 0 ? "+" : ""}${informationRatio.toFixed(2)}`}
+          value={decimal(informationRatio, true)}
           tone={signedTone(informationRatio)}
         />
       )}
@@ -180,6 +183,7 @@ function FactorStatCards({ factor, metrics }: { factor: AttributionFactor | null
 }
 
 export function AttributionTab({ runId, run, scope }: { runId: string; run: RunData; scope?: RunDetailParams }) {
+  const { t } = useTranslation();
   const [state, setState] = useState<AttrState>({ status: "loading" });
 
   useEffect(() => {
@@ -191,7 +195,7 @@ export function AttributionTab({ runId, run, scope }: { runId: string; run: RunD
       })
       .catch((error: unknown) => {
         if (!cancelled) {
-          setState({ status: "error", message: error instanceof Error ? error.message : String(error) });
+          setState({ status: "error", message: userError(error, "") });
         }
       });
     return () => {
@@ -212,8 +216,7 @@ export function AttributionTab({ runId, run, scope }: { runId: string; run: RunD
     return (
       <div className="flex items-center gap-2 p-8 text-sm text-danger">
         <AlertTriangle className="h-4 w-4" aria-hidden="true" />
-        <span>{i18n.t("runDetail.attrError")}</span>
-        <span className="text-muted-foreground">{state.message}</span>
+        <span role="alert">{state.message || t("runDetail.attrError")}</span>
       </div>
     );
   }
