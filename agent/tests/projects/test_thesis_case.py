@@ -1,0 +1,302 @@
+"""Offline filings, revisions and the synthetic 2026-12-25 valuation example."""
+
+import pytest
+
+from src.projects.thesis_case import CASE, FACTS, REVIEW, research, write
+
+FIRST = "2025-02-28T12:00:00Z"
+SECOND = "2025-10-30T12:00:00Z"
+
+
+def filing(at=FIRST, values=(), revenue=1000, currency="USD", scale="thousands"):
+    def fact(name, value, start, end, unit, money=None):
+        return dict(
+            metric=name,
+            definition="GAAP",
+            scope="consolidated",
+            period_kind="duration",
+            period_start=start,
+            period_end=end,
+            value=value,
+            unit=unit,
+            currency=money,
+            verification_status="verified",
+            source_id="annual",
+            source_section="Income statement",
+        )
+
+    sources = [
+        dict(
+            id="annual",
+            url="https://example.org/annual",
+            available_at=at,
+            retrieved_at=at,
+            method="manual",
+            excerpt="Renewal pricing held. Discounts rose.",
+        )
+    ]
+    facts = [fact("revenue", revenue, "2024-01-01", "2024-12-31", scale, currency)]
+    for i, val in enumerate(values):
+        facts.append(fact("gross_margin", val, ["2025-04-01", "2025-07-01"][i], ["2025-06-30", "2025-09-30"][i], "%"))
+    return dict(schema=FACTS, as_of=at, input=dict(schema_version=FACTS, subject="DEMO", sources=sources, facts=facts))
+
+
+def thesis(ref):
+    opening = dict(
+        revenue=1000,
+        cash=200,
+        net_working_capital=150,
+        ppe=800,
+        revolver_balance=300,
+        paid_in_capital=500,
+        retained_earnings=350,
+    )
+    drivers = dict(
+        revenue_growth=[0.10, 0.08, 0.05],
+        opex_pct_revenue=[0.20, 0.19, 0.18],
+        capex_pct_revenue=[0.05, 0.05, 0.04],
+        nwc_pct_revenue=[0.15, 0.15, 0.14],
+        tax_rate=[0.25] * 3,
+        dividend_payout_ratio=[0.30] * 3,
+        depreciation_amortization=[60, 65, 68],
+        interest_rate=[0.06] * 3,
+        minimum_cash=[200] * 3,
+    )
+    dcf = dict(
+        minority_interest=0,
+        preferred_equity=0,
+        associate_investments=0,
+        diluted_shares=100,
+        risk_free_rate=0.04,
+        beta=1.2,
+        equity_risk_premium=0.05,
+        size_premium=0.01,
+        country_risk_premium=0,
+        pretax_cost_of_debt=0.06,
+        target_equity_weight=0.7,
+        target_debt_weight=0.3,
+        terminal_growth=0.03,
+        exit_multiple=8.0,
+    )
+    return dict(
+        instrument="DEMO",
+        as_of=FIRST,
+        valuation_date="2024-12-31",
+        currency="USD",
+        scale="thousands",
+        claim="Switching costs protect margins",
+        alternative="Inputs got cheaper",
+        evidence_refs=[
+            dict(revision=ref, locator="annual", side="for", quote="Renewal pricing held."),
+            dict(revision=ref, locator="annual", side="against", quote="Discounts rose."),
+        ],
+        facts=[ref],
+        mapped=["revenue"],
+        driver="gross_margin",
+        unit="ratio",
+        periods=[2025, 2026, 2027],
+        opening=opening,
+        drivers=drivers,
+        dcf=dcf,
+        basis="Two points of stress",
+        kind="stress",
+        baseline_basis="Synthetic opening, fixed terminal growth and multiples",
+        scenarios=[
+            dict(id="base", values=[0.4, 0.42, 0.42]),
+            dict(id="recovery", values=[0.4, 0.4, 0.42]),
+            dict(id="persistent", values=[0.4] * 3),
+        ],
+        test=dict(
+            metric="gross_margin",
+            frequency="quarter",
+            scope="consolidated",
+            definition="GAAP",
+            mode="alert",
+            op="lt",
+            value=0.4,
+            consecutive=2,
+            window=[
+                dict(start="2025-04-01", end="2025-06-30", due="2025-07-30T00:00:00Z"),
+                dict(start="2025-07-01", end="2025-09-30", due="2025-10-29T00:00:00Z"),
+            ],
+        ),
+    )
+
+
+def setup_case(store, project):
+    idea = store.create_idea(project.project_id, kind="hypothesis", title="Pricing power", instruments=["DEMO"])
+
+    def save(config):
+        return write(store, idea, config, "user")
+
+    spec = thesis(save(filing())["revision"])
+    return idea, save, spec
+
+
+def test_full_bridge(store, project):
+    idea, save, spec = setup_case(store, project)
+    a = save(dict(schema=CASE, input=spec))
+    rows = a["document"]["valuation"]["scenarios"]
+    assert [r["per_share"] for r in rows] == pytest.approx([29.69067, 29.53418, 26.81835], abs=0.00001)
+    for row in rows[1:]:
+        assert row["delta"] == pytest.approx(row["explicit"] + row["terminal"])
+        assert row["inputs"] and row["ebit"] != rows[0]["ebit"] and row["fcff"] != rows[0]["fcff"]
+    ref = save(filing(SECOND, [39, 39], 1100))["revision"]
+    request = dict(schema=REVIEW, input=dict(case_ref=a["revision"], observations=[ref], as_of=SECOND))
+    b = save(request)
+    assert not save(request)["created"]
+    assert b["document"]["alignment"]["test"]["outcome"] == "triggered"
+    spec.update(as_of=SECOND, review_ref=b["revision"], reason="Persistent discounts in the filing")
+    spec["facts"].append(ref)
+    spec["opening"]["revenue"] = 1100
+    spec["scenarios"][0]["values"] = [0.4] * 3
+    for period in spec["test"]["window"]:
+        for k, v in period.items():
+            period[k] = v.replace("2025", "2026")
+    c = save(dict(schema=CASE, input=spec))
+    bridge = c["document"]["valuation"]["bridge"]
+    assert bridge["facts"] > 0 > bridge["assumptions"]
+    assert bridge["total"] == pytest.approx(bridge["facts"] + bridge["assumptions"])
+    assert len(research(store, idea)["documents"]) == 5
+
+
+@pytest.mark.parametrize(
+    "values,mode,op,n,outcome",
+    [
+        ([40, 39], "alert", "lt", 2, "not_triggered"),
+        ([39], "alert", "lt", 2, "unknown"),
+        ([39, 39], "prediction", "ge", 1, "failed"),
+        ([39, 39], "prediction", "lt", 2, "met"),
+    ],
+)
+def test_review(store, project, values, mode, op, n, outcome):
+    _, save, spec = setup_case(store, project)
+    spec["test"].update(mode=mode, op=op, consecutive=n)
+    a = save(dict(schema=CASE, input=spec))
+    for currency in ["USD", "EUR"]:
+        ref = save(filing(SECOND, values, 1, currency, "millions"))["revision"]
+        doc = save(dict(schema=REVIEW, input=dict(case_ref=a["revision"], observations=[ref], as_of=SECOND)))[
+            "document"
+        ]
+        assert doc["alignment"]["test"]["outcome"] == outcome
+        if currency == "EUR":
+            assert doc["valuation"]["gaps"] and not doc["valuation"]["scenarios"]
+        else:
+            assert doc["valuation"]["impact"]["delta"] == 0
+
+
+def test_no_inferred_numbers(store, project):
+    _, save, spec = setup_case(store, project)
+    spec.update(scenarios=[], kind="direction")
+    assert not save(dict(schema=CASE, input=spec))["document"]["valuation"]["scenarios"]
+    spec["evidence_refs"][0]["quote"] = "invented"
+    with pytest.raises(ValueError):
+        save(dict(schema=CASE, input=spec))
+
+
+def test_evidence_history_and_correction(store, project):
+    from types import SimpleNamespace
+    from datetime import datetime
+    from src.projects.research_hooks import scheduled_review
+
+    idea, save, spec = setup_case(store, project)
+    a = save(dict(schema=CASE, input=spec))
+    initial = filing(SECOND, [39, 39])
+    initial["input"]["sources"][0].update(
+        section="Risk factors", excerpt="1. Costs increased\n2. Funding", complete=True
+    )
+    b = save(initial)
+    correction = filing("2025-11-02T00:00:00Z", [40, 39])
+    correction["input"]["sources"][0].update(
+        section="Risk factors", excerpt="2. Costs decreased\n3. Fraud", complete=False
+    )
+    c = save(dict(correction, previous=b["revision"]))
+    job = SimpleNamespace(prompt="review:" + a["revision"], project_id=idea.project_id)
+    for ref in (b, b, c):
+        scheduled_review(
+            store,
+            job,
+            "facts:" + ref["revision"],
+            int(datetime.fromisoformat("2025-11-04T00:00:00Z").timestamp() * 1000),
+        )
+    results = [
+        r["document"]["alignment"]["test"]["outcome"]
+        for r in research(store, idea)["documents"]
+        if r["schema"] == REVIEW
+    ]
+    assert sorted(results) == ["not_triggered", "triggered"]
+    from src.projects.disclosure import compare
+
+    diffs = compare([store.get_revision(x["revision"]) for x in (b, c)], datetime.fromisoformat("2025-11-04T00:00:00Z"))
+    assert {d["kind"] for d in diffs["sections"][0]["changes"]} == {"modified", "added", "incomplete"}
+
+
+def test_macro_time_and_event(store, project, monkeypatch):
+    from src.projects import observations
+
+    idea, save, _ = setup_case(store, project)
+    data = dict(
+        series="GDP",
+        zone="America/New_York",
+        license="synthetic",
+        source="local",
+        definition="real",
+        unit="index",
+        rows=[
+            dict(period="2024-01-01", published=d, retrieved=SECOND, vintage=d, value=v)
+            for d, v in [(FIRST, 1), ("2025-05-01", 2)]
+        ],
+    )
+    for at, values in [(FIRST, [1]), ("2025-05-01T14:00:00Z", []), (SECOND, [2])]:
+        doc = save(dict(schema=observations.MACRO, input=dict(data, as_of=at)))["document"]
+        assert [x["value"] for x in doc["result"]["selected"]] == values
+    from src.projects import store as module
+
+    monkeypatch.setattr(module, "now_iso", lambda: FIRST)
+    monkeypatch.setattr(observations, "now_iso", lambda: FIRST)
+    f = dict(
+        event="Rate cut",
+        probability=0.7,
+        market=0.4,
+        market_at=FIRST,
+        source="market",
+        locator="ID",
+        rule="Official cut",
+        closes=SECOND,
+    )
+    pin = save(dict(schema=observations.EVENT, input=f))
+    monkeypatch.setattr(observations, "now_iso", lambda: SECOND)
+    with pytest.raises(ValueError):
+        save(dict(schema=observations.EVENT, input=dict(f, event="Late")))
+    save(
+        dict(
+            schema=observations.SETTLE,
+            input=dict(forecast=pin["revision"], result="yes", published=SECOND, source="official", locator="notice"),
+        )
+    )
+    assert research(store, idea)["calibration"]["paired_brier"] == pytest.approx(0.09)
+
+
+def test_watch(store, project):
+    from src.projects.watch import WATCH, watch_prompt
+    from types import SimpleNamespace
+
+    idea, save, _ = setup_case(store, project)
+    preview = save(dict(schema=WATCH, input=dict(rule="check filings")))
+    assert preview["added"] == ["DEMO"]
+    saved = save(dict(schema=WATCH, input=preview, confirm=True))
+    job = SimpleNamespace(project_id=idea.project_id, prompt=saved["prompt"])
+    store.update_idea(idea.idea_id, instruments=["ABC"])
+    assert '"added": ["ABC"]' in watch_prompt(job)
+    with pytest.raises(ValueError):
+        watch_prompt(job)
+    with pytest.raises(ValueError):
+        save(dict(schema=WATCH, input=dict(account="missing", rule="check filings")))
+
+
+def test_guards(store, project):
+    from src.projects.store import ProjectRefused
+
+    _, save, spec = setup_case(store, project)
+    with pytest.raises(ProjectRefused):
+        save(dict(schema=CASE, input=dict(spec, claim="4111111111111111")))

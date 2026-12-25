@@ -1316,11 +1316,68 @@ class ProjectStore:
                     return latest, False
             if any(not isinstance(item, dict) for item in evidence):
                 raise ValueError("evidence must contain JSON objects")
-            if schema == FINANCIAL_FACTS_SCHEMA:
+            from .observations import SCHEMAS, validate
+            if latest and latest.schema in (*SCHEMAS,"research-watch/v1","watch-day/v1"):
+                raise ValueError("immutable observation")
+            submitted_content = content
+            research_schemas = ("thesis-case/v1", "thesis-review/v1")
+            if latest and latest.schema in research_schemas and schema != latest.schema:
+                raise ValueError("preserve research schema")
+            if schema in research_schemas:
+                from .thesis_case import CASE, REVIEW, prepare
+
+                idea = self.get_idea(idea_id) if idea_id else None
+                if not idea or idea.project_id != project_id or idea.kind != "hypothesis":
+                    raise ValueError("select a hypothesis in this project")
+                envelope = json.loads(content)
+                if not isinstance(envelope, dict) or "input" not in envelope:
+                    raise ValueError("structured research input required")
+                doc = prepare(self, idea, schema, envelope["input"])
+                if doc["input"]["as_of"] != data_as_of:
+                    raise ValueError("research cutoff mismatch")
+                content = canonical_json(doc)
+                _clip_check("the note", content, "note_chars")
+                # The host generates high-precision financial decimals and hashes.
+                # Scan every submitted byte and normalized input, never accept a supplied result.
+                _check_note_secrets(submitted_content, evidence)
+                submitted_content = canonical_json(doc["input"])
+                if schema == REVIEW:
+                    if latest:
+                        raise ValueError("reviews are append-only")
+                    for note in self.list_notes(project_id):
+                        if note.schema == REVIEW and note.idea_id == idea_id:
+                            prior = json.loads(note.content)
+                            prior["input"]["as_of"] = data_as_of
+                            if prior == doc:
+                                return note, False
+                if schema == CASE:
+                    if latest and (latest.schema != schema or latest.idea_id != idea_id):
+                        raise ValueError("case series mismatch")
+                    for prior in history:
+                        if prior.content == content:
+                            return prior, False
+                    review_id = doc["input"]["review_ref"]
+                    if latest or review_id:
+                        review = self.get_revision(review_id) if review_id else None
+                        if not latest or not review or json.loads(review.content)["input"]["case_ref"] != latest.revision_id:
+                            raise ValueError("review the current case before revising")
+            elif schema in SCHEMAS:
+                idea = self.get_idea(idea_id) if idea_id else None
+                if latest or not idea or idea.project_id != project_id:
+                    raise ValueError("observation needs original idea")
+                content = canonical_json(validate(self, idea, schema, json.loads(content)["input"]))
+                _clip_check("the note", content, "note_chars")
+            elif schema in ("research-watch/v1","watch-day/v1"):
+                if source != "user" or latest or not idea_id or self.get_idea(idea_id).project_id != project_id:
+                    raise ValueError("watch needs explicit owner consent")
+                if schema == "watch-day/v1" and any(n.schema == schema and n.subject == subject
+                        and n.data_as_of == data_as_of for n in self.list_notes(project_id)):
+                    raise ValueError("daily watch already dispatched")
+            elif schema == FINANCIAL_FACTS_SCHEMA:
                 decode_financial_facts(content)
             elif schema is not None:
                 raise ValueError(f"unknown note schema: {schema!r}")
-            _check_note_secrets(f"{subject}\n{universe}\n{content}", evidence)
+            _check_note_secrets(f"{subject}\n{universe}\n{submitted_content}", evidence)
             provenance = {
                 "subject": subject,
                 "universe": universe,

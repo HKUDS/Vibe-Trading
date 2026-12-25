@@ -75,6 +75,7 @@ class FredMacroTool(BaseTool):
                     "'CPIAUCSL', 'UNRATE', 'GDPC1', 'FEDFUNDS' or 'DGS10'."
                 ),
             },
+            "vintage_date": {"type":"string","description":"FRED real-time date YYYY-MM-DD. Daily precision, never intraday."},
             "start_date": {
                 "type": "string",
                 "description": (
@@ -152,6 +153,15 @@ class FredMacroTool(BaseTool):
             "api_key": api_key,
             "file_type": "json",
         }
+        vintage = kwargs.get("vintage_date")
+        if vintage is not None:
+            from datetime import date
+            try:
+                if date.fromisoformat(vintage).isoformat() != vintage:
+                    raise ValueError
+            except (TypeError,ValueError):
+                return _error("vintage_date must be YYYY-MM-DD")
+            params.update(realtime_start=vintage,realtime_end=vintage)
         start_date = clean_date(kwargs.get("start_date"))
         if start_date is not None:
             params["observation_start"] = start_date
@@ -194,6 +204,10 @@ class FredMacroTool(BaseTool):
                 "truncated": truncated,
                 "limit": limit,
             }
+            if vintage:
+                from datetime import datetime, timezone
+                data.update(vintage_date=vintage, retrieved_at=datetime.now(timezone.utc).isoformat(),
+                            release_precision="day", intraday_eligible=False)
             if truncated:
                 reason = "result character budget" if count < min(limit, available) else "observation limit"
                 remedy = "narrow the date window"

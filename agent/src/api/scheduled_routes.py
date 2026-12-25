@@ -82,7 +82,8 @@ async def _dispatch_scheduled_research_job(job) -> Optional[str]:
         job.id,
         session.session_id,
     )
-    await svc.send_message(session.session_id, job.prompt)
+    from src.projects.watch import watch_prompt
+    await svc.send_message(session.session_id, watch_prompt(job))
     return session.session_id
 
 

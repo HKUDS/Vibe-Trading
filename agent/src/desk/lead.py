@@ -1736,9 +1736,14 @@ class _DelegateTool(BaseTool):
         # Full input bindings belong in the journal. The lead needs the action, not opaque UUIDs.
         results = [{key: value for key, value in row.items() if key != "input_attempts"} for row in results]
 
+        from src.projects.research_hooks import desk_case
+        valuation = desk_case(self._run) if not continuation and not refresh else {}
+
         def encode(reply_chars: int) -> str:
             catalog = evidence_catalog(selected, reply_chars=reply_chars)
             payload = {"status": "ok", "results": results, "evidence_catalog": catalog}
+            if valuation:
+                payload["thesis_valuation"] = valuation
             if changes := getattr(self._run, "changes", None):
                 payload["workflow_changes"] = changes
             if report_files:

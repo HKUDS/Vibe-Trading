@@ -149,8 +149,8 @@ class ProjectTool(_ProjectStoreAccess, BaseTool):
     parameters = {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["search", "get", "compare", "export", "decay_check"],
-                       "description": "What to do"},
+            "action": {"type": "string", "enum": ["search", "get", "compare", "export", "decay_check", "research"],
+                       "description": "research with idea id reads DCF, operating reviews or staged performance"},
             "target": {"type": "string", "enum": ["projects", "ideas", "notes"],
                        "description": "What search looks for (default ideas)"},
             "id": {"type": "string", "description": "prj_, idea_ or note_ id. To get or export a filed review or investigation note, use its exact project_revision without a range."},
@@ -227,7 +227,7 @@ class ProjectTool(_ProjectStoreAccess, BaseTool):
         """
         handlers: dict[str, Callable[[dict[str, Any]], str]] = {
             "search": self._search, "get": self._get, "compare": self._compare,
-            "export": self._export, "decay_check": self._decay_check,
+            "research": self._research, "export": self._export, "decay_check": self._decay_check,
         }
         handler = handlers.get(str(kwargs.get("action") or ""))
         if handler is None:
@@ -236,6 +236,14 @@ class ProjectTool(_ProjectStoreAccess, BaseTool):
             return handler(kwargs)
         except (KeyError, ValueError) as exc:
             return _error(str(exc.args[0]) if exc.args else str(exc))
+
+    def _research(self, kwargs):
+        from src.projects.thesis_case import research
+
+        idea = self.store.get_idea(_text(kwargs, "id") or "")
+        if not idea:
+            raise KeyError("idea not found")
+        return _ok(**research(self.store, idea))
 
     # -- search ----------------------------------------------------------------
 
@@ -476,8 +484,8 @@ class ProjectWriteTool(_ProjectStoreAccess, FileBoundTool, BaseTool):
         "properties": {
             "action": {"type": "string",
                        "enum": ["save", "link", "attach", "detach", "adapt", "refresh_evidence", "enable",
-                                "disable", "scan"],
-                       "description": "What to do"},
+                                "disable", "scan", "research"],
+                       "description": "research with hypothesis id and config {schema, input} files financial-facts/v1 (+as_of), thesis-case/v1 or thesis-review/v1 (case_ref, observations, as_of). See research-projects."},
             "target": {"type": "string", "enum": ["project", "idea", "note"], "description": "What save writes"},
             "id": {"type": "string", "description": "Existing prj_, idea_ or note_ id; omit to create"},
             "project_id": {"type": "string",
@@ -574,7 +582,7 @@ class ProjectWriteTool(_ProjectStoreAccess, FileBoundTool, BaseTool):
             "save": self._save, "link": self._link, "attach": self._attach, "detach": self._detach,
             "adapt": self._adapt,
             "refresh_evidence": self._refresh_evidence, "enable": self._enable,
-            "disable": self._disable, "scan": self._scan,
+            "research": self._research, "disable": self._disable, "scan": self._scan,
         }
         handler = handlers.get(str(kwargs.get("action") or ""))
         if handler is None:
@@ -588,6 +596,19 @@ class ProjectWriteTool(_ProjectStoreAccess, FileBoundTool, BaseTool):
             return json.dumps({"status": "refused", "error": str(exc)}, ensure_ascii=False)
         except (KeyError, ValueError) as exc:
             return _error(str(exc.args[0]) if exc.args else str(exc))
+
+    def _research(self, kwargs):
+        from src.projects.thesis_case import write
+
+        idea = self.store.get_idea(_text(kwargs, "id") or "")
+        config = kwargs.get("config")
+        if not idea or not isinstance(config, dict):
+            raise ValueError("research requires idea id and config")
+        self._check_target(idea.project_id)
+        try:
+            return _ok(**write(self.store, idea, config, self.source))
+        except (TypeError, AttributeError, OverflowError, IndexError) as exc:
+            raise ValueError("invalid research input; check field types and dates") from exc
 
     # -- save --------------------------------------------------------------------
 
