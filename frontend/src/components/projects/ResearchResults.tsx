@@ -152,20 +152,71 @@ export function Valuation({ value }: { value: Data }) {
     </div>
   );
 }
-function source(f: Data) {
+export function useResearchLabel() {
+  const { t, i18n } = useTranslation();
+  return (key: Field | undefined) => {
+    const name = String(key ?? "");
+    return i18n.exists("casebook." + name)
+      ? t("casebook." + name, { defaultValue: name })
+      : name.replace(/_/g, " ");
+  };
+}
+
+const units: Record<string, number> = {
+  unit: 1,
+  units: 1,
+  thousands: 1e3,
+  thousand: 1e3,
+  million: 1e6,
+  millions: 1e6,
+  billion: 1e9,
+  billions: 1e9,
+  万元: 1e4,
+  亿元: 1e8,
+};
+
+function amount(f: Data, label: ReturnType<typeof useResearchLabel>) {
+  const unit = String(f.unit ?? "");
+  const values = Array.isArray(f.range) ? f.range : [f.value];
+  if (values.every((v) => v == null)) return "—";
+  const ratio = unit === "ratio";
+  return [values.map((v) => fmt(v, ratio)).join(" ~ "), ratio ? "" : label(unit), f.currency]
+    .filter(Boolean)
+    .join(" ");
+}
+
+export function FactValue({ fact: f }: { fact: Data }) {
+  const label = useResearchLabel();
   const s = obj(f.source);
   return (
     <span>
-      {fmt(f.value)} {String(f.currency ?? "")} {String(f.unit ?? "")}{" "}
+      {amount(f, label)}{" "}
       {typeof s.url === "string" && (
         <a className="underline" href={s.url} target="_blank" rel="noreferrer">
-          {String(f.source_section)} ↗
+          {String(f.source_section ?? s.section ?? "")} ↗
         </a>
       )}
     </span>
   );
 }
-export function ReviewResults({ value }: { value: Data }) {
+function source(f: Data) {
+  return <FactValue fact={f} />;
+}
+
+function difference(row: Data, label: ReturnType<typeof useResearchLabel>, pp: string) {
+  const fact = obj(row.new);
+  if (row.issue) return label(row.issue);
+  if (typeof row.delta !== "number") return "—";
+  const sign = row.delta > 0 ? "+" : "";
+  if (fact.dimension === "ratio") return sign + fmt(row.delta * 100) + " " + pp;
+  const unit = String(fact.unit);
+  if (Object.prototype.hasOwnProperty.call(units, unit))
+    return sign + amount({ ...fact, value: row.delta / units[unit] }, label);
+  return sign + fmt(row.delta) + " " + String(fact.currency ?? "");
+}
+
+export function ReviewResults({ value, rule }: { value: Data; rule?: Data }) {
+  const label = useResearchLabel();
   const { t } = useTranslation();
   const aligned = obj(value.alignment),
     test = obj(aligned.test),
@@ -182,7 +233,7 @@ export function ReviewResults({ value }: { value: Data }) {
           </summary>
           {list(comparison.gaps).map((g, i) => (
             <p key={i}>
-              {fmt(g.issuer)} · {fmt(g.metric)} · {fmt(g.issue)}
+              {fmt(g.issuer)} · {label(g.metric)} · {label(g.issue)}
             </p>
           ))}
         </details>
@@ -190,6 +241,12 @@ export function ReviewResults({ value }: { value: Data }) {
       {test.outcome != null && (
         <p className="text-sm font-medium">
           {t("casebook.review")} · {t("casebook." + test.outcome, { defaultValue: String(test.outcome) })}
+        </p>
+      )}
+      {rule && rule.metric != null && (
+        <p>
+          {label(rule.metric)} {label("option_" + rule.op)} {fmt(rule.value, true)} ·{" "}
+          {t("casebook.consecutive")} {fmt(rule.consecutive)}
         </p>
       )}
       {list(test.observations).map((o) => (
@@ -206,26 +263,41 @@ export function ReviewResults({ value }: { value: Data }) {
               {t("casebook." + key, { defaultValue: String(key) })}
             </summary>
             <Table
-              head={[t("projects.col_type"), "A", "B", "Δ"]}
+              head={[
+                t("casebook.metric"),
+                t("casebook.beforeValue"),
+                t("casebook.afterValue"),
+                t("casebook.changeValue"),
+              ]}
               rows={items.map((r) => [
-                String(obj(r.new).metric) + " · " + fmt(obj(r.new).period_end ?? obj(r.new).as_of_date),
+                <>
+                  {label(obj(r.new).metric)}
+                  <br />
+                  {r.kind === "period" && fmt(obj(r.old).period_end ?? obj(r.old).as_of_date) + " → "}
+                  {fmt(obj(r.new).period_end ?? obj(r.new).as_of_date)}
+                </>,
                 source(obj(r.old)),
                 source(obj(r.new)),
-                fmt(r.issue ?? r.delta),
+                difference(r, label, t("casebook.pp")),
               ])}
             />
           </details>
         ) : null;
       })}
       {list(comparison.matrix).length > 0 && (
-        <details>
+        <details
+          open={!test.outcome && list(comparison.matrix).some((m) => Object.keys(obj(m.cells)).length > 1)}
+        >
           <summary className="cursor-pointer">
             {t("casebook.peers")} · {list(comparison.matrix).length}
           </summary>
           {list(comparison.matrix).map((m, i) => (
             <div key={i}>
               <p className="py-2 text-muted-foreground">
-                {(m.identity as string[]).filter((_, i) => [0, 2, 3, 5, 6].includes(i)).join(" · ")}
+                {(m.identity as string[])
+                  .filter((v, i) => v && [0, 2, 3, 5, 6].includes(i))
+                  .map((v, i) => (i ? v : label(v)))
+                  .join(" · ")}
               </p>
               {Object.entries(obj(m.cells)).map(([issuer, f]) => (
                 <p key={issuer}>
@@ -276,14 +348,9 @@ export function ReviewResults({ value }: { value: Data }) {
       ))}
       {list(comparison.checks).map((c, i) => (
         <p key={i} className="border-s-2 ps-2">
-          <strong>{String(c.status)}</strong> · {String(obj(c.claim).quote)}
-          <br />
-          {source(obj(c.evidence))}{" "}
-          {c.gap != null && (
-            <span className="text-amber-900 dark:text-amber-300">
-              {t("casebook.gap")} · {fmt(c.gap)}
-            </span>
-          )}
+          <strong>{label(c.status)}</strong> · {fmt(obj(c.claim).issuer)} · {label(obj(c.claim).metric)}{" "}
+          {label("option_" + obj(c.claim).op)} {fmt(obj(c.claim).value)} {String(obj(c.claim).currency ?? "")}
+          <br />“{fmt(obj(c.claim).quote)}” · {source(obj(c.evidence))}
         </p>
       ))}
       {!!list(comparison.announcements).length && (
@@ -293,12 +360,17 @@ export function ReviewResults({ value }: { value: Data }) {
           </summary>
           {list(comparison.announcements).map((a, i) => (
             <div key={i}>
-              <b>{(a.identity as string[]).filter((_, i) => [0, 3, 4, 6].includes(i)).join(" · ")}</b>
+              <b>
+                {(a.identity as string[])
+                  .map((v, i) => (i === 1 ? label(v) : v))
+                  .filter((v, i) => v && [0, 1, 3, 4, 6].includes(i))
+                  .join(" · ")}
+              </b>
               {list(a.history).map((f, j) => (
                 <p key={j}>
                   {displayDate(fmt(obj(f.source).available_at))} ·{" "}
                   {t("casebook.option_" + (f.stage ?? "final"), { defaultValue: String(f.stage ?? "final") })}{" "}
-                  {Array.isArray(f.range) && f.range.join("–")} {source(f)}
+                  {source(f)}
                 </p>
               ))}
             </div>
@@ -316,7 +388,14 @@ function download(value: Field) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-export function Stages({ data }: { data: Data }) {
+function selectedReturn(rows: Data[], stage: string) {
+  return rows
+    .filter((r) => r.stage === stage && !r.reason)
+    .sort((a, b) => String(b.end).localeCompare(String(a.end)))[0]?.total_return;
+}
+
+export function Stages({ data, onVerify }: { data: Data; onVerify?: (bundle: Data) => void }) {
+  const label = useResearchLabel();
   const { t } = useTranslation();
   const rows = list(data.stages);
   return (
@@ -333,7 +412,7 @@ export function Stages({ data }: { data: Data }) {
             <div key={stage} className="rounded-md border bg-background/80 p-2">
               <div className="text-muted-foreground">{t("casebook." + stage, { defaultValue: stage })}</div>
               <b className={count ? "text-lg tabular-nums" : "text-amber-900 dark:text-amber-300"}>
-                {count || t("casebook.missing")}
+                {count ? fmt(selectedReturn(rows, stage), true) : t("casebook.missing")}
               </b>
             </div>
           );
@@ -377,7 +456,7 @@ export function Stages({ data }: { data: Data }) {
                 )}
                 {Array.isArray(r.overlaps) && r.overlaps.length > 0 && (
                   <p className="break-all text-amber-900 dark:text-amber-300">
-                    {t("casebook.overlap")} · {r.overlaps.join(", ")}
+                    {t("casebook.overlap")} · {r.overlaps.length} · {t("casebook.independent")}
                   </p>
                 )}
                 {list(r.coverage).map((c) => (
@@ -385,12 +464,18 @@ export function Stages({ data }: { data: Data }) {
                     className={c.comparable ? "" : "text-amber-900 dark:text-amber-300"}
                     key={String(c.symbol)}
                   >
-                    {fmt(c.symbol)} · {t("casebook.coverage")} · {fmt(c.last)} · Δ {list(c.gaps).length}
+                    {fmt(c.symbol)} · {t("casebook.latestPrice")} {fmt(c.last)} · {t("casebook.gap")}{" "}
+                    {list(c.gaps).length}
                   </p>
                 ))}
                 {!!r.bundle && (
                   <button type="button" className="underline" onClick={() => download(r.bundle)}>
                     {t("casebook.bundle")}
+                  </button>
+                )}
+                {onVerify && !!r.bundle && (
+                  <button type="button" className="ms-3 underline" onClick={() => onVerify(obj(r.bundle))}>
+                    {t("casebook.verify")}
                   </button>
                 )}
                 <Trail row={r} />
@@ -400,17 +485,18 @@ export function Stages({ data }: { data: Data }) {
           </section>
         );
       })}
-      {rows.some((r) => r.reason) && (
+      {rows.some((r) => r.reason && !r.capacity) && (
         <details open>
           <summary className="cursor-pointer font-medium text-amber-900 dark:text-amber-300">
             {t("casebook.excluded")}
           </summary>
           {rows
-            .filter((r) => r.reason)
+            .filter((r) => r.reason && !r.capacity)
             .map((r, i) => (
               <div className="break-all border-b py-2" key={i}>
                 {t("casebook." + r.stage, { defaultValue: String(r.stage) })} ·{" "}
-                {t("casebook." + r.reason, { defaultValue: String(r.reason) })} · {fmt(r.source)}
+                {t("casebook." + r.reason, { defaultValue: String(r.reason) })}
+                {typeof r.source === "string" && !/^[a-f0-9]{16,}$/i.test(r.source) ? " · " + r.source : ""}
                 <Trail row={r} />
               </div>
             ))}
@@ -420,17 +506,37 @@ export function Stages({ data }: { data: Data }) {
         <div key={i}>
           {r.history_audit != null && (
             <details open>
-              <summary className="cursor-pointer font-medium">{t("casebook.audit")}</summary>
+              <summary className="cursor-pointer font-medium">{t("casebook.auditResults")}</summary>
               {Object.entries(obj(r.history_audit)).map(([k, files]) => (
-                <div key={k} className="py-1">
-                  <b>{k === "cutoff" ? t("casebook.as_of") : t("casebook.start")}</b>
-                  {Object.entries(obj(files)).map(([file, v]) => (
-                    <p key={file}>
-                      {file === "target_positions.csv" ? t("projects.col_signal") : t("casebook.metric")} ·{" "}
-                      {fmt(obj(v).max_delta)} · {fmt(obj(obj(v).first_change).day)} · ±{" "}
-                      {fmt(obj(obj(v).first_flip).day)}
-                    </p>
-                  ))}
+                <div key={k} className="rounded bg-muted/60 p-2 my-2">
+                  <b>{k === "cutoff" ? t("casebook.cutoffCheck") : t("casebook.startCheck")}</b>
+                  {Object.entries(obj(files)).map(([file, v]) => {
+                    const m = obj(v),
+                      change = obj(m.first_change),
+                      flip = obj(m.first_flip);
+                    const target = file === "target_positions.csv";
+                    return (
+                      <div key={file} className="my-1">
+                        <p>
+                          {target ? t("casebook.targetWeight") : t("projects.col_signal")} ·{" "}
+                          {change.day ? (
+                            <strong>
+                              {fmt(change.day)} {fmt(change.symbol)} · {fmt(change.full, target)} →{" "}
+                              {fmt(change.changed, target)}
+                            </strong>
+                          ) : m.samples ? (
+                            t("casebook.unchanged")
+                          ) : (
+                            t("casebook.missing")
+                          )}
+                        </p>
+                        <p className="text-muted-foreground">
+                          {fmt(m.start)} – {fmt(m.end)} · {t("casebook.maxDiff")} {fmt(m.max_delta, target)}
+                          {flip.day != null && " · " + t("casebook.firstFlip") + " " + fmt(flip.day)}
+                        </p>
+                      </div>
+                    );
+                  })}
                 </div>
               ))}
               <Raw value={r.history_audit} title={t("projects.col_detail")} />
@@ -443,18 +549,18 @@ export function Stages({ data }: { data: Data }) {
                 head={[
                   t("casebook.cash"),
                   t("casebook.status"),
-                  t("casebook.day"),
+                  t("paper.date"),
                   t("casebook.symbol"),
-                  t("projects.col_signal"),
-                  t("casebook.constraints"),
-                  t("casebook.filled"),
+                  t("casebook.requested"),
+                  t("casebook.allowed"),
+                  t("casebook.executed"),
                 ]}
                 rows={list(r.capacity).map((c) => {
                   const cap = obj(c.capacity),
                     f = obj(cap.first);
                   return [
                     fmt(c.initial_cash),
-                    fmt(cap.status),
+                    cap.status === "limited" ? t("casebook.volume_limit") : label(cap.status ?? "unknown"),
                     fmt(f.day),
                     fmt(f.symbol),
                     fmt(f.requested),
@@ -478,10 +584,14 @@ export function Stages({ data }: { data: Data }) {
           </summary>
           {list(data.attempts).map((a, i) => (
             <p key={i} className="border-b py-1">
-              {fmt(a.name ?? a.candidate)} · {fmt(a.status ?? a.score)} {a.chosen === true ? "✓" : ""} ·{" "}
-              {fmt(a.study ?? a.revision)}
-              <br />
-              {fmt(a.test_start)} – {fmt(a.test_end)}
+              {a.name === "default" ? t("casebook.baseline") : fmt(a.name ?? a.candidate)} ·{" "}
+              {a.status ? label(a.status) : fmt(a.score)} {a.chosen === true ? "✓" : ""}
+              {a.test_start != null && (
+                <span>
+                  {" "}
+                  · {fmt(a.test_start).slice(0, 10)} – {fmt(a.test_end).slice(0, 10)}
+                </span>
+              )}
             </p>
           ))}
           <Raw value={data.attempts} title={t("projects.col_detail")} />
@@ -585,6 +695,7 @@ function taskLabel(key: string) {
   return labels[key] ?? key;
 }
 export function Observed({ value }: { value: Data }) {
+  const label = useResearchLabel();
   const { t } = useTranslation();
   if (value.summary && value.paired && typeof value.paired === "object") {
     const rows = Object.entries(obj(value.summary)).map(([name, row]) => ({ name, row: obj(row) })),
@@ -675,7 +786,7 @@ export function Observed({ value }: { value: Data }) {
       <>
         <Observed value={{ ...value, paper: null }} />
         <Table
-          head={[t("casebook.claimed"), t("casebook.strict"), t("casebook.alternative")]}
+          head={[t("casebook.claimed"), t("casebook.strict"), t("casebook.alternativeTest")]}
           rows={[
             [
               fmt(paper.claimed, true),
@@ -686,7 +797,8 @@ export function Observed({ value }: { value: Data }) {
         />
         {Array.isArray(paper.missing) && paper.missing.length > 0 && (
           <p className="text-amber-900 dark:text-amber-300">
-            {t("casebook.missing")} · {paper.missing.join(", ")}
+            {t("casebook.missing")} ·{" "}
+            {paper.missing.map((k) => label(k === "missing" ? "gap" : k)).join(", ")}
           </p>
         )}
       </>
@@ -704,9 +816,14 @@ export function Observed({ value }: { value: Data }) {
         rows={["original", "added", "delta"].map((k, i) => {
           const row = obj(value[k]);
           return [
-            [t("casebook.base"), "+ " + t("casebook.candidate"), "Δ"][i],
-            fmt(row.total_return, true),
-            fmt(row.drawdown, true),
+            [t("casebook.base"), "+ " + t("casebook.candidate"), t("casebook.changeValue")][i],
+            ...["total_return", "drawdown"].map((field) =>
+              i === 2 && typeof row[field] === "number"
+                ? (row[field] * 100).toLocaleString(undefined, { maximumFractionDigits: 2 }) +
+                  " " +
+                  t("casebook.pp")
+                : fmt(row[field], true),
+            ),
             fmt(row.turnover),
           ];
         })}
@@ -715,7 +832,7 @@ export function Observed({ value }: { value: Data }) {
   if (list(value.buckets).length)
     return (
       <Table
-        head={[t("casebook.probability"), "n", t("casebook.frequency")]}
+        head={[t("casebook.probability"), t("casebook.sampleCount"), t("casebook.frequency")]}
         rows={list(value.buckets).map((b) => [
           fmt(b.lower, true) + " – " + fmt(b.upper, true),
           fmt(b.count),
@@ -726,11 +843,11 @@ export function Observed({ value }: { value: Data }) {
   if (list(value.selected).length)
     return (
       <Table
-        head={[t("casebook.period_end"), t("casebook.published"), t("casebook.vintage"), t("casebook.value")]}
+        head={[t("casebook.statPeriod"), t("casebook.published"), t("casebook.vintage"), t("casebook.value")]}
         rows={list(value.selected).map((r) => [
           fmt(r.period),
-          fmt(r.published),
-          fmt(r.vintage),
+          displayDate(fmt(r.published)),
+          label(r.vintage === "revision" ? "revisedData" : r.vintage),
           fmt(r.value),
         ])}
       />
@@ -738,7 +855,7 @@ export function Observed({ value }: { value: Data }) {
   if (value.delta != null && typeof value.original === "number")
     return (
       <Table
-        head={["A", "B", "Δ"]}
+        head={[t("casebook.original"), t("casebook.replacement"), t("casebook.changeValue")]}
         rows={[[fmt(value.original, true), fmt(value.candidate, true), fmt(value.delta, true)]]}
       />
     );
@@ -747,6 +864,7 @@ export function Observed({ value }: { value: Data }) {
 
 export function NoteResearch({ schema, text, idea }: { schema: string; text: string; idea: string | null }) {
   const { t } = useTranslation();
+  const label = useResearchLabel();
   let doc: Data;
   try {
     doc = obj(JSON.parse(text));
@@ -756,6 +874,55 @@ export function NoteResearch({ schema, text, idea }: { schema: string; text: str
   const input = obj(doc.input);
   return (
     <div className="space-y-2 text-xs [overflow-wrap:anywhere]">
+      {schema === "event-forecast/v1" && (
+        <>
+          <b>{fmt(input.event)}</b>
+          <p>
+            {t("casebook.probability")} {fmt(input.probability, true)} · {t("casebook.marketPrice")}{" "}
+            {fmt(input.market, true)}
+          </p>
+          <p>
+            {fmt(input.rule)} · {displayDate(fmt(input.closes))}
+          </p>
+        </>
+      )}
+      {schema === "event-outcome/v1" && (
+        <p>
+          {t("casebook.result")} · {label("option_" + input.result)} · {fmt(input.source)}
+        </p>
+      )}
+      {schema === "macro-vintages/v1" && (
+        <p>
+          {fmt(input.series)} · {fmt(input.definition)} · {fmt(input.unit)} · {displayDate(fmt(input.as_of))}
+        </p>
+      )}
+      {schema === "forward-pair/v1" && (
+        <p>
+          {fmt(input.start)} – {fmt(input.end)} · {t("casebook.min_sessions")} {fmt(input.min_sessions)} ·{" "}
+          {t("casebook.margin")} {fmt(input.margin, true)}
+        </p>
+      )}
+      {schema === "data-coverage/v1" && (
+        <p>
+          {fmt(input.symbol)} · {fmt(input.start)} – {fmt(input.end)} · {t("casebook.gap")}{" "}
+          {list(obj(doc.result).gaps).length}
+        </p>
+      )}
+      {schema === "filing-section/v1" && (
+        <p>
+          {fmt(input.subject)} · {fmt(input.section)} · {fmt(input.excerpt)}
+        </p>
+      )}
+      {(schema === "research-watch/v1" || schema === "watch-day/v1") && (
+        <>
+          <b>{fmt(doc.day ?? doc.rule)}</b>
+          {["members", "added", "removed"].map((k) => (
+            <p key={k}>
+              {label(k)} · {Array.isArray(doc[k]) ? doc[k].join(", ") || "—" : "—"}
+            </p>
+          ))}
+        </>
+      )}
       {schema === "thesis-case/v1" && (
         <>
           <p className="text-sm font-medium">{fmt(input.claim)}</p>
@@ -783,7 +950,7 @@ export function NoteResearch({ schema, text, idea }: { schema: string; text: str
       {schema === "financial-facts/v1" &&
         list(doc.facts).map((f, i) => (
           <p key={i}>
-            {fmt(f.metric)} · {fmt(f.period_end ?? f.as_of_date)} ·{" "}
+            {label(f.metric)} · {fmt(f.period_end ?? f.as_of_date)} ·{" "}
             {source({ ...f, source: list(doc.sources).find((s) => s.id === f.source_id) ?? null })}
           </p>
         ))}

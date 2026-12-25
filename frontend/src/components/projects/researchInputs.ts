@@ -21,6 +21,7 @@ export const schemas = {
 };
 export type Mode = keyof typeof schemas;
 export interface DocumentRow {
+  idea_id?: string;
   schema: string;
   revision: string;
   created_at: string;
@@ -36,7 +37,8 @@ const instant = () => new Date().toISOString();
 const quarter = () => ({ start: "", end: "", due: "" });
 export function draft(mode: Mode, idea: ProjectIdea, history: DocumentRow[], entries: Entry[] = []): Data {
   const instrument = entries[0]?.symbol || idea.instruments?.[0] || "";
-  const facts = history.filter(is("facts")).filter((r) => !instrument || r.document.subject === instrument);
+  const own = history.filter((d) => !d.idea_id || d.idea_id === idea.idea_id);
+  const facts = own.filter(is("facts")).filter((r) => !instrument || r.document.subject === instrument);
   const revision = facts[0]?.revision || "";
   const source = list(facts[0]?.document.sources)[0];
   const yr = new Date().getFullYear();
@@ -56,7 +58,7 @@ export function draft(mode: Mode, idea: ProjectIdea, history: DocumentRow[], ent
       return {
         as_of: instant(),
         reconstruction: false,
-        revisions: history
+        revisions: own
           .filter((d) => is("facts")(d) || is("filing")(d))
           .slice(0, 2)
           .map((d) => d.revision),
@@ -103,7 +105,7 @@ export function draft(mode: Mode, idea: ProjectIdea, history: DocumentRow[], ent
         alternative: "",
         as_of: instant(),
         valuation_date: "",
-        currency: "",
+        currency: list(facts[0]?.document.facts).find((f) => f.currency)?.currency ?? "",
         scale: "thousands",
         facts: [revision],
         mapped: ["revenue"],
@@ -116,7 +118,7 @@ export function draft(mode: Mode, idea: ProjectIdea, history: DocumentRow[], ent
         driver: "gross_margin",
         unit: "ratio",
         periods: [yr, yr + 1, yr + 2],
-        kind: "stress",
+        kind: "direction",
         basis: "",
         baseline_basis: "",
         scenarios: ["base", "recovery", "persistent"].map((id) => ({ id, values: [null, null, null] })),
@@ -142,14 +144,26 @@ export function draft(mode: Mode, idea: ProjectIdea, history: DocumentRow[], ent
           "diluted_shares minority_interest preferred_equity associate_investments risk_free_rate beta equity_risk_premium size_premium country_risk_premium pretax_cost_of_debt target_equity_weight target_debt_weight terminal_growth exit_multiple",
         ),
       };
-    case "review":
+    case "review": {
+      const latest = own.find(is("thesis"));
+      const previous = obj(latest?.document.input);
+      const fresh = facts.find(
+        (f) =>
+          Array.isArray(previous.facts) &&
+          !previous.facts.includes(f.revision) &&
+          previous.instrument === f.document.subject &&
+          list(f.document.sources).some(
+            (source) => Date.parse(String(source.available_at)) > Date.parse(String(previous.as_of)),
+          ),
+      );
       return {
         case_ref: history.find(is("thesis"))?.revision || "",
         as_of: instant(),
-        observations: revision ? [revision] : [],
+        observations: fresh ? [fresh.revision] : [],
         peers: [],
         claims: [],
       };
+    }
     case "macro":
       return {
         as_of: instant(),
@@ -217,7 +231,7 @@ export function draft(mode: Mode, idea: ProjectIdea, history: DocumentRow[], ent
     case "arms":
       return {};
     case "verify":
-      return { summary: {}, sha256: "" };
+      return {};
   }
 }
 export function revise(review: DocumentRow, history: DocumentRow[]): Data {
@@ -238,6 +252,7 @@ export function revise(review: DocumentRow, history: DocumentRow[]): Data {
 export const modeFor = (schema: string) =>
   (Object.keys(schemas) as Mode[]).find((k) => schemas[k] === schema);
 export function shortTitle(subject: string) {
+  if (/^watch:note_[a-f0-9]{12}_r[1-9]\d*$/.test(subject)) return "watch";
   const [kind, owner] = subject.split(" · ");
   return owner?.startsWith("idea_") ? modeFor(kind) : undefined;
 }
@@ -272,8 +287,9 @@ export function recordName(row: DocumentRow) {
       i.series ??
       i.symbol ??
       i.event ??
-      i.candidate ??
+      (String(i.candidate ?? "").startsWith("idea_") ? i.start : i.candidate) ??
       d.rule ??
+      d.day ??
       "",
   ).slice(0, 58);
 }

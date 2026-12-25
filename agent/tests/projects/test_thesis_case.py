@@ -158,7 +158,9 @@ def test_full_bridge(store, project):
     bridge = c["document"]["valuation"]["bridge"]
     assert bridge["facts"] > 0 > bridge["assumptions"]
     assert bridge["total"] == pytest.approx(bridge["facts"] + bridge["assumptions"])
-    assert len(research(store, idea)["documents"]) == 5
+    documents = research(store, idea)["documents"]
+    assert len(documents) == 5
+    assert {row["idea_id"] for row in documents} == {idea.idea_id}
 
 
 @pytest.mark.parametrize(

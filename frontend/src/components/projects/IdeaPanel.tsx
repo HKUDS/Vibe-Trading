@@ -69,11 +69,14 @@ export function IdeaPanel({ ideaId, onClose, onChanged }: { ideaId: string; onCl
   const idea = detail?.idea;
   const evidenceRows = detail?.evidence?.rows ?? [];
   return (
-    <section aria-label={idea?.title ?? ideaId} className="min-w-0 space-y-4 rounded-lg border bg-card p-4">
+    <section
+      aria-label={idea?.title ?? t("projects.ideas")}
+      className="min-w-0 space-y-4 rounded-lg border bg-card p-4"
+    >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-xs text-muted-foreground">{idea ? t(`projects.kind_${idea.kind}`) : null}</p>
-          <h2 className="font-medium">{idea?.title ?? ideaId}</h2>
+          <h2 className="font-medium">{idea?.title ?? t("projects.ideas")}</h2>
 
         </div>
         <button type="button" onClick={onClose} aria-label={t("projects.close")} className="rounded p-1 text-muted-foreground hover:bg-muted"><X className="h-4 w-4" aria-hidden /></button>
@@ -89,7 +92,7 @@ export function IdeaPanel({ ideaId, onClose, onChanged }: { ideaId: string; onCl
             {idea.universe && <span className="text-xs text-muted-foreground">{idea.universe}</span>}
           </div>
           {idea.thesis && <p className="whitespace-pre-wrap text-sm">{idea.thesis}</p>}
-          <ResearchBook idea={idea} changed={onChanged} />
+          <ResearchBook key={idea.idea_id} idea={idea} changed={onChanged} />
           {idea.signal_definition && (
             <div className="text-sm"><p className="text-xs text-muted-foreground">{t("projects.signalDefinition")}</p><p className="whitespace-pre-wrap">{idea.signal_definition}</p></div>
           )}
@@ -113,37 +116,66 @@ export function IdeaPanel({ ideaId, onClose, onChanged }: { ideaId: string; onCl
             </Section>
           )}
 
-          {!!detail.runs.length && <Section title={t("projects.linkedRuns")}>
-            {detail.runs.length === 0 ? <p className="text-sm text-muted-foreground">{t("projects.noRuns")}</p> : (
-              <ul className="space-y-3">
-                {detail.runs.map((link, index) => {
-                  const ref = runReference(link.run);
-                  const metrics = numericMetrics(link.metrics);
-                  const base = link.study_id ? `/research-lab?job=${encodeURIComponent(link.study_id)}`
-                    : ref.runId ? `/runs/${encodeURIComponent(ref.runId)}` : null;
-                  const target = base && link.report_sha256
-                    ? base + (link.study_id ? "&" : "?") + "report_sha256=" + encodeURIComponent(link.report_sha256)
-                    : base;
-                  return (
-                    <li key={`${ref.label}-${index}`} className="space-y-2 rounded-md border p-3">
-                      {target && link.available !== false ? <Link className="font-mono text-xs text-primary underline" to={target}>{ref.label}</Link>
-                        : <span className="font-mono text-xs">{ref.label}</span>}
-                      {link.launch_matches === false && <p className="text-xs text-warning">{t("projects.launchChanged")}</p>}
-                      {link.available === false && <p className="text-xs text-warning">{t("projects.changedEvidence")}</p>}
-                      {link.available !== false && Object.keys(metrics).length > 0 && <MetricsCard metrics={metrics} compact />}
-                      {link.notes && <p className="text-xs text-muted-foreground">{link.notes}</p>}
-                      {link.available !== false && link.validation && (
-                        <details className="text-xs">
-                          <summary className="cursor-pointer text-muted-foreground">{t("projects.validation")}</summary>
-                          <pre className="mt-1 overflow-auto whitespace-pre-wrap rounded bg-muted/40 p-2">{JSON.stringify(link.validation, null, 2)}</pre>
-                        </details>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </Section>}
+          {!!detail.runs.length && (
+            <details className="border-t pt-3">
+              <summary className="cursor-pointer text-sm font-medium">
+                {t("projects.linkedRuns")} · {detail.runs.length}
+              </summary>
+              {detail.runs.length === 0 ? (
+                <p className="text-sm text-muted-foreground">{t("projects.noRuns")}</p>
+              ) : (
+                <ul className="space-y-3">
+                  {detail.runs.map((link, index) => {
+                    const ref = runReference(link.run);
+                    const metrics = numericMetrics(link.metrics);
+                    const base = link.study_id
+                      ? `/research-lab?job=${encodeURIComponent(link.study_id)}`
+                      : ref.runId
+                        ? `/runs/${encodeURIComponent(ref.runId)}`
+                        : null;
+                    const target =
+                      base && link.report_sha256
+                        ? base +
+                          (link.study_id ? "&" : "?") +
+                          "report_sha256=" +
+                          encodeURIComponent(link.report_sha256)
+                        : base;
+                    return (
+                      <li key={`${ref.label}-${index}`} className="space-y-2 rounded-md border p-3">
+                        {target && link.available !== false ? (
+                          <Link className="font-mono text-xs text-primary underline" to={target}>
+                            {ref.label}
+                          </Link>
+                        ) : (
+                          <span className="font-mono text-xs">{ref.label}</span>
+                        )}
+                        {link.launch_matches === false && (
+                          <p className="text-xs text-warning">{t("projects.launchChanged")}</p>
+                        )}
+                        {link.available === false && (
+                          <p className="text-xs text-warning">{t("projects.changedEvidence")}</p>
+                        )}
+                        {link.available !== false && Object.keys(metrics).length > 0 && (
+                          <MetricsCard metrics={metrics} compact />
+                        )}
+                        {link.notes && <p className="text-xs text-muted-foreground">{link.notes}</p>}
+                        {link.available !== false && link.validation && (
+                          <details className="text-xs">
+                            <summary className="cursor-pointer text-muted-foreground">
+                              {t("projects.validation")}
+                            </summary>
+                            <pre className="mt-1 overflow-auto whitespace-pre-wrap rounded bg-muted/40 p-2">
+                              {JSON.stringify(link.validation, null, 2)}
+                            </pre>
+                          </details>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </details>
+          )}
 
           {detail.governance && (
             <Section title={t("projects.governance")}>
@@ -151,8 +183,14 @@ export function IdeaPanel({ ideaId, onClose, onChanged }: { ideaId: string; onCl
               {detail.governance.four_eyes_violation && (
                 <p className="flex items-center gap-1 text-sm text-warning"><AlertTriangle className="h-4 w-4" aria-hidden />{t("projects.fourEyesViolation")}</p>
               )}
-              {detail.governance.note && <p className="text-xs text-muted-foreground">{detail.governance.note}</p>}
-              <p className="text-xs text-muted-foreground">{t("projects.validationStatus")}: {idea.validation_status}</p>
+              {detail.governance.note && detail.governance.registered && (
+                <p className="text-xs text-muted-foreground">{detail.governance.note}</p>
+              )}
+              {(detail.governance.registered || idea.validation_status !== "unvalidated") && (
+                <p className="text-xs text-muted-foreground">
+                  {t("projects.validationStatus")} · {idea.validation_status}
+                </p>
+              )}
             </Section>
           )}
 

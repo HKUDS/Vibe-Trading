@@ -147,3 +147,15 @@ it("changes only research dispatch and displays the server result", async () => 
   expect(await screen.findByRole("alert")).toBeVisible();
   expect(screen.getByText("scheduled.schedulerPaused")).toBeVisible();
 });
+
+it("explains account incidents in the current status and history", async () => {
+  respond({
+    details: { reason: "strategy_digest_mismatch" },
+    history: [{ seq: 1, ended: 1_790_000_000, outcome: "incident", reason: "cashflow_break", calls: 0 }],
+  });
+  render(<AutomationPanel account="one" />);
+  expect(await screen.findByText("automation.strategyCheck")).toBeVisible();
+  fireEvent.click(screen.getByText("automation.history"));
+  expect(screen.getByText(/portfolio.comparison.flowBreak/)).toBeVisible();
+  expect(screen.queryByText(/strategy_digest_mismatch|cashflow_break/)).toBeNull();
+});

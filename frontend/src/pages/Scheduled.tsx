@@ -5,7 +5,7 @@ import { AutomationPanel, ResearchControls } from "./AutomationPanel";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
-import { CalendarClock, FolderKanban, Loader2, Pencil, Plus, Save, Trash2, X } from "lucide-react";
+import { ChartNoAxesCombined, ListChecks, CalendarClock, FolderKanban, Loader2, Pencil, Plus, Save, Trash2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { StatusPill } from "@/components/StatusPill";
 import { api, request, ApiError, type ChannelAdapterStatus, type ProjectSummary, type ScheduledRun } from "@/lib/api";
@@ -66,15 +66,35 @@ function displayZone(run: ScheduledRun): string {
   return run.timezone ?? "UTC";
 }
 
+const reviewInstruction = "When citing a saved financial revision, use facts:note_ID_rN.";
+
+function readBrief(prompt: string) {
+  const text = prompt.trim();
+  if (/^watch:note_[a-f0-9]{12}_r[1-9]\d*$/.test(text)) return { binding: text, question: "" };
+  const binding = text.match(/^review:note_[a-f0-9]{12}_r[1-9]\d*(?=\s|$)/)?.[0];
+  if (!binding) return { binding: "", question: prompt };
+  const body = text.slice(binding.length);
+  const suffix = "\n" + reviewInstruction;
+  return { binding, question: (body.endsWith(suffix) ? body.slice(0, -suffix.length) : body).trim() };
+}
+
 export function Scheduled() {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
 
   const [runs, setRuns] = useState<ScheduledRun[]>([]);
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
+  const view = params.has("task") ? "tasks" : params.has("job") ? "schedule" : params.get("view");
+  const panel = view === "tracking" || view === "tasks" ? view : "schedule";
+  function panelLink(id: string) {
+    const next = new URLSearchParams(params);
+    for (const key of ["task", "job", "created"]) next.delete(key);
+    next.set("view", id);
+    return "?" + next.toString();
+  }
   const job = params.has("task") ? null : params.get("job");
   const created = params.get("created");
-  const target = job && runs.find(run => run.id === job && String(run.created_at) === created);
+  const target = job && runs.find((run) => run.id === job && String(run.created_at) === created);
   const linkedJob = useRef<HTMLLIElement>(null);
   const found = !!target;
   useLayoutEffect(() => {
@@ -91,15 +111,29 @@ export function Scheduled() {
   const [channelStatus, setChannelStatus] = useState<Record<string, ChannelAdapterStatus>>({});
   const [channelLoadError, setChannelLoadError] = useState(false);
 
-  const [projectId, setProjectId] = useState(() => new URLSearchParams(location.search).get("project") ?? "");
-  const [prompt, setPrompt] = useState(() => {
-    const params = new URLSearchParams(location.search);
-    const watch = params.get("watch");
-    const review = params.get("review");
-    if (projectId && watch && /^note_[a-f0-9]{12}_r[1-9]\d*$/.test(watch)) return "watch:" + watch;
-    if (projectId && review && /^note_[a-f0-9]{12}_r[1-9]\d*$/.test(review)) return "review:" + review + "\n" + t("casebook.scheduleHint");
-    return projectId ? t("scheduled.projectReviewPrompt") : "";
+  const [projectId, setProjectId] = useState(() => params.get("project") ?? "");
+  const [pin, setPin] = useState(() => {
+    for (const key of ["watch", "review"]) {
+      const value = params.get(key);
+      if (projectId && value && /^note_[a-f0-9]{12}_r[1-9]\d*$/.test(value)) return key + ":" + value;
+    }
+    return "";
   });
+  const [prompt, setPrompt] = useState(() =>
+    pin.startsWith("review:")
+      ? t("casebook.scheduleHint")
+      : projectId && !pin
+        ? t("scheduled.projectReviewPrompt")
+        : "",
+  );
+  const watchPin = pin.startsWith("watch:");
+  function visiblePrompt(value: string) {
+    const { binding, question } = readBrief(value);
+    if (binding.startsWith("watch:")) return t("casebook.watchSetup");
+    return question || t("casebook.review");
+  }
+  const composer = useRef<HTMLFormElement>(null);
+
   const [mode, setMode] = useState<ComposerMode>("time");
   const [time, setTime] = useState("09:00");
   const [days, setDays] = useState<DaysChoice>("weekdays");
@@ -223,9 +257,19 @@ export function Scheduled() {
     return `${Number(match[2])} ${Number(match[1])} * * ${days === "every" ? "*" : "1-5"}`;
   }
 
+  function forgetBinding(clearProject = false) {
+    setPin("");
+    const next = new URLSearchParams(params);
+    next.delete("watch");
+    next.delete("review");
+    if (clearProject) next.delete("project");
+    if (next.toString() !== params.toString()) setParams(next, { replace: true });
+  }
+
   function resetComposer() {
     setEditing(null);
     setPrompt("");
+    forgetBinding(true);
     setMode("time");
     setTime("09:00");
     setDays("weekdays");
@@ -245,7 +289,10 @@ export function Scheduled() {
     setPendingDelete(null);
     setEditing(run);
     document.getElementById("scheduled-prompt")?.focus();
-    setPrompt(run.prompt);
+    const { binding, question } = readBrief(run.prompt);
+    setPin(binding);
+    setPrompt(question);
+    composer.current?.scrollIntoView?.({block:"start"});
     setTimezone(displayZone(run));
     setDeliveryChannel(run.delivery_channel ?? "");
     setDeliveryTarget(run.delivery_target ?? "");
@@ -275,7 +322,7 @@ export function Scheduled() {
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
     setComposerError(null);
-    if (!prompt.trim()) {
+    if (!prompt.trim() && !watchPin) {
       setComposerError(t("scheduled.promptRequired"));
       return;
     }
@@ -293,7 +340,7 @@ export function Scheduled() {
         return;
       }
       const payload = {
-        prompt: prompt.trim(),
+        prompt: watchPin ? pin : [pin, prompt.trim(), pin && reviewInstruction].filter(Boolean).join("\n"),
         schedule,
         timezone,
         delivery_channel: channel || null,
@@ -377,14 +424,19 @@ export function Scheduled() {
         </p>
       );
     }
+    const stateName = (state: string) => {
+      if (state === "no_calls") return t("scheduled.verdictNoCalls");
+      const key = state === "mixed" ? "MIXED" : state;
+      return t("scheduled.verdict_" + key, { defaultValue: state });
+    };
     const delta =
       verdict.previous && verdict.previous.outcome !== verdict.outcome
-        ? t("scheduled.verdictDelta", { was: verdict.previous.outcome, now: verdict.outcome })
+        ? t("scheduled.verdictDelta", { was: stateName(verdict.previous.outcome), now: stateName(verdict.outcome) })
         : null;
     return (
       <p className="break-words text-xs text-muted-foreground" data-testid={`verdict-line-${run.id}`}>
         <span className="font-medium text-foreground">
-          {verdict.items.map((item) => `${item.symbol} ${item.state}`).join(" · ")}
+          {verdict.items.map((item) => `${item.symbol} ${stateName(item.state)}${item.reason ? " · " + item.reason : ""}`).join(" · ")}
         </span>
         {" · "}
         {delta ? <span>{delta} · </span> : null}
@@ -438,7 +490,7 @@ export function Scheduled() {
   const targetSuggestions = selectedChannel?.delivery_target_suggestions ?? [];
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6 p-6">
+    <div className="mx-auto max-w-4xl space-y-5 px-3 py-5 sm:p-6">
       <header className="flex items-center gap-3">
         <CalendarClock className="h-6 w-6 text-primary" aria-hidden />
         <div>
@@ -447,12 +499,61 @@ export function Scheduled() {
         </div>
       </header>
 
-      <TaskInbox />
-      {job && !loading && !found && !listError &&
-        <p role="alert" className="text-sm text-destructive">{t("notices.resultUnavailable")}</p>}
-      <AutomationPanel />
-      <form onSubmit={handleSubmit} className="space-y-4 rounded-lg border bg-card p-4">
-        {editingId && (
+      <nav aria-label={t("scheduled.title")} className="flex items-stretch gap-1 rounded-xl bg-muted p-1">
+        {(
+          [
+            ["schedule", t("scheduled.listTitle"), CalendarClock],
+            ["tasks", t("inbox.title"), ListChecks],
+            ["tracking", t("automation.tracking"), ChartNoAxesCombined],
+          ] as const
+        ).map(([id, title, Icon]) => (
+          <Link
+            key={id}
+            to={panelLink(id)}
+            aria-current={panel === id ? "page" : undefined}
+            className={cn(
+              "flex min-w-0 flex-1 items-center justify-center gap-2 rounded-lg px-2 py-2.5 text-center text-sm [overflow-wrap:anywhere] font-medium focus-visible:ring-2 focus-visible:ring-primary",
+              panel === id ? "bg-card text-primary shadow-sm" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <Icon size={16} className="hidden sm:inline" aria-hidden />
+            {title}
+          </Link>
+        ))}
+      </nav>
+      <div id="automation-tasks" hidden={panel !== "tasks"}>
+        <TaskInbox />
+      </div>
+      {job && !loading && !found && !listError && (
+        <p role="alert" className="text-sm text-destructive">
+          {t("notices.resultUnavailable")}
+        </p>
+      )}
+      <div id="automation-tracking" hidden={panel === "tasks"}>
+        <AutomationPanel scheduleOnly={panel === "schedule"} />
+      </div>
+      <div id="automation-schedule" className="space-y-5" hidden={panel !== "schedule"}>
+        <form ref={composer} onSubmit={handleSubmit} className="space-y-4 rounded-xl border bg-card p-5">
+          <div className="flex flex-wrap justify-between gap-2">
+            <h2 className="font-semibold">{t(editingId ? "scheduled.edit" : "scheduled.listTitle")}</h2>
+            <a href="#automation-history" className="text-sm text-primary underline underline-offset-4">
+              {t("automation.history")} · {runs.length}
+            </a>
+          </div>
+          {pin && (
+            <p className="flex flex-wrap items-center gap-2 rounded-md bg-muted p-3 text-sm">
+              <span className="font-medium">{t(watchPin ? "casebook.watchSetup" : "casebook.review")}</span>
+              <Link className="underline" to={"/projects/" + encodeURIComponent(projectId)}>
+                {projects.find((p) => p.project_id === projectId)?.name ?? t("projects.title")}
+              </Link>
+              {!editingId && (
+                <button type="button" className="ms-auto underline" onClick={() => forgetBinding()}>
+                  {t("casebook.unlink")}
+                </button>
+              )}
+            </p>
+          )}
+          {editingId && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/40 px-3 py-2">
             <p className="text-sm">{t("scheduled.editingHint")}</p>
             <button
@@ -465,15 +566,16 @@ export function Scheduled() {
             </button>
           </div>
         )}
-        <div className="space-y-1.5">
+        <div hidden={watchPin} className="space-y-1.5">
           <label htmlFor="scheduled-prompt" className={labelClass}>
             {t("scheduled.promptLabel")}
           </label>
           <textarea
             id="scheduled-prompt"
-            required
-            rows={projectId ? 5 : 2}
-            value={prompt}
+            required={!watchPin}
+            rows={projectId && !pin ? 4 : 2}
+            readOnly={watchPin}
+            value={watchPin?t("casebook.watchSetup"):prompt}
             onChange={(e) => setPrompt(e.target.value)}
             placeholder={t("scheduled.promptPlaceholder")}
             className={fieldClass}
@@ -564,6 +666,7 @@ export function Scheduled() {
           </label>
           <select
             id="scheduled-project"
+            disabled={!!pin}
             value={projectId}
             onChange={(e) => setProjectId(e.target.value)}
             className={fieldClass}
@@ -579,14 +682,14 @@ export function Scheduled() {
                 </option>
               ))}
             {projectId && !projects.some((project) => project.project_id === projectId) && (
-              <option value={projectId}>{projectId}</option>
+              <option value={projectId}>{t("scheduled.projectLabel")}</option>
             )}
           </select>
           <p className={hintClass}>{t("scheduled.projectHint")}</p>
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2">
-          <div className="space-y-1.5">
+          <div className={cn("space-y-1.5",!deliveryChannel&&"sm:col-span-2")}>
             <label htmlFor="scheduled-delivery-channel" className={labelClass}>
               {t("scheduled.deliveryChannelLabel")}
             </label>
@@ -646,7 +749,7 @@ export function Scheduled() {
               <p className={hintClass}>{t("scheduled.deliveryHint")}</p>
             )}
           </div>
-          <div className="space-y-1.5">
+          <div hidden={!deliveryChannel} className="space-y-1.5">
             <label htmlFor="scheduled-delivery-target" className={labelClass}>
               {targetLabel}
             </label>
@@ -740,6 +843,10 @@ export function Scheduled() {
           )}
         </div>
 
+        <div className="flex flex-wrap gap-2 rounded-lg bg-muted/60 px-3 py-2 text-sm">
+          <b>{mode==="time" ? (days==="weekdays"?t("scheduled.daysWeekdays"):t("scheduled.daysEveryDay"))+" "+time:advanced}</b>
+          <span>{timezone}</span><span className="ms-auto">{selectedChannel?.display_name || (deliveryChannel?t("scheduled.deliveryUnknownTarget"):t("scheduled.deliveryInApp"))}</span>
+        </div>
         {composerError && (
           <p role="alert" className="text-sm text-danger">
             {composerError}
@@ -775,7 +882,8 @@ export function Scheduled() {
         </div>
       </form>
 
-      <section aria-label={t("scheduled.listTitle")} className="rounded-lg border bg-card">
+      <section id="automation-history" aria-label={t("scheduled.listTitle")} className="scroll-mt-28 sm:scroll-mt-16 rounded-xl border bg-card">
+        <h2 className="border-b px-5 py-3 font-semibold">{t("scheduled.listTitle")} · {t("automation.history")} ({runs.length})</h2>
         {loading ? (
           <div className="flex items-center justify-center gap-2 p-8 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
@@ -822,7 +930,7 @@ export function Scheduled() {
                       <span className={hintClass}>{zone}</span>
                       <StatusPill label={status.label} tone={status.tone} />
                     </div>
-                    <p className="line-clamp-2 break-words text-sm text-muted-foreground">{run.prompt}</p>
+                    <p className="line-clamp-2 break-words text-sm text-muted-foreground">{visiblePrompt(run.prompt)}</p>
                     <p className={hintClass}>
                       {run.paused || ["expired", "failed", "cancelled"].includes(run.status)
                         ? t("scheduled.noFurtherRuns", { defaultValue: "No further runs" })
@@ -846,7 +954,7 @@ export function Scheduled() {
                           to={`/projects/${encodeURIComponent(run.project_id)}${run.project_note_id ? `?note=${encodeURIComponent(run.project_note_id)}` : ""}`}
                           className="text-foreground hover:text-primary hover:underline"
                         >
-                          {projects.find((project) => project.project_id === run.project_id)?.name ?? run.project_id}
+                          {projects.find((project) => project.project_id === run.project_id)?.name ?? t("projects.title")}
                         </Link>
                       </p>
                     )}
@@ -862,9 +970,10 @@ export function Scheduled() {
                       </p>
                     )}
                     {run.last_error && (
-                      <p className="break-words text-xs text-danger">
+                      <details className="break-words text-xs text-danger">
+                        <summary className="cursor-pointer">{t("projects.col_detail")}</summary>
                         {t("scheduled.lastError", { error: run.last_error })}
-                      </p>
+                      </details>
                     )}
                     {run.delivery_channel && (
                       <>
@@ -937,7 +1046,7 @@ export function Scheduled() {
                       type="button"
                       onClick={() => beginEdit(run)}
                       disabled={active}
-                      aria-label={t("scheduled.editAria", { prompt: run.prompt })}
+                      aria-label={t("scheduled.editAria", { prompt: visiblePrompt(run.prompt) })}
                       title={
                         active
                           ? t("scheduled.editRunningDisabled")
@@ -961,7 +1070,7 @@ export function Scheduled() {
                         <button
                           type="button"
                           onClick={() => void handleConfirmedDelete(pendingDelete)}
-                          aria-label={t("scheduled.confirmDeleteAria", { prompt: run.prompt })}
+                          aria-label={t("scheduled.confirmDeleteAria", { prompt: visiblePrompt(run.prompt) })}
                           className="inline-flex items-center gap-1.5 rounded-md border border-danger bg-danger/10 px-2.5 py-1.5 text-xs text-danger transition"
                         >
                           <Trash2 className="h-3.5 w-3.5" aria-hidden />
@@ -972,7 +1081,7 @@ export function Scheduled() {
                       <button
                         type="button"
                         onClick={() => setPendingDelete(run)}
-                        aria-label={t("scheduled.deleteAria", { prompt: run.prompt })}
+                        aria-label={t("scheduled.deleteAria", { prompt: visiblePrompt(run.prompt) })}
                         className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs text-muted-foreground transition hover:bg-muted"
                       >
                         <Trash2 className="h-3.5 w-3.5" aria-hidden />
@@ -987,6 +1096,7 @@ export function Scheduled() {
           </>
         )}
       </section>
+      </div>
     </div>
   );
 }

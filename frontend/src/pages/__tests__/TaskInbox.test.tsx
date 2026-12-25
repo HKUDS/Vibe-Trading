@@ -65,7 +65,9 @@ it("explains why a revoked portfolio review cannot be approved", async () => {
 it("defaults to review and supports external observations", async () => {
   mount();
   fireEvent.click(await screen.findByRole("button", { name: /Event rules/ }));
-  fireEvent.change(screen.getByLabelText("Source"), {
+  fireEvent.change(screen.getByPlaceholderText("AAPL"), { target: { value: "msft" } });
+  fireEvent.change(screen.getByLabelText("Source"), { target: { value: "api" } });
+  fireEvent.change(screen.getByLabelText("API · Source"), {
     target: { value: "feed" },
   });
   fireEvent.change(screen.getByPlaceholderText("earnings.surprise"), {
@@ -85,12 +87,29 @@ it("defaults to review and supports external observations", async () => {
       ),
     ),
   ).toMatchObject({
+    symbol: "MSFT.US",
     source: "feed",
     topic: "earnings.surprise",
     mode: "review",
     cooldown: 3600,
   });
 });
+it("accepts plain US tickers, blocks unsupported markets and sends the chosen interval in seconds", async () => {
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: /Event rules/ }));
+  const ticker = screen.getByPlaceholderText("AAPL");
+  const save = screen.getByRole("button", { name: /Save/ });
+  expect(save).toBeDisabled();
+  fireEvent.change(ticker, { target: { value: "0700.HK" } });
+  expect(save).toBeDisabled();
+  fireEvent.change(ticker, { target: { value: "msft" } });
+  fireEvent.change(screen.getByLabelText(/Minimum time between alerts/), { target: { value: "900" } });
+  fireEvent.click(save);
+  await waitFor(() => expect(api).toHaveBeenCalledWith("/api/inbox/rules", expect.anything()));
+  const body = JSON.parse(String(api.mock.calls.find(([url]) => url === "/api/inbox/rules")![1]?.body));
+  expect(body).toMatchObject({ symbol: "MSFT.US", cooldown: 900, mode: "review" });
+});
+
 it("keeps inbox outages separate from scheduler form alerts", async () => {
   api.mockRejectedValueOnce(new Error("offline"));
   mount();
@@ -178,6 +197,7 @@ it("shows measured progress, opens variants and submits instructions", async () 
 it.each([false, true])("shares weight drivers only on explicit opt-in (%s)", async (share) => {
   mount();
   fireEvent.click(await screen.findByRole("button", { name: /Event rules/ }));
+  fireEvent.change(screen.getByPlaceholderText("AAPL"), { target: { value: "msft" } });
   for (const value of ["agent", "portfolio_weight_pp"]) {
     const option = document.querySelector(`option[value="${value}"]`)!;
     fireEvent.change(option.closest("select")!, { target: { value } });
@@ -262,23 +282,28 @@ it.each([
   expect(screen.queryByText(new RegExp(reason))).toBeNull();
 });
 
-it.each(["portfolio_opposing", "portfolio_units"])("subscribes to %s without treating the flag as a percentage", async (topic) => {
-  mount();
-  fireEvent.click(await screen.findByRole("button", { name: /Event rules/ }));
-  for (const value of ["agent", "portfolio_weight_pp", topic]) {
-    const option = document.querySelector(`option[value="${value}"]`)!;
-    fireEvent.change(option.closest("select")!, { target: { value } });
-    if (value === "portfolio_weight_pp") fireEvent.click(screen.getByRole("checkbox", { name: /Share price, FX/ }));
-  }
-  expect(document.querySelector('input[name="threshold"]')).toBeNull();
-  const objective = screen.getByRole("textbox", { name: /objective|research|question/i });
-  fireEvent.change(objective, { target: { value: "Study opposing changes" } });
-  fireEvent.submit(objective.closest("form")!);
-  await waitFor(() => expect(api).toHaveBeenCalledWith("/api/inbox/rules", expect.anything()));
-  const body = JSON.parse(String(api.mock.calls.find(([url]) => url === "/api/inbox/rules")![1]?.body));
-  expect(body).toMatchObject({ mode: "review", threshold: 1, operator: "abs_gte", topic });
-  expect(body.include_weight_effects).toBeUndefined();
-});
+it.each(["portfolio_opposing", "portfolio_units"])(
+  "subscribes to %s without treating the flag as a percentage",
+  async (topic) => {
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: /Event rules/ }));
+    fireEvent.change(screen.getByPlaceholderText("AAPL"), { target: { value: "msft" } });
+    for (const value of ["agent", "portfolio_weight_pp", topic]) {
+      const option = document.querySelector(`option[value="${value}"]`)!;
+      fireEvent.change(option.closest("select")!, { target: { value } });
+      if (value === "portfolio_weight_pp")
+        fireEvent.click(screen.getByRole("checkbox", { name: /Share price, FX/ }));
+    }
+    expect(document.querySelector('input[name="threshold"]')).toBeNull();
+    const objective = screen.getByRole("textbox", { name: /objective|research|question/i });
+    fireEvent.change(objective, { target: { value: "Study opposing changes" } });
+    fireEvent.submit(objective.closest("form")!);
+    await waitFor(() => expect(api).toHaveBeenCalledWith("/api/inbox/rules", expect.anything()));
+    const body = JSON.parse(String(api.mock.calls.find(([url]) => url === "/api/inbox/rules")![1]?.body));
+    expect(body).toMatchObject({ mode: "review", threshold: 1, operator: "abs_gte", topic });
+    expect(body.include_weight_effects).toBeUndefined();
+  },
+);
 
 it("keeps cancellation available for damaged inputs without offering approval or follow-up", async () => {
   api.mockResolvedValueOnce({
@@ -308,4 +333,21 @@ it("allows a damaged rule to be paused but never resumed", async () => {
   expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Pause" }));
   await waitFor(() => expect(api).toHaveBeenCalledWith("/api/inbox/items/damaged-active/pause", expect.anything()));
+});
+
+it("keeps the one-off study separate from the alert draft", async () => {
+  mount();
+  const rules = await screen.findByRole("button", {name:/Event rules/});
+  const study = screen.getByRole("button", {name:/New task/});
+  fireEvent.click(rules);
+  fireEvent.change(screen.getByPlaceholderText("AAPL"), {target:{value:"MSFT"}});
+  fireEvent.click(study);
+  expect(screen.getByPlaceholderText("AAPL")).toHaveValue("");
+  fireEvent.change(screen.getByPlaceholderText("AAPL"), {target:{value:"TSLA"}});
+  fireEvent.change(document.querySelector('option[value="backtest"]')!.closest("select")!, {target:{value:"backtest"}});
+  fireEvent.click(rules);
+  expect(screen.getByPlaceholderText("AAPL")).toHaveValue("MSFT");
+  expect(document.querySelector('option[value="research"]')!.closest("select")).toHaveValue("research");
+  fireEvent.click(study);
+  expect(screen.getByPlaceholderText("AAPL")).toHaveValue("TSLA");
 });

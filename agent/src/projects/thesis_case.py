@@ -383,7 +383,15 @@ def research(store, idea):
             ):
                 continue
             doc = json.loads(rev.content)
-            documents.append(dict(revision=rev.revision_id, schema=rev.schema, document=doc, created_at=rev.created_at))
+            documents.append(
+                dict(
+                    revision=rev.revision_id,
+                    idea_id=rev.idea_id,
+                    schema=rev.schema,
+                    document=doc,
+                    created_at=rev.created_at,
+                )
+            )
             if rev.schema == CASE:
                 symbol = doc["input"]["instrument"]
                 memory = get_thesis(MemoryStore(get_runtime_root() / "memory"), symbol)

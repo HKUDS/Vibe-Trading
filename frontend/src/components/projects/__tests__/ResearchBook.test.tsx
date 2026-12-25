@@ -6,7 +6,7 @@ import { ResearchBook } from "../ResearchBook";
 import { draft, revise, schemas } from "../researchInputs";
 
 const request = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/api", () => ({ request, api: {} }));
+vi.mock("@/lib/api", () => ({ request, api: {}, paperApi: { list: async () => [] } }));
 beforeAll(async () => {
   await i18n.changeLanguage("en");
 });
@@ -32,7 +32,7 @@ it("separates eligible forward records from catch-up returns", async () => {
     ],
   });
   mount({ ...idea, kind: "strategy" });
-  expect(await screen.findByText("12%")).toBeInTheDocument();
+  expect((await screen.findAllByText("12%"))[0]).toBeInTheDocument();
   expect(screen.getByText(/replayed/)).toHaveTextContent(i18n.t("casebook.late_decision"));
   expect(screen.queryByText("900%")).toBeNull();
 });
@@ -64,7 +64,7 @@ it("requires explicit watch confirmation and preserves a refused draft", async (
   mount();
   await waitFor(() => expect(screen.getByRole("button", { name: i18n.t("casebook.add") })).toBeEnabled());
   fireEvent.change(screen.getByRole("combobox"), { target: { value: "watch" } });
-  fireEvent.change(screen.getByLabelText(i18n.t("casebook.rule")), { target: { value: "Review" } });
+  fireEvent.change(await screen.findByLabelText(i18n.t("casebook.rule")), { target: { value: "Review" } });
   fireEvent.click(screen.getByRole("button", { name: i18n.t("casebook.preview") }));
   const button = await screen.findByRole("button", { name: i18n.t("projects.save") });
   expect(JSON.parse(request.mock.calls[1][1].body).confirm).toBe(false);
@@ -148,4 +148,64 @@ it("shows entry limits, targets and unfilled orders without reading the raw ledg
   expect(screen.getByText(i18n.t("casebook.entry_limit"))).toBeVisible();
   expect(screen.getByText("40%")).toBeVisible();
   expect(screen.getByText("0 / 10")).toBeVisible();
+});
+
+it("does not select another idea's latest filing over the requested idea", async () => {
+  request.mockResolvedValue({
+    documents: [
+      {
+        idea_id: "other",
+        revision: "note_unrelated",
+        schema: schemas.facts,
+        document: { subject: "Wrong issuer", facts: [] },
+      },
+      {
+        idea_id: idea.idea_id,
+        revision: "note_own",
+        schema: schemas.facts,
+        document: { subject: "Right issuer", facts: [] },
+      },
+    ],
+  });
+  mount();
+  expect(await screen.findByText("Right issuer")).toBeVisible();
+  expect(screen.queryByText(/Wrong issuer/)).toBeNull();
+});
+
+it("shows probabilities in percentage points and keeps decimal inputs for the API", async () => {
+  const { default: Editor } = await import("../ResearchEditor");
+  const change = vi.fn();
+  render(<Editor name="" value={{ probability: 0.7, market: 0.55 }} history={[]} change={change} />);
+  const input = screen.getByDisplayValue("70");
+  expect(screen.getByDisplayValue("55")).toBeVisible();
+  fireEvent.change(input, { target: { value: "68.5" } });
+  expect(change).toHaveBeenCalledWith({ probability: 0.685, market: 0.55 });
+});
+
+it("edits the actual macro source column under the translated value label", async () => {
+  const { default: Editor } = await import("../ResearchEditor");
+  const change = vi.fn();
+  render(
+    <Editor
+      name=""
+      value={{ fields: { value: "level" }, rows: [{ level: 101 }] }}
+      history={[]}
+      change={change}
+    />,
+  );
+  const input = screen.getByDisplayValue("101");
+  expect(input).toHaveAccessibleName(i18n.t("casebook.value"));
+  fireEvent.change(input, { target: { value: "103" } });
+  expect(change).toHaveBeenCalledWith({ fields: { value: "level" }, rows: [{ level: 103 }] });
+});
+
+it("preserves user signals when pasting a sheet and rejects truncated rows", async () => {
+  const { parseRows } = await import("../PriceRows");
+  const keys = ["day", "symbol", "open", "high", "low", "close", "volume", "local:quality"];
+  const row = ["2026-01-05", "MSFT", 10, 12, 9, 11, 1001, 0.35];
+  expect(parseRows(keys.join("\t") + "\n" + row.join("\t"), keys)).toEqual([
+    expect.objectContaining({ symbol: "MSFT", "local:quality": 0.35, volume: 1001 }),
+  ]);
+  expect(() => parseRows(row.slice(0, -1).join(","), keys)).toThrow();
+  expect(() => parseRows([...row.slice(0, -1), "NaN"].join(","), keys)).toThrow();
 });

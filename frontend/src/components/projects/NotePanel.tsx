@@ -428,7 +428,7 @@ export function NotePanel({ noteId, projectId, onClose, onChanged }: { noteId: s
                 {t("projects.openLatest")}
               </Link>
             ) : note.schema && note.idea_id ? (
-              <Link className={button} to={`?idea=${encodeURIComponent(note.idea_id)}`}>{t("projects.ideas")}</Link>
+              <Link className={button} to={`?idea=${encodeURIComponent(note.idea_id)}&revision=${encodeURIComponent(note.revision_id)}`}>{t("casebook.viewDetails")}</Link>
             ) : (
               <button type="button" className={button} aria-expanded={revising} onClick={() => setRevising((open) => !open)}>{t("projects.addRevision")}</button>
             )}
