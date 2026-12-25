@@ -29,6 +29,15 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
         "config.yml",
         "template.j2",
         "Dockerfile",
+        "index.html",
+        "vector.svg",
+        "script.js",
+        ".env",
+        "secrets.env",
+        "payload.exe.",
+        "payload.exe ",
+        "evil.html. ",
+        "noextension",
     ],
 )
 def test_upload_blocks_executable_adjacent_files(

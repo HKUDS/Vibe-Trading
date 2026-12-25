@@ -19,6 +19,7 @@ from src.tools.tool_errors import status_error
 from src.tools.path_utils import FileRoots
 
 import json
+import zipfile
 from pathlib import Path
 from typing import Any, Callable
 
@@ -30,6 +31,14 @@ from src.tools.path_utils import safe_document_path
 
 _MAX_CHARS = 15000
 _MIN_TEXT_PER_PAGE = 50
+_MAX_DOCUMENT_BYTES = 50 * 1024 * 1024  # 50 MB on-disk cap
+_MAX_TEXT_READ_BYTES = 5 * 1024 * 1024  # 5 MB plain-text read cap
+_MAX_ARCHIVE_UNCOMPRESSED_BYTES = 100 * 1024 * 1024  # 100 MB OOXML ZIP cap
+_MAX_ARCHIVE_MEMBERS = 2000
+_MAX_PDF_PAGES = 200
+_MAX_EXCEL_SHEETS = 50
+_MAX_EXCEL_ROWS = 10_000
+_MAX_IMAGE_PIXELS = 25_000_000
 _ENCODING_FALLBACK = ("utf-8", "utf-8-sig", "gbk", "gb2312", "big5", "latin-1")
 
 _IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tiff", ".tif"}
@@ -104,6 +113,30 @@ def _envelope(path: Path, fmt: str, text: str, **extra: Any) -> str:
     return json.dumps(payload, ensure_ascii=False)
 
 
+def _check_zip_archive_bounds(path: Path) -> str | None:
+    """Reject ZIP-backed Office files whose member count or uncompressed size exceeds caps."""
+    if not zipfile.is_zipfile(path):
+        return None
+    try:
+        with zipfile.ZipFile(path) as archive:
+            infos = archive.infolist()
+            if len(infos) > _MAX_ARCHIVE_MEMBERS:
+                return _err(
+                    f"Document archive has too many entries ({len(infos)} > {_MAX_ARCHIVE_MEMBERS})"
+                )
+            total_uncompressed = 0
+            for info in infos:
+                total_uncompressed += max(0, info.file_size)
+                if total_uncompressed > _MAX_ARCHIVE_UNCOMPRESSED_BYTES:
+                    return _err(
+                        "Document archive uncompressed size exceeds limit "
+                        f"({_MAX_ARCHIVE_UNCOMPRESSED_BYTES // (1024 * 1024)} MB)"
+                    )
+    except zipfile.BadZipFile:
+        return None
+    return None
+
+
 # ---------------- PDF ----------------
 
 def _parse_pages(pages_str: str, total: int) -> list[int]:
@@ -145,6 +178,10 @@ def _read_pdf(path: Path, pages: str, min_text_per_page: int = _MIN_TEXT_PER_PAG
     try:
         total_pages = len(doc)
         targets = _parse_pages(pages, total_pages) if pages.strip() else list(range(total_pages))
+        pages_truncated = False
+        if len(targets) > _MAX_PDF_PAGES:
+            targets = targets[:_MAX_PDF_PAGES]
+            pages_truncated = True
         total_targets = len(targets)
         chunks: list[str] = []
         ocr_pages = 0
@@ -245,15 +282,17 @@ def _read_pdf(path: Path, pages: str, min_text_per_page: int = _MIN_TEXT_PER_PAG
             "quality_flag": quality_flag,
         }
 
-        return _envelope(
-            path, "pdf", full,
-            total_pages=total_pages,
-            pages_read=len(targets),
-            ocr_pages=ocr_pages,
-            skipped_pages=skipped_pages,
-            ocr_engine=engine.name if engine else None,
-            ocr_quality=ocr_quality,
-        )
+        extra_meta: dict[str, Any] = {
+            "total_pages": total_pages,
+            "pages_read": len(targets),
+            "ocr_pages": ocr_pages,
+            "skipped_pages": skipped_pages,
+            "ocr_engine": engine.name if engine else None,
+            "ocr_quality": ocr_quality,
+        }
+        if pages_truncated:
+            extra_meta["pages_truncated"] = True
+        return _envelope(path, "pdf", full, **extra_meta)
     finally:
         doc.close()
 
@@ -261,6 +300,9 @@ def _read_pdf(path: Path, pages: str, min_text_per_page: int = _MIN_TEXT_PER_PAG
 # ---------------- DOCX ----------------
 
 def _read_docx(path: Path) -> str:
+    bound_err = _check_zip_archive_bounds(path)
+    if bound_err is not None:
+        return bound_err
     try:
         import docx  # type: ignore
         from docx.text.paragraph import Paragraph
@@ -286,6 +328,9 @@ def _read_docx(path: Path) -> str:
 # ---------------- Excel ----------------
 
 def _read_excel(path: Path) -> str:
+    bound_err = _check_zip_archive_bounds(path)
+    if bound_err is not None:
+        return bound_err
     try:
         import pandas as pd  # type: ignore
     except ImportError:
@@ -294,15 +339,22 @@ def _read_excel(path: Path) -> str:
     xls = pd.ExcelFile(path)
     parts: list[str] = []
     sheet_info: list[dict[str, Any]] = []
-    total_sheets = len(xls.sheet_names)
-    for idx, name in enumerate(xls.sheet_names, start=1):
+    sheet_names = xls.sheet_names[:_MAX_EXCEL_SHEETS]
+    total_sheets = len(sheet_names)
+    for idx, name in enumerate(sheet_names, start=1):
         emit_progress(
             "reading_excel",
             current=idx,
             total=total_sheets,
             message=f"sheet {name}",
         )
-        df = xls.parse(name, dtype=str, keep_default_na=False, na_values=[""])
+        df = xls.parse(
+            name,
+            dtype=str,
+            keep_default_na=False,
+            na_values=[""],
+            nrows=_MAX_EXCEL_ROWS,
+        )
         preview = df.head(100).to_string(index=False)
         parts.append(f"--- Sheet: {name} ({len(df)} rows × {len(df.columns)} cols) ---\n{preview}")
         sheet_info.append({"name": name, "rows": len(df), "cols": len(df.columns)})
@@ -312,6 +364,9 @@ def _read_excel(path: Path) -> str:
 # ---------------- PPTX ----------------
 
 def _read_pptx(path: Path) -> str:
+    bound_err = _check_zip_archive_bounds(path)
+    if bound_err is not None:
+        return bound_err
     try:
         from pptx import Presentation  # type: ignore
         from pptx.enum.shapes import MSO_SHAPE_TYPE
@@ -356,7 +411,12 @@ def _read_image(path: Path) -> str:
         return _err("Pillow + numpy required for image OCR")
 
     try:
-        img = np.array(Image.open(path).convert("RGB"))
+        with Image.open(path) as opened:
+            if opened.width * opened.height > _MAX_IMAGE_PIXELS:
+                return _err(
+                    f"Image dimensions exceed limit ({opened.width}x{opened.height} > {_MAX_IMAGE_PIXELS} pixels)"
+                )
+            img = np.array(opened.convert("RGB"))
     except Exception as exc:
         return _err(f"Failed to open image: {exc}")
 
@@ -398,8 +458,13 @@ def _read_image(path: Path) -> str:
 # ---------------- Plain text ----------------
 
 def _read_text(path: Path) -> str:
-    """Read a text-like file with encoding fallback."""
-    data = path.read_bytes()
+    """Read a text-like file with encoding fallback (bounded to _MAX_TEXT_READ_BYTES)."""
+    with path.open("rb") as handle:
+        data = handle.read(_MAX_TEXT_READ_BYTES + 1)
+    if len(data) > _MAX_TEXT_READ_BYTES:
+        return _err(
+            f"Text file exceeds maximum supported size ({_MAX_TEXT_READ_BYTES // (1024 * 1024)} MB)"
+        )
     # UTF-16 with BOM (Notepad "Unicode", Excel Unicode Text) before latin-1:
     # latin-1 never raises, so BOM+NUL bytes become mojibake without this.
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
@@ -449,6 +514,11 @@ def read_document(file_path: str, pages: str = "", min_text_per_page: int = _MIN
         return _err(f"File not found: {file_path}")
     if not path.is_file():
         return _err(f"Not a file: {file_path}")
+    file_size = path.stat().st_size
+    if file_size > _MAX_DOCUMENT_BYTES:
+        return _err(
+            f"File exceeds maximum supported size ({_MAX_DOCUMENT_BYTES // (1024 * 1024)} MB)"
+        )
 
     ext = path.suffix.lower()
     try:

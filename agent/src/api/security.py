@@ -306,6 +306,7 @@ def install_access_log_redaction_filter() -> None:
 # header-authenticated API key for a one-shot ticket via POST /auth/sse-ticket
 # and passes it as ?ticket=. This keeps the long-lived key out of URLs and logs.
 _SSE_TICKET_TTL_SECONDS = 60.0
+_MAX_SSE_TICKETS = 1024
 _sse_tickets: dict[str, float] = {}  # ticket -> monotonic expiry timestamp
 _sse_tickets_lock = threading.Lock()
 
@@ -323,6 +324,9 @@ def _mint_sse_ticket() -> str:
     now = time.monotonic()
     with _sse_tickets_lock:
         _sweep_expired_sse_tickets_locked(now)
+        while len(_sse_tickets) >= _MAX_SSE_TICKETS:
+            oldest = next(iter(_sse_tickets))
+            _sse_tickets.pop(oldest, None)
         _sse_tickets[ticket] = now + _SSE_TICKET_TTL_SECONDS
     return ticket
 

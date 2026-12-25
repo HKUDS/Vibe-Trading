@@ -21,7 +21,37 @@ logger = logging.getLogger(__name__)
 _JINA_PREFIX = "https://r.jina.ai/"
 _TIMEOUT = 30
 _MAX_LENGTH = 8000
+_MAX_RESPONSE_BYTES = 2 * 1024 * 1024  # 2 MB streamed body cap
+_RESPONSE_CHUNK_SIZE = 65536
 _CACHED_MARKER = "Warning: This is a cached snapshot"
+
+
+def _read_bounded_response_text(resp: object, max_bytes: int | None = None) -> str:
+    """Read at most ``max_bytes`` from a requests-like response object."""
+    limit = _MAX_RESPONSE_BYTES if max_bytes is None else max_bytes
+    iter_content = getattr(resp, "iter_content", None)
+    if callable(iter_content):
+        chunks: list[bytes] = []
+        total = 0
+        for chunk in iter_content(chunk_size=_RESPONSE_CHUNK_SIZE):
+            if not chunk:
+                continue
+            if isinstance(chunk, str):
+                chunk = chunk.encode("utf-8", errors="replace")
+            remaining = limit - total
+            if remaining <= 0:
+                break
+            if len(chunk) > remaining:
+                chunks.append(chunk[:remaining])
+                total += remaining
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        return b"".join(chunks).decode("utf-8", errors="replace")
+    raw_text = getattr(resp, "text", "")
+    if isinstance(raw_text, str) and len(raw_text) > limit:
+        return raw_text[:limit]
+    return raw_text
 
 
 def _url_allowed(url: str) -> tuple[bool, str]:
@@ -94,33 +124,40 @@ def read_url(url: str, no_cache: bool = False) -> str:
             f"{_JINA_PREFIX}{target_url}",
             headers=headers,
             timeout=_TIMEOUT,
+            stream=True,
         )
-        emit_progress("parsing", message="extracting markdown")
-        if resp.status_code != 200:
-            logger.warning("read_url upstream HTTP %s: %s", resp.status_code, resp.text[:500])
-            return status_error(f"remote reader returned HTTP {resp.status_code}: {resp.text[:500]}")
+        try:
+            emit_progress("parsing", message="extracting markdown")
+            raw_text = _read_bounded_response_text(resp)
+            if resp.status_code != 200:
+                logger.warning("read_url upstream HTTP %s: %s", resp.status_code, raw_text[:500])
+                return status_error(f"remote reader returned HTTP {resp.status_code}: {raw_text[:500]}")
 
-        text = resp.text
-        title = ""
-        for line in text.split("\n"):
-            if line.startswith("Title:"):
-                title = line[6:].strip()
-                break
+            text = raw_text
+            title = ""
+            for line in text.split("\n"):
+                if line.startswith("Title:"):
+                    title = line[6:].strip()
+                    break
 
-        if len(text) > _MAX_LENGTH:
-            text = text[:_MAX_LENGTH] + f"\n\n... (truncated, total {len(resp.text)} chars)"
+            if len(text) > _MAX_LENGTH:
+                text = text[:_MAX_LENGTH] + f"\n\n... (truncated, total {len(raw_text)} chars)"
 
-        result = {
-            "status": "ok",
-            "title": title,
-            "url": target_url,
-            "content": text,
-            "length": len(resp.text),
-        }
-        if _CACHED_MARKER in resp.text:
-            result["cached"] = True
-        result = with_security_warnings(result, fields=("content",))
-        return json.dumps(result, ensure_ascii=False)
+            result = {
+                "status": "ok",
+                "title": title,
+                "url": target_url,
+                "content": text,
+                "length": len(raw_text),
+            }
+            if _CACHED_MARKER in raw_text:
+                result["cached"] = True
+            result = with_security_warnings(result, fields=("content",))
+            return json.dumps(result, ensure_ascii=False)
+        finally:
+            close_fn = getattr(resp, "close", None)
+            if callable(close_fn):
+                close_fn()
 
     except requests.Timeout:
         return status_error(f"Request timed out ({_TIMEOUT}s)")

@@ -25,43 +25,42 @@ UPLOADS_DIR = get_uploads_dir()
 MAX_UPLOAD_SIZE = 50 * 1024 * 1024  # 50 MB
 _UPLOAD_CHUNK_SIZE = 1024 * 1024  # 1 MB
 
-_BLOCKED_UPLOAD_EXT = {
-    # binaries / executables we should never accept
-    ".exe",
-    ".msi",
-    ".bat",
-    ".cmd",
-    ".com",
-    ".scr",
-    ".app",
-    ".dmg",
-    ".so",
-    ".dll",
-    ".dylib",
-    # executable-adjacent source, shell, config, and template files
-    ".py",
-    ".pyw",
-    ".sh",
-    ".bash",
-    ".zsh",
-    ".fish",
-    ".ps1",
-    ".yaml",
-    ".yml",
-    ".j2",
-    ".jinja",
-    ".jinja2",
-    ".template",
-    # archives — don't auto-extract; user can unpack locally
-    ".zip",
-    ".rar",
-    ".7z",
-    ".tar",
-    ".gz",
-    ".tgz",
-    ".bz2",
-    ".xz",
-}
+_ALLOWED_UPLOAD_EXT = frozenset(
+    {
+        # documents
+        ".pdf",
+        ".doc",
+        ".docx",
+        ".xls",
+        ".xlsx",
+        ".ppt",
+        ".pptx",
+        ".rtf",
+        ".odt",
+        ".ods",
+        ".odp",
+        # data and plain text (excludes active/config formats like .html, .svg, .js, .env, .yaml)
+        ".csv",
+        ".tsv",
+        ".txt",
+        ".md",
+        ".markdown",
+        ".log",
+        ".json",
+        ".jsonl",
+        ".toml",
+        ".rst",
+        # raster images (excludes .svg)
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".bmp",
+        ".webp",
+        ".tif",
+        ".tiff",
+    }
+)
 
 _BLOCKED_UPLOAD_NAMES = {
     "dockerfile",
@@ -149,9 +148,17 @@ def register_uploads_routes(
         """
         if not file.filename:
             raise HTTPException(status_code=400, detail="Missing filename")
-        filename = Path(file.filename).name
+        # Strip Windows trailing dots/spaces before extracting the extension so
+        # names like "payload.exe." or "evil.html " cannot bypass validation.
+        filename = Path(file.filename).name.rstrip(" .")
+        if not filename:
+            raise HTTPException(status_code=400, detail="Missing filename")
         ext = Path(filename).suffix.lower()
-        if ext in _BLOCKED_UPLOAD_EXT or filename.lower() in _BLOCKED_UPLOAD_NAMES:
+        if (
+            not ext
+            or ext not in _ALLOWED_UPLOAD_EXT
+            or filename.lower() in _BLOCKED_UPLOAD_NAMES
+        ):
             raise HTTPException(
                 status_code=400,
                 detail="This file type is not allowed for upload.",

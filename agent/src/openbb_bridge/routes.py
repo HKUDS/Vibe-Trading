@@ -28,6 +28,7 @@ from openbb_ai.models import QueryRequest
 from sse_starlette.sse import EventSourceResponse
 
 from src.api.state import _get_session_service
+from src.tools.redaction import redact_internal_paths, redact_text
 
 from .adapter import OpenBBQueryAdapter
 from .models import AgentManifest
@@ -145,11 +146,12 @@ def register_openbb_routes(app: FastAPI) -> None:
                     yield sse.model_dump()
             except Exception as exc:  # pragma: no cover - defensive
                 logger.exception("Unexpected error while handling OpenBB query")
+                safe_exc = redact_text(redact_internal_paths(str(exc)))
                 yield reasoning_step(
-                    message=f"Internal error: {exc}", event_type="ERROR"
+                    message=f"Internal error: {safe_exc}", event_type="ERROR"
                 ).model_dump()
                 yield message_chunk(
-                    text=f"Sorry, an internal error occurred: {exc}"
+                    text=f"Sorry, an internal error occurred: {safe_exc}"
                 ).model_dump()
 
         return EventSourceResponse(
