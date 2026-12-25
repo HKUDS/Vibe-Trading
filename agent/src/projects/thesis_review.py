@@ -9,6 +9,8 @@ from .financial_facts import decode_financial_facts
 SCALES = {
     "units": 1,
     "unit": 1,
+    "万元": 10000,
+    "亿元": 100000000,
     "thousand": 1000,
     "thousands": 1000,
     "million": 10**6,
@@ -59,7 +61,7 @@ def _normalize(f):
     raise ValueError("unit")
 
 
-def _rows(revisions, instrument, cutoff, *, include_preliminary=False):
+def _rows(revisions, instrument, cutoff, *, include_preliminary=False, reconstruction=False):
     result = {}
     for revision in revisions:
         doc = decode_financial_facts(revision.content)
@@ -73,7 +75,7 @@ def _rows(revisions, instrument, cutoff, *, include_preliminary=False):
             try:
                 disclosed, fetched = (instant(source.get(k)) for k in ("available_at", "retrieved_at"))
                 stage = raw.get("stage", "final")
-                if fetched > cutoff or disclosed > cutoff:
+                if (not reconstruction and fetched > cutoff) or disclosed > cutoff:
                     fact = dict(metric=key[0], revision=revision.revision_id, issue="not_visible")
                 elif disclosed > fetched or (stage == "final" and disclosed.date() < date.fromisoformat(key[3])):
                     fact["issue"] = "chronology"
@@ -85,7 +87,18 @@ def _rows(revisions, instrument, cutoff, *, include_preliminary=False):
                     and source.get("method")
                     and raw["verification_status"] == "partial"
                 ):
-                    pass
+                    bounds = raw["range"]
+                    if (
+                        raw["value"] is not None
+                        or not isinstance(bounds, list)
+                        or len(bounds) != 2
+                        or any(type(v) not in (float, int) for v in bounds)
+                        or bounds[0] > bounds[1]
+                    ):
+                        raise ValueError("invalid range")
+                    dimension, low = _normalize(dict(raw, value=bounds[0]))
+                    high = _normalize(dict(raw, value=bounds[1]))[1]
+                    fact.update(dimension=dimension, normalized_range=[float(low), float(high)])
                 elif raw["verification_status"] != "verified" or not source.get("method"):
                     fact["issue"] = "unverified"
                 else:
@@ -96,8 +109,10 @@ def _rows(revisions, instrument, cutoff, *, include_preliminary=False):
                         fact.update(dimension=dimension, normalized=float(number))
                     except ValueError:
                         fact["issue"] = "unit"
-            except ValueError:
-                fact["issue"] = "timestamp"
+            except ValueError as error:
+                if str(error) == "invalid range":
+                    raise
+                fact["issue"] = "unit" if str(error) == "unit" else "timestamp"
                 disclosed = None
             prior = result.get(key)
             if prior:

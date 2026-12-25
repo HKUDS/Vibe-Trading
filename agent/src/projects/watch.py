@@ -8,6 +8,7 @@ import sqlite3
 
 from src.config.paths import get_runtime_root
 
+_OWNER = object()
 WATCH = "research-watch/v1"
 
 
@@ -80,6 +81,7 @@ def confirm(store, idea, config, source):
         idea_id=idea.idea_id,
         schema=WATCH,
         source=source,
+        _watch_proof=_OWNER,
         subject="Watch · " + idea.idea_id,
         content=json.dumps(config, sort_keys=True),
         data_as_of=datetime.now(timezone.utc).isoformat(),
@@ -114,11 +116,13 @@ def watch_prompt(job):
     config = json.loads(rev.content)
     idea = store.get_idea(rev.idea_id)
     current = preview(store, idea, config)
+    if current["previous"] != pin[1]:
+        raise ValueError("watch superseded, select the latest approved revision")
     today = datetime.now(timezone.utc).date().isoformat()
     prior = [
         json.loads(n.content)
         for n in store.list_notes(job.project_id)
-        if n.idea_id == idea.idea_id and n.schema == "watch-day/v1" and n.subject == job.prompt
+        if n.idea_id == idea.idea_id and n.schema == "watch-day/v1" and n.subject == job.prompt.strip()
     ]
     if any(m["day"] == today for m in prior):
         raise ValueError("daily watch already dispatched")
@@ -129,8 +133,9 @@ def watch_prompt(job):
         project_id=job.project_id,
         idea_id=idea.idea_id,
         source="user",
+        _watch_proof=_OWNER,
         schema="watch-day/v1",
-        subject=job.prompt,
+        subject=job.prompt.strip(),
         content=json.dumps(snapshot),
         data_as_of=today,
     )

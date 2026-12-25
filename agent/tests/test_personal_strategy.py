@@ -306,6 +306,8 @@ def test_forward_shadow_is_independent_and_cashflows_are_applied_once(study, tmp
                 }
 
         prices = FixturePrices(ledger)
+        # Record the next decision before the trading session, not during replay.
+        settle(ledger, prices, aid, datetime(2026, 1, 2, 12, tzinfo=UTC))
         from src.personal.comparison import change
         from src.paper.binding import Binding
         from src.paper.strategy import load_run
@@ -440,6 +442,13 @@ def test_forward_shadow_is_independent_and_cashflows_are_applied_once(study, tmp
         )
         report = compare(ledger, aid)
         assert report["through"] == "2026-01-02"
+        with ledger.transaction() as db:
+            db.execute("SAVEPOINT late_target")
+            db.execute("UPDATE strategy_targets SET computed_at_utc=? WHERE account_id=? AND session_date=?",
+                       (now.isoformat(), aid, "2026-01-02"))
+            assert compare(ledger, aid)["first_late_decision"] == "2026-01-02"
+            db.execute("ROLLBACK TO late_target")
+            db.execute("RELEASE late_target")
         assert report["deviations"]["real_only"] >= 1
         from src.tools.portfolio_tool import PortfolioSummaryTool
 
@@ -572,6 +581,7 @@ def test_forward_shadow_is_independent_and_cashflows_are_applied_once(study, tmp
              finish, instruments=instruments, previous=previous)
         detailed = compare(ledger, aid)
         attribution = detailed["attribution"]
+        assert detailed["first_late_decision"] == "2026-01-05"
         assert [p["date"] for p in detailed["curve"]] == ["2026-01-02", "2026-01-05"]
         opening, closing = [p["session_gap"] for p in detailed["curve"]]
         assert opening == match["latest_gap"]

@@ -1,0 +1,5 @@
+# CNY estimates / million tokens. These are not billing receipts.
+# https://docs.volcengine.com/docs/lake-ai-service/large-model-billing?lang=zh
+doubao-seed-2-1-pro-260915: {input: 6, cache_read: 1.2, output: 30}
+# Same proxy tariff as evals/desk_ab/prices.yaml (exact endpoint unverified).
+deepseek-v4-1-flash-261017: {input: 2, cache_read: 0.04, output: 8}

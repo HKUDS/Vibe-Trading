@@ -7,9 +7,9 @@ from typing import Literal
 
 from .thesis_case import _Model, Ratio, Text
 from .thesis_review import instant
-from .store import now_iso
+from .store import now_iso, canonical_json
 
-from .research_schemas import EVENT, SETTLE, MACRO, SCHEMAS as SCHEMAS
+from .research_schemas import EVENT, SETTLE, MACRO, COMPARE, SECTION, SCHEMAS as SCHEMAS
 
 
 class Forecast(_Model):
@@ -31,6 +31,35 @@ class Outcome(_Model):
     locator: Text
 
 
+def scan_input(schema, data):
+    """Rescan strings and integers without misclassifying known hashes and price fractions.
+
+    Args:
+        schema: Validated research schema.
+        data: Original user input.
+
+    Returns:
+        Scanner copy only. Stored numbers remain exact.
+    """
+    from copy import deepcopy
+
+    value = deepcopy(data)
+    if schema == "desk-comparison/v1":
+        from evals.harness.research_arms import fingerprint
+
+        for task, group in value.items():
+            for record in group.values():
+                receipt = record.get("receipt")
+                if isinstance(receipt, dict) and receipt.get("task_sha256") == fingerprint(task):
+                    receipt.pop("task_sha256")
+    else:
+        for bar in value.get("bars", []):
+            for field, n in bar.items():
+                if field in ("open", "high", "low", "close", "vwap", "volume") and type(n) is float and abs(n) < 1e12:
+                    bar[field] = round(n, 8)
+    return dict(input=value)
+
+
 def validate(store, idea, schema, data):
     """Enforce server-clock deadlines and unique outcomes under project lock.
 
@@ -43,14 +72,43 @@ def validate(store, idea, schema, data):
     Returns:
         Validated record and derived results.
     """
+    if schema in (COMPARE, SECTION):
+        from .disclosure import standalone
+
+        return standalone(store, idea, schema, data)
     if schema == "desk-comparison/v1":
         from evals.harness.research_arms import evaluate_recordings
 
         return dict(input=data, result=evaluate_recordings(data))
+    if schema == "factor-bars/v1":
+        if not data["bars"] or not isinstance(data["bars"], list) or not all(isinstance(r, dict) for r in data["bars"]):
+            raise ValueError("expected a bar panel")
+        return dict(input=data)
     if schema == "factor-increment/v1":
         from src.factors.incremental import compare_increment
 
-        return dict(input=data, result=compare_increment(data))
+        payload = data
+        if "bar_revisions" in data:
+            refs = data["bar_revisions"]
+            if "bars" in data or not isinstance(refs, list) or not 1 <= len(refs) <= 256 or len(refs) != len(set(refs)):
+                raise ValueError("invalid panel references")
+            bars = []
+            for key in refs:
+                rev = store.get_revision(key)
+                if (
+                    not rev
+                    or rev.idea_id != idea.idea_id
+                    or rev.project_id != idea.project_id
+                    or rev.schema != "factor-bars/v1"
+                ):
+                    raise ValueError("invalid panel revision")
+                bars.extend(json.loads(rev.content)["input"]["bars"])
+            payload = dict(data, bars=bars)
+        result = compare_increment(payload)
+        if len(canonical_json(result)) > 120000:
+            for day in result["coverage"]:
+                day["member_count"] = len(day.pop("members"))
+        return dict(input=data, result=result)
     if schema == "data-coverage/v1":
         from .data_coverage import coverage
 

@@ -23,7 +23,7 @@ def trace(db, account, binding, through):
     """
     if not through:
         return dict(reason="missing_closes", days=[])
-    market = normalize(next(iter(binding.strategy.symbols.values())))[1]
+    market = normalize(next(iter(binding.strategy.symbols.values())).removeprefix("local:"))[1]
     aid, bid = account["id"], account["binding_id"]
     cursor = db.cursor()
     import sqlite3
@@ -33,7 +33,7 @@ def trace(db, account, binding, through):
     flows = {r[0] for r in db.execute("SELECT day FROM shadow_flows WHERE account_id=? AND applied=1", (aid,))}
     constraints = {}
     for code, detail in db.execute(
-        "SELECT code,detail FROM events WHERE account_id=? AND kind='strategy' AND code IN ('below_minimum','personal_plan')",
+        "SELECT code,detail FROM events WHERE account_id=? AND kind='strategy' AND code IN ('below_minimum','personal_plan','capacity')",
         (aid,),
     ):
         event = json.loads(detail)
@@ -64,13 +64,14 @@ def trace(db, account, binding, through):
             fee_schedule=row["fee_params"],
             nav=row["nav_base"],
         )
+        info["market"] = market
         days.append(info)
         benchmarks.append(row["benchmark_close"])
         orders = db.cursor()
         orders.row_factory = sqlite3.Row
         for order in orders.execute(
             """SELECT o.id,o.symbol,o.side,o.qty,o.submitted_at,o.client_order_id,
-            o.source,o.status,o.reason_code,o.commitment_utc,f.fill_instant,f.price,f.qty as filled,f.fee,f.hindsight
+            o.source,o.status,o.reason_code,o.commitment_utc,o.phase,o.type,o.next_fill_instant,f.fill_instant,f.price,f.qty as filled,f.fee,f.hindsight
             FROM orders o LEFT JOIN fills f ON o.id=f.order_id AND f.account_id=o.account_id
             WHERE o.account_id=? AND (o.session_date=? OR f.session_date=?)""",
             (aid, day, day),
@@ -78,7 +79,11 @@ def trace(db, account, binding, through):
             if (
                 not current
                 or order["source"] != "strategy"
-                or not order["client_order_id"].startswith(bid + ":" + day + ":")
+                or order["client_order_id"] != bid + ":" + day + ":" + order["symbol"]
+                or order["phase"] != "open"
+                or order["type"] != "market"
+                or instant(order["next_fill_instant"]) != current.opens
+                or (order["status"] == "filled") != bool(order["fill_instant"])
                 or instant(order["submitted_at"]) != decision
                 or instant(order["commitment_utc"]) != current.commitment
             ):
@@ -93,24 +98,7 @@ def trace(db, account, binding, through):
                 if day != days[0]["day"]:
                     fees += float(order["fee"])
             info["orders"].append({k: order[k] for k in order.keys() if k not in ("client_order_id", "id")})
-        if "observation" in target:
-            observed = target["observation"]
-            info["conditions"] = {c: c in observed["ranked"] for c in observed["pool"]}
-            info["input_through"] = observed.get("input_through")
-        if info["orders"]:
-            info["action"] = (
-                "filled"
-                if all(o["filled"] == o["qty"] for o in info["orders"])
-                else "partial"
-                if any(o["filled"] for o in info["orders"])
-                else "unfilled"
-            )
-        elif "conditions" in info and not any(info["conditions"].values()):
-            info["action"] = "no_match"
-        elif "weights" in target and not any(target["weights"].values()):
-            info["action"] = "zero_target"
-        else:
-            info["action"] = "no_order"
+        _explain(info)
     benchmark = None
     if len(benchmarks) > 1 and all(x is not None and math.isfinite(float(x)) and float(x) > 0 for x in benchmarks):
         benchmark = float(benchmarks[-1]) / float(benchmarks[0]) - 1
@@ -125,3 +113,48 @@ def trace(db, account, binding, through):
         currency=account["base_currency"],
         attached=binding.stored_at,
     )
+
+
+def _explain(info):
+    """Summarize recorded entry rules, limits and fills for one Paper session."""
+    target = info["targets"]
+    limits = {}
+    if "observation" in target:
+        observed = target["observation"]
+        hits = set(observed["ranked"])
+        info["conditions"] = {c: c in hits for c in observed["pool"]}
+        info["input_through"] = observed.get("input_through")
+        for event in info["constraints"]:
+            if event["code"] != "personal_plan":
+                continue
+            info["weights"] = event["weights"]
+            eligible = set(event["eligible"])
+            ranked = [c for c in observed["ranked"] if c in eligible]
+            slots = min(int(event["tokens"]), event["cap"])
+            for c in ranked[slots:]:
+                if event["weights"].get(c) == 0:
+                    limits[c] = "entry_limit"
+    elif "weights" in target:
+        info["weights"] = target["weights"]
+    for event in info["constraints"]:
+        if event["code"] == "below_minimum":
+            limits[event["symbol"]] = "below_minimum"
+        if event["code"] == "capacity" and event["allowed"] < event["requested"]:
+            limits[event["symbol"]] = "volume_limit"
+    info["limits"] = limits
+    if info["orders"]:
+        info["action"] = (
+            "filled"
+            if all(o["filled"] == o["qty"] for o in info["orders"])
+            else "partial"
+            if any(o["filled"] for o in info["orders"])
+            else "unfilled"
+        )
+    elif limits:
+        info["action"] = "limited"
+    elif info.get("conditions") and not any(info["conditions"].values()):
+        info["action"] = "no_match"
+    elif "weights" in target and not any(target["weights"].values()):
+        info["action"] = "zero_target"
+    else:
+        info["action"] = "no_order"

@@ -421,3 +421,114 @@ def test_binary_calibration_exclusions():
     )
     assert result["paired_brier"] == pytest.approx(0.04)
     assert result["market_brier"] == pytest.approx(0.16)
+
+
+def test_no_model_required_for_risk_sections(store, project):
+    idea, save, _ = setup_case(store, project)
+    ids = []
+    for d, excerpt in [(FIRST, "1. Pricing pressure\n2. Costs"), (SECOND, "3. Pricing pressure\n4. Costs rise")]:
+        src = dict(
+            subject="DEMO",
+            section="Item 1A",
+            url="https://example.org/report",
+            method="manual",
+            excerpt=excerpt,
+            complete=True,
+            available_at=d,
+            retrieved_at=SECOND,
+        )
+        ids.append(save(dict(schema="filing-section/v1", input=src))["revision"])
+
+    def run(cutoff, retro):
+        return save(
+            dict(schema="disclosure-comparison/v1", input=dict(as_of=cutoff, revisions=ids, reconstruction=retro))
+        )["document"]["comparison"]
+
+    assert not run(FIRST, True)["sections"]
+    result = run(SECOND, False)["sections"][0]
+    assert [c["kind"] for c in result["changes"]] == ["modified"]
+    assert result["before"]["revision"] == ids[0] and result["after"]["revision"] == ids[1]
+
+
+def test_guard_known_hash_only_and_direct_watch(store, project):
+    from evals.harness.research_arms import fingerprint, ARMS
+    from src.projects.store import ProjectRefused
+
+    idea, save, _ = setup_case(store, project)
+    data = {
+        "21_sign": {
+            k: dict(
+                answer=dict(answer="contradicted"),
+                receipt=dict(task_sha256=fingerprint("21_sign"), roles=v, model="control", seconds=1, cny=0.1),
+            )
+            for k, v in ARMS.items()
+        }
+    }
+    report = save(dict(schema="desk-comparison/v1", input=data))["document"]["result"]
+    assert report["summary"]["team"]["correct"] == 1
+    data["21_sign"]["single"]["receipt"]["task_sha256"] = "4111111111111111"
+    with pytest.raises(ProjectRefused):
+        save(dict(schema="desk-comparison/v1", input=data))
+    with pytest.raises(ValueError, match="preview"):
+        store.save_note(
+            project_id=project.project_id,
+            idea_id=idea.idea_id,
+            subject="watch",
+            source="user",
+            schema="research-watch/v1",
+            data_as_of=FIRST,
+            content="{}",
+        )
+
+
+def test_missing_disclosure_after_deadline(store, project):
+    from src.projects.research_hooks import scheduled_review
+    from types import SimpleNamespace
+    from datetime import datetime
+
+    idea, save, spec = setup_case(store, project)
+    pin = save(dict(schema=CASE, input=spec))["revision"]
+    job = SimpleNamespace(project_id=project.project_id, prompt="review:" + pin)
+    for _ in range(2):
+        scheduled_review(store, job, "no observations", int(datetime.fromisoformat(SECOND).timestamp() * 1000))
+    reviews = [r["document"] for r in research(store, idea)["documents"] if r["schema"] == REVIEW]
+    assert len(reviews) == 1 and reviews[0]["alignment"]["test"]["outcome"] == "unknown"
+    assert not reviews[0]["valuation"]["scenarios"]
+
+
+def test_watch_real_positions_and_approval_change(store, project, home):
+    from src.paper.ledger import Ledger
+    from src.projects.watch import WATCH, watch_prompt
+    from types import SimpleNamespace
+    from datetime import datetime
+
+    idea, save, _ = setup_case(store, project)
+    (home / "paper").mkdir(exist_ok=True)
+    with Ledger.open(home / "paper/paper.db") as ledger:
+        aid = ledger.create(
+            "Research", "USD", 10000, datetime.fromisoformat(FIRST), request_id="watch", automatic=False
+        )
+        with ledger.transaction() as db:
+            for symbol in ("AAPL.US", "MSFT.US"):
+                db.execute("INSERT INTO symbols VALUES(?,'us','USD',NULL,0)", (symbol,))
+                db.execute(
+                    """INSERT INTO positions(account_id,symbol,market,currency,qty,avg_cost,available_qty)
+                         VALUES(?,?,'us','USD',1,'10',1)""",
+                    (aid, symbol),
+                )
+        selection = dict(account=aid, rule="review new disclosures")
+        preview = save(dict(schema=WATCH, input=selection))
+        assert preview["members"] == ["AAPL.US", "MSFT.US"]
+        pin = save(dict(schema=WATCH, input=preview, confirm=True))
+        job = SimpleNamespace(prompt=pin["prompt"], project_id=project.project_id)
+        with ledger.transaction() as db:
+            db.execute("DELETE FROM positions WHERE account_id=? AND symbol='MSFT.US'", (aid,))
+        text = watch_prompt(job)
+        assert '"members": ["AAPL.US"]' in text and '"removed": ["MSFT.US"]' in text
+        with pytest.raises(ValueError, match="already dispatched"):
+            watch_prompt(job)
+        with ledger.transaction() as db:
+            db.execute("UPDATE accounts SET hidden=1 WHERE id=?", (aid,))
+        with pytest.raises(ValueError, match="unavailable"):
+            watch_prompt(job)
+        assert len([n for n in store.list_notes(idea.project_id) if n.schema == "watch-day/v1"]) == 1

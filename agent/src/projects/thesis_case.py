@@ -85,7 +85,7 @@ class Review(_Model):
     case_ref: Text
     peers: list[Text] = Field(default_factory=list, max_length=50)
     claims: list[dict] = Field(default_factory=list, max_length=50)
-    observations: list[Text] = Field(min_length=1, max_length=50)
+    observations: list[Text] = Field(max_length=50)
     as_of: Text
 
 
@@ -221,6 +221,8 @@ def _build_review(store, idea, request):
         raise ValueError("review cutoff outside visible history")
     request.observations = sorted(set(request.observations))
     aligned = align(case, _facts(store, idea, case.facts), _facts(store, idea, request.observations), cutoff)
+    if not request.observations:
+        aligned["gaps"].append("no new observations")
     if not case.mapped:
         aligned["gaps"].append("no mapped financial inputs")
     if original["valuation"]["gaps"]:
@@ -268,7 +270,20 @@ def write(store, idea, config, source):
     if schema == "verify-report/v1" and isinstance(data, dict):
         from src.reports.verification import verify
 
-        return verify(data)
+        result = verify(data)
+        if idea.kind == "strategy":
+            from .strategy_stages import stages
+
+            matches = [
+                r["bundle"]
+                for r in stages(store, idea)["stages"]
+                if r.get("bundle", {}).get("summary", {}).get("source") == data["summary"]["source"]
+            ]
+            if matches:
+                if not any(b["sha256"] == result["sha256"] for b in matches):
+                    raise ValueError("verification differs from linked report")
+                result["scope"] = "linked_report"
+        return result
     if schema == "research-watch/v1" and isinstance(data, dict):
         from .watch import confirm, preview
 
@@ -278,6 +293,24 @@ def write(store, idea, config, source):
     if schema in SCHEMAS and isinstance(data, dict):
         from .store import now_iso
 
+        if (
+            schema == "factor-increment/v1"
+            and isinstance(data.get("bars"), list)
+            and len(canonical_json(data)) > 100000
+        ):
+            from .store import _check_note_secrets
+            from .observations import scan_input
+
+            if "bar_revisions" in data or len(data["bars"]) > 256000:
+                raise ValueError("supply a single panel of at most 256000 bars")
+            _check_note_secrets(canonical_json(scan_input(schema, data)), [])
+            data = dict(data)
+            bars = data.pop("bars")
+            refs = []
+            for offset in range(0, len(bars), 1000):
+                chunk = dict(schema="factor-bars/v1", input=dict(bars=bars[offset : offset + 1000]))
+                refs.append(write(store, idea, chunk, source)["revision"])
+            data["bar_revisions"] = refs
         rev, created = store.save_note(
             project_id=idea.project_id,
             idea_id=idea.idea_id,
@@ -342,8 +375,11 @@ def research(store, idea):
     prices = {}
     for note in store.list_notes(idea.project_id):
         for rev in store.revisions(note.note_id):
+            if rev.schema == "factor-bars/v1":
+                continue
             if rev.schema not in (*SCHEMAS, CASE, REVIEW, FACTS, "research-watch/v1", "watch-day/v1") or (
-                rev.idea_id != idea.idea_id and (rev.schema != FACTS or idea.kind != "hypothesis")
+                rev.idea_id != idea.idea_id
+                and (rev.schema not in (FACTS, "filing-section/v1") or idea.kind != "hypothesis")
             ):
                 continue
             doc = json.loads(rev.content)

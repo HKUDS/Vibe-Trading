@@ -3,6 +3,7 @@
 from hashlib import sha256
 import json
 import math
+import re
 
 
 def _digest(data):
@@ -62,6 +63,42 @@ def verify(package):
         Validity and the limits of this check.
     """
     summary = package["summary"]
+    if not isinstance(summary, dict) or not isinstance(summary.get("metrics"), dict) or not summary["metrics"]:
+        raise ValueError("invalid verification report")
+    if (
+        set(summary)
+        != {
+            "schema",
+            "version",
+            "source",
+            "parameters",
+            "parameters_sha256",
+            "method",
+            "strategy",
+            "metrics",
+            "inputs",
+            "measurements",
+            "capabilities",
+            "requires",
+        }
+        or summary["capabilities"] != dict(verify_report=True, recompute_metrics=False, rerun=False)
+        or summary["method"] not in ("daily", "bar")
+        or not isinstance(summary["inputs"], list)
+        or set(summary["measurements"]) != {"equity.csv", "metrics.csv"}
+        or any(
+            not isinstance(v, str) or not re.fullmatch("[0-9a-f]{64}", v)
+            for v in [
+                summary["version"],
+                summary["source"],
+                summary["parameters_sha256"],
+                summary["strategy"],
+                *summary["inputs"],
+                *summary["measurements"].values(),
+            ]
+        )
+        or any(type(v) not in (int, float) or not math.isfinite(v) for v in summary["metrics"].values())
+    ):
+        raise ValueError("invalid verification report")
     if (
         package.get("expected_sha256", package["sha256"]) != package["sha256"]
         or summary.get("schema") != "research-verification/v1"

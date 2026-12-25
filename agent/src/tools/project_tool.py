@@ -243,7 +243,15 @@ class ProjectTool(_ProjectStoreAccess, BaseTool):
         idea = self.store.get_idea(_text(kwargs, "id") or "")
         if not idea:
             raise KeyError("idea not found")
-        return _ok(**research(self.store, idea))
+        result = research(self.store, idea)
+        if "limit" in kwargs or "offset" in kwargs:
+            limit = _int(kwargs, "limit", 20) or 20
+            offset = _int(kwargs, "offset", 0) or 0
+            if not 1 <= limit <= 200 or offset < 0:
+                raise ValueError("use 1..200 records and a nonnegative offset")
+            result["total"] = len(result["documents"])
+            result["documents"] = result["documents"][offset:offset + limit]
+        return _ok(**result)
 
     # -- search ----------------------------------------------------------------
 
@@ -328,7 +336,15 @@ class ProjectTool(_ProjectStoreAccess, BaseTool):
         ideas = [{"idea_id": i.idea_id, "kind": i.kind, "title": i.title, "stage": i.stage,
                   "lifecycle": i.lifecycle, "universe": i.universe}
                  for i in entries]
+        def comparison_title(note):
+            if note.schema == "desk-comparison/v1":
+                pairs = json.loads(note.content)["result"].get("paired", {})
+                if pairs:
+                    return {"model": next(iter(pairs.values()))["single"]["model"]}
+            return {}
+
         notes = [{"note_id": n.note_id, "subject": n.subject, "revision": n.revision_number,
+                  **comparison_title(n),
                   "data_as_of": n.data_as_of, "idea_id": n.idea_id,
                   **({"investigation_revision": n.filed_reference} if n.review_links is None
                      and n.filed_reference and self.store.verify_revision(n) else {})}
@@ -485,7 +501,7 @@ class ProjectWriteTool(_ProjectStoreAccess, FileBoundTool, BaseTool):
             "action": {"type": "string",
                        "enum": ["save", "link", "attach", "detach", "adapt", "refresh_evidence", "enable",
                                 "disable", "scan", "research"],
-                       "description": "research with idea id and config {schema, input} files financial-facts/v1 (+as_of), thesis-case/v1, thesis-review/v1, event-forecast/v1, event-outcome/v1, macro-vintages/v1, data-coverage/v1, factor-increment/v1, forward-pair/v1 or desk-comparison/v1. See research-projects."},
+                       "description": "research with idea id and config {schema, input} files financial-facts/v1 (+as_of), filing-section/v1, disclosure-comparison/v1, thesis-case/v1, thesis-review/v1, verify-report/v1, research-watch/v1 (preview), event-forecast/v1, event-outcome/v1, macro-vintages/v1, data-coverage/v1, factor-increment/v1, forward-pair/v1 or desk-comparison/v1. See research-projects."},
             "target": {"type": "string", "enum": ["project", "idea", "note"], "description": "What save writes"},
             "id": {"type": "string", "description": "Existing prj_, idea_ or note_ id; omit to create"},
             "project_id": {"type": "string",

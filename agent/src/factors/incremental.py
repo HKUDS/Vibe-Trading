@@ -9,6 +9,12 @@ import pandas as pd
 from .universe_history import Roster
 from .registry import get_default_registry, RegistryError, SkipAlpha
 from src.quantlib.combination import combine_factors
+from pydantic import Field
+
+
+class _IndexRoster(Roster):
+    # An index of 500 companies can have multiple listed share classes.
+    members: list[str] = Field(max_length=600)
 
 
 def _paper(spec, candidate, registry):
@@ -33,15 +39,16 @@ def _paper(spec, candidate, registry):
         "end",
         "rule",
     )
-    missing = [
-        k
-        for k in required
-        if spec.get(k) in ("", None)
-        or not re.search(
-            r"(?<![\w.])" + re.escape(str(spec[k])) + r"(?!\w|\.\d)",
-            pages.get(str(spec.get("citations", {}).get(k)), ""),
-        )
-    ]
+
+    def supported(key):
+        text = pages.get(str(spec.get("citations", {}).get(key)), "")
+        token = r"(?<![\w.])" + re.escape(str(spec[key])) + r"(?!\w|\.\d)"
+        if key not in ("claimed_return", "cost_bps"):
+            return bool(re.search(token, text))
+        label = r"(?:cost(?:_bps)?|fees?|成本|费率)" if key == "cost_bps" else r"(?:claimed_return|return|收益率)"
+        return any(re.search(label + r"[:=\s]*" + token, line, re.I) for line in text.splitlines())
+
+    missing = [k for k in required if spec.get(k) in ("", None) or not supported(k)]
     return dict(
         matching_formula=matches,
         missing=missing,
@@ -80,12 +87,12 @@ def compare_increment(data):
     fee = float(data["cost_bps"]) / 10000
     if not 0 <= fee < 1 or not (date.fromisoformat(data["locked_through"]) < date.fromisoformat(data["test_start"])):
         raise ValueError("require a later test period and a valid cost")
-    rosters = sorted((Roster.model_validate(r) for r in data.get("membership", [])), key=lambda r: r.day)
+    rosters = sorted((_IndexRoster.model_validate(r) for r in data.get("membership", [])), key=lambda r: r.day)
     if len({r.day for r in rosters}) != len(rosters):
         raise ValueError("duplicate roster")
     # Limit cross-sectional computations to the roster that was known at
     # signal time. A later addition must never influence earlier ranks.
-    cache = {}
+
     duplicates = set(base)
     result = dict(status="measured", biased=not rosters, duplicate=None, coverage=[], paper=paper)
     keys = list(dict.fromkeys([*base, candidate]))
@@ -114,7 +121,9 @@ def compare_increment(data):
         day = today.date().isoformat()
         if day < data["test_start"] or day > data.get("test_end", day):
             continue
-        eligible = [r for r in rosters if r.day <= day and r.known_on <= prior.date().isoformat()]
+        eligible = [r for r in rosters if r.day <= day]
+        if eligible and eligible[-1].known_on > prior.date().isoformat():
+            eligible = []
         members = (eligible[-1].members if eligible else []) if rosters else list(panel["close"].columns)
 
         def valid(code):
@@ -125,8 +134,9 @@ def compare_increment(data):
 
         missing = [c for c in members if not valid(c)]
         active = tuple(c for c in members if c in panel["close"])
-        if active and active not in cache:
-            subset = {key: frame.loc[:, list(active)] for key, frame in panel.items()}
+        scores = {}
+        if active:
+            subset = {key: frame.loc[:prior, list(active)] for key, frame in panel.items()}
             scores = {}
             for key in keys:
                 if key.startswith("local:"):
@@ -136,9 +146,7 @@ def compare_increment(data):
                     scores[key] = registry.compute(key, subset)
                 except (SkipAlpha, RegistryError, KeyError) as exc:
                     return dict(result, status="failed", reason=str(exc), factor=key)
-            cache.clear()
-            cache[active] = scores
-        scores = cache.get(active, {})
+
         unavailable = [
             c for c in members if c not in missing and any(not math.isfinite(df.at[prior, c]) for df in scores.values())
         ]

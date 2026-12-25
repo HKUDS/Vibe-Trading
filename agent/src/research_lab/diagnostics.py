@@ -66,7 +66,7 @@ def audit(root, config, manifest, calendar, input_hash, pins, progress):
     frames = []
     for i, (start, end) in enumerate(((0, -1), (0, len(calendar) // 2), (len(calendar) // 4, -1))):
         name = f"history-{i}"
-        settings = dict(config, end_date=calendar[end].isoformat())
+        settings = dict(config, end_date=calendar[end].isoformat(), history_signal_audit=True)
         settings.pop("warmup_bars", None)
         first = start
         if start:
@@ -86,7 +86,7 @@ def audit(root, config, manifest, calendar, input_hash, pins, progress):
         frames.append(
             {
                 k: pd.read_csv(path / "artifacts" / k, index_col=0)
-                for k in ("target_positions.csv", "scores.csv")
+                for k in ("target_positions.csv", "scores.csv", "raw_signals.csv")
                 if "artifacts/" + k in paths
             }
         )
@@ -97,9 +97,23 @@ def audit(root, config, manifest, calendar, input_hash, pins, progress):
         comparisons[key] = {}
         for name, base in frames[0].items():
             values = frame[name]
+            if name != "target_positions.csv":
+                if not values.index.isin(base.index).all() or not base.columns.equals(values.columns):
+                    raise ValueError("inconsistent signal calendar")
+                original = base.loc[values.index]
+                valid = original.notna().all(axis=1) & values.notna().all(axis=1)
+                if not valid.any():
+                    raise ValueError("no comparable indicator observations")
+                availability = original.isna().ne(values.isna()).any(axis=1)
+                values = values.loc[valid]
             result = compare_targets(base, values)
+            if name != "target_positions.csv":
+                result["first_availability_change"] = str(availability.idxmax()) if availability.any() else None
             if key == "later_start" and len(values) > 1:
                 result["after_first_bar"] = compare_targets(base, values.iloc[1:])
+                # Report persistence independently of any assumed convergence horizon.
+                if len(values) > 5:
+                    result["after_five_bars"] = compare_targets(base, values.iloc[5:])
             comparisons[key][name] = result
     return comparisons
 

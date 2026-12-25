@@ -83,8 +83,12 @@ def score(root, key, arm):
         or "answer" not in answer
     ):
         raise ValueError("unmatched_input")
-    used = {k: receipt[k] for k in BUDGET}
-    if any(type(v) not in (int, float) or not math.isfinite(v) or not 0 <= v <= BUDGET[k] for k, v in used.items()):
+    if ("cny" in receipt) == ("usd" in receipt):
+        raise ValueError("one cost currency required")
+    currency = "cny" if "cny" in receipt else "usd"
+    limits = {currency: 1.0, "seconds": BUDGET["seconds"]}
+    used = {k: receipt[k] for k in limits}
+    if any(type(v) not in (int, float) or not math.isfinite(v) or not 0 <= v <= limits[k] for k, v in used.items()):
         raise ValueError("budget")
     expected = CASES[key][1]
     case = HarnessCase.from_dict(
@@ -109,7 +113,13 @@ def score(root, key, arm):
     return dict(
         used,
         model=receipt["model"],
-        outcome="miss" if answer["answer"] is None else "pass" if verdict.status == VerdictStatus.PASS else "error",
+        currency=currency,
+        estimate=receipt.get("estimate") is True,
+        outcome="miss"
+        if answer["answer"] is None
+        else "pass"
+        if verdict.status == VerdictStatus.PASS and (type(expected) is bool) == (type(answer["answer"]) is bool)
+        else "error",
     )
 
 
@@ -131,10 +141,16 @@ def evaluate(root):
             except (ValueError, OSError, KeyError, TypeError, OverflowError):
                 excluded.setdefault(key, []).append(arm)
         if len(group) == len(ARMS):
-            if all(r["model"] == group["single"]["model"] for r in group.values()):
+            if len({(r["model"], r["currency"]) for r in group.values()}) == 1:
                 paired[key] = group
             else:
                 excluded[key] = ["model_mismatch"]
+    if len({v["single"]["model"] for v in paired.values()}) > 1:
+        raise ValueError("do not mix models across questions")
+    currencies = {v["single"]["currency"] for v in paired.values()}
+    if len(currencies) > 1:
+        raise ValueError("do not mix cost currencies across questions")
+    currency = next(iter(currencies), "usd")
     summary = {}
     for arm in ARMS:
         rows = [task[arm] for task in paired.values()]
@@ -148,7 +164,8 @@ def evaluate(root):
             errors=errors,
             coverage=answered / len(rows) if rows else None,
             error_rate=errors / answered if answered else None,
-            **{k: sum(r[k] for r in rows) if rows else None for k in BUDGET},
+            estimate=any(r["estimate"] for r in rows),
+            **{k: sum(r[k] for r in rows) if rows else None for k in (currency, "seconds")},
         )
     return dict(paired=paired, not_evaluable=excluded, summary=summary)
 

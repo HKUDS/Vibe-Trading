@@ -1205,6 +1205,7 @@ class ProjectStore:
         source: str = "agent",
         review_links: list[ReviewLink] | None = None,
         prior_filing: str | None = None,
+        _watch_proof: object = None,
     ) -> tuple[NoteRevision, bool]:
         """Create a note or append a revision; an identical save is idempotent.
 
@@ -1370,9 +1371,16 @@ class ProjectStore:
                 idea = self.get_idea(idea_id) if idea_id else None
                 if latest or not idea or idea.project_id != project_id:
                     raise ValueError("observation needs original idea")
-                content = canonical_json(validate(self, idea, schema, json.loads(content)["input"]))
+                request = json.loads(content)["input"]
+                content = canonical_json(validate(self, idea, schema, request))
+                if schema in ("desk-comparison/v1","factor-increment/v1","factor-bars/v1") and find_sensitive(submitted_content)=="card number":
+                    from .observations import scan_input
+                    submitted_content = canonical_json(scan_input(schema, request))
                 _clip_check("the note", content, "note_chars")
             elif schema in ("research-watch/v1","watch-day/v1"):
+                from .watch import _OWNER
+                if _watch_proof is not _OWNER:
+                    raise ValueError("use the watch preview and confirmation flow")
                 if source != "user" or latest or not idea_id or self.get_idea(idea_id).project_id != project_id:
                     raise ValueError("watch needs explicit owner consent")
                 if schema == "watch-day/v1" and any(n.schema == schema and n.subject == subject

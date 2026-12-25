@@ -1,6 +1,8 @@
 """Scorer controls only. These synthetic answers are not model runs."""
 
 import json
+
+import pytest
 from evals.harness.research_arms import ARMS, CASES, evaluate, fingerprint
 
 
@@ -22,6 +24,11 @@ def test_identical_inputs_and_abstentions(tmp_path):
     assert report["without_reviewer"]["errors"] == len(CASES)
     (tmp_path / "05/team/receipt.json").write_text("{}")
     assert evaluate(tmp_path)["not_evaluable"] == {"05": ["team"]}
+    for arm in ARMS:
+        receipt = tmp_path / "34" / arm / "receipt.json"
+        receipt.write_text(json.dumps(dict(json.loads(receipt.read_text()), model="different")))
+    with pytest.raises(ValueError, match="mix models"):
+        evaluate(tmp_path)
 
 
 def test_import_recording_envelope():

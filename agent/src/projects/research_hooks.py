@@ -66,8 +66,10 @@ def scheduled_review(store, job, text, observed_ms):
     if not rev or rev.project_id != job.project_id or rev.schema != CASE:
         raise ValueError("invalid scheduled review pin")
     refs = re.findall(r"\bfacts:(note_[a-f0-9]{12}_r[1-9]\d*)\b", text)
-    if refs:
-        at = datetime.fromtimestamp(observed_ms / 1000, timezone.utc).isoformat()
+    case = json.loads(rev.content)["input"]
+    at = datetime.fromtimestamp(observed_ms / 1000, timezone.utc)
+    if refs or any(datetime.fromisoformat(w["due"]) <= at for w in case["test"]["window"]):
+        at = at.isoformat()
         write(
             store,
             store.get_idea(rev.idea_id),

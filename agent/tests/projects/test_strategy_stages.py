@@ -160,7 +160,59 @@ def test_actual_stages(tmp_path, monkeypatch):
         assert result["stages"][1]["overlaps"]
         package = result["stages"][0]["bundle"]
         assert verify(package)["valid"] and str(tmp_path) not in json.dumps(package)
+        from src.projects.thesis_case import write
+        from src.projects.strategy_stages import paired
+        from src.reports.verification import _digest
+        from datetime import timedelta
+
+        assert write(s, idea, dict(schema="verify-report/v1", input=package), "user")["scope"] == "linked_report"
         package["summary"]["metrics"]["total_return"] = 100
+        with pytest.raises(ValueError, match="linked report"):
+            write(
+                s,
+                idea,
+                dict(schema="verify-report/v1", input=dict(package, sha256=_digest(package["summary"]))),
+                "user",
+            )
+        candidate = s.create_idea(project.project_id, kind="strategy", title="Half size", universe="US")
+        second = root / "candidate"
+        (second / "code").mkdir(parents=True)
+        (second / "code/signal_engine.py").write_text(
+            (r / "code/signal_engine.py")
+            .read_text()
+            .replace("self.direction=direction", "self.direction=0.5*direction")
+        )
+        config = json.loads((r / "config.json").read_text())
+        config["idea_id"] = candidate.idea_id
+        (second / "config.json").write_text(json.dumps(config))
+        runner.main(second)
+        opening = prepare(
+            prices,
+            second.name,
+            module["START"],
+            metadata=module["_metadata"],
+            report_sha256=hashlib.sha256((second / "run_card.json").read_bytes()).hexdigest(),
+        )
+        replacement = ledger.create("candidate", "USD", 1000, module["START"], request_id="candidate", opening=opening)
+        assert (
+            json.loads(tool.execute(action="link", id=candidate.idea_id, runs=[{"paper_account_id": replacement}]))[
+                "status"
+            ]
+            == "ok"
+        )
+        future = datetime.now(timezone.utc).date() + timedelta(days=2)
+        request = dict(
+            candidate=candidate.idea_id,
+            original=result["stages"][2]["binding"],
+            replacement=ledger.account(replacement)["binding_id"],
+            start=future.isoformat(),
+            end=(future + timedelta(days=10)).isoformat(),
+            min_sessions=3,
+            margin=0.01,
+        )
+        locked = write(s, idea, dict(schema="forward-pair/v1", input=request), "user")
+        assert paired(s, locked["document"]) == dict(status="pending")
+        assert len(locked["document"]["result"]["pins"]) == 2
         with pytest.raises(ValueError):
             verify(package)
         with ledger.transaction() as db:
@@ -250,3 +302,111 @@ def test_paired_window_recommendation(monkeypatch):
     assert module.paired(store, document)["status"] == "insufficient"
     records["b"]["version"] = "changed"
     assert module.paired(store, document)["status"] == "version_changed"
+
+
+@pytest.mark.parametrize("signal", ["future", "recursive", "rolling"])
+def test_sandbox_boundaries(tmp_path, monkeypatch, signal):
+    from backtest import runner
+    from src.research_lab.service import run
+
+    fixture = runpy.run_path(str(Path(__file__).parents[1] / "test_research_lab_execution.py"))["saved_run"]
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    root = tmp_path / "runs"
+    root.mkdir()
+    expressions = {
+        "future": "frame.close.shift(-1).fillna(1000) < frame.close",
+        "recursive": "frame.close > frame.close.ewm(span=20, adjust=False).mean()",
+        "rolling": "frame.close > frame.close.rolling(3).mean()",
+    }
+    original = runner.main
+
+    def start(path):
+        engine = path / "code/signal_engine.py"
+        engine.write_text(
+            engine.read_text().replace(
+                "pd.Series(self.direction, index=frame.index)", "(" + expressions[signal] + ").astype(float)"
+            )
+        )
+        original(path)
+
+    monkeypatch.setattr(runner, "main", start)
+    source = fixture.__wrapped__(root, monkeypatch, SimpleNamespace())
+    result = run(
+        "walk_forward",
+        dict(
+            run_dir=str(source),
+            candidates=[dict(name="default", parameters={"direction": 1})],
+            train_bars=15,
+            test_bars=10,
+            max_folds=1,
+            holdout_bars=5,
+            history_audit=True,
+        ),
+    )
+    assert result["status"] == "completed", str(result)[-900:]
+    record = result["result"]["history_audit"]
+    assert not record["cutoff"]["target_positions.csv"]["first_change"]
+    assert bool(record["cutoff"]["raw_signals.csv"]["first_change"]) == (signal == "future")
+    if signal == "recursive":
+        assert record["later_start"]["target_positions.csv"]["after_first_bar"]["first_change"]
+    if signal == "rolling":
+        assert not record["later_start"]["target_positions.csv"]["after_five_bars"]["first_change"]
+
+
+def test_share_classes_and_chunked_panel(store, project):
+    from src.projects.thesis_case import write
+    from src.projects.store import ProjectRefused
+
+    symbols = [f"S{i}" for i in range(503)]
+    days = ["2026-01-02", "2026-01-05", "2026-01-06"]
+    idea = store.create_idea(project.project_id, kind="factor", title="Index", universe="SP500")
+    data = dict(
+        universe="SP500",
+        candidate="local:copy",
+        base=["local:signal"],
+        locked_through=days[0],
+        test_start=days[1],
+        cost_bps=3,
+        membership=[dict(day=days[0], known_on="2026-01-01", members=symbols)],
+        bars=[
+            dict(day=d, symbol=c, open=10, close=10 + i % 4, **{"local:signal": i, "local:copy": i})
+            for d in days
+            for i, c in enumerate(symbols)
+        ],
+    )
+    spec = dict(schema="factor-increment/v1", input=data)
+    saved = write(store, idea, spec, "user")["document"]
+    assert len(saved["input"]["bar_revisions"]) == 2
+    assert saved["result"]["duplicate"] == "local:signal"
+    assert all(r["coverage"] == 1 and len(r["members"]) == 503 for r in saved["result"]["coverage"])
+    assert write(store, idea, dict(spec, input=saved["input"]), "user")["document"]["result"] == saved["result"]
+    data["bars"][0]["open"] = 4111111111111111
+    with pytest.raises(ProjectRefused):
+        write(store, idea, spec, "user")
+
+
+def test_personal_explanation(tmp_path):
+    from src.paper.ledger import Ledger
+    from src.paper.personal import plan
+    from src.projects.forward import _explain
+
+    model = dict(rate=1, cap=1, weight=0.4, universe={"A": "", "B": ""})
+    config = json.dumps(dict(signal_parameters=dict(model=model)))
+    account = dict(id="demo", binding_id="binding", strategy_config=config)
+    with Ledger.open(tmp_path / "ledger.db") as ledger:
+        for hits in ([], ["B", "A"]):
+            obs = dict(pool=["A", "B"], ranked=hits, input_through="2026-01-02")
+            weights, state, pool = plan(ledger, account, datetime(2026, 1, 5).date(), obs)
+            event = dict(code="personal_plan", weights=weights, eligible=pool, cap=1, tokens=state["tokens"])
+            day = dict(targets=dict(observation=obs), orders=[], constraints=[event])
+            _explain(day)
+            assert day["action"] == ("limited" if hits else "no_match")
+            assert day["input_through"] == "2026-01-02"
+        assert day["limits"] == {"A": "entry_limit"} and day["weights"]["B"] == 0.4
+        day["orders"] = [dict(symbol="B", qty=1, filled=None)]
+        _explain(day)
+        assert day["action"] == "unfilled"
+        day["constraints"].append(dict(code="capacity", symbol="B", requested=3, allowed=1))
+        day["orders"][0]["filled"] = 1
+        _explain(day)
+        assert day["action"] == "filled" and day["limits"]["B"] == "volume_limit"

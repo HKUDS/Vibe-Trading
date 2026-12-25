@@ -7,6 +7,66 @@ import math
 import re
 
 from .thesis_review import _rows, instant
+from .research_schemas import SECTION
+from .financial_facts import _url, _text, SCHEMA_VERSION
+
+
+def standalone(store, idea, schema, data):
+    """Validate a section or compare only named immutable filings in this project.
+
+    Args:
+        store: Project storage.
+        idea: Owning hypothesis.
+        schema: Section or comparison schema.
+        data: Filing source or selected revisions and cutoff.
+
+    Returns:
+        A validated source record or a derived point-in-time comparison.
+    """
+    if idea.kind != "hypothesis":
+        raise ValueError("select a hypothesis")
+    if schema == SECTION:
+        if idea.instruments and data["subject"] not in idea.instruments:
+            raise ValueError("instrument outside idea")
+        for key in ("subject", "section", "method", "excerpt"):
+            _text(data[key], key)
+        _url(data["url"], "url")
+        if type(data["complete"]) is not bool or instant(data["available_at"]) > instant(data["retrieved_at"]):
+            raise ValueError("invalid section chronology or completeness")
+        return dict(input=data)
+    refs = data["revisions"]
+    if not isinstance(refs, list) or not 1 <= len(refs) <= 50 or len(set(refs)) != len(refs):
+        raise ValueError("select distinct filing revisions")
+    revisions = [store.get_revision(k) for k in refs]
+    if any(not r or r.project_id != idea.project_id or r.schema not in (SECTION, SCHEMA_VERSION) for r in revisions):
+        raise ValueError("unknown filing in this project")
+    return dict(
+        input=data,
+        comparison=compare(
+            revisions, instant(data["as_of"]), data.get("claims", []), reconstruction=data.get("reconstruction") is True
+        ),
+    )
+
+
+def _supports(quote, fact):
+    metric = re.escape(fact["metric"]).replace("_", r"[ _-]+")
+    if not quote or quote not in fact["source"].get("excerpt", ""):
+        return False
+    # Require a local association. A number elsewhere on the page is insufficient.
+    for part in re.split(r"[;。；\n]|[.]\s", quote):
+        if not re.search(metric, part, re.I) or re.search(r"\b(?:not|never|excludes?)\b|并非|不含", part, re.I):
+            continue
+        currencies = set(re.findall(r"\b(?:USD|EUR|GBP|CNY|HKD|JPY)\b", part.upper()))
+        if currencies and currencies != {fact["currency"]}:
+            continue
+        tokens = re.findall(r"(?<![\w.,+-])[+-]?\d+(?:,\d{3})*(?:\.\d+)?%?(?!\w|[.,]\d)", part)
+        if len(tokens) != 1:
+            continue
+        token = tokens[0].replace(",", "")
+        if token.endswith("%"):
+            return fact["dimension"] == "ratio" and math.isclose(float(token[:-1]) / 100, fact["normalized"])
+        return float(token) == fact["value"]
+    return False
 
 
 def _paragraphs(source):
@@ -20,13 +80,24 @@ def _normal(s):
 def _sections(before, after):
     a, b = _paragraphs(before), _paragraphs(after)
     pairs, left = [], set(range(len(b)))
+    norms = list(map(_normal, b))
+
+    def similarity(x, y):
+        if x == y:
+            return 1
+        if exact or not x or not y or min(len(x), len(y)) / max(len(x), len(y)) < 0.38:
+            return 0
+        # Avoid character-level quadratic scans on whole 10-K paragraphs.
+        if max(len(x), len(y)) > 100:
+            return SequenceMatcher(None, x.split(), y.split(), autojunk=False).ratio()
+        return SequenceMatcher(None, x, y).ratio()
+
     for exact in (True, False):
         for i, line in enumerate(a):
             if any(p[0] == i for p in pairs):
                 continue
-            score, j = max(
-                ((SequenceMatcher(None, _normal(line), _normal(b[k])).ratio(), k) for k in left), default=(0, None)
-            )
+            normalized = _normal(line)
+            score, j = max(((similarity(normalized, norms[k]), k) for k in left), default=(0, None))
             if score >= (1 if exact else 0.56):
                 left.remove(j)
                 pairs.append((i, j, exact))
@@ -50,15 +121,20 @@ def _sections(before, after):
         add("removed" if after.get("complete") is True else "incomplete", i)
     for j in sorted(left):
         add("added" if before.get("complete") is True else "incomplete", j=j)
-    return dict(before=before, after=after, changes=changes)
+    return dict(
+        before={k: v for k, v in before.items() if k != "excerpt"},
+        after={k: v for k, v in after.items() if k != "excerpt"},
+        changes=changes,
+    )
 
 
-def compare(revisions, as_of, claims=()):
+def compare(revisions, as_of, claims=(), *, reconstruction=False):
     """Compare exact revisions, without ranking mismatched cells.
 
     Args:
         revisions: Author-selected project financial facts.
         as_of: Information cutoff.
+        reconstruction: Allow retrospectively collected filings by publication date only.
         claims: Structured numeric assertions with cited passages.
 
     Returns:
@@ -68,11 +144,16 @@ def compare(revisions, as_of, claims=()):
     subjects, facts, gaps = [], {}, []
     for rev in revisions:
         doc = json.loads(rev.content)
+        section_only = rev.schema == SECTION
+        if section_only:
+            item = doc["input"]
+            doc = dict(subject=item["subject"], sources=[dict(item, id="section")])
         symbol = doc["subject"]
         subjects.append(symbol)
         for source in doc["sources"]:
             try:
-                if not instant(source["available_at"]) <= instant(source["retrieved_at"]) <= as_of:
+                disclosed, fetched = instant(source["available_at"]), instant(source["retrieved_at"])
+                if disclosed > fetched or disclosed > as_of or (not reconstruction and fetched > as_of):
                     continue
             except (KeyError, ValueError):
                 continue
@@ -80,7 +161,9 @@ def compare(revisions, as_of, claims=()):
             sources[key] = source
             if source.get("section") and isinstance(source.get("excerpt"), str):
                 sections[symbol, source["section"]].append(dict(source, revision=rev.revision_id))
-        for key, fact in _rows([rev], symbol, as_of, include_preliminary=True).items():
+        if section_only:
+            continue
+        for key, fact in _rows([rev], symbol, as_of, include_preliminary=True, reconstruction=reconstruction).items():
             if fact["issue"]:
                 gaps.append(dict(issuer=symbol, revision=rev.revision_id, metric=key[0], issue=fact["issue"]))
                 continue
@@ -95,7 +178,7 @@ def compare(revisions, as_of, claims=()):
                 or bounds[0] > bounds[1]
             ):
                 raise ValueError("invalid forecast range")
-            events[symbol, *key, fact["definition"], fact["currency"]].append(fact)
+            events[symbol, *key, fact["definition"], fact["currency"], fact["dimension"]].append(fact)
             if stage != "final":
                 continue
             identity = (rev.revision_id, key[0], key[3], key[4])
@@ -139,11 +222,7 @@ def compare(revisions, as_of, claims=()):
                 or (
                     c["definition"] != f["definition"]
                     or c.get("currency") != f["currency"]
-                    or not any(
-                        float(token) == f["value"]
-                        for token in re.findall(r"(?<![\w.,+-])[+-]?\d+(?:\.\d+)?(?!\w|[.,]\d)", c["quote"])
-                    )
-                    or f["metric"].casefold() not in c["quote"].casefold()
+                    or not _supports(c["quote"], f)
                 )
             ):
                 status = "unsupported"
@@ -151,8 +230,17 @@ def compare(revisions, as_of, claims=()):
                 import operator
 
                 status = "supported" if getattr(operator, c["op"])(f["normalized"], c["value"]) else "contradicted"
-        checks.append(dict(claim=c, status=status, evidence=hit and hit[1]))
+        checks.append(
+            dict(
+                claim=c,
+                status=status,
+                evidence=hit and hit[1],
+                counterevidence=hit[1] if status == "contradicted" else None,
+                gap=status if status not in ("supported", "contradicted") else None,
+            )
+        )
     return dict(
+        reconstruction=reconstruction,
         matrix=matrix,
         sections=differences,
         checks=checks,

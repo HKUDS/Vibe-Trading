@@ -1161,6 +1161,15 @@ class BaseEngine(ABC):
             from backtest.signal_timing import causal_daily_signals
 
             signal_map = causal_daily_signals(signal_engine, data_map)
+            # Diagnostic only. The full-series output never enters position sizing.
+            if config.get("history_signal_audit") is True:
+                from backtest.signal_timing import verified_signals
+
+                raw = verified_signals(signal_engine, data_map)
+                diagnostic = pd.DataFrame({k: raw[k].reindex(v.index) for k, v in signal_map.items()})
+                diagnostic.index.name = "timestamp"
+                (run_dir / "artifacts").mkdir(exist_ok=True)
+                diagnostic.to_csv(run_dir / "artifacts" / "raw_signals.csv")
         else:
             signal_map = signal_engine.generate(data_map)
         if not isinstance(signal_map, dict):

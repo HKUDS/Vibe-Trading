@@ -126,7 +126,7 @@ def _holdout(record, source, files, config, attempts, row):
                     test_end=fold["test_end"],
                 )
             )
-    if audit and any(m["first_change"] for m in audit["cutoff"].values()):
+    if audit and any(m["first_change"] or m.get("first_availability_change") for m in audit["cutoff"].values()):
         raise ValueError("history_changed")
     if not trial or report["mode"] != "locked":
         raise ValueError("missing_holdout")
@@ -322,7 +322,11 @@ def stages(store, idea):
                 if row["stage"] == "shadow" and other["stage"] != "shadow":
                     row["reason"] = "historical_overlap"
         if row["stage"] == "holdout" and any(
-            a["study"] != row["source"] and a["start"][:10] <= row["end"] and a["end"][:10] >= row["start"]
+            a["study"] != row["source"]
+            and (
+                (a["start"][:10] <= row["end"] and a["end"][:10] >= row["start"])
+                or (a["test_start"][:10] <= row["end"] and a["test_end"][:10] >= row["start"])
+            )
             for a in attempts
         ):
             row["reason"] = "test_used"
@@ -447,7 +451,24 @@ def paired(store, document):
                 return dict(status="external_flow")
             if any(not math.isfinite(float(r["nav"])) or float(r["nav"]) <= 0 for r in tape):
                 return dict(status="missing_closes")
-            if len(tape) < data["min_sessions"] or row["end"] < data["end"] or row["start"] > data["start"]:
+            if tape and tape[0].get("market"):
+                from .data_coverage import coverage
+
+                gaps = coverage(
+                    dict(
+                        market=tape[0]["market"],
+                        symbol="pair",
+                        source="paper",
+                        start=data["start"],
+                        end=data["end"],
+                        observed=[r["day"] for r in tape],
+                    )
+                )
+                if not gaps["comparable"]:
+                    return dict(status="missing_closes", coverage=gaps)
+            elif row["end"] < data["end"] or row["start"] > data["start"]:
+                return dict(status="insufficient")
+            if len(tape) < data["min_sessions"]:
                 return dict(status="insufficient")
             windows.append(
                 (
