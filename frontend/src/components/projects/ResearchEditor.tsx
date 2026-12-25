@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { Plus, X } from "lucide-react";
-import { type Field, type Data, type DocumentRow, schemas } from "./researchInputs";
+import { recordName, displayDate, type Field, type Data, type DocumentRow, schemas } from "./researchInputs";
 const field =
   "w-full min-w-0 rounded-md border bg-background px-2 py-1.5 text-sm focus-visible:ring-2 focus-visible:ring-primary";
 const options: Record<string, string[]> = {
@@ -15,6 +15,9 @@ const options: Record<string, string[]> = {
   result: ["yes", "no", "cancelled"],
 };
 const empty: Record<string, Field> = {
+  revisions: "",
+  observations: "",
+  membership: { day: "", known_on: "", members: [""] },
   peers: "",
   claims: {
     issuer: "",
@@ -78,6 +81,7 @@ function Editor({ name, value, change, history, level = 0 }: Props) {
                     <Editor {...child} name={name} value={v} change={(x) => replace(i, x)} />
                   </div>
                   <button
+                    disabled={value.length === 1 && !Object.prototype.hasOwnProperty.call(empty, name)}
                     type="button"
                     className="self-start p-1 hover:text-destructive"
                     aria-label={t("desk.remove") + " " + title}
@@ -96,43 +100,58 @@ function Editor({ name, value, change, history, level = 0 }: Props) {
   if (value && typeof value === "object") {
     const group = (
       <div className="grid min-w-0 gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,9.5rem),1fr))]">
-        {Object.entries(value).map(([key, v]) => (
-          <Editor
-            {...child}
-            key={key}
-            name={key}
-            value={v}
-            change={(x) => {
-              const next: Data = { ...value, [key]: x };
-              if (key === "stage") {
-                if (x === "forecast" || x === "amendment") {
-                  next.range = [null, null];
-                  next.verification_status = "partial";
-                  next.value = null;
-                } else {
-                  delete next.range;
-                  next.verification_status = "verified";
+        {Object.entries(value)
+          .filter(
+            ([key]) =>
+              key !== "schema_version" &&
+              !["review_ref"].includes(key) &&
+              !(
+                value.kind === "direction" &&
+                !value.review_ref &&
+                ["dcf", "opening", "drivers", "scenarios", "mapped", "basis", "baseline_basis"].includes(key)
+              ) &&
+              !(value.range && key === "value"),
+          )
+          .map(([key, v]) => (
+            <Editor
+              {...child}
+              key={key}
+              name={key}
+              value={v}
+              change={(x) => {
+                const next: Data = { ...value, [key]: x };
+                if (key === "valuation_date" && typeof x === "string" && Array.isArray(value.periods) && x) {
+                  next.periods = value.periods.map((_, i) => Number(x.slice(0, 4)) + i + 1);
                 }
-              }
-              if (key === "period_kind") {
-                if (x === "instant") {
-                  delete next.period_start;
-                  delete next.period_end;
-                  next.as_of_date = "";
-                } else {
-                  delete next.as_of_date;
-                  next.period_start = "";
-                  next.period_end = "";
+                if (key === "stage") {
+                  if (x === "forecast" || x === "amendment") {
+                    next.range = [null, null];
+                    next.verification_status = "partial";
+                    next.value = null;
+                  } else {
+                    delete next.range;
+                    next.verification_status = "verified";
+                  }
                 }
-              }
-              if ("period_kind" in value && key === "metric" && x === "gross_margin") {
-                next.unit = "ratio";
-                next.currency = null;
-              }
-              change(next);
-            }}
-          />
-        ))}
+                if (key === "period_kind") {
+                  if (x === "instant") {
+                    delete next.period_start;
+                    delete next.period_end;
+                    next.as_of_date = "";
+                  } else {
+                    delete next.as_of_date;
+                    next.period_start = "";
+                    next.period_end = "";
+                  }
+                }
+                if ("period_kind" in value && key === "metric" && x === "gross_margin") {
+                  next.unit = "ratio";
+                  next.currency = null;
+                }
+                change(next);
+              }}
+            />
+          ))}
       </div>
     );
     if (!level) return group;
@@ -152,30 +171,90 @@ function Editor({ name, value, change, history, level = 0 }: Props) {
       : name === "forecast"
         ? schemas.forecast
         : null;
-  const choices = schema ? history.filter((r) => r.schema === schema).map((d) => d.revision) : options[name];
+  const choices =
+    name === "revisions"
+      ? history
+          .filter((r) => [schemas.filing, schemas.facts].includes(r.schema as typeof schemas.filing))
+          .map((r) => r.revision)
+      : name === "op" && level === 2
+        ? options.op.filter((v) => v !== "eq")
+        : schema
+          ? history.filter((r) => r.schema === schema).map((d) => d.revision)
+          : options[name];
   const time = ["as_of", "available_at", "retrieved_at", "due", "closes", "market_at", "published"].includes(
     name,
   );
   const number =
     (value === null &&
-      ["value", "market", "probability", "margin", "min_sessions", "open", "close", "cost_bps"].includes(
-        name,
-      )) ||
+      [
+        "value",
+        "market",
+        "probability",
+        "margin",
+        "min_sessions",
+        "open",
+        "high",
+        "low",
+        "volume",
+        "close",
+        "cost_bps",
+      ].includes(name)) ||
     (value === null && level === 2 && !["currency", "review_ref", "reason"].includes(name)) ||
     typeof value === "number";
   return (
-    <label className="min-w-0 space-y-1">
+    <label
+      className={
+        "min-w-0 space-y-1 " +
+        ([
+          "excerpt",
+          "quote",
+          "rule",
+          "claim",
+          "alternative",
+          "url",
+          "revisions",
+          "observations",
+          "case_ref",
+          "revision",
+          "reason",
+          "as_of",
+        ].includes(name)
+          ? "col-span-full"
+          : "")
+      }
+    >
       <span className="block break-words text-muted-foreground">{title}</span>
-      {choices ? (
+      {["excerpt", "quote", "alternative", "claim", "reason"].includes(name) ? (
+        <textarea
+          className={field + " min-h-24 resize-y leading-relaxed"}
+          value={String(value ?? "")}
+          onChange={(e) => change(e.target.value)}
+        />
+      ) : choices ? (
         <select className={field} value={String(value ?? "")} onChange={(e) => change(e.target.value)}>
           <option value="">—</option>
           {choices.map((x) => (
             <option value={x} key={x}>
-              {t("casebook.option_" + x, { defaultValue: x })}{" "}
-              {String(history.find((h) => h.revision === x)?.document.subject ?? "")}
+              {history.some((h) => h.revision === x)
+                ? history
+                    .filter((h) => h.revision === x)
+                    .map((h) =>
+                      [recordName(h), displayDate(h.created_at), "#" + (history.length - history.indexOf(h))]
+                        .filter(Boolean)
+                        .join(" · "),
+                    )
+                : t("casebook.option_" + x, { defaultValue: x })}
             </option>
           ))}
         </select>
+      ) : time && name !== "published" ? (
+        <input
+          className={field}
+          type="datetime-local"
+          step="1"
+          value={dateInput(value)}
+          onChange={(e) => change(e.target.value ? new Date(e.target.value).toISOString() : "")}
+        />
       ) : typeof value === "boolean" ? (
         <input type="checkbox" checked={value} onChange={(e) => change(e.target.checked)} />
       ) : (
@@ -184,7 +263,7 @@ function Editor({ name, value, change, history, level = 0 }: Props) {
           type={
             number
               ? "number"
-              : /^(period_start|period_end|valuation_date|as_of_date|start|end|day|known_on|test_start|locked_through|period)$/.test(
+              : /^(period_start|period_end|valuation_date|as_of_date|start|end|day|known_on|test_end|test_start|locked_through|period)$/.test(
                     name,
                   )
                 ? "date"
@@ -202,3 +281,9 @@ function Editor({ name, value, change, history, level = 0 }: Props) {
   );
 }
 export default Editor;
+
+function dateInput(value: Field) {
+  const stamp = new Date(String(value ?? ""));
+  if (!Number.isFinite(+stamp)) return "";
+  return new Date(+stamp - stamp.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+}

@@ -74,7 +74,7 @@ export function IdeaPanel({ ideaId, onClose, onChanged }: { ideaId: string; onCl
         <div className="min-w-0">
           <p className="text-xs text-muted-foreground">{idea ? t(`projects.kind_${idea.kind}`) : null}</p>
           <h2 className="font-medium">{idea?.title ?? ideaId}</h2>
-          <p className="mt-1 font-mono text-[10px] text-muted-foreground">{ideaId}</p>
+
         </div>
         <button type="button" onClick={onClose} aria-label={t("projects.close")} className="rounded p-1 text-muted-foreground hover:bg-muted"><X className="h-4 w-4" aria-hidden /></button>
       </div>
@@ -113,7 +113,7 @@ export function IdeaPanel({ ideaId, onClose, onChanged }: { ideaId: string; onCl
             </Section>
           )}
 
-          <Section title={t("projects.linkedRuns")}>
+          {!!detail.runs.length && <Section title={t("projects.linkedRuns")}>
             {detail.runs.length === 0 ? <p className="text-sm text-muted-foreground">{t("projects.noRuns")}</p> : (
               <ul className="space-y-3">
                 {detail.runs.map((link, index) => {
@@ -143,7 +143,7 @@ export function IdeaPanel({ ideaId, onClose, onChanged }: { ideaId: string; onCl
                 })}
               </ul>
             )}
-          </Section>
+          </Section>}
 
           {detail.governance && (
             <Section title={t("projects.governance")}>

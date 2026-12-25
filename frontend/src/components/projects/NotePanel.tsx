@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { shortTitle,displayDate } from "./researchInputs";
 import { NoteResearch } from "./ResearchResults";
 import { StageBadge } from "./badges";
 import { BasketWarning, PaperResults } from "./ResearchRecords";
@@ -266,7 +267,7 @@ export function NotePanel({ noteId, projectId, onClose, onChanged }: { noteId: s
     <section aria-label={note?.subject ?? series.split("@")[0]} className="space-y-4 rounded-lg border bg-card p-4">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="font-medium">{note?.subject ?? series.split("@")[0]}</h2>
+          <h2 className="font-medium">{note && shortTitle(note.subject) ? t("casebook."+shortTitle(note.subject),{defaultValue:note.subject}) : note?.subject ?? series.split("@")[0]}</h2>
           <p className="mt-1 font-mono text-[10px] text-muted-foreground">{series.split("@")[0]}</p>
         </div>
         <button type="button" onClick={onClose} aria-label={t("projects.close")} className="rounded p-1 text-muted-foreground hover:bg-muted"><X className="h-4 w-4" aria-hidden /></button>
@@ -280,7 +281,7 @@ export function NotePanel({ noteId, projectId, onClose, onChanged }: { noteId: s
             {pinned && <strong className="text-foreground">{t(detail?.investigation_check ? "projects.investigationNote" : "projects.filedReview")}</strong>}
             <span>r{note.revision_number}</span>
             {note.universe && <span>{note.universe}</span>}
-            <span>{t("projects.dataAsOf")}: {note.data_as_of}</span>
+            <span>{t("projects.dataAsOf")}: {displayDate(note.data_as_of)}</span>
             <span>{t("projects.verification")}: {note.verification_status === "unverified" ? t("projects.unverified") : note.verification_status}</span>
           </div>
           {!!note.review_links?.length && (

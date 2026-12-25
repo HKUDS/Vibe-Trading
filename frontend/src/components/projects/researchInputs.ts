@@ -5,6 +5,8 @@ export type Field = string | number | boolean | null | Field[] | { [key: string]
 export type Data = Record<string, Field>;
 export const schemas = {
   facts: "financial-facts/v1",
+  compare: "disclosure-comparison/v1",
+  filing: "filing-section/v1",
   thesis: "thesis-case/v1",
   review: "thesis-review/v1",
   watch: "research-watch/v1",
@@ -39,6 +41,27 @@ export function draft(mode: Mode, idea: ProjectIdea, history: DocumentRow[], ent
   const source = list(facts[0]?.document.sources)[0];
   const yr = new Date().getFullYear();
   switch (mode) {
+    case "filing":
+      return {
+        subject: instrument,
+        url: entries[0]?.url || "",
+        section: "Item 1A",
+        available_at: "",
+        retrieved_at: instant(),
+        method: "",
+        complete: false,
+        excerpt: entries[0]?.text || "",
+      };
+    case "compare":
+      return {
+        as_of: instant(),
+        reconstruction: false,
+        revisions: history
+          .filter((d) => is("facts")(d) || is("filing")(d))
+          .slice(0, 2)
+          .map((d) => d.revision),
+        claims: [],
+      };
     case "facts":
       return {
         schema_version: schemas.facts,
@@ -123,7 +146,7 @@ export function draft(mode: Mode, idea: ProjectIdea, history: DocumentRow[], ent
       return {
         case_ref: history.find(is("thesis"))?.revision || "",
         as_of: instant(),
-        observations: [revision],
+        observations: revision ? [revision] : [],
         peers: [],
         claims: [],
       };
@@ -160,7 +183,15 @@ export function draft(mode: Mode, idea: ProjectIdea, history: DocumentRow[], ent
         locator: "",
       };
     case "coverage":
-      return { symbol: instrument, market: "us", source: "", start: "", end: "", observed: [""] };
+      return {
+        fallback: "",
+        symbol: instrument,
+        market: "us",
+        source: "",
+        start: "",
+        end: "",
+        observed: [""],
+      };
     case "pair":
       return {
         candidate: "",
@@ -178,9 +209,10 @@ export function draft(mode: Mode, idea: ProjectIdea, history: DocumentRow[], ent
         candidate: "",
         locked_through: "",
         test_start: "",
+        test_end: "",
         cost_bps: null,
         membership: [{ day: "", known_on: "", members: [""] }],
-        bars: [{ day: "", symbol: "", open: null, close: null }],
+        bars: [{ day: "", symbol: "", open: null, high: null, low: null, close: null, volume: null }],
       };
     case "arms":
       return {};
@@ -201,4 +233,47 @@ export function revise(review: DocumentRow, history: DocumentRow[]): Data {
     facts: [...new Set([...(previous.facts as string[]), ...(input.observations as string[])])],
     test: { ...obj(previous.test), window: list(obj(previous.test).window).map(quarter) },
   };
+}
+
+export const modeFor = (schema: string) =>
+  (Object.keys(schemas) as Mode[]).find((k) => schemas[k] === schema);
+export function shortTitle(subject: string) {
+  const [kind, owner] = subject.split(" · ");
+  return owner?.startsWith("idea_") ? modeFor(kind) : undefined;
+}
+export function displayDate(date: string) {
+  const parsed = new Date(date);
+  if (!date.includes("T") || Number.isNaN(+parsed)) return date;
+  return parsed.toLocaleString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+export function readableModel(model: string) {
+  return model
+    .replace(/-\d{6}$/, "")
+    .replace(/^doubao-seed-2-1-pro$/i, "Doubao Seed 2.1 Pro")
+    .replace(/^deepseek-v4-1-flash$/i, "DeepSeek V4.1 Flash");
+}
+export function recordName(row: DocumentRow) {
+  const d = row.document,
+    i = obj(d.input);
+  const model = obj(obj(Object.values(obj(obj(d.result).paired))[0]).single).model;
+  const human = typeof model === "string" ? readableModel(model) : undefined;
+  return String(
+    human ??
+      d.subject ??
+      i.subject ??
+      i.claim ??
+      i.instrument ??
+      i.series ??
+      i.symbol ??
+      i.event ??
+      i.candidate ??
+      d.rule ??
+      "",
+  ).slice(0, 58);
 }

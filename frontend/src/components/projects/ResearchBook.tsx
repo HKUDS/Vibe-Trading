@@ -1,3 +1,4 @@
+import { RotateCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
@@ -6,6 +7,9 @@ import { errorText } from "@/lib/projects";
 import type { Entry } from "../research/Evidence";
 import {
   draft,
+  modeFor,
+  displayDate,
+  recordName,
   revise,
   is,
   list,
@@ -42,6 +46,7 @@ export function ResearchBook({
     if (editing) editor.current?.scrollIntoView?.({ block: "start" });
   }, [editing, mode]);
   const [text, setText] = useState("");
+  const [asOf, setAsOf] = useState("");
   const [raw, setRaw] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, fail] = useState("");
@@ -69,6 +74,7 @@ export function ResearchBook({
   }, [path, t, version]);
   function begin(key: Mode, initial?: Data, prior = "") {
     setMode(key);
+    setAsOf("");
     setPrevious(prior);
     const values = initial ?? draft(key, idea, history, entries);
     if (key === "factors" && factors && factors.length >= 2) {
@@ -76,7 +82,7 @@ export function ResearchBook({
       values.candidate = factors[factors.length - 1];
     }
     setText(JSON.stringify(values, null, 2));
-    setRaw(key === "arms" || key === "verify");
+    setRaw(false);
     edit(true);
     setNotice("");
     fail("");
@@ -84,7 +90,19 @@ export function ResearchBook({
   }
   const modes: Mode[] =
     idea.kind === "hypothesis"
-      ? ["facts", "thesis", "review", "watch", "forecast", "settle", "macro", "coverage", "arms"]
+      ? [
+          "facts",
+          "filing",
+          "compare",
+          "thesis",
+          "review",
+          "watch",
+          "forecast",
+          "settle",
+          "macro",
+          "coverage",
+          "arms",
+        ]
       : [
           "factors",
           ...(idea.kind === "strategy" ? ["pair" as Mode] : []),
@@ -100,6 +118,15 @@ export function ResearchBook({
     setNotice("");
     try {
       const input = watch ?? JSON.parse(text);
+      if (mode === "factors" && !input.test_end) delete input.test_end;
+      if (
+        mode === "factors" &&
+        input.membership?.length === 1 &&
+        !input.membership[0].day &&
+        !input.membership[0].known_on &&
+        input.membership[0].members?.every((v: string) => !v)
+      )
+        input.membership = [];
       if (mode === "thesis") {
         for (const key of ["dcf", "opening", "drivers"]) {
           for (const [name, value] of Object.entries(input[key] ?? {})) {
@@ -127,16 +154,16 @@ export function ResearchBook({
           input,
           confirm: !!watch,
           ...(previous ? { previous } : {}),
-          ...(mode === "facts"
-            ? { as_of: input.sources?.[0]?.retrieved_at || new Date().toISOString() }
-            : {}),
+          ...(mode === "facts" ? { as_of: asOf || new Date().toISOString() } : {}),
         }),
       });
       if (mode === "watch" && !watch) {
         setWatch(result);
         return;
       }
-      setNotice(mode === "verify" ? String(result.sha256) : String(result.revision));
+      setNotice(
+        mode === "verify" ? t("casebook.integrity") + " · " + String(result.sha256) : t("projects.save"),
+      );
       edit(false);
       setWatch(undefined);
       refresh((v) => v + 1);
@@ -159,16 +186,16 @@ export function ResearchBook({
   const input = obj(doc?.input);
   const calibration = obj(data?.calibration);
   return (
-    <section className="min-w-0 space-y-3 border-t pt-4 text-xs leading-relaxed [overflow-wrap:anywhere]">
+    <section className="min-w-0 space-y-4 rounded-xl border border-stone-300/70 bg-[#fffcf5] p-3 text-xs leading-relaxed shadow-sm dark:border-border dark:bg-card [overflow-wrap:anywhere]">
       <div className="flex flex-wrap items-center justify-between gap-1">
-        <h3 className="text-sm font-semibold">
-          {t(
-            idea.kind === "strategy"
-              ? "casebook.stages"
-              : idea.kind === "factor"
-                ? "casebook.factors"
-                : "casebook.book",
-          )}
+        <h3 className="flex items-center gap-2 text-sm font-semibold">
+          {editing
+            ? t("casebook." + mode, { defaultValue: mode })
+            : idea.kind === "strategy"
+              ? t("casebook.stages")
+              : current
+                ? t("casebook." + (modeFor(current.schema) ?? "watch"), { defaultValue: t("casebook.book") })
+                : t("casebook.addData")}
         </h3>
         <button
           type="button"
@@ -178,33 +205,35 @@ export function ResearchBook({
             refresh((v) => v + 1);
           }}
         >
-          {t("projects.refresh")}
+          <RotateCw size={13} className="me-1 inline" /> {t("projects.refresh")}
         </button>
       </div>
       {data && idea.kind === "strategy" && <Stages data={data} />}
-      <div className="flex flex-wrap gap-2">
-        <select
-          className={control + " flex-1"}
-          aria-label={t("projects.kind")}
-          value={mode}
-          onChange={(e) => begin(e.target.value as Mode)}
-        >
-          {modes.map((m) => (
-            <option value={m} key={m}>
-              {t("casebook." + m, { defaultValue: String(m) })}
-            </option>
-          ))}
-        </select>
-        {!editing && (
-          <button type="button" className={primary} onClick={() => begin(mode)} disabled={!data}>
-            {t("casebook.add")}
-          </button>
-        )}
-      </div>
+      {!current && !editing && (
+        <div className="flex flex-wrap gap-2">
+          <select
+            disabled={busy || !data || editing}
+            className={control + " flex-1"}
+            aria-label={t("projects.kind")}
+            value={mode}
+            onChange={(e) => begin(e.target.value as Mode)}
+          >
+            {modes.map((m) => (
+              <option value={m} key={m}>
+                {t("casebook." + m, { defaultValue: String(m) })}
+              </option>
+            ))}
+          </select>
+          {!editing && (
+            <button type="button" className={primary} onClick={() => begin(mode)} disabled={!data}>
+              {t("casebook.add")}
+            </button>
+          )}
+        </div>
+      )}
       {editing && (
         <div ref={editor} className="scroll-mt-12 space-y-3 rounded-lg border bg-muted/20 p-3">
           <div className="flex flex-wrap items-center gap-2">
-            <strong>{t("casebook." + mode, { defaultValue: String(mode) })}</strong>
             <label className="cursor-pointer underline">
               {t("casebook.import")}
               <input
@@ -213,11 +242,18 @@ export function ResearchBook({
                 accept=".json"
                 onChange={async (e) => {
                   const file = e.target.files?.[0];
+                  e.target.value = "";
                   if (!file) return;
                   try {
                     const parsed = JSON.parse(await file.text());
-                    setText(JSON.stringify(parsed.schema === schemas[mode] ? parsed.input : parsed, null, 2));
-                    setRaw(true);
+                    const imported = modes.find((m) => schemas[m] === parsed.schema);
+                    if (parsed.schema && !imported) throw new Error("schema");
+                    if (imported) setMode(imported);
+                    setPrevious(imported ? (parsed.previous ?? "") : previous);
+                    setAsOf(imported ? (parsed.as_of ?? "") : "");
+                    setText(JSON.stringify(imported ? parsed.input : parsed, null, 2));
+                    fail("");
+                    setRaw(false);
                     setWatch(undefined);
                   } catch {
                     fail(t("projects.saveError"));
@@ -229,13 +265,31 @@ export function ResearchBook({
               {raw ? t("projects.edit") : "JSON"}
             </button>
           </div>
-          {previous && <p>{previous}</p>}
+
+          {mode === "facts" && (
+            <label className="block">
+              {t("casebook.as_of")}
+              <input
+                className={control + " mt-1 w-full"}
+                placeholder={new Date().toISOString()}
+                value={asOf}
+                onChange={(e) => setAsOf(e.target.value)}
+              />
+            </label>
+          )}
           {mode === "thesis" && <p>{t("casebook.modelHint")}</p>}
           {mode === "arms" && <p>{t("casebook.armHint")}</p>}
           {mode === "review" && <p>{t("casebook.reviewHint")}</p>}
           {mode === "watch" && <p>{t("casebook.watchHint")}</p>}
           {watch ? (
             <Raw value={watch} title={t("casebook.watch")} />
+          ) : !raw &&
+            (mode === "arms" || mode === "verify" || (mode === "factors" && list(form?.bars).length > 25)) ? (
+            <p className="rounded-md border border-dashed p-4">
+              {form && Object.keys(form).length > 0 && !(mode === "verify" && !form.sha256)
+                ? "✓ " + t("casebook.import")
+                : t("casebook.import")}
+            </p>
           ) : raw || !form ? (
             <textarea
               dir="ltr"
@@ -256,7 +310,19 @@ export function ResearchBook({
               + {String(watch.added)}　− {String(watch.removed)}　{String(watch.rule)}
             </p>
           )}
-          <div className="flex gap-3">
+          <div className="sticky bottom-0 flex flex-wrap gap-3 border-t bg-background p-2 shadow-sm">
+            {watch && (
+              <button
+                type="button"
+                className={control}
+                onClick={() => {
+                  setWatch(undefined);
+                  fail("");
+                }}
+              >
+                {t("casebook.retryDraft")}
+              </button>
+            )}
             <button type="button" className={primary} disabled={busy} onClick={() => void submit()}>
               {t(
                 mode === "watch" && !watch
@@ -286,45 +352,45 @@ export function ResearchBook({
         </p>
       )}
       {notice && (
-        <p role="status" className="break-all text-success">
+        <p role="status" className="break-all text-emerald-800 dark:text-emerald-300">
           ✓ {notice}
         </p>
       )}
-      {!!history.length && (
-        <select
-          className={control + " w-full"}
-          aria-label={t("casebook.history")}
-          value={current?.revision}
-          onChange={(e) => select(e.target.value)}
-        >
-          {history.map((d) => (
-            <option value={d.revision} key={d.revision}>
-              {t(
-                "casebook." + (Object.keys(schemas).find((k) => schemas[k as Mode] === d.schema) ?? "watch"),
-                { defaultValue: d.schema },
-              )}{" "}
-              ·{" "}
-              {[
-                d.document.subject ?? obj(d.document.input).instrument ?? obj(d.document.input).candidate,
-                d.revision,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </option>
-          ))}
-        </select>
-      )}
-      {current && doc && (
+      {!editing && current && doc && (
         <>
-          <p className="select-all break-all font-mono text-[10px] text-muted-foreground">
-            {is("thesis")(current) ? "thesis:" : is("facts")(current) ? "facts:" : ""}
-            {current.revision}
-          </p>
+          {!is("thesis")(current) && recordName(current) && (
+            <p className="text-sm text-muted-foreground">{recordName(current)}</p>
+          )}
+          {is("compare")(current) && <ReviewResults value={doc} />}
+          {is("filing")(current) && (
+            <details>
+              <summary className="cursor-pointer font-medium">
+                {String(input.subject)} · {String(input.section)}
+              </summary>
+              <a target="_blank" rel="noreferrer" className="underline" href={String(input.url)}>
+                {String(input.method)} ↗
+              </a>
+              <blockquote className="max-h-72 overflow-y-auto whitespace-pre-line border-s-2 ps-2">
+                {String(input.excerpt)}
+              </blockquote>
+            </details>
+          )}
+          {!editing && (is("facts")(current) || is("filing")(current)) && (
+            <button
+              type="button"
+              className={control}
+              onClick={() =>
+                begin("compare", draft("compare", idea, [current, ...history.filter((d) => d !== current)]))
+              }
+            >
+              {t("casebook.compare")}
+            </button>
+          )}
           {is("facts")(current) && (
             <>
               <strong>{String(doc.subject)}</strong>
               {list(doc.sources).map((s, i) => (
-                <blockquote className="border-s-2 ps-2" key={i}>
+                <blockquote className="max-h-52 overflow-y-auto whitespace-pre-line border-s-2 ps-2" key={i}>
                   <a className="underline" href={String(s.url)} rel="noreferrer" target="_blank">
                     {String(s.id)} ↗
                   </a>{" "}
@@ -360,9 +426,9 @@ export function ResearchBook({
               {list(input.evidence_refs).map((e, i) => (
                 <blockquote key={i} className="border-s-2 ps-2">
                   <button className="underline" type="button" onClick={() => select(String(e.revision))}>
-                    {t(e.side === "for" ? "desk.bull" : "desk.bear")} · {String(e.locator)}
+                    {t(e.side === "for" ? "casebook.option_for" : "casebook.option_against")}
                   </button>
-                  　{String(e.quote)}
+                  <span className="ms-2">{String(e.quote)}</span>
                 </blockquote>
               ))}
               <p>
@@ -391,7 +457,7 @@ export function ResearchBook({
           {is("review")(current) && (
             <>
               <button type="button" className="underline" onClick={() => select(String(input.case_ref))}>
-                {String(input.case_ref)}
+                {t("casebook.claim")}
               </button>
               <ReviewResults value={doc} />
               <Valuation value={obj(doc.valuation)} />
@@ -426,13 +492,78 @@ export function ResearchBook({
                 Brier · {String(calibration.paired_brier ?? "—")} / {String(calibration.market_brier ?? "—")}
                 　n = {String(calibration.paired)}
               </p>
+              <p>
+                {t("casebook.pending")} {String(calibration.pending)} · {t("casebook.option_cancelled")}{" "}
+                {String(calibration.cancelled)} · {t("casebook.market")} {t("casebook.missing")}{" "}
+                {String(calibration.missing_market)} · Brier {String(calibration.brier ?? "—")}
+              </p>
               <Observed value={calibration} />
               <Raw title={t("casebook.forecast")} value={calibration} />
             </>
           )}
           {doc.result != null && <Summary value={obj(doc.result)} />}
           {current.comparison && <Summary value={current.comparison} />}
-          <Raw title={t("projects.col_detail")} value={doc} />
+          <div className="flex flex-wrap items-center gap-2 border-t pt-3">
+            {!editing &&
+              (is("compare")(current) ||
+                is("macro")(current) ||
+                is("factors")(current) ||
+                is("coverage")(current) ||
+                is("arms")(current)) && (
+                <button
+                  type="button"
+                  className={control}
+                  onClick={() =>
+                    begin(
+                      (Object.keys(schemas) as Mode[]).find((m) => is(m)(current))!,
+                      input,
+                    )
+                  }
+                >
+                  {t("casebook.retryDraft")}
+                </button>
+              )}
+
+            <select
+              className={control + " flex-1"}
+              aria-label={t("casebook.addData")}
+              value=""
+              onChange={(e) => begin(e.target.value as Mode)}
+            >
+              <option disabled value="">
+                {t("casebook.addData")}
+              </option>
+              {modes.map((m) => (
+                <option key={m} value={m}>
+                  {t("casebook." + m, { defaultValue: m })}
+                </option>
+              ))}
+            </select>
+          </div>
+          {history.length > 1 && (
+            <label className="flex flex-wrap items-center gap-2 text-muted-foreground">
+              {t("casebook.history")}
+              <select
+                className={control + " flex-1 text-foreground"}
+                value={current.revision}
+                onChange={(e) => select(e.target.value)}
+              >
+                {history.map((d, i) => (
+                  <option key={d.revision} value={d.revision}>
+                    {[
+                      history.length - i,
+                      t("casebook." + (modeFor(d.schema) ?? "watch"), { defaultValue: t("casebook.book") }),
+                      recordName(d),
+                      displayDate(d.created_at),
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <Raw title={t("casebook.viewDetails")} value={{ revision: current.revision, ...doc }} />
         </>
       )}
       {Object.keys(obj(data?.prices)).length > 0 && <Raw title={t("casebook.price")} value={data?.prices} />}
@@ -447,32 +578,65 @@ function Summary({ value }: { value: Data }) {
   return (
     <>
       <Observed value={value} />
-      <dl className="divide-y">
-        {Object.entries(value)
-          .filter(
-            ([k, v]) =>
-              v != null &&
-              !(k === "biased" && !v) &&
-              !(value.added && ["added", "original", "delta", "calendar"].includes(k)),
-          )
-          .map(([k, v]) => (
-            <div key={k} className="break-words py-1">
-              {v && typeof v === "object" ? (
-                <Raw title={t("casebook." + k, { defaultValue: k })} value={v} />
-              ) : (
-                <>
-                  <dt className="inline font-medium">{t("casebook." + k, { defaultValue: k })}　</dt>
-                  <dd className="inline">
-                    {typeof v === "boolean"
-                      ? t(v ? "casebook.option_yes" : "casebook.option_no")
-                      : k === "status"
-                        ? t("casebook." + v, { defaultValue: String(v) })
-                        : String(v ?? "—")}
-                  </dd>
-                </>
-              )}
-            </div>
-          ))}
+      {Array.isArray(value.coverage) && (
+        <details open={value.status !== "measured"}>
+          <summary className="cursor-pointer">
+            {t("casebook.coverage")} · {value.coverage.length}
+          </summary>
+          <div className="max-h-56 overflow-y-auto">
+            {list(value.coverage).map((r) => (
+              <p key={String(r.day)} className="border-b py-1 tabular-nums">
+                {String(r.day)} · {typeof r.coverage === "number" ? (r.coverage * 100).toFixed(1) + "%" : "—"}{" "}
+                · n = {String(r.member_count ?? (Array.isArray(r.members) ? r.members.length : 0))}
+                {[r.missing, r.unavailable].map(
+                  (items, i) =>
+                    Array.isArray(items) &&
+                    items.length > 0 && (
+                      <span key={i} className="text-amber-900 dark:text-amber-300">
+                        {" "}
+                        · {i ? t("casebook.factors") : t("casebook.missing")} {items.join(", ")}
+                      </span>
+                    ),
+                )}
+              </p>
+            ))}
+          </div>
+        </details>
+      )}
+      {list(value.gaps).map((g, i) => (
+        <p className="text-amber-900 dark:text-amber-300" key={i}>
+          {t("casebook.gap")} · {String(g.day ?? g.row)} · {String(g.reason)} · {String(g.source ?? "—")}
+        </p>
+      ))}
+      {value.comparable != null && (
+        <p
+          className={
+            value.comparable ? "text-emerald-800 dark:text-emerald-300" : "text-amber-900 dark:text-amber-300"
+          }
+        >
+          {t("casebook.coverage")} · {String(value.last ?? "—")} · {t("casebook.gap")}{" "}
+          {list(value.gaps).length}
+        </p>
+      )}
+      <dl className="space-y-1">
+        {value.biased === true && (
+          <p className="text-amber-900 dark:text-amber-300">{t("casebook.biased")}</p>
+        )}
+        {value.duplicate != null && (
+          <p className="text-amber-900 dark:text-amber-300">
+            {t("casebook.duplicate")} · {String(value.duplicate)}
+          </p>
+        )}
+        {value.status != null && value.status !== "measured" && (
+          <p className="font-medium">
+            {t("casebook." + value.status, { defaultValue: t("casebook.blocked") })}
+          </p>
+        )}
+        {value.status === "insufficient" && <p>{t("casebook.blocked")}</p>}
+        {Array.isArray(value.selected) && !value.selected.length && <p>{t("casebook.missing")}</p>}
+        {Array.isArray(value.tasks) && (
+          <Raw title={t("casebook.arms") + " · " + value.tasks.length} value={value.tasks} />
+        )}
       </dl>
     </>
   );

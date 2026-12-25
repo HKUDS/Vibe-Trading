@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import type { ReactNode } from "react";
-import { type Data, type Field, list, obj } from "./researchInputs";
+import { displayDate, type Data, type Field, list, obj } from "./researchInputs";
 
 const fmt = (value: Field | undefined, percent = false) =>
   typeof value === "number"
@@ -64,43 +64,60 @@ export function Valuation({ value }: { value: Data }) {
   const impact = obj(value.impact);
   return (
     <div className="space-y-2">
-      {Array.isArray(value.gaps) &&
-        value.gaps.map((g) => (
-          <p key={String(g)} className="text-warning">
-            {String(g)}
-          </p>
-        ))}
+      {Array.isArray(value.gaps) && value.gaps.length > 0 && (
+        <details>
+          <summary className="cursor-pointer text-amber-900 dark:text-amber-300">
+            {t("casebook.blocked")}
+          </summary>
+          {value.gaps.map((g) => (
+            <p key={String(g)}>{String(g)}</p>
+          ))}
+        </details>
+      )}
       {paths.length > 0 && (
         <>
-          <p className="text-muted-foreground">DCF · WACC {fmt(value.wacc, true)}</p>
-          <Table
-            head={[
-              t("researchLab.scenario"),
-              t("casebook.share"),
-              "Δ",
-              t("casebook.explicit"),
-              t("casebook.terminal"),
-              t("casebook.equity"),
-            ]}
-            rows={paths.map((p) => [
-              <span>
-                {String(p.id)}
-                <span className="block text-[10px] text-muted-foreground">
-                  {(p.values as number[]).map((v) => fmt(v, true)).join(" / ")}
-                </span>
-              </span>,
-              <b>{fmt(p.per_share)}</b>,
-              <span className={Number(p.delta) < 0 ? "text-warning" : "text-success"}>{fmt(p.delta)}</span>,
-              fmt(p.explicit),
-              fmt(p.terminal),
-              fmt(p.equity),
-            ])}
-          />
+          <div className="divide-y">
+            {paths.map((p, i) => (
+              <div key={i} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
+                <div>
+                  <div className="font-medium">
+                    {p.id === "base"
+                      ? t("casebook.baseline")
+                      : t("casebook." + p.id, { defaultValue: String(p.id) })}
+                  </div>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {(p.values as number[]).map((v) => fmt(v, true)).join(" → ")}
+                  </p>
+                </div>
+                <div className="text-end tabular-nums">
+                  <div className="text-base font-semibold">
+                    {t("casebook.share")} {Number(p.per_share).toFixed(2)}
+                  </div>
+                  {i > 0 && (
+                    <p className="text-muted-foreground">
+                      {t("casebook.impactLabel")} {Number(p.delta) > 0 ? "+" : ""}
+                      {Number(p.delta).toFixed(2)}
+                    </p>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
           {paths.some((p) => Math.abs(Number(p.terminal)) > Math.abs(Number(p.explicit))) && (
             <p className="border-s-2 border-warning ps-2 text-muted-foreground">{t("casebook.duration")}</p>
           )}
           <details>
-            <summary className="cursor-pointer font-medium">EBIT · FCFF</summary>
+            <summary className="cursor-pointer font-medium">{t("casebook.viewDetails")}</summary>
+            <p>DCF · WACC {fmt(value.wacc, true)}</p>
+            <Table
+              head={[
+                t("researchLab.scenario"),
+                t("casebook.explicit"),
+                t("casebook.terminal"),
+                t("casebook.equity"),
+              ]}
+              rows={paths.map((p) => [fmt(p.id), fmt(p.explicit), fmt(p.terminal), fmt(p.equity)])}
+            />
             <Table
               head={[t("researchLab.scenario"), "EBIT", "FCFF"]}
               rows={paths.map((p) => [
@@ -111,18 +128,26 @@ export function Valuation({ value }: { value: Data }) {
           </details>
         </>
       )}
-      {impact.delta != null && (
-        <p className="rounded-md bg-muted p-2">
-          {bridge.A != null ? "C − B" : "B − A"} · {fmt(impact.delta)}　{t("casebook.explicit")}{" "}
-          {fmt(impact.explicit)}　{t("casebook.terminal")} {fmt(impact.terminal)}　{t("casebook.equity")}{" "}
-          {fmt(impact.equity)}
+      {impact.delta != null && bridge.A == null && (
+        <p className="text-sm">
+          {t("casebook.factsChange")} <b>{fmt(impact.delta)}</b>
         </p>
       )}
       {bridge.A != null && (
-        <Table
-          head={["A", "B", "C", "B − A", "C − B", "C − A"]}
-          rows={[["A", "B", "C", "facts", "assumptions", "total"].map((k) => fmt(bridge[k]))]}
-        />
+        <div className="space-y-1 border-t py-3 text-sm tabular-nums">
+          <p>
+            {t("casebook.share")}{" "}
+            <b>
+              {fmt(bridge.A)} → {fmt(bridge.C)}
+            </b>
+          </p>
+          <p>
+            {t("casebook.factsChange")}　{fmt(bridge.facts)}
+          </p>
+          <p>
+            {t("casebook.assumptionChange")}　{fmt(bridge.assumptions)}
+          </p>
+        </div>
       )}
     </div>
   );
@@ -147,9 +172,26 @@ export function ReviewResults({ value }: { value: Data }) {
     comparison = obj(value.comparison);
   return (
     <div className="space-y-2">
-      <p className="text-sm font-medium">
-        {t("casebook.review")} · {t("casebook." + test.outcome, { defaultValue: String(test.outcome) })}
-      </p>
+      {comparison.reconstruction === true && (
+        <p className="text-amber-900 dark:text-amber-300">{t("casebook.reconstruction")}</p>
+      )}
+      {!!list(comparison.gaps).length && (
+        <details className="text-amber-900 dark:text-amber-300">
+          <summary>
+            {t("casebook.gap")} · {list(comparison.gaps).length}
+          </summary>
+          {list(comparison.gaps).map((g, i) => (
+            <p key={i}>
+              {fmt(g.issuer)} · {fmt(g.metric)} · {fmt(g.issue)}
+            </p>
+          ))}
+        </details>
+      )}
+      {test.outcome != null && (
+        <p className="text-sm font-medium">
+          {t("casebook.review")} · {t("casebook." + test.outcome, { defaultValue: String(test.outcome) })}
+        </p>
+      )}
       {list(test.observations).map((o) => (
         <p key={String(o.period)}>
           {fmt(o.period)}　
@@ -177,10 +219,14 @@ export function ReviewResults({ value }: { value: Data }) {
       })}
       {list(comparison.matrix).length > 0 && (
         <details>
-          <summary className="cursor-pointer">{t("casebook.peers")}</summary>
+          <summary className="cursor-pointer">
+            {t("casebook.peers")} · {list(comparison.matrix).length}
+          </summary>
           {list(comparison.matrix).map((m, i) => (
             <div key={i}>
-              <p className="py-2 text-muted-foreground">{(m.identity as string[]).join(" · ")}</p>
+              <p className="py-2 text-muted-foreground">
+                {(m.identity as string[]).filter((_, i) => [0, 2, 3, 5, 6].includes(i)).join(" · ")}
+              </p>
               {Object.entries(obj(m.cells)).map(([issuer, f]) => (
                 <p key={issuer}>
                   {issuer}　{source(obj(f))}
@@ -193,15 +239,25 @@ export function ReviewResults({ value }: { value: Data }) {
       {list(comparison.sections).map((s, i) => (
         <details key={i}>
           <summary className="cursor-pointer">
-            {String(s.section)} · {String(s.issuer)}
+            {String(s.section)} · {String(s.issuer)} · {list(s.changes).length}
+            <span className="mt-1 flex flex-wrap gap-2">
+              {["modified", "added", "removed", "moved", "incomplete"].map((k) => {
+                const count = list(s.changes).filter((r) => r.kind === k).length;
+                return count ? (
+                  <span key={k} className="rounded bg-muted px-2 py-1">
+                    {t("casebook." + k, { defaultValue: k })} {count}
+                  </span>
+                ) : null;
+              })}
+            </span>
           </summary>
           {list(s.changes).map((r, j) => (
             <div key={j} className="my-2 border-s-2 ps-2">
-              <b>{String(r.kind)}</b>
+              <b>{t("casebook." + r.kind, { defaultValue: String(r.kind) })}</b>
               {(["old", "new"] as const).map(
                 (k, n) =>
                   r[k] && (
-                    <p key={k}>
+                    <p key={k} className={n ? "mt-1 bg-emerald-500/10 p-2" : "bg-amber-500/10 p-2"}>
                       <a
                         href={String(obj(n ? s.after : s.before).url)}
                         target="_blank"
@@ -220,23 +276,35 @@ export function ReviewResults({ value }: { value: Data }) {
       ))}
       {list(comparison.checks).map((c, i) => (
         <p key={i} className="border-s-2 ps-2">
-          {String(c.status)} · {String(obj(c.claim).quote)}
+          <strong>{String(c.status)}</strong> · {String(obj(c.claim).quote)}
+          <br />
+          {source(obj(c.evidence))}{" "}
+          {c.gap != null && (
+            <span className="text-amber-900 dark:text-amber-300">
+              {t("casebook.gap")} · {fmt(c.gap)}
+            </span>
+          )}
         </p>
       ))}
-      <details>
-        <summary className="cursor-pointer">{t("casebook.announcements")}</summary>
-        {list(comparison.announcements).map((a, i) => (
-          <div key={i}>
-            <b>{(a.identity as string[]).join(" · ")}</b>
-            {list(a.history).map((f, j) => (
-              <p key={j}>
-                {fmt(obj(f.source).available_at)} · {String(f.stage ?? "final")}{" "}
-                {Array.isArray(f.range) && f.range.join("–")} {source(f)}
-              </p>
-            ))}
-          </div>
-        ))}
-      </details>
+      {!!list(comparison.announcements).length && (
+        <details open={!test.outcome}>
+          <summary className="cursor-pointer">
+            {t("casebook.announcements")} · {list(comparison.announcements).length}
+          </summary>
+          {list(comparison.announcements).map((a, i) => (
+            <div key={i}>
+              <b>{(a.identity as string[]).filter((_, i) => [0, 3, 4, 6].includes(i)).join(" · ")}</b>
+              {list(a.history).map((f, j) => (
+                <p key={j}>
+                  {displayDate(fmt(obj(f.source).available_at))} ·{" "}
+                  {t("casebook.option_" + (f.stage ?? "final"), { defaultValue: String(f.stage ?? "final") })}{" "}
+                  {Array.isArray(f.range) && f.range.join("–")} {source(f)}
+                </p>
+              ))}
+            </div>
+          ))}
+        </details>
+      )}
     </div>
   );
 }
@@ -253,11 +321,28 @@ export function Stages({ data }: { data: Data }) {
   const rows = list(data.stages);
   return (
     <div className="space-y-3">
-      <p className="text-muted-foreground">{t("casebook.independent")}</p>
+      {rows.some((r) => r.stage === "shadow" && !r.reason) ? (
+        <p className="text-muted-foreground">{t("casebook.independent")}</p>
+      ) : (
+        <p className="text-sm">{t("casebook.noForward")}</p>
+      )}
+      <div className="grid grid-cols-3 gap-1.5">
+        {["backtest", "holdout", "shadow"].map((stage) => {
+          const count = rows.filter((r) => r.stage === stage && !r.reason).length;
+          return (
+            <div key={stage} className="rounded-md border bg-background/80 p-2">
+              <div className="text-muted-foreground">{t("casebook." + stage, { defaultValue: stage })}</div>
+              <b className={count ? "text-lg tabular-nums" : "text-amber-900 dark:text-amber-300"}>
+                {count || t("casebook.missing")}
+              </b>
+            </div>
+          );
+        })}
+      </div>
       {["backtest", "holdout", "shadow"].map((stage) => {
         const selected = rows.filter((r) => r.stage === stage && !r.reason);
         return (
-          <section key={stage}>
+          <section key={stage} hidden={!selected.length}>
             <h4 className="mb-1 font-medium">
               {t("casebook." + stage, { defaultValue: String(stage) })}{" "}
               <span className="text-muted-foreground">{selected.length || "—"}</span>
@@ -268,7 +353,6 @@ export function Stages({ data }: { data: Data }) {
                   <bdi>
                     {fmt(r.start)} – {fmt(r.end)}
                   </bdi>{" "}
-                  · {fmt(r.source)}
                 </p>
                 <Table
                   head={[
@@ -292,12 +376,15 @@ export function Stages({ data }: { data: Data }) {
                   <p className="text-muted-foreground">{t("casebook.sealed_plan_only")}</p>
                 )}
                 {Array.isArray(r.overlaps) && r.overlaps.length > 0 && (
-                  <p className="break-all text-warning">
+                  <p className="break-all text-amber-900 dark:text-amber-300">
                     {t("casebook.overlap")} · {r.overlaps.join(", ")}
                   </p>
                 )}
                 {list(r.coverage).map((c) => (
-                  <p className={c.comparable ? "" : "text-warning"} key={String(c.symbol)}>
+                  <p
+                    className={c.comparable ? "" : "text-amber-900 dark:text-amber-300"}
+                    key={String(c.symbol)}
+                  >
                     {fmt(c.symbol)} · {t("casebook.coverage")} · {fmt(c.last)} · Δ {list(c.gaps).length}
                   </p>
                 ))}
@@ -307,7 +394,7 @@ export function Stages({ data }: { data: Data }) {
                   </button>
                 )}
                 <Trail row={r} />
-                <Raw title={t("projects.paperVersion") + " · " + String(r.version).slice(0, 10)} value={r} />
+                <Raw title={t("casebook.viewDetails")} value={r} />
               </div>
             ))}
           </section>
@@ -315,7 +402,9 @@ export function Stages({ data }: { data: Data }) {
       })}
       {rows.some((r) => r.reason) && (
         <details open>
-          <summary className="cursor-pointer font-medium text-warning">{t("casebook.excluded")}</summary>
+          <summary className="cursor-pointer font-medium text-amber-900 dark:text-amber-300">
+            {t("casebook.excluded")}
+          </summary>
           {rows
             .filter((r) => r.reason)
             .map((r, i) => (
@@ -329,12 +418,75 @@ export function Stages({ data }: { data: Data }) {
       )}
       {rows.map((r, i) => (
         <div key={i}>
-          {r.history_audit != null && <Raw value={r.history_audit} title={t("casebook.audit")} />}
-          {r.capacity != null && <Raw value={r.capacity} title={t("casebook.capacity")} />}
+          {r.history_audit != null && (
+            <details open>
+              <summary className="cursor-pointer font-medium">{t("casebook.audit")}</summary>
+              {Object.entries(obj(r.history_audit)).map(([k, files]) => (
+                <div key={k} className="py-1">
+                  <b>{k === "cutoff" ? t("casebook.as_of") : t("casebook.start")}</b>
+                  {Object.entries(obj(files)).map(([file, v]) => (
+                    <p key={file}>
+                      {file === "target_positions.csv" ? t("projects.col_signal") : t("casebook.metric")} ·{" "}
+                      {fmt(obj(v).max_delta)} · {fmt(obj(obj(v).first_change).day)} · ±{" "}
+                      {fmt(obj(obj(v).first_flip).day)}
+                    </p>
+                  ))}
+                </div>
+              ))}
+              <Raw value={r.history_audit} title={t("projects.col_detail")} />
+            </details>
+          )}
+          {r.capacity != null && (
+            <details open>
+              <summary className="cursor-pointer font-medium">{t("casebook.capacity")}</summary>
+              <Table
+                head={[
+                  t("casebook.cash"),
+                  t("casebook.status"),
+                  t("casebook.day"),
+                  t("casebook.symbol"),
+                  t("projects.col_signal"),
+                  t("casebook.constraints"),
+                  t("casebook.filled"),
+                ]}
+                rows={list(r.capacity).map((c) => {
+                  const cap = obj(c.capacity),
+                    f = obj(cap.first);
+                  return [
+                    fmt(c.initial_cash),
+                    fmt(cap.status),
+                    fmt(f.day),
+                    fmt(f.symbol),
+                    fmt(f.requested),
+                    fmt(f.allowed),
+                    fmt(f.filled),
+                  ];
+                })}
+              />
+              <Raw value={r.capacity} title={t("projects.col_detail")} />
+            </details>
+          )}
         </div>
       ))}
-      {list(data.attempts).some((a) => a.biased) && <p className="text-warning">{t("casebook.biased")}</p>}
-      <Raw value={data.attempts} title={t("desk.attempts") + " · " + list(data.attempts).length} />
+      {list(data.attempts).some((a) => a.biased) && (
+        <p className="text-amber-900 dark:text-amber-300">{t("casebook.biased")}</p>
+      )}
+      {!!list(data.attempts).length && (
+        <details>
+          <summary className="cursor-pointer">
+            {t("desk.attempts")} · {list(data.attempts).length}
+          </summary>
+          {list(data.attempts).map((a, i) => (
+            <p key={i} className="border-b py-1">
+              {fmt(a.name ?? a.candidate)} · {fmt(a.status ?? a.score)} {a.chosen === true ? "✓" : ""} ·{" "}
+              {fmt(a.study ?? a.revision)}
+              <br />
+              {fmt(a.test_start)} – {fmt(a.test_end)}
+            </p>
+          ))}
+          <Raw value={data.attempts} title={t("projects.col_detail")} />
+        </details>
+      )}
     </div>
   );
 }
@@ -348,28 +500,175 @@ function Trail({ row }: { row: Data }) {
           <summary className="cursor-pointer">
             {fmt(d.day)} · {t("casebook." + d.action, { defaultValue: fmt(d.action) })}
           </summary>
-          <p>
-            {fmt(d.decided)} → {fmt(d.commitment)}
-          </p>
-          {d.conditions != null && (
-            <Raw title={t("casebook.condition") + " · " + fmt(d.input_through)} value={d.conditions} />
-          )}
-          {!!list(d.constraints).length && <Raw value={d.constraints} title={t("casebook.constraints")} />}
-          <Raw value={d.targets} title={t("projects.col_signal")} />
-          {list(d.orders).map((o, i) => (
-            <p key={i}>
-              {fmt(o.symbol)} · {fmt(o.side)} · {fmt(o.filled)} / {fmt(o.qty)} @ {fmt(o.price)} ·{" "}
-              {fmt(o.reason_code ?? o.status)}
-            </p>
-          ))}
+          <SessionDetails day={d} />
         </details>
       ))}
     </details>
   ) : null;
 }
 
+function SessionDetails({ day }: { day: Data }) {
+  const { t } = useTranslation();
+  const conditions = obj(day.conditions),
+    limits = obj(day.limits);
+  const weights = obj(day.weights ?? obj(day.targets).weights);
+  const orders = list(day.orders);
+  const symbols = new Set([...Object.keys(limits), ...Object.keys(conditions), ...Object.keys(weights)]);
+  return (
+    <div className="my-2 space-y-2">
+      <div className="text-xs leading-5 text-muted-foreground">
+        {day.input_through != null && (
+          <p>
+            {t("casebook.as_of")} · {fmt(day.input_through)}
+          </p>
+        )}
+        <p>
+          {t("casebook.decided")} · {displayDate(fmt(day.decided))}
+        </p>
+        <p>
+          {t("casebook.commitment")} · {displayDate(fmt(day.commitment))}
+        </p>
+      </div>
+      {symbols.size > 0 && (
+        <div className="max-h-64 overflow-auto">
+          <Table
+            head={[
+              t("casebook.symbol"),
+              t("casebook.condition"),
+              t("casebook.targetWeight"),
+              t("casebook.constraints"),
+            ]}
+            rows={[...symbols].map((symbol) => [
+              symbol,
+              conditions[symbol] === true
+                ? t("inbox.matched")
+                : conditions[symbol] === false
+                  ? t("casebook.not_triggered")
+                  : "—",
+              fmt(weights[symbol], true),
+              limits[symbol] ? t("casebook." + limits[symbol], { defaultValue: "—" }) : "—",
+            ])}
+          />
+        </div>
+      )}
+      {!!orders.length && (
+        <Table
+          head={[t("casebook.symbol"), t("paper.side"), t("casebook.orderQty"), t("paper.price")]}
+          rows={orders.map((o) => [
+            fmt(o.symbol),
+            t("paper." + o.side, { defaultValue: fmt(o.side) }),
+            fmt(o.filled ?? 0) + " / " + fmt(o.qty),
+            fmt(o.price),
+          ])}
+        />
+      )}
+      <Raw value={day} title={t("casebook.viewDetails")} />
+    </div>
+  );
+}
+
+function taskLabel(key: string) {
+  const labels: Record<string, string> = {
+    "34": "impactLabel",
+    "01": "factsChange",
+    "05": "review",
+    "03": "shadow",
+    "18_complete": "coverage",
+    "18_missing": "gap",
+    "18_stale": "observed",
+    "21_sign": "direction",
+    "21_issuer": "subject",
+    "21_supported": "claims",
+    "21_quote": "quoteCheck",
+    "21_missing": "noEvidence",
+  };
+  return labels[key] ?? key;
+}
 export function Observed({ value }: { value: Data }) {
   const { t } = useTranslation();
+  if (value.summary && value.paired && typeof value.paired === "object") {
+    const rows = Object.entries(obj(value.summary)).map(([name, row]) => ({ name, row: obj(row) })),
+      paired = Object.entries(obj(value.paired));
+    const { team, single } = obj(value.summary);
+    const allCorrect =
+      paired.length > 0 && rows.length > 0 && rows.every((r) => r.row.correct === paired.length);
+    const noGain = paired.length > 0 && Number(obj(team).correct) <= Number(obj(single).correct);
+    return (
+      <div className="space-y-2">
+        {(allCorrect || noGain) && (
+          <p className="text-base font-semibold">
+            {allCorrect ? t("casebook.sameScore", { n: paired.length }) : t("casebook.noTeamGain")}
+          </p>
+        )}
+        {paired.length > 0 && (
+          <div className="space-y-4 py-3">
+            {rows.map(({ name, row }) => (
+              <div key={name}>
+                <div className="flex flex-wrap justify-between gap-1 text-sm">
+                  <span>{t("casebook." + name, { defaultValue: name })}</span>
+                  <b>{t("casebook.scoreLine", { ok: Number(row.correct), n: paired.length })}</b>
+                </div>
+                <div className="my-1.5 h-1.5 rounded-full bg-muted">
+                  <div
+                    className="h-full rounded-full bg-teal-600 dark:bg-teal-400"
+                    style={{ width: (100 * Number(row.correct)) / paired.length + "%" }}
+                  />
+                </div>
+                <p className="text-muted-foreground">
+                  {t("casebook.errors")} {fmt(row.errors)} · {t("casebook.missed")} {fmt(row.missed)} ·{" "}
+                  {Number(row.seconds).toFixed(1)} s · {row.cny != null ? "¥" : "$"}
+                  {Number(row.cny ?? row.usd).toFixed(3)}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
+        <details>
+          <summary className="cursor-pointer text-muted-foreground">
+            {t("casebook.answered")} · {t("casebook.errors")} · {t("casebook.estimate")}
+          </summary>
+          <Table
+            head={[
+              t("casebook.arms"),
+              t("casebook.answered"),
+              t("casebook.errors"),
+              t("casebook.missed"),
+              "s",
+              rows[0]?.row.cny != null ? "CNY" : "USD",
+            ]}
+            rows={rows.map(({ name, row }) => [
+              t("casebook." + name, { defaultValue: name }),
+              fmt(row.answered) + " · " + fmt(row.coverage, true),
+              fmt(row.errors) + " · " + fmt(row.error_rate, true),
+              fmt(row.missed),
+              fmt(row.seconds),
+              fmt(row.cny ?? row.usd),
+            ])}
+          />
+        </details>
+
+        {Object.entries(obj(value.not_evaluable)).map(([key, arms]) => (
+          <p className="text-amber-900 dark:text-amber-300" key={key}>
+            {t("casebook.excluded")} · {t("casebook." + taskLabel(key), { defaultValue: key })} ·{" "}
+            {Array.isArray(arms)
+              ? arms.map((arm) => t("casebook." + arm, { defaultValue: fmt(arm) })).join(" / ")
+              : fmt(arms)}
+          </p>
+        ))}
+        {paired.map(([key, group]) =>
+          Object.entries(obj(group))
+            .filter(([, v]) => obj(v).outcome !== "pass")
+            .map(([arm, v]) => (
+              <p key={key + arm} className="text-amber-900 dark:text-amber-300">
+                {t("casebook." + arm, { defaultValue: arm })} ·{" "}
+                {t(obj(v).outcome === "miss" ? "casebook.missed" : "casebook.errors")} ·{" "}
+                {t("casebook." + taskLabel(key), { defaultValue: key })}
+              </p>
+            )),
+        )}
+      </div>
+    );
+  }
   if (value.paper && typeof value.paper === "object") {
     const paper = obj(value.paper);
     return (
@@ -386,7 +685,7 @@ export function Observed({ value }: { value: Data }) {
           ]}
         />
         {Array.isArray(paper.missing) && paper.missing.length > 0 && (
-          <p className="text-warning">
+          <p className="text-amber-900 dark:text-amber-300">
             {t("casebook.missing")} · {paper.missing.join(", ")}
           </p>
         )}
@@ -474,7 +773,7 @@ export function NoteResearch({ schema, text, idea }: { schema: string; text: str
                 }
                 className="underline"
               >
-                {fmt(e.locator)} · {fmt(e.revision)}
+                {fmt(e.locator)}
               </a>
               　{fmt(e.quote)}
             </blockquote>
@@ -488,7 +787,9 @@ export function NoteResearch({ schema, text, idea }: { schema: string; text: str
             {source({ ...f, source: list(doc.sources).find((s) => s.id === f.source_id) ?? null })}
           </p>
         ))}
-      {schema === "thesis-review/v1" && <ReviewResults value={doc} />}
+      {(schema === "thesis-review/v1" || schema === "disclosure-comparison/v1") && (
+        <ReviewResults value={doc} />
+      )}
       {doc.valuation != null && <Valuation value={obj(doc.valuation)} />}
       {doc.result != null && <Observed value={obj(doc.result)} />}
       <Raw title={t("projects.col_detail")} value={doc} />

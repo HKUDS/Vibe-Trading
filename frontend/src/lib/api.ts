@@ -537,6 +537,7 @@ export interface ProjectIdeaSummary {
 }
 
 export interface ProjectNoteSummary {
+  model?: string;
   note_id: string;
   subject: string;
   revision: number;
@@ -3094,6 +3095,7 @@ export interface ShadowSessionGap {
   dividend_effect: number; fractional_cash: number; unexplained: number
 }
 export interface Comparison {
+  first_late_decision?: string;
   opening_basis?: "portfolio_snapshot" | "journal" | "unknown";
   activity_source?: "journal";
   journal_version?: string

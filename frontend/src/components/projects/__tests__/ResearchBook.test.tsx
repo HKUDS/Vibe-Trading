@@ -91,9 +91,61 @@ it("opens an archived case and links a quote to its exact evidence revision", as
       })}
     />,
   );
-  expect(screen.getByRole("link", { name: /note_1_r2/ })).toHaveAttribute(
-    "href",
-    "?idea=idea_1&revision=note_1_r2",
-  );
-  expect(screen.getByText("C − A")).toBeVisible();
+  expect(screen.getByRole("link", { name: "A" })).toHaveAttribute("href", "?idea=idea_1&revision=note_1_r2");
+  expect(screen.getByText("10 → 11")).toBeVisible();
+  expect(screen.getByText(/Impact of revised assumptions/)).toHaveTextContent("-1");
+});
+
+it("shows the result before actions without exposing storage identifiers", async () => {
+  request.mockResolvedValue({
+    documents: [
+      {
+        schema: schemas.arms,
+        revision: "note_internal_r1",
+        created_at: "2025-01-05",
+        document: {
+          input: {},
+          result: {
+            summary: {
+              single: { tasks: 12, correct: 12, answered: 12, seconds: 12, errors: 0, missed: 0, cny: 0.1 },
+            },
+            paired: Object.fromEntries(
+              Array.from({ length: 12 }, (_, i) => [i, { single: { model: "sample", outcome: "pass" } }]),
+            ),
+          },
+        },
+      },
+    ],
+  });
+  mount();
+  expect(await screen.findByText(/answered all 12/)).toBeVisible();
+  expect(screen.queryByText("note_internal_r1")).toBeNull();
+});
+
+it("shows entry limits, targets and unfilled orders without reading the raw ledger", async () => {
+  request.mockResolvedValue({
+    stages: [
+      {
+        stage: "shadow",
+        source: "plan",
+        trace: [
+          {
+            action: "unfilled",
+            day: "2026-01-05",
+            input_through: "2026-01-02",
+            weights: { A: 0, B: 0.4 },
+            conditions: { A: true, B: true },
+            limits: { A: "entry_limit" },
+            orders: [{ symbol: "B", side: "buy", qty: 10, filled: null }],
+          },
+        ],
+      },
+    ],
+  });
+  mount({ ...idea, kind: "strategy" });
+  fireEvent.click(await screen.findByText(i18n.t("casebook.trail")));
+  fireEvent.click(screen.getByText(/2026-01-05/, { selector: "summary" }));
+  expect(screen.getByText(i18n.t("casebook.entry_limit"))).toBeVisible();
+  expect(screen.getByText("40%")).toBeVisible();
+  expect(screen.getByText("0 / 10")).toBeVisible();
 });

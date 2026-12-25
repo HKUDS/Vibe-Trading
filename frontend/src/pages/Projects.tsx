@@ -13,6 +13,7 @@ import {
   type ProjectSummary,
 } from "@/lib/api";
 import { errorText, evidenceFromText, todayIso } from "@/lib/projects";
+import { shortTitle, displayDate, readableModel } from "@/components/projects/researchInputs";
 import { IdeaPanel } from "@/components/projects/IdeaPanel";
 import { NotePanel } from "@/components/projects/NotePanel";
 import { IDEA_KINDS, IDEA_STAGES, LifecycleBadge, StageBadge, StatusBadge } from "@/components/projects/badges";
@@ -288,8 +289,8 @@ function ProjectDetailView({ projectId }: { projectId: string }) {
                       <h1 className="text-2xl font-semibold tracking-tight">{project.name}</h1>
                       <StatusBadge status={project.status} />
                     </div>
-                    <p className="mt-2 max-w-3xl whitespace-pre-wrap text-sm text-muted-foreground">{project.question || t("projects.noQuestion")}</p>
-                    <p className="mt-1 font-mono text-[10px] text-muted-foreground">{project.project_id}</p>
+                    <p className="mt-2 max-w-3xl whitespace-pre-wrap text-sm text-muted-foreground">{project.question}</p>
+
                   </div>
                   <div className="flex gap-2">
                     <button type="button" className={button} onClick={() => { setName(project.name); setQuestion(project.question); setEditing(true); }}>
@@ -357,15 +358,15 @@ function ProjectDetailView({ projectId }: { projectId: string }) {
                   )}
                   {detail.notes.length === 0 && <p className="text-sm text-muted-foreground">{t("projects.noNotes")}</p>}
                   <ul className="space-y-2">
-                    {detail.notes.map((note) => (
+                    {detail.notes.filter(n=>!n.subject.startsWith("factor-bars/v1 · ")).map((note) => (
                       <li key={note.note_id}>
                         <button type="button" aria-current={selectedSeries === note.note_id ? "true" : undefined} onClick={() => select("note", note.note_id)}
                           className={`w-full rounded-lg border p-3 text-start transition hover:bg-muted/50 ${selectedSeries === note.note_id ? "border-primary/50 bg-primary/5" : ""}`}>
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="font-medium">{note.subject}</span>
-                            <span className="text-xs text-muted-foreground">r{note.revision}</span>
+                            <span className="font-medium">{note.model ? readableModel(note.model) : shortTitle(note.subject) ? t("casebook."+shortTitle(note.subject),{defaultValue:note.subject}) : note.subject}</span>
+                            <span className="text-xs text-muted-foreground">{note.revision>1 ? t("casebook.revision")+" "+note.revision : ""}</span>
                           </div>
-                          <p className="mt-1 text-xs text-muted-foreground">{t("projects.dataAsOf")}: {note.data_as_of}</p>
+                          <p className="mt-1 text-xs text-muted-foreground">{t("projects.dataAsOf")}: {displayDate(note.data_as_of)}</p>
                         </button>
                       </li>
                     ))}
