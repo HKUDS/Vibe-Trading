@@ -5,6 +5,9 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- [December 26 research workflows](guides/research-2026-12-26.md) connect cited filing revisions to margin scenarios and operating reviews. Projects can compare versioned backtests, reserved periods and eligible Paper sessions, inspect missed decisions, replay dated macro observations and check report exports.
+- Research Lab adds optional history checks and daily cash capacity observations. Alpha Zoo links selected US factors to a dated project comparison. Offline Desk comparisons report coverage and errors separately.
+
 - Daily backtest reports leave Sortino blank when downside deviation is undefined. A measured zero still participates in comparisons. Direct Python calls to `calc_metrics` retain their numeric fallback by default (#2524).
 - Compare skips missing values when choosing a winner (#2525). Benchmark beta ignores floating-point noise in constant growth (#2562).
 - Project decay checks and scans use the same 20 observations (#2526).

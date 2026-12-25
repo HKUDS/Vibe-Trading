@@ -1,0 +1,114 @@
+{
+  "schema": "factor-increment/v1",
+  "input": {
+    "universe": "SP500",
+    "candidate": "alpha101_101",
+    "base": [
+      "local:signal"
+    ],
+    "cost_bps": 3,
+    "locked_through": "2026-01-02",
+    "test_start": "2026-01-05",
+    "membership": [
+      {
+        "day": "2026-01-02",
+        "known_on": "2026-01-01",
+        "members": [
+          "A",
+          "B"
+        ]
+      },
+      {
+        "day": "2026-01-06",
+        "known_on": "2026-01-05",
+        "members": [
+          "B",
+          "C"
+        ]
+      }
+    ],
+    "bars": [
+      {
+        "symbol": "A",
+        "day": "2026-01-02",
+        "open": 10,
+        "high": 13,
+        "low": 9,
+        "close": 10,
+        "local:signal": 2
+      },
+      {
+        "symbol": "A",
+        "day": "2026-01-05",
+        "open": 10,
+        "high": 13,
+        "low": 9,
+        "close": 10,
+        "local:signal": 2
+      },
+      {
+        "symbol": "A",
+        "day": "2026-01-06",
+        "open": 10,
+        "high": 13,
+        "low": 9,
+        "close": 10,
+        "local:signal": 2
+      },
+      {
+        "symbol": "B",
+        "day": "2026-01-02",
+        "open": 10,
+        "high": 13,
+        "low": 9,
+        "close": 11,
+        "local:signal": 1
+      },
+      {
+        "symbol": "B",
+        "day": "2026-01-05",
+        "open": 10,
+        "high": 13,
+        "low": 9,
+        "close": 11,
+        "local:signal": 1
+      },
+      {
+        "symbol": "B",
+        "day": "2026-01-06",
+        "open": 10,
+        "high": 13,
+        "low": 9,
+        "close": 11,
+        "local:signal": 1
+      },
+      {
+        "symbol": "C",
+        "day": "2026-01-02",
+        "open": 10,
+        "high": 13,
+        "low": 9,
+        "close": 12,
+        "local:signal": 0
+      },
+      {
+        "symbol": "C",
+        "day": "2026-01-05",
+        "open": 10,
+        "high": 13,
+        "low": 9,
+        "close": 12,
+        "local:signal": 0
+      },
+      {
+        "symbol": "C",
+        "day": "2026-01-06",
+        "open": 10,
+        "high": 13,
+        "low": 9,
+        "close": 12,
+        "local:signal": 0
+      }
+    ]
+  }
+}

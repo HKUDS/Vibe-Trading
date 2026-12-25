@@ -1,5 +1,7 @@
 # Project, roadmap and contributors
 
+See [Research revisions and strategy evidence](research-2026-12-26.md) for filing, forecast, factor and Paper workflows with runnable offline examples.
+
 ## 🏛 Ecosystem
 
 Vibe-Trading is part of the **[HKUDS](https://github.com/HKUDS)** agent ecosystem:
