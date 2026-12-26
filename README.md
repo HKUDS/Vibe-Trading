@@ -333,6 +333,8 @@ You can also choose a source explicitly. For example, installing `vibe-trading-a
 
 Yahoo `4H`/`4h` requests aggregate hourly OHLCV into four-hour bars aligned to UTC midnight. Partial buckets are retained; empty buckets are omitted.
 
+The correlation matrix and regime timeline align daily closes by local trading date. Loaders can supply a `DatetimeIndex` or a `trade_date` column or index containing ISO dates (`YYYY-MM-DD`) or Python `date` objects.
+
 ## 🔩 Detailed Capabilities
 
 ### Market research
