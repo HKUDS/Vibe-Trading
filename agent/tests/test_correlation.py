@@ -228,6 +228,35 @@ class TestRollingCorrelationMatrix:
             index=pd.Index(dates, name="trade_date"),
         )
 
+    def test_string_trade_dates_align_with_exchange_local_dates(self) -> None:
+        prices = pd.DataFrame(
+            {
+                "trade_date": ["2024-01-03", "2024-01-01", "2024-01-02"],
+                "close": [99.0, 100.0, 110.0],
+            }
+        )
+        local = self._make_price_df([100.0, 110.0, 99.0]).tz_localize("Asia/Tokyo")
+        _, matrix = _rolling_correlation_matrix(
+            {"A": prices, "B": local}, window=2, method="pearson"
+        )
+        assert matrix[0][1] == 1.0
+
+    @pytest.mark.parametrize("invalid", ["2024-02-30", None, 1])
+    def test_invalid_trade_date_identifies_asset(
+        self, invalid: str | int | None
+    ) -> None:
+        prices = pd.DataFrame(
+            {"trade_date": ["2024-01-01", invalid, "2024-01-03"], "close": [1, 2, 3]}
+        )
+        with pytest.raises(ValueError, match="trade_date.*BAD"):
+            _rolling_correlation_matrix({"BAD": prices}, window=2, method="pearson")
+
+    def test_missing_datetime_index_label_identifies_asset(self) -> None:
+        prices = self._make_price_df([1, 2, 3])
+        prices.index = pd.DatetimeIndex(["2024-01-01", None, "2024-01-03"])
+        with pytest.raises(ValueError, match="Missing trade_date.*BAD"):
+            _rolling_correlation_matrix({"BAD": prices}, window=2, method="pearson")
+
     def test_window_parameter_is_respected(self):
         # Full history has 50 rows; window=10 should use only the last 10 days.
         # Two assets with perfectly positively correlated full history but
