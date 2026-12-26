@@ -324,7 +324,9 @@ HISTORICAL_SUITE = "967ef36e30e5c98cef7632160f618ab1e602444e9955eef27fe6453807e3
 HISTORICAL_TOOL = "ae6f074d9aea5ea5c32ca88b35f75910dc7fd3f583dce77b303f65ab2aed4160"
 
 GOVERNANCE_SUITE = "2f671a547c6f498f5a032465265a4411002a9a629fef3c64353a62b28de47944"
+PORTFOLIO_SUITE = "718e0c607b0d292b66d683fa34bfda19470ec704d4a2b87aa2f04b595bf3885c"
 PRIOR_TOOLS = {
+    PORTFOLIO_SUITE: "3cca50440eb380f86ca2934abc162efa0b0aec21dbfc55454a5608a431a48e82",
     HISTORICAL_SUITE: HISTORICAL_TOOL,
     GOVERNANCE_SUITE: "98c2174f993fdde096dcd208c6dc9c65a9cc668b7b152d8afb3e02bb6908d031",
 }
@@ -332,7 +334,7 @@ PRIOR_TOOLS = {
 
 def frozen():
     suite = build()
-    if digest(encode(suite)) != "718e0c607b0d292b66d683fa34bfda19470ec704d4a2b87aa2f04b595bf3885c":
+    if digest(encode(suite)) != "75fd6b85ef4081cbee38872c1eec4d511d84d5f4bff10db7dd886fb184253a5b":
         raise ValueError("changed tasks, deterministic baseline, policy or tool versions")
     return suite
 

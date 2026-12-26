@@ -234,6 +234,20 @@ def _expired(state: dict) -> bool:
     return state["status"] == "approved" and _now() >= datetime.fromisoformat(state["approval"]["expires_at"])
 
 
+def authenticate(root: Path, key: bytes) -> tuple[dict, str, str]:
+    """Resolve one local role against the current desk policy."""
+    policy = (root / "team.json").read_bytes()
+    team = _read_object(policy, "team")
+    fingerprint = _digest(key)
+    actors = [
+        name for name, entry in team.items() if secrets.compare_digest(entry["key_sha256"], fingerprint)
+    ]
+    _check(len(actors) == 1, "invalid local key")
+    actor = actors[0]
+    team_sha = _digest(policy)
+    return team, actor, team_sha
+
+
 def process(
     root: Path,
     key: bytes,
@@ -250,15 +264,7 @@ def process(
     """Authenticate a local role and apply one optimistic, idempotent transition."""
     if action != "list":
         _label(case_id)
-    policy = (root / "team.json").read_bytes()
-    team = _read_object(policy, "team")
-    fingerprint = _digest(key)
-    actors = [
-        name for name, entry in team.items() if secrets.compare_digest(entry["key_sha256"], fingerprint)
-    ]
-    _check(len(actors) == 1, "invalid local key")
-    actor = actors[0]
-    team_sha = _digest(policy)
+    team, actor, team_sha = authenticate(root, key)
     with closing(_connection(root)) as db, db:
         db.execute("BEGIN" if action in ("show", "list") else "BEGIN IMMEDIATE")
         if action == "list":

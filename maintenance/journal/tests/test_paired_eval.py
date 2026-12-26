@@ -241,7 +241,9 @@ def test_ignored_bad_reviewer_still_blocks_upgrade(capture):
     assert paired_receipt.render(json.loads(encode(data))) == paired_receipt.render(data)
 
 
-@pytest.mark.parametrize("pin", [paired_suite.HISTORICAL_SUITE, paired_suite.GOVERNANCE_SUITE])
+@pytest.mark.parametrize(
+    "pin", [paired_suite.HISTORICAL_SUITE, paired_suite.GOVERNANCE_SUITE, paired_suite.PORTFOLIO_SUITE]
+)
 def test_historical_suite_keeps_both_pins_and_refuses_changed_questions(suite, pin):
     old = paired_suite.historical(suite, pin)
     assert digest(encode(old)) == pin
