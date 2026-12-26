@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import sys
 from datetime import datetime, timezone
@@ -77,6 +78,8 @@ _DEFAULT_OUTPUT = _REPO_ROOT / "wiki" / "alpha-library" / "content"
 # test_alpha_library_translations.py fails in the meantime).
 _I18N_PATH = _REPO_ROOT / "wiki" / "alpha-library" / "i18n.zh.json"
 
+# Same token rule as agent/src/factors/registry.py.
+_ZOO_ID_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")
 # Strict CSP for static content pages: same-origin scripts only, no inline.
 _CSP_CONTENT = (
     "default-src 'self'; "
@@ -480,6 +483,27 @@ def _write(path: Path, content: str) -> None:
     path.write_text(content, encoding="utf-8")
 
 
+def _zoo_dir(out_dir: Path, zoo_id: object) -> Path:
+    """Return the output directory for *zoo_id*, refusing anything unsafe.
+
+    Args:
+        out_dir: Root of the generated pages.
+        zoo_id: Untrusted value read from the manifest.
+
+    Returns:
+        ``out_dir / zoo_id``.
+
+    Raises:
+        ValueError: If the id is malformed or resolves outside *out_dir*.
+    """
+    if not isinstance(zoo_id, str) or not _ZOO_ID_RE.fullmatch(zoo_id):
+        raise ValueError(f"invalid zoo_id: {zoo_id!r}")
+    zoo_dir = out_dir / zoo_id
+    if not zoo_dir.resolve().is_relative_to(out_dir.resolve()):
+        raise ValueError(f"zoo_id escapes the output directory: {zoo_id!r}")
+    return zoo_dir
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Render the Alpha Library wiki section from manifest.json."
@@ -507,6 +531,13 @@ def main(argv: list[str] | None = None) -> int:
     env = _build_env()
 
     out_dir: Path = args.output_dir
+    # Validate every zoo before anything is deleted or written.
+    try:
+        for zoo in manifest.get("zoos", []):
+            _zoo_dir(out_dir, zoo.get("zoo_id"))
+    except ValueError as exc:
+        print(f"build_alpha_library: {exc}", file=sys.stderr)
+        return 1
     if args.clean and out_dir.exists():
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -518,10 +549,7 @@ def main(argv: list[str] | None = None) -> int:
     untranslated: list[str] = []
 
     for zoo in manifest.get("zoos", []):
-        zoo_id = zoo.get("zoo_id")
-        if not isinstance(zoo_id, str) or not zoo_id:
-            continue
-        zoo_dir = out_dir / zoo_id
+        zoo_dir = _zoo_dir(out_dir, zoo.get("zoo_id"))
         zoo_dir.mkdir(parents=True, exist_ok=True)
 
         # zoo overview

@@ -11,7 +11,8 @@
 # update this file and let CI fan it out).
 #
 # Gates:
-#   (a) No `yaml.load(` calls that bypass `safe_load` (RCE risk).
+#   (a) No unsafe PyYAML loading (RCE risk).
+#       AST-based; uses `tools/ci_yaml_gate.py`.
 #   (b) No literal "WorldQuant" anywhere (trademark; spec.md §License).
 #   (c) No per-stock-code data leaking into the wiki/alpha-library tree
 #       (spec.md §"Vendor 数据 ToS").
@@ -22,7 +23,7 @@
 #       outside the centralized config layer (`agent/src/config/`).
 #       AST-based; uses `tools/ci_env_var_gate.py`.
 #   (f) No process-wide os patches in tests.
-#   (g) No internal documents in the Git index, even if force-added.
+#   (g) No internal documents or secret files in the Git index, even if force-added.
 #       Uses `tools/ci_private_files_gate.py`; ignored local files are allowed.
 #
 # Exclusions: .git, node_modules, __pycache__, .venv, dist, build, this
@@ -46,14 +47,8 @@ SELF="tools/ci_grep_gates.sh"
 EXCLUDE_DIRS=(--exclude-dir=.git --exclude-dir=node_modules --exclude-dir=__pycache__ --exclude-dir=.venv --exclude-dir=dist --exclude-dir=build --exclude-dir=.pytest_cache --exclude-dir=.ruff_cache)
 
 # -------------------------------------------------------------- gate (a)
-echo "[gate a] no unsafe yaml.load() ..."
-A_HITS=$(grep -rn --include='*.py' "${EXCLUDE_DIRS[@]}" 'yaml\.load(' . 2>/dev/null \
-    | grep -v 'safe_load' \
-    | grep -v "$SELF" \
-    || true)
-if [ -n "$A_HITS" ]; then
-    echo "${RED}FAIL${NC}: yaml.load() without safe_load:"
-    echo "$A_HITS"
+echo "[gate a] no unsafe YAML loading ..."
+if ! python tools/ci_yaml_gate.py; then
     FAILED=1
 else
     echo "${GREEN}ok${NC}"
@@ -165,7 +160,7 @@ else
 fi
 
 # -------------------------------------------------------------- gate (g)
-echo "[gate g] no tracked internal documents ..."
+echo "[gate g] no tracked internal documents or secret files ..."
 if ! python tools/ci_private_files_gate.py; then
     FAILED=1
 fi

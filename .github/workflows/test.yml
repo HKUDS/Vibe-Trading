@@ -189,7 +189,7 @@ jobs:
 
       - name: Test repository safety gates
         if: needs.change-scope.outputs.scope == 'full'
-        run: pytest tools/test_ci_datetime_gate.py tools/test_ci_env_var_gate.py tools/test_ci_private_files_gate.py tools/test_ci_readme.py -q
+        run: pytest tools/test_ci_datetime_gate.py tools/test_ci_env_var_gate.py tools/test_ci_private_files_gate.py tools/test_ci_yaml_gate.py tools/test_ci_readme.py -q
 
       - name: Syntax check
         if: needs.change-scope.outputs.scope == 'full'

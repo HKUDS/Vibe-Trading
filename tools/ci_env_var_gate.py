@@ -5,7 +5,8 @@ Scans Python files under the agent source tree and rejects any direct
 environment-variable **read** that bypasses the centralized
 ``agent/src/config/`` accessor layer.
 
-Detected patterns (READ calls):
+Detected patterns (READ calls), including ``import os as x``,
+``from os import environ/getenv [as x]`` and ``module.os`` re-exports:
     os.getenv("KEY")
     os.environ.get("KEY")
     os.environ["KEY"]          # subscript with Load context
@@ -46,6 +47,7 @@ SCAN_TARGETS: list[str] = [
     "agent/mcp_server.py",
     "agent/api_server.py",
     "agent/scripts/",
+    "agent/vibe_trading/",
 ]
 
 # Directories always skipped (relative prefixes).
@@ -73,6 +75,10 @@ class _EnvReadVisitor(ast.NodeVisitor):
         self._violations: list[tuple[int, str]] = []
         self._warnings: list[tuple[int, str]] = []
         self._source_lines: list[str] | None = None
+        # Local names bound to the ``os`` module, ``os.environ`` and ``os.getenv``.
+        self._os_names: set[str] = {"os"}
+        self._environ_names: set[str] = set()
+        self._getenv_names: set[str] = set()
 
     # -- properties ---------------------------------------------------------
 
@@ -95,25 +101,51 @@ class _EnvReadVisitor(ast.NodeVisitor):
             return False
         return "# noqa: env-gate" in self._source_lines[lineno - 1]
 
+    def _is_os_module(self, node: ast.expr) -> bool:
+        """Return True for ``os``, an alias of it, or a re-export like ``common.os``."""
+        if isinstance(node, ast.Name):
+            return node.id in self._os_names
+        return isinstance(node, ast.Attribute) and node.attr == "os"
+
     def _is_os_environ(self, node: ast.expr) -> bool:
-        """Return True when *node* is ``os.environ``."""
+        """Return True when *node* refers to ``os.environ``."""
+        if isinstance(node, ast.Name):
+            return node.id in self._environ_names
         return (
             isinstance(node, ast.Attribute)
-            and isinstance(node.value, ast.Name)
-            and node.value.id == "os"
             and node.attr == "environ"
+            and self._is_os_module(node.value)
         )
 
     def _is_os_getenv(self, node: ast.expr) -> bool:
-        """Return True when *node* is ``os.getenv``."""
+        """Return True when *node* refers to ``os.getenv``."""
+        if isinstance(node, ast.Name):
+            return node.id in self._getenv_names
         return (
             isinstance(node, ast.Attribute)
-            and isinstance(node.value, ast.Name)
-            and node.value.id == "os"
             and node.attr == "getenv"
+            and self._is_os_module(node.value)
         )
 
+    def _collect_os_bindings(self, tree: ast.Module) -> None:
+        """Record every import that binds ``os``, ``environ`` or ``getenv``."""
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == "os" or (alias.name.startswith("os.") and not alias.asname):
+                        self._os_names.add(alias.asname or "os")
+            elif isinstance(node, ast.ImportFrom) and node.module == "os" and node.level == 0:
+                for alias in node.names:
+                    if alias.name in ("environ", "*"):
+                        self._environ_names.add(alias.asname or "environ")
+                    if alias.name in ("getenv", "*"):
+                        self._getenv_names.add(alias.asname or "getenv")
+
     # -- visitors -----------------------------------------------------------
+
+    def visit_Module(self, node: ast.Module) -> None:  # noqa: N802
+        self._collect_os_bindings(node)
+        self.generic_visit(node)
 
     def visit_Call(self, node: ast.Call) -> None:  # noqa: N802
         func = node.func
@@ -258,22 +290,21 @@ def main(argv: list[str] | None = None) -> int:
     all_warnings: list[tuple[str, int, str]] = []
 
     for filepath in files:
+        rel = str(filepath.relative_to(repo_root)).replace("\\", "/")
         try:
-            source = filepath.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            continue
-
-        try:
+            source = filepath.read_text(encoding="utf-8-sig")
             tree = ast.parse(source, filename=str(filepath))
-        except SyntaxError:
-            # Skip files that can't be parsed (e.g. generated stubs).
+        except (OSError, SyntaxError, ValueError) as exc:
+            # Fail closed: a file the gate cannot analyse is not a clean file.
+            all_violations.append(
+                (rel, getattr(exc, "lineno", None) or 0, f"cannot analyse file ({type(exc).__name__})")
+            )
             continue
 
         visitor = _EnvReadVisitor(filepath, repo_root)
         visitor._set_source(source)
         visitor.visit(tree)
 
-        rel = str(filepath.relative_to(repo_root)).replace("\\", "/")
         for lineno, msg in visitor.violations:
             all_violations.append((rel, lineno, msg))
         for lineno, msg in visitor.warnings:
