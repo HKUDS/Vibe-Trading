@@ -289,7 +289,9 @@ The exact quoted basis is:
 
 ### Compatibility and rule versioning
 
-Stored results retain their original rule version and fingerprint. New five-minute matches use `pt-rules-v6` for shared bar liquidity. The fingerprint includes `order_volume_ratio` for a
+Stored results retain their original rule version and fingerprint. New matches use
+`pt-rules-v7` for shared five-minute bar liquidity and dated mainland price
+limits (see "Matching changes are versioned" below). The fingerprint includes `order_volume_ratio` for a
 `volume_share` call, so archived results retain the rule set that produced
 them.
 
@@ -363,7 +365,12 @@ state and writes nothing.
 - **5m strategy UNIVERSE is strict.** An order on a position outside the
   declared `UNIVERSE` fails the whole call, so such a position cannot be reduced
   by a 5m strategy step; use the 1d step for that.
-- **Matching changes are versioned.** `pt-rules-v6` shares bar volume across orders.
+- **Matching changes are versioned.** `pt-rules-v7` dates the mainland price
+  limits: ChiNext is 10% before 2020-08-24 and includes 302 codes, main-board ST
+  stocks move from 5% to 10% on 2026-07-06, STAR funds are 20% from 2020-08-21
+  and funds on the SZSE ChiNext list from 2020-08-24. Fund bands use a ¥0.001
+  tick. An estimated band is not applied in a new listing's first sessions when
+  the price is more than 1% of the previous close beyond it. `pt-rules-v6` shares bar volume across orders.
   `pt-rules-v5` used independent caps. `pt-rules-v4` identifies chronological
   matching across symbols and submission order at shared timestamps.
   `pt-rules-v3` identified the immediate price-limit market cancellation;

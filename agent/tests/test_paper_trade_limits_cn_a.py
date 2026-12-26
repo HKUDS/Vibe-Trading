@@ -1,7 +1,7 @@
 """Offline tests for cn_a price-limit / ST / suspension lookups (VD-11).
 
 Table-first (fake CH client with recorded rows), heuristic fallback (the
-imported china_a._price_limit board ratios + Decimal ROUND_HALF_UP), and
+shared dated board ratios + Decimal ROUND_HALF_UP), and
 provenance recording.  Never the network, never live ClickHouse.
 """
 
@@ -10,6 +10,7 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
+from backtest.engines.china_a import ChinaAEngine
 from src.paper.matching.limits_cn_a import (
     PROV_LIMITS_HEURISTIC,
     PROV_LIMITS_TABLE,
@@ -78,6 +79,32 @@ def test_table_wins_over_prev_close_heuristic() -> None:
 # ── Heuristic fallback path ──
 
 
+@pytest.mark.parametrize("symbol", ["300059.SZ", "301269.SZ", "302132.SZ"])
+@pytest.mark.parametrize(
+    "day,is_st,expected",
+    [
+        ("2020-08-21", False, (11.0, 9.0)),
+        ("2020-08-24", False, (12.0, 8.0)),
+        ("2020-08-21", True, (10.5, 9.5)),
+        ("2020-08-24", True, (12.0, 8.0)),
+    ],
+)
+def test_chinext_limits(
+    symbol: str, day: str, is_st: bool, expected: tuple[float, float]
+) -> None:
+    client = FakeLimitsClient(st=[{"type": "ST"}] if is_st else [])
+    status = get_limit_status(client, symbol, day, prev_close=10.0)
+    assert (status.up_limit, status.down_limit) == expected
+    assert PROV_LIMITS_HEURISTIC in status.provenance
+
+
+def test_chinext_table_wins() -> None:
+    client = FakeLimitsClient(stk_limit=[{"up_limit": 11.5, "down_limit": 8.5}])
+    status = get_limit_status(client, "302132.SZ", "2020-08-24", prev_close=10.0)
+    assert (status.up_limit, status.down_limit) == (11.5, 8.5)
+    assert PROV_LIMITS_TABLE in status.provenance
+
+
 @pytest.mark.parametrize(
     ("ts_code", "expected"),
     [
@@ -95,13 +122,35 @@ def test_heuristic_board_ratios_match_the_engine_primitive(ts_code: str, expecte
     assert PROV_LIMITS_HEURISTIC in status.provenance
 
 
-def test_st_from_table_overrides_heuristic_ratio_to_five_percent() -> None:
-    # The engine heuristic cannot detect ST from the code alone (known gap);
-    # the paper path closes it with stk_st_daily.
+@pytest.mark.parametrize(
+    "symbol,upper", [("830799.BJ", 13), ("160223.SZ", 11)]
+)
+def test_limits_outside_saved_account_coverage(symbol: str, upper: int) -> None:
+    day = "2020-08-21"
+    assert heuristic_limit_prices(symbol, 10, False, day) == (upper, 20 - upper)
+    engine = ChinaAEngine({"slippage": 0})
+    bar = pd.Series({"trade_date": day, "pre_close": 10, "open": upper, "close": upper})
+    assert not engine.can_execute(symbol, 1, bar)
+    bar["open"] = upper - 0.01
+    assert engine.can_execute(symbol, 1, bar)
+
+
+def test_no_dated_rule_leaves_limits_unavailable() -> None:
+    status = get_limit_status(FakeLimitsClient(), "830799.BJ", "2020-07-24", prev_close=10.0)
+    assert (status.up_limit, status.down_limit) == (None, None)
+    assert PROV_LIMITS_UNAVAILABLE in status.provenance
+    assert PROV_LIMITS_HEURISTIC not in status.provenance
+
+
+@pytest.mark.parametrize(
+    "day,expected",
+    [("2026-07-03", (10.5, 9.5)), ("2026-07-06", (11.0, 9.0)), (_TRADE_DATE, (11.0, 9.0))],
+)
+def test_main_board_st_limit(day: str, expected: tuple[float, float]) -> None:
     client = FakeLimitsClient(st=[{"type": "ST", "type_name": "ST"}])
-    status = get_limit_status(client, "600519.SH", _TRADE_DATE, prev_close=10.0)
+    status = get_limit_status(client, "600519.SH", day, prev_close=10.0)
     assert status.is_st is True
-    assert (status.up_limit, status.down_limit) == (10.5, 9.5)
+    assert (status.up_limit, status.down_limit) == expected
     assert PROV_ST_ROW in status.provenance
 
 
@@ -122,10 +171,24 @@ def test_st_keeps_the_board_ratio_outside_the_main_board(
     assert (status.up_limit, status.down_limit) == expected
 
 
+@pytest.mark.parametrize(
+    "symbol,expected",
+    [
+        ("510300.SH", (1.103, 0.903)),
+        ("589000.SH", (1.204, 0.802)),
+        ("160223.SZ", (1.204, 0.802)),
+    ],
+)
+def test_fund_tick(symbol: str, expected: tuple[float, float]) -> None:
+    assert heuristic_limit_prices(symbol, 1.003, False, "2026-12-24") == expected
+
+
 def test_heuristic_quantizes_half_up_not_banker() -> None:
     # VD-9 trap pin: 10.05 × 1.1 = 11.055 → HALF_UP → 11.06.
     # Builtin round(11.055, 2) gives 11.05 (float 11.0549999… + banker's).
-    up, down = heuristic_limit_prices("600519.SH", 10.05, is_st=False)
+    up, down = heuristic_limit_prices(
+        "600519.SH", 10.05, is_st=False, trade_date=_TRADE_DATE
+    )
     assert up == 11.06
     # 10.05 × 0.9 = 9.045 → HALF_UP → 9.05 (builtin round would give 9.04).
     assert down == 9.05
@@ -133,9 +196,9 @@ def test_heuristic_quantizes_half_up_not_banker() -> None:
 
 def test_heuristic_rejects_non_positive_prev_close() -> None:
     with pytest.raises(ValueError, match="prev_close must be positive"):
-        heuristic_limit_prices("600519.SH", 0.0, is_st=False)
+        heuristic_limit_prices("600519.SH", 0.0, is_st=False, trade_date=_TRADE_DATE)
     with pytest.raises(ValueError, match="prev_close must be positive"):
-        heuristic_limit_prices("600519.SH", -1.5, is_st=False)
+        heuristic_limit_prices("600519.SH", -1.5, is_st=False, trade_date=_TRADE_DATE)
 
 
 def test_no_table_and_no_prev_close_never_fabricates_a_band() -> None:

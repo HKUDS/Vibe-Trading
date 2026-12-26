@@ -3,8 +3,10 @@
 Market rules:
   - T+1: cannot sell shares bought today
   - No short selling for retail investors
-  - Ordinary price limits: ±10% main board, ±20% ChiNext/STAR, ±30% Beijing
-    (ST status and listing-day exemptions cannot be inferred from code alone)
+  - Dated ordinary stock and fund limits from the shared price-limit table.
+    A new listing's first sessions without a limit are recognized from its
+    bars. ST status and the first day of a delisting period or a relisting,
+    which has no limit either, are not in the bars and are not applied.
   - Order size: 100-share lots on the main board and ChiNext; at least 200
     shares on the STAR Market and 100 on the Beijing exchange, then 1-share
     steps (odd lots can only be sold, not bought)
@@ -15,9 +17,12 @@ Market rules:
 
 from __future__ import annotations
 
+from datetime import date
+
 import pandas as pd
 
 from backtest.engines.base import BaseEngine, bar_date as _bar_date
+from src.paper.price_limits import NO_LIMIT_MARGIN, board, daily_limit, unrestricted_sessions
 
 
 class ChinaAEngine(BaseEngine):
@@ -142,25 +147,33 @@ def _blocked_by_limit(
     return fill <= lower + tol
 
 
-def _price_limit(symbol: str) -> float:
-    """Determine price limit based on board.
+def _new_listing_without_limit(
+    state: BaseEngine, symbol: str, bar: pd.Series, day: date | None, limit: float
+) -> bool:
+    """Whether the bar belongs to a new listing's first sessions, which have no limit.
+
+    Bars carry no listing date, and a series can also start late after a
+    suspension. So the session must be among the first in the loaded bars, and
+    its open must lie clearly outside the band, where an exchange that applied
+    the limit would have rejected the orders. Unadjusted bars without pre_close
+    can look the same when an ex-date falls in those first sessions.
 
     Args:
-        symbol: Stock code (e.g. 300001.SZ, 688001.SH, 000001.SZ).
+        state: Engine that owns the loaded bars and the previous closes.
+        symbol: Stock code.
+        bar: Current bar. Only its open is read, never the later prices.
+        day: Trading date of the bar.
+        limit: Band half-width as a fraction.
 
     Returns:
-        Ordinary board limit as fraction (0.10, 0.20, or 0.30).
+        True when the limit should not block this bar.
     """
-    code = symbol.split(".")[0] if "." in symbol else symbol
-    # ChiNext (300xxx/301xxx) / STAR (688xxx, 689xxx CDRs): ±20%
-    if code.startswith(("300", "301", "688", "689")):
-        return 0.20
-    # Beijing exchange: ±30%. Current codes are 920xxx; legacy 4xxxxx/8xxxxx
-    # codes remain in historical data.
-    if len(code) == 6 and code.startswith(("4", "8", "920")):
-        return 0.30
-    # Main board: ±10%
-    return 0.10
+    frame = (state._data_map or {}).get(symbol)
+    band = state.limit_band(symbol, bar, limit + float(NO_LIMIT_MARGIN))
+    if frame is None or band is None or band[0] <= float(bar["open"]) <= band[1]:
+        return False
+    sessions = pd.unique(frame.index.date)
+    return day in sessions[:unrestricted_sessions(symbol, sessions[0])]
 
 
 def _order_grid(symbol: str) -> tuple[int, int]:
@@ -174,11 +187,10 @@ def _order_grid(symbol: str) -> tuple[int, int]:
         least 200 shares and the Beijing exchange at least 100, each then in
         1-share steps; the main board and ChiNext trade 100-share lots.
     """
-    code = symbol.split(".")[0] if "." in symbol else symbol
-    if code.startswith(("688", "689")):
+    market_board = board(symbol)
+    if market_board == "star":
         return 200, 1
-    # Same Beijing code ranges as _price_limit.
-    if len(code) == 6 and code.startswith(("4", "8", "920")):
+    if market_board == "bse":
         return 100, 1
     return 100, 100
 
@@ -197,16 +209,19 @@ def china_a_can_execute(state, rules, symbol: str, direction: int, bar: pd.Serie
         return False
 
     # 2. T+1: can't sell shares bought today
+    bar_date = _bar_date(bar)
     if direction == 0:
         pos = state.positions.get(symbol)
         if pos is not None:
-            bar_date = _bar_date(bar)
             entry_date = pos.entry_time.date() if hasattr(pos.entry_time, "date") else None
             if bar_date is not None and entry_date is not None and bar_date == entry_date:
                 return False
 
     # 3. Price limits, tested at execution time (see _blocked_by_limit).
-    if _blocked_by_limit(state, symbol, direction, bar, _price_limit(symbol)):
+    limit = float(daily_limit(symbol, bar_date if pd.notna(bar_date) else None) or 0)
+    if _blocked_by_limit(state, symbol, direction, bar, limit) and not _new_listing_without_limit(
+        state, symbol, bar, bar_date, limit
+    ):
         return False
 
     return True

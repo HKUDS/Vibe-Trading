@@ -31,7 +31,7 @@ VD-2: engine primitives are reused BY IMPORT (``ChinaAEngine.round_size``,
 ``china_a_can_execute`` is deliberately NOT consumed: it tests bands against
 the bar OPEN plus slippage (backtest fill semantics), while the paper contract
 fills at the CLOSE with zero slippage (§4) — the band derivation primitive
-(``_price_limit`` via limits_cn_a) is the reused half.  Determinism: no clock,
+(daily_limit via limits_cn_a) is the reused half.  Determinism: no clock,
 no randomness, no I/O; every input is injected.
 """
 
@@ -62,7 +62,7 @@ __all__ = [
 #: price-limit / settlement / order-status / matching semantics change, so a stored fingerprint can never
 #: claim a rule set the engine no longer implements.  It is a constant only: no
 #: fee, lot or matching behaviour in this module depends on it.
-RULES_VERSION = "pt-rules-v6"
+RULES_VERSION = "pt-rules-v7"
 
 #: AM-14 frozen rejection decision order — first match wins (REQUIREMENTS §2
 #: hard semantics 3a).  ``limit_up``/``limit_down`` share one frozen slot and
@@ -86,7 +86,6 @@ REJECTION_ORDER: tuple[str, ...] = (
 CN_A_LOT_SHARES = 100
 US_LOT_SHARES = 1
 
-_CENT = Decimal("0.01")
 _ZERO = Decimal("0")
 
 
@@ -168,24 +167,25 @@ class MarketRules:
                                whole_stamp=True, sec_on_buy=True).total
 
     def band_rejection(
-        self, side: str, close: float, up_limit: float | None, down_limit: float | None
+        self, side: str, close: float | Decimal, up_limit: float | None, down_limit: float | None,
+        tick: Decimal,
     ) -> str | None:
         """``limit_up``/``limit_down`` at the close-fill price, else None.
 
         cn_a only (§4: hk/us have no bands; us circuit breakers are NOT
-        simulated).  Both sides of the comparison quantize to the 0.01 tick
-        (cn_a prices are 2dp; heuristic bands already quantize there) so the
+        simulated).  Both sides of the comparison quantize to the symbol's tick
+        (heuristic bands already quantize there) so the
         verdict is exact Decimal equality-or-beyond, deterministic across
         platforms.  A ``None`` band never fabricates a rejection — mirroring
         the reused ``_blocked_by_limit`` primitive's unknown-band semantics.
         """
         if not self.has_price_limits:
             return None
-        close_q = money(close).quantize(_CENT, rounding=ROUND_HALF_UP)
+        close_q = money(close).quantize(tick, rounding=ROUND_HALF_UP)
         return price_rejection(
             side, close_q,
-            upper=quantize_money(money(up_limit)) if up_limit is not None else None,
-            lower=quantize_money(money(down_limit)) if down_limit is not None else None,
+            upper=money(up_limit).quantize(tick, rounding=ROUND_HALF_UP) if up_limit is not None else None,
+            lower=money(down_limit).quantize(tick, rounding=ROUND_HALF_UP) if down_limit is not None else None,
         )
 
     def sell_position_rejection(

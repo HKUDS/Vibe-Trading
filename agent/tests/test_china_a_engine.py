@@ -12,15 +12,20 @@ Validates:
 
 from __future__ import annotations
 
+from datetime import date
+from decimal import Decimal
+
 import pandas as pd
 import pytest
 
 from backtest.engines.china_a import (
     ChinaAEngine,
     _bar_date,
-    _price_limit,
+    _order_grid,
 )
+from backtest.engines.composite import CompositeEngine
 from backtest.models import Position
+from src.paper.price_limits import CONFIG, board, daily_limit, unrestricted_sessions
 
 
 # ---------------------------------------------------------------------------
@@ -117,6 +122,130 @@ class TestTPlusOne:
 
 
 class TestPriceLimits:
+
+    @pytest.mark.parametrize(
+        "symbol,listing,expected",
+        [
+            ("920001.BJ", "2020-07-24", 0),
+            ("830799.BJ", "2020-07-27", 1),
+            ("688001.SH", "2019-07-22", 5),
+            ("300001.SZ", "2020-08-21", 0),
+            ("300001.SZ", "2020-08-24", 5),
+            ("600000", "2013-12-13", 0),
+            ("900901.SH", "2013-12-13", 0),
+            ("000001.SZ", "2013-12-13", 1),
+            ("588000.SH", "2024-03-08", 0),
+            ("159915.SZ", "2024-03-08", 0),
+            ("510300.SH", "2024-03-08", 0),
+        ],
+    )
+    def test_unrestricted_sessions(self, symbol: str, listing: str, expected: int) -> None:
+        assert unrestricted_sessions(symbol, date.fromisoformat(listing)) == expected
+
+    @pytest.mark.parametrize(
+        "symbol,listing,session,previous,opening,allowed",
+        [
+            ("688001.SH", "2024-03-08", 2, 10, 13.1, True),
+            ("688001.SH", "2024-03-01", 7, 10, 13.1, False),
+            ("300001.SZ", "2020-08-24", 5, 10, 13.1, True),
+            ("300001.SZ", "2020-08-24", 6, 10, 13.1, False),
+            ("600001.SH", "2023-04-07", 2, 10, 11.5, False),
+            ("600001.SH", "2023-04-10", 2, 10, 11.5, True),
+            ("000001.SZ", "2023-04-10", 2, 10.05, 11.06, False),
+            ("000001.SZ", "2023-04-10", 2, 10, 11.09, False),
+            ("000001.SZ", "2023-04-10", 2, 10, 11.10, False),
+            ("000001.SZ", "2023-04-10", 2, 10, 11, False),
+            ("588000.SH", "2024-03-08", 2, 10, 13.1, False),
+        ],
+    )
+    def test_new_listing_buy(
+        self, symbol: str, listing: str, session: int, previous: float, opening: float, allowed: bool
+    ) -> None:
+        engine = _make_engine()
+        dates = pd.bdate_range(listing, periods=session)
+        bars = pd.DataFrame({"open": previous, "close": previous}, index=dates, dtype=float)
+        bars.loc[dates[-1], ["open", "high", "low", "close"]] = [opening, 15, 6, 14]
+        weights = pd.DataFrame({symbol: 0.0}, index=dates)
+        weights.loc[dates[-1], symbol] = 0.5
+        close = pd.DataFrame({symbol: bars["close"]})
+        engine._execute_bars(dates, {symbol: bars}, close, weights, [symbol])
+        assert any(fill.action == "open" for fill in engine.fill_records) is allowed
+
+    @pytest.mark.parametrize("warmup,allowed", [(0, True), (5, False)])
+    def test_composite_first_evaluated_open(self, warmup: int, allowed: bool) -> None:
+        symbol, other = "688001.SH", "RELIANCE.NS"
+        codes = [symbol, other]
+        engine = CompositeEngine({"initial_cash": 1000000}, codes)
+        history = pd.bdate_range(end="2024-03-11", periods=max(2, warmup + 1))
+        dates = history[warmup:]
+        bars = pd.DataFrame({"open": 10.0, "close": 10.0, "pre_close": 10.0}, index=history)
+        bars.loc[dates[-1], "open"] = 13.1
+        frames = {symbol: bars, other: bars.loc[dates]}
+        close = pd.DataFrame(10.0, index=dates, columns=codes)
+        weights = pd.DataFrame(0.0, index=dates, columns=codes)
+        weights.loc[dates[-1], symbol] = 0.5
+        engine._execute_bars(dates, frames, close, weights, codes)
+        assert [fill.symbol for fill in engine.fill_records if fill.action == "open"] == (
+            [symbol] if allowed else []
+        )
+        assert not engine.can_execute(symbol, 1, bars.iloc[-1])
+
+    def test_third_session_sell_counts_distinct_days(self) -> None:
+        symbol = "688001.SH"
+        engine = _make_engine()
+        dates = pd.to_datetime([f"2024-03-08 {hour}:00" for hour in range(10, 15)] + [
+            "2024-03-11 10:00", "2024-03-12 10:00", "2024-03-13 10:00"
+        ])
+        bars = pd.DataFrame({"open": 10.0, "close": 10.0}, index=dates)
+        bars.loc[dates[-2], "open"] = 7.0
+        close = pd.DataFrame({symbol: bars["close"]})
+        weights = pd.DataFrame({symbol: 0.0}, index=dates)
+        weights.loc[dates[-3], symbol] = 0.5
+        engine._execute_bars(dates, {symbol: bars}, close, weights, [symbol])
+        assert [fill.timestamp for fill in engine.fill_records if fill.action == "close"] == [dates[-2]]
+
+    @pytest.mark.parametrize("symbol", ["300059.SZ", "302132.SZ"])
+    @pytest.mark.parametrize(
+        "day,direction,inside,boundary",
+        [
+            ("2020-08-21", 1, 10.99, 11.0),
+            ("2020-08-21", 0, 9.01, 9.0),
+            ("2020-08-24", 1, 11.99, 12.0),
+            ("2020-08-24", 0, 8.01, 8.0),
+        ],
+    )
+    def test_chinext_execution(
+        self, symbol: str, day: str, direction: int, inside: float, boundary: float
+    ) -> None:
+        engine = _make_engine(slippage=0)
+        engine.positions[symbol] = Position(
+            symbol,
+            1,
+            10.0,
+            pd.Timestamp(day) - pd.Timedelta(days=1),
+            100.0,
+        )
+        assert (
+            engine.can_execute(
+                symbol, direction, _make_bar(inside, 10.0, trade_date=day)
+            )
+            is True
+        )
+        assert (
+            engine.can_execute(
+                symbol, direction, _make_bar(boundary, 10.0, trade_date=day)
+            )
+            is False
+        )
+
+    @pytest.mark.parametrize("price,fills", [(11.5, [11.5]), (12.0, [])])
+    def test_chinext_etf_buy(self, price: float, fills: list[float]) -> None:
+        engine = _make_engine(slippage=0)
+        day = pd.Timestamp("2026-12-24")
+        bars = pd.DataFrame([_make_bar(price, 10, trade_date="2026-12-24")], index=[day])
+        engine._rebalance("159781.SZ", 0.1, bars, day, 1_000_000)
+        assert [position.entry_price for position in engine.positions.values()] == fills
+
     @pytest.mark.parametrize("symbol,limit", [
         ("301269.SZ", 0.20), ("689009.SH", 0.20),
         ("430047.BJ", 0.30), ("920002.BJ", 0.30),
@@ -263,24 +392,114 @@ class TestSlippage:
 
 
 class TestPriceLimit:
+
     @pytest.mark.parametrize(
-        "symbol, expected",
+        "symbol, before, expected",
         [
-            ("000001.SZ", 0.10),   # Mainboard
-            ("600519.SH", 0.10),
-            ("300750.SZ", 0.20),   # ChiNext
-            ("688001.SH", 0.20),   # STAR Market
-            ("830799.BJ", 0.30),   # Beijing
-            ("301269.SZ", 0.20),   # ChiNext 301 segment
-            ("689009.SH", 0.20),   # STAR Market CDR
-            ("430047.BJ", 0.30),   # Beijing legacy 43 segment
-            ("920002.BJ", 0.30),   # Beijing current 920 segment
-            ("002594.SZ", 0.10),   # SZSE main board
-            ("900901.SH", 0.10),   # SSE B-share stays on the default band
+            ("000001.SZ", 0.10, 0.10),  # Mainboard
+            ("600519.SH", 0.10, 0.10),
+            ("300750.SZ", 0.10, 0.20),  # ChiNext
+            ("688001.SH", 0.20, 0.20),  # STAR Market
+            ("830799.BJ", 0.30, 0.30),  # Beijing
+            ("301269.SZ", 0.10, 0.20),  # ChiNext 301 segment
+            ("302132.SZ", 0.10, 0.20),  # ChiNext 302 segment
+            ("689009.SH", 0.20, 0.20),  # STAR Market CDR
+            ("430047.BJ", 0.30, 0.30),  # Beijing legacy 43 segment
+            ("920002.BJ", 0.30, 0.30),  # Beijing current 920 segment
+            ("002594.SZ", 0.10, 0.10),  # SZSE main board
+            ("900901.SH", 0.10, 0.10),  # SSE B-share stays on the default band
         ],
     )
-    def test_price_limits(self, symbol: str, expected: float) -> None:
-        assert _price_limit(symbol) == expected
+    def test_price_limits(self, symbol: str, before: float, expected: float) -> None:
+        assert daily_limit(symbol, None) == Decimal(str(expected))
+        assert daily_limit(symbol, date(2020, 8, 21)) == Decimal(str(before))
+        assert daily_limit(symbol, date(2020, 8, 24)) == Decimal(str(expected))
+
+    @pytest.mark.parametrize(
+        "symbol,expected",
+        [
+            ("588000", "0.20"),
+            ("589000", "0.20"),
+            ("587000", "0.20"),
+            ("506000", "0.20"),
+            ("159915", "0.20"),
+            ("159781", "0.20"),
+            ("160223", "0.20"),
+            ("510300", "0.10"),
+            ("159919", "0.10"),
+            ("501075", "0.10"),
+        ],
+    )
+    def test_fund_limits(self, symbol: str, expected: str) -> None:
+        assert daily_limit(symbol, date(2026, 12, 24)) == Decimal(expected)
+
+    def test_chinext_fund_codes(self) -> None:
+        codes = CONFIG["chinext_etfs"]
+        assert codes and len(codes) == len(set(codes))
+        assert all(
+            len(code) == 6 and code.isdigit() and code.startswith(("15", "16"))
+            for code in codes
+        )
+
+    @pytest.mark.parametrize("day", [None, "NaT"])
+    def test_missing_day_uses_latest_band(self, day: str | None) -> None:
+        engine = _make_engine(slippage=0)
+        assert engine.can_execute("302132", 1, _make_bar(11.5, 10, trade_date=day))
+        assert not engine.can_execute("302132", 1, _make_bar(12, 10, trade_date=day))
+
+    def test_before_first_rule_does_not_block(self) -> None:
+        engine = _make_engine(slippage=0)
+        assert engine.can_execute("830799.BJ", 1, _make_bar(13, 10, trade_date="2020-07-24"))
+        assert not engine.can_execute("830799.BJ", 1, _make_bar(13, 10, trade_date="2020-07-27"))
+
+    @pytest.mark.parametrize(
+        "symbol, is_st, previous, effective, before, after",
+        [
+            ("600519", False, "1996-12-13", "1996-12-16", None, "0.10"),
+            ("300001", False, "2009-10-29", "2009-10-30", None, "0.10"),
+            ("302132", False, "2020-08-21", "2020-08-24", "0.10", "0.20"),
+            ("688001", False, "2019-07-19", "2019-07-22", None, "0.20"),
+            ("830799", False, "2020-07-24", "2020-07-27", None, "0.30"),
+            ("510300", False, "1996-12-13", "1996-12-16", None, "0.10"),
+            ("588000", False, "1996-12-13", "1996-12-16", None, "0.10"),
+            ("588000", False, "2020-08-20", "2020-08-21", "0.10", "0.20"),
+            ("159915", False, "1996-12-13", "1996-12-16", None, "0.10"),
+            ("159915", False, "2020-08-21", "2020-08-24", "0.10", "0.20"),
+            ("600519", True, "1998-04-21", "1998-04-22", "0.10", "0.05"),
+            ("600519", True, "2026-07-03", "2026-07-06", "0.05", "0.10"),
+            ("300001", True, "2009-10-29", "2009-10-30", None, "0.05"),
+            ("300001", True, "2020-08-21", "2020-08-24", "0.05", "0.20"),
+        ],
+    )
+    def test_dated_limits(
+        self, symbol: str, is_st: bool, previous: str, effective: str, before: str | None, after: str
+    ) -> None:
+        expected = Decimal(before) if before is not None else None
+        assert daily_limit(symbol, date.fromisoformat(previous), is_st=is_st) == expected
+        assert daily_limit(symbol, date.fromisoformat(effective), is_st=is_st) == Decimal(after)
+
+    @pytest.mark.parametrize(
+        "symbol, expected, grid",
+        [
+            ("600519.SH", "main", (100, 100)),
+            ("302132", "chinext", (100, 100)),
+            ("688001.SH", "star", (200, 1)),
+            ("689009", "star", (200, 1)),
+            ("430047", "bse", (100, 1)),
+            ("830799.BJ", "bse", (100, 1)),
+            ("920002", "bse", (100, 1)),
+            ("83079", "main", (100, 100)),
+            ("510300.SH", "etf", (100, 100)),
+            ("159919", "etf", (100, 100)),
+            ("160223", "chinext_etf", (100, 100)),
+            ("180001", "etf", (100, 100)),
+            ("588000.SH", "star_etf", (100, 100)),
+            ("159915.SZ", "chinext_etf", (100, 100)),
+        ],
+    )
+    def test_board_grid(self, symbol: str, expected: str, grid: tuple[int, int]) -> None:
+        assert board(symbol) == expected
+        assert _order_grid(symbol) == grid
 
 
 class TestBarDate:
@@ -291,6 +510,11 @@ class TestBarDate:
     def test_from_index_name(self) -> None:
         bar = pd.Series({"close": 15.0}, name=pd.Timestamp("2025-06-10"))
         assert _bar_date(bar) == pd.Timestamp("2025-06-10").date()
+
+    @pytest.mark.parametrize("value", [20250610, 20250610.0])
+    def test_from_numeric_date(self, value: float) -> None:
+        bar = pd.Series({"trade_date": value, "close": 15.0}, dtype=object, name=pd.Timestamp("2025-06-10"))
+        assert _bar_date(bar) == date(2025, 6, 10)
 
     def test_none_when_no_date(self) -> None:
         bar = pd.Series({"close": 15.0})

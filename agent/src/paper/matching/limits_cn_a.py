@@ -8,17 +8,16 @@ Table-first, heuristic-fallback, provenance-recorded:
   ``stk_limit_list_d`` (auxiliary: which side the symbol locked, ``limit``
   column ``U``/``D``/``Z``; the engine — Step 3 — decides consumption).
 * **Heuristic (fallback)** — when ``stk_limit`` lacks the day, the band is
-  derived from the board ratio via ``backtest.engines.china_a._price_limit``
-  (REUSED BY IMPORT, never modified — VD-2) applied to the previous close,
-  with the ST ±5% ratio taken from ``stk_st_daily`` (the engine heuristic
-  has a known ST detection gap; the paper path closes it with the table).
+  derived from the previous close and the dated board limit
+  (``src.paper.price_limits``), with the ST flag taken from
+  ``stk_st_daily``.
 * **Provenance** — every lookup records which path served each facet, so
   the tool output can state table vs heuristic per symbol-day inside
   ``data_provenance`` (VD-11).  An unknown band is never fabricated: with
-  no table row and no previous close, limits stay ``None`` and the engine
-  fails closed (Step 3 decision).
+  no table row and no previous close or dated rule, limits stay ``None``
+  and the engine skips the check with a warning.
 
-Money discipline (VD-9): heuristic bands quantize to 0.01 with Decimal
+Money discipline (VD-9): heuristic bands quantize to the symbol's tick with Decimal
 ROUND_HALF_UP — Python's builtin rounding function is banned on money paths
 (banker's rounding: 2.675 to 2dp yields 2.67, not 2.68).
 
@@ -30,11 +29,11 @@ use fakes, never live ClickHouse.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, Protocol
 
-# VD-2: reuse the engine primitive by import; agent/backtest/ is never modified.
-from backtest.engines.china_a import _price_limit
+from ..price_limits import daily_limit, tick
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -60,13 +59,6 @@ PROV_ST_NO_ROW = "st:stk_st_daily-no-row"
 PROV_SUSPEND_ROW = "suspend:stk_suspend"
 PROV_SUSPEND_NO_ROW = "suspend:stk_suspend-no-row"
 PROV_LIMIT_LIST_ROW = "limit_list:stk_limit_list_d"
-
-#: ST price-limit ratio (REQUIREMENTS §4: ST ±5%).  The board heuristic in
-#: china_a.py cannot detect ST from the code alone; the table can.
-_ST_LIMIT_RATIO = Decimal("0.05")
-_MAIN_BOARD_RATIO = Decimal("0.1")
-
-_TICK = Decimal("0.01")
 
 
 class CnALimitsClient(Protocol):
@@ -108,25 +100,33 @@ class CnALimitStatus:
     provenance: tuple[str, ...]
 
 
-def heuristic_limit_prices(ts_code: str, prev_close: float, is_st: bool) -> tuple[float, float]:
-    """Derive (up_limit, down_limit) from the board ratio and previous close.
+def heuristic_limit_prices(
+    ts_code: str, prev_close: float, is_st: bool, trade_date: str
+) -> tuple[float | None, float | None]:
+    """Estimate price limits from the dated board and ST rules.
 
-    Ratio source: ``china_a._price_limit`` (main board 10%, ChiNext/STAR
-    20%, BSE 30%), overridden to 5% on the main board when the ST table
-    says the symbol is ST that day.  Quantized to the 0.01 tick with ROUND_HALF_UP (VD-9).
-    ``prev_close`` must be positive — non-positive prices are a data-layer
-    sanity gate (plan R-V3), not something to derive bands from.
+    Args:
+        ts_code: Security code.
+        prev_close: Positive previous close.
+        is_st: Whether the security carries a risk warning that day.
+        trade_date: ISO trading date.
+
+    Returns:
+        Upper and lower prices rounded half up to the symbol's tick, or (None, None)
+        before the first applicable rule.
+
+    Raises:
+        ValueError: The previous close is non-positive or the date is invalid.
     """
     if prev_close <= 0:
         raise ValueError(f"prev_close must be positive to derive a heuristic band, got {prev_close!r}")
-    ratio = Decimal(str(_price_limit(ts_code)))
-    # ST status narrows only the main-board band; ChiNext, STAR and BSE
-    # risk-warning stocks keep their board's ratio.
-    if is_st and ratio == _MAIN_BOARD_RATIO:
-        ratio = _ST_LIMIT_RATIO
+    ratio = daily_limit(ts_code, date.fromisoformat(trade_date), is_st=is_st)
+    if ratio is None:
+        return None, None
     base = Decimal(str(prev_close))
-    up = (base * (Decimal(1) + ratio)).quantize(_TICK, rounding=ROUND_HALF_UP)
-    down = (base * (Decimal(1) - ratio)).quantize(_TICK, rounding=ROUND_HALF_UP)
+    price_tick = tick(ts_code)
+    up = (base * (Decimal(1) + ratio)).quantize(price_tick, rounding=ROUND_HALF_UP)
+    down = (base * (Decimal(1) - ratio)).quantize(price_tick, rounding=ROUND_HALF_UP)
     return float(up), float(down)
 
 
@@ -155,10 +155,8 @@ def get_limit_status(
     """Look up one symbol-day: table-first, heuristic fallback, provenance.
 
     ``prev_close`` is only needed on the heuristic path (the ``stk_limit``
-    table carries absolute prices).  When neither the table nor a previous
-    close is available, ``up_limit``/``down_limit`` are ``None`` and the
-    provenance says ``limits:unavailable`` — the caller must fail closed,
-    never fabricate a band.
+    table carries absolute prices). If the fallback lacks a previous close
+    or a dated rule, both prices are None and provenance records unavailability.
     """
     provenance: list[str] = []
 
@@ -178,8 +176,10 @@ def get_limit_status(
         down_limit = float(limit_records[0]["down_limit"])
         provenance.append(PROV_LIMITS_TABLE)
     elif prev_close is not None:
-        up_limit, down_limit = heuristic_limit_prices(ts_code, prev_close, is_st)
-        provenance.append(PROV_LIMITS_HEURISTIC)
+        up_limit, down_limit = heuristic_limit_prices(
+            ts_code, prev_close, is_st, trade_date
+        )
+        provenance.append(PROV_LIMITS_HEURISTIC if up_limit is not None else PROV_LIMITS_UNAVAILABLE)
     else:
         up_limit = None
         down_limit = None

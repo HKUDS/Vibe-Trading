@@ -10,12 +10,19 @@ boards:
   star:
     # https://star.sse.com.cn/star/media/news/c/c_20190719_4866789.shtml
     - {from: 2019-07-22, band: "0.20"}
+  bse:
+    # NEEQ Select opened with the same limit as its successor.
+    # https://www.csrc.gov.cn/csrc/c100029/cb7acea9e3b6c4c94bef46eb0ff3e5525/content.shtml
+    - {from: 2020-07-27, band: "0.30"}
+  # The 1996 notice covered both stocks and funds.
   etf:
-    - {from: 2004-12-30, band: "0.10"}
+    - {from: 1996-12-16, band: "0.10"}
   star_etf:
-    - {from: 2020-09-28, band: "0.20"}
+    - {from: 1996-12-16, band: "0.10"}
+    # 上证发〔2020〕61号 https://www.yicai.com/news/100743795.html
+    - {from: 2020-08-21, band: "0.20"}
   chinext_etf:
-    - {from: 2004-12-30, band: "0.10"}
+    - {from: 1996-12-16, band: "0.10"}
     - {from: 2020-08-24, band: "0.20"}
   main_st:
     # https://www.sse.com.cn/aboutus/mediacenter/hotandd/c/c_20260424_10816474.shtml
@@ -46,9 +53,28 @@ ipo:
     - {from: 2020-08-24, unrestricted_sessions: 5}
   star:
     - {from: 2019-07-22, unrestricted_sessions: 5}
-# SZSE's original 20% ETF list. New listings require periodic review.
+  bse:
+    - {from: 2020-07-27, unrestricted_sessions: 1}
+# SZSE publishes a list because it has no dedicated code range.
+# All Shenzhen funds quoted with a 20% band on 2026-12-24 (ETFs, index LOFs
+# and other LOFs), plus 159955 from SZSE's original list.
+# New listings require periodic review.
 # https://docs.static.szse.cn/www/aboutus/trends/news/W020200821764606607644.pdf
-chinext_etfs: ["159804", "159810", "159814", "159908", "159915", "159948", "159949", "159952", "159955", "159956", "159957", "159958", "159964", "159966", "159967", "159971", "159977", "159991"]
+chinext_etfs: [
+  "158011", "158022", "158025", "158031", "158040", "158041", "158049", "158050", "158052", "158053",
+  "158055", "158056", "158057", "158058", "158059", "158060", "158061", "158062", "158063", "158067",
+  "158072", "158078", "158079", "158081", "158082", "158088", "158091", "158109", "159009", "159012",
+  "159022", "159069", "159076", "159107", "159122", "159139", "159140", "159141", "159142", "159149",
+  "159187", "159190", "159205", "159242", "159243", "159246", "159247", "159256", "159261", "159270",
+  "159279", "159287", "159288", "159289", "159290", "159291", "159292", "159293", "159295", "159298",
+  "159363", "159367", "159368", "159369", "159370", "159371", "159372", "159373", "159375", "159377",
+  "159381", "159382", "159383", "159387", "159388", "159541", "159563", "159571", "159572", "159573",
+  "159575", "159597", "159603", "159675", "159676", "159681", "159682", "159773", "159777", "159780",
+  "159781", "159782", "159783", "159804", "159808", "159810", "159814", "159821", "159836", "159908",
+  "159915", "159948", "159949", "159952", "159955", "159956", "159957", "159958", "159964", "159966",
+  "159967", "159971", "159977", "159991", "160143", "160223", "160325", "160529", "160637", "160926",
+  "161040", "161914", "162720", "166027"
+]
 # HKEX ETP spread table, Part D, effective 2020-06-01
 # https://www.hkex.com.hk/Products/Securities/Exchange-Traded-Products/Investors?sc_lang=en
 hk_etp:

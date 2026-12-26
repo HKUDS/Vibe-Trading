@@ -729,6 +729,7 @@ class BaseEngine(ABC):
         self.plan_rejections: Counter = Counter()
         self._bar_idx: int = 0
         self._bar_ts: Optional[pd.Timestamp] = None  # session being executed
+        self._data_map: dict[str, pd.DataFrame] | None = None
         self._active_symbol: str = ""  # set by _rebalance/_close_position for subclass use
         # Positions the terminal close was not allowed to sell (see
         # can_liquidate_at_end). Empty for every market that keeps the default.
@@ -1524,6 +1525,8 @@ class BaseEngine(ABC):
         _val_arr = close_val_df[codes].values  # unbounded ffill, valuation only
         _code_to_col = {c: j for j, c in enumerate(codes)}
         # Store as instance attrs for use in _calc_equity / _safe_price
+        # The close panel omits warm-up sessions needed to identify new listings.
+        self._data_map = data_map
         self._close_arr = _close_arr
         self._val_arr = _val_arr
         self._code_to_col = _code_to_col
@@ -1744,6 +1747,7 @@ class BaseEngine(ABC):
                 self.actual_position_snapshots[-1] = (last_ts, final_weights)
 
         # Clean up temporary instance attributes
+        self._data_map = None
         self._close_arr = None
         self._val_arr = None
         self._code_to_col = None
@@ -2778,7 +2782,8 @@ def bar_date(bar: pd.Series):
             if hasattr(val, "date"):
                 return val.date()
             try:
-                return pd.Timestamp(val).date()
+                # As a number, 20240308 would be nanoseconds after 1970.
+                return pd.Timestamp(str(val)).date()
             except Exception:
                 pass
     # Fall back to bar name (index timestamp)
