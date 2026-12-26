@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en" data-lang-neutral>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title data-i18n="projects.title">Community Projects | Vibe-Trading Wiki</title>
+  <meta name="description" content="Explore community projects built with or inspired by Vibe-Trading.">
+  <meta name="robots" content="index, follow, max-image-preview:large">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Vibe-Trading Wiki">
+  <meta property="og:title" content="Community Projects">
+  <meta property="og:description" content="Explore community projects built with or inspired by Vibe-Trading.">
+  <meta property="og:image" content="https://vibetrading.wiki/assets/icon.png">
+  <meta property="og:url" content="https://vibetrading.wiki/projects/">
+  <link rel="canonical" href="https://vibetrading.wiki/projects/">
+  <!-- site-head:start -->
+  <link rel="icon" type="image/png" href="/assets/icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,750&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css?v=20261226">
+  <script src="/theme-init.js?v=20261226"></script>
+  <!-- site-head:end -->
+  <link rel="stylesheet" href="/projects/projects.css?v=20261226">
+  <script type="module" src="/projects/projects.js?v=20261226"></script>
+</head>
+<body data-section="projects">
+  <!-- site-header:start -->
+  <header class="site-header" id="site-header">
+    <div class="site-header__inner">
+      <a class="brand" href="/home/" aria-label="Vibe-Trading home" data-i18n-attr="aria-label=header.homeLabel">
+        <img class="brand__mark" src="/assets/icon.png" alt="" width="40" height="40">
+        <span class="brand__text">Vibe-Trading</span>
+      </a>
+      <nav class="site-nav" aria-label="Primary" data-i18n-attr="aria-label=header.navLabel">
+        <a href="/home/" data-nav="home" data-i18n="nav.home">Home</a>
+        <a href="/docs/" data-nav="docs" data-i18n="nav.docs">Docs</a>
+        <a href="/tutorials/" data-nav="tutorials" data-i18n="nav.tutorials">Tutorials</a>
+        <a href="/alpha-library/" data-nav="alpha" data-i18n="nav.alpha">Alpha Library</a>
+        <a href="/research-lab/" data-nav="lab" data-i18n="nav.lab">Research Lab</a>
+        <a href="/projects/" data-nav="projects" data-i18n="nav.projects">Projects</a>
+        <a href="https://github.com/HKUDS/Vibe-Trading">GitHub</a>
+      </nav>
+      <div class="site-actions">
+        <button class="lang-pill" id="lang-toggle" type="button" lang="zh-CN" aria-label="切换到中文">中文</button>
+        <a class="star-pill" href="https://github.com/HKUDS/Vibe-Trading" aria-label="Vibe-Trading on GitHub">
+          <span aria-hidden="true">Star</span>
+          <strong id="star-count">--</strong>
+        </a>
+        <button class="icon-button" id="theme-toggle" type="button" aria-label="Toggle color theme" data-i18n-attr="aria-label=header.themeLabel">
+          <span class="theme-icon" aria-hidden="true"></span>
+        </button>
+      </div>
+    </div>
+  </header>
+  <!-- site-header:end -->
+
+  <main class="directory">
+    <div class="intro">
+      <div>
+        <h1>Projects<svg viewBox="0 0 92 48" aria-hidden="true"><path d="M2 39 20 26 32 31 49 12 61 20 85 4 M69 4H85V19"/></svg></h1>
+        <p data-i18n="projects.lede">Explore community projects built with or inspired by Vibe-Trading.</p>
+      </div>
+      <div class="actions">
+        <input type="search" id="search" placeholder="Search projects, authors, tags…" aria-label="Search projects" data-i18n-attr="placeholder=projects.search,aria-label=projects.search">
+        <a class="share" href="https://github.com/HKUDS/Vibe-Trading/issues/new?title=%5BProjects%5D%20&amp;body=Project%20URL%3A%20%0AHow%20it%20uses%20Vibe-Trading%3A%20%0AEvidence%20link%3A%20" data-i18n="projects.share">+ Share a project</a>
+      </div>
+    </div>
+    <div class="filters">
+      <div id="categories"></div>
+      <div class="options">
+        <select id="relation" aria-label="Relationship" data-i18n-attr="aria-label=projects.relationship">
+          <option value="" data-i18n="projects.relationship">Relationship</option>
+          <option value="built" data-i18n="projects.built">Built on Vibe-Trading</option>
+          <option value="integrated" data-i18n="projects.integrated">Uses Vibe-Trading</option>
+          <option value="inspired" data-i18n="projects.inspired">Inspired by Vibe-Trading</option>
+        </select>
+        <select id="sort" aria-label="Sort" data-i18n-attr="aria-label=projects.sort">
+          <option value="stars" data-i18n="projects.stars">Most stars</option>
+          <option value="name" data-i18n="projects.name">Name A–Z</option>
+          <option value="random" data-i18n="projects.random">Random</option>
+        </select>
+        <button id="shuffle" aria-label="Shuffle" title="Shuffle" data-i18n-attr="aria-label=projects.shuffle,title=projects.shuffle">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h2c6 0 8 14 13 14h3m-3-3 3 3-3 3M3 19h2c2 0 3-2 5-5m4-5c2-3 3-4 5-4h2m-3-3 3 3-3 3"/></svg>
+        </button>
+      </div>
+    </div>
+    <div id="cards"></div>
+    <p id="status" role="status"></p>
+    <button id="more" hidden data-i18n="projects.more">Show more</button>
+    <button id="reset" hidden data-i18n="projects.reset">Clear filters</button>
+    <p class="note"><span data-i18n="projects.note">Independent projects. Inclusion does not imply endorsement. GitHub stars as of</span> <time></time></p>
+  </main>
+
+  <!-- site-footer:start -->
+  <footer class="site-footer">
+    <span class="site-footer__name">Vibe-Trading Wiki</span>
+    <a href="/docs/" data-i18n="nav.docs">Docs</a>
+    <a href="/tutorials/" data-i18n="nav.tutorials">Tutorials</a>
+    <a href="/alpha-library/" data-i18n="nav.alpha">Alpha Library</a>
+    <a href="/research-lab/" data-i18n="nav.lab">Research Lab</a>
+    <a href="/projects/" data-i18n="nav.projects">Projects</a>
+    <a href="https://github.com/HKUDS/Vibe-Trading">GitHub</a>
+    <a href="https://pypi.org/project/vibe-trading-ai/">PyPI</a>
+    <div class="footer-traffic" id="footer-traffic" hidden>
+      <span class="ft-item">🤖 <strong id="vt-agents">–</strong> <span data-i18n="footer.agents">AI agents</span></span>
+      <span class="ft-item">👤 <strong id="vt-humans">–</strong> <span data-i18n="footer.humans">humans</span></span>
+      <span class="ft-item">📦 <strong id="vt-installs">–</strong> <span data-i18n="footer.installs">installs/mo</span></span>
+      <span class="ft-note" data-i18n="footer.note">visitors to this site · anonymous · first-party</span>
+    </div>
+  </footer>
+  <!-- site-footer:end -->
+</body>
+</html>
