@@ -161,6 +161,40 @@ async function run() {
       }
     }
 
+    // Overlapping writes must serialise on unique temp files, and one failed
+    // write must neither poison later writes nor leave memory ahead of disk.
+    await fs.writeFile(dotenvPath, "");
+    const concurrentDirectory = path.join(temporaryRoot, "concurrent");
+    const concurrent = new SecureCredentialStore({ homeDirectory, userDataDirectory: concurrentDirectory });
+    await concurrent.initialize();
+    await Promise.all(names.map((name) => concurrent.set(name, `overlap-${name}`)));
+    const concurrentReloaded = new SecureCredentialStore({ homeDirectory, userDataDirectory: concurrentDirectory });
+    await concurrentReloaded.initialize();
+    assert.deepEqual(concurrentReloaded.environment(), Object.fromEntries(names.map((name) => [name, `overlap-${name}`])));
+    assert.deepEqual((await fs.readdir(concurrentDirectory)).filter((file) => file.endsWith(".tmp")), []);
+
+    const realRename = fs.rename;
+    let failNext = true;
+    fs.rename = async (...args) => {
+      if (failNext) { failNext = false; throw new Error("simulated rename failure"); }
+      return realRename(...args);
+    };
+    try {
+      const results = await Promise.allSettled([
+        concurrent.set("OPENAI_API_KEY", "fails"),
+        concurrent.set("TUSHARE_TOKEN", "after-failure"),
+      ]);
+      assert.equal(results[0].status, "rejected");
+      assert.equal(results[1].status, "fulfilled");
+    } finally {
+      fs.rename = realRename;
+    }
+    assert.equal(concurrent.environment().OPENAI_API_KEY, "overlap-OPENAI_API_KEY");
+    const afterFailure = new SecureCredentialStore({ homeDirectory, userDataDirectory: concurrentDirectory });
+    await afterFailure.initialize();
+    assert.deepEqual(afterFailure.environment(), { ...concurrentReloaded.environment(), TUSHARE_TOKEN: "after-failure" });
+    assert.deepEqual((await fs.readdir(concurrentDirectory)).filter((file) => file.endsWith(".tmp")), []);
+
     console.log(
       JSON.stringify({
         encryptionAvailable: status.available,
