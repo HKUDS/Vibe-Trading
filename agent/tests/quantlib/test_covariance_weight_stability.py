@@ -1,4 +1,5 @@
 import numpy as np
+import pandas as pd
 import pytest
 from src.quantlib.portfolio import hierarchical_risk_parity, inverse_variance_weights
 
@@ -29,3 +30,34 @@ def test_valid_singleton_and_ordinary_inverse_weights_are_unchanged() -> None:
     np.testing.assert_allclose(
         inverse_variance_weights(np.diag([0.04, 0.16])), [0.8, 0.2]
     )
+
+
+def test_inverse_weights_follow_column_order() -> None:
+    cov = pd.DataFrame([[1.0, 0.4], [0.4, 4.0]], index=["A", "B"], columns=["A", "B"])
+    # Reading the positional diagonal after either permutation gives 50/50.
+    np.testing.assert_allclose(inverse_variance_weights(cov.iloc[::-1]), [0.8, 0.2])
+    np.testing.assert_allclose(inverse_variance_weights(cov.iloc[:, ::-1]), [0.2, 0.8])
+
+
+@pytest.mark.parametrize(
+    "allocate", [inverse_variance_weights, hierarchical_risk_parity]
+)
+@pytest.mark.parametrize(
+    "rows, columns",
+    [
+        (["A", "C"], ["A", "B"]),
+        (["A", "A"], ["A", "B"]),
+        (["A", "B"], ["A", "A"]),
+        (["A", "A"], ["A", "A"]),
+    ],
+)
+def test_covariance_requires_unambiguous_asset_labels(allocate, rows, columns) -> None:
+    cov = pd.DataFrame([[1.0, 0.4], [0.4, 4.0]], index=rows, columns=columns)
+    with pytest.raises(ValueError, match="labels"):
+        allocate(cov)
+
+
+@pytest.mark.parametrize("cov", [np.empty((0, 0)), pd.DataFrame()])
+def test_inverse_weights_reject_empty_matrices(cov) -> None:
+    with pytest.raises(ValueError, match="empty"):
+        inverse_variance_weights(cov)

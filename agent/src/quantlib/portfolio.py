@@ -69,19 +69,43 @@ def quasi_diagonalize(linkage_matrix: np.ndarray) -> list[int]:
     return sorted_indices
 
 
+def _covariance_array(cov: pd.DataFrame | np.ndarray) -> np.ndarray:
+    """Read covariances in column order so the diagonal holds asset variances."""
+    if isinstance(cov, pd.DataFrame):
+        if not cov.index.is_unique or not cov.columns.is_unique:
+            raise ValueError("Covariance matrix labels must be unique")
+        if not cov.index.equals(cov.columns):
+            if (
+                len(cov.index) != len(cov.columns)
+                or not cov.columns.isin(cov.index).all()
+            ):
+                raise ValueError(
+                    "Covariance matrix row labels must match its column labels"
+                )
+            cov = cov.reindex(index=cov.columns)
+
+    matrix = np.asarray(cov, dtype=float)
+    if matrix.ndim != 2 or matrix.shape[0] != matrix.shape[1]:
+        raise ValueError("Covariance matrix must be square 2-D")
+    if not matrix.size:
+        raise ValueError("Covariance matrix cannot be empty")
+    return matrix
+
+
 def inverse_variance_weights(cov: pd.DataFrame | np.ndarray) -> np.ndarray:
     """Calculate inverse-variance weights w_i = (1/sigma_i^2) / sum(1/sigma_k^2).
 
     Args:
-        cov: Covariance matrix.
+        cov: Covariance matrix. DataFrame axes must name the same unique assets.
 
     Returns:
-        Normalized non-negative 1-D weight array summing to 1.0.
+        Normalized non-negative 1-D weight array in column order, summing to 1.0.
+
+    Raises:
+        ValueError: If the matrix is empty, not square, has ambiguous labels,
+            or contains a non-positive or non-finite variance.
     """
-    c = np.asarray(cov, dtype=float)
-    if c.ndim != 2 or c.shape[0] != c.shape[1]:
-        raise ValueError("Covariance matrix must be square 2-D")
-    variances = np.diag(c)
+    variances = np.diag(_covariance_array(cov))
     if not np.isfinite(variances).all() or np.any(variances <= 0.0):
         raise ValueError(
             "All asset variances on the diagonal must be finite and strictly positive"
@@ -117,33 +141,20 @@ def hierarchical_risk_parity(
     Raises:
         ValueError: If matrix dimensions mismatch or covariance has non-positive variance.
     """
-    is_df = isinstance(cov, pd.DataFrame)
-    labels = cov.columns.tolist() if is_df else None
-    if is_df:
-        # The matrix is read positionally below, so a frame whose rows are in
-        # another order than its columns is the same misalignment as a
-        # reordered corr: align it by label, reject a different label set.
-        if set(cov.index) != set(labels):
-            raise ValueError("Covariance matrix row labels must match its column labels")
-        cov = cov.loc[labels, labels]
-
-    cov_mat = np.asarray(cov, dtype=float)
-    if cov_mat.ndim != 2 or cov_mat.shape[0] != cov_mat.shape[1]:
-        raise ValueError("Covariance matrix must be square 2-D")
+    labels = cov.columns.tolist() if isinstance(cov, pd.DataFrame) else None
+    cov_mat = _covariance_array(cov)
     n = cov_mat.shape[0]
-    if n == 0:
-        raise ValueError("Covariance matrix cannot be empty")
     diag = np.diag(cov_mat)
     if not np.isfinite(diag).all() or np.any(diag <= 0.0):
         raise ValueError("Diagonal variances must be finite and strictly positive")
     if n == 1:
-        return pd.Series([1.0], index=labels) if is_df else np.array([1.0])
+        return pd.Series([1.0], index=labels) if labels is not None else np.array([1.0])
 
     if corr is None:
         std = np.sqrt(diag)
         corr_mat = cov_mat / np.outer(std, std)
     else:
-        if is_df and isinstance(corr, pd.DataFrame):
+        if labels is not None and isinstance(corr, pd.DataFrame):
             if set(corr.index) != set(labels) or set(corr.columns) != set(labels):
                 raise ValueError(
                     "Correlation matrix labels must match covariance labels"
@@ -193,6 +204,6 @@ def hierarchical_risk_parity(
 
     weights = weights / np.sum(weights)
 
-    if is_df:
+    if labels is not None:
         return pd.Series(weights, index=labels, name="weight")
     return weights
