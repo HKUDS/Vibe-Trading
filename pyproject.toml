@@ -165,6 +165,14 @@ ibkr = [
 longbridge = [
     "longbridge>=0.2.5",
 ]
+futu = [
+    # moomoo/Futu OpenD SDK. The futu OHLCV loader, the futu broker connector
+    # and the moomoo category provider all lazy-import `futu` and degrade with a
+    # named error until it is installed. OpenD itself is a separate download,
+    # not a Python package; the floor is the version the moomoo adapter was
+    # measured against (CI pins 10.12.7208, which satisfies it).
+    "futu-api>=10.11.7108",
+]
 mt5 = [
     # Official Windows-only bridge to a locally running MetaTrader 5 terminal
     # (broker connector + mt5 data loader). Lazy-imported; on other platforms
