@@ -2,6 +2,7 @@ import { deskPage } from "@/components/desk/ui";
 import { NoMatchingRecords } from "@/components/NoMatchingRecords";
 import { AlphaExecution } from "./AlphaStrategyBuilder";
 import { downloadBlob } from "@/lib/download";
+import { csvText } from "@/lib/exportUtils";
 import i18n from '@/i18n';
 import { userError } from "@/lib/presentation/errors";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -84,11 +85,9 @@ function downloadCsv(filename: string, csvContent: string) {
 }
 
 function escapeCsvField(value: unknown): string {
-  const str = String(value ?? "");
-  if (str.includes(",") || str.includes('"') || str.includes("\n")) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
+  return typeof value === "number" && Number.isFinite(value)
+    ? String(value)
+    : csvText(String(value ?? ""));
 }
 
 function buildTradesCsv(trades: Array<Record<string, string>>): string {
