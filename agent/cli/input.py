@@ -195,7 +195,7 @@ def make_session(history_path: Optional[Path] = None) -> PromptSession:
     _force_utf8_stdout()
 
     path = history_path or _default_history_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     # Touch the file so FileHistory's first read does not fail on a fresh
     # install.
     if not path.exists():
