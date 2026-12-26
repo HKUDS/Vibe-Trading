@@ -91,6 +91,9 @@ lexical order is increasing, since that order need not match chronology.
 - `returns` is a forward-return panel aligned the same way: the value at row `t`
   is the return earned *after* observing `t`. It is required for `ic`/`icir`,
   optional elsewhere (used only for the `composite_ic` diagnostic).
+- `horizon` is the number of rows each `returns` value spans (default 1). With
+  `horizon=5`, IC weights set at row `p` use IC rows up to `p - 5` only, since
+  a five-row return is not realized until five rows later.
 - Non-finite values are treated as missing, never as zero.
 - A factor missing at a given row is excluded from that row and the remaining
   weights are renormalised; a row with no available factor stays `NaN`.
