@@ -36,6 +36,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -88,6 +89,12 @@ _OHLCV_AGG = {
     "close": "last",
     "volume": "sum",
 }
+
+# Numeric labels with the year last, such as "02.01.2024" or "2/1/24 09:30".
+_NUMERIC_DATE = re.compile(r"^\s*(\d{1,2})[./-](\d{1,2})[./-](?:\d{4}|\d{2})(?!\d)")
+# Raised when date inference changes, so that bars cached by the old one expire.
+# 2: day-first files are no longer read month-first.
+_DATE_INFERENCE_VERSION = 2
 
 
 def _resample_to_interval(df: pd.DataFrame, interval: str, symbol: str) -> pd.DataFrame:
@@ -142,6 +149,8 @@ def _source_cache_identity(entry: dict[str, Any]) -> str:
         key: entry.get(key)
         for key in ("type", "path", "db_path", "query", "date_format")
     }
+    if not entry.get("date_format"):
+        identity["date_inference"] = _DATE_INFERENCE_VERSION
     if entry.get("timestamp_basis", "utc") != "utc":
         identity["timestamp_basis"] = entry["timestamp_basis"]
     if entry.get("exchange_timezone"):
@@ -191,6 +200,47 @@ def _load_config() -> dict[str, Any] | None:
         return yaml.safe_load(f) or {}
 
 
+def _is_day_first(dates: pd.Series) -> bool:
+    """Decide the day/month order of a date column that has no ``date_format``.
+
+    pandas infers one format from the first value and reads an ambiguous one
+    as month-first, so "02.01.2024" would turn the whole column into
+    month-first. A field above 12 anywhere settles the order instead. A
+    column without that evidence stays month-first.
+
+    Args:
+        dates: Raw date column.
+
+    Returns:
+        True when the column must be parsed with ``dayfirst``. The first value
+        must then be numeric with the year last, because ``dayfirst`` would
+        also swap day and month of an ISO label.
+
+    Raises:
+        ValueError: If some rows can only be day-first and others only
+            month-first.
+    """
+    present = dates.dropna()
+    if present.empty or not _NUMERIC_DATE.match(str(present.iloc[0])):
+        return False
+    # Only the date part matters, and intraday files repeat it on every bar.
+    labels = pd.Series(present.astype(str).str.lstrip().str[:10].unique())
+    parts = labels.str.extract(_NUMERIC_DATE).dropna().astype(int)
+    day_leads = ((parts[0] > 12) & (parts[1] <= 12)).any()
+    month_leads = ((parts[1] > 12) & (parts[0] <= 12)).any()
+    if day_leads and month_leads:
+        raise ValueError(
+            "date column mixes day-first and month-first values; set date_format"
+        )
+    if not (day_leads or month_leads) and (parts[0] != parts[1]).any():
+        logger.warning(
+            "local loader: day/month order of dates such as %r is ambiguous; "
+            "reading month-first, set date_format to override",
+            labels.iloc[0],
+        )
+    return bool(day_leads)
+
+
 def _normalize_columns(
     df: pd.DataFrame,
     col_map: dict[str, str],
@@ -219,26 +269,47 @@ def _normalize_columns(
     if index_dates is None and date_col not in df.columns:
         return None
 
-    dates = index_dates if index_dates is not None else df[date_col]
+    # Rows without prices are not bars. Drop them first, so that a units row or
+    # footer cannot steer the date inference.
+    prices = df[["open", "high", "low", "close"]].apply(pd.to_numeric, errors="coerce")
+    priced = prices.notna().all(axis=1).to_numpy()
+    df = df[priced].copy()
+    dates = index_dates[priced] if index_dates is not None else df[date_col]
+    day_first = date_fmt is None and _is_day_first(dates)
     if timestamp_basis == "session_date":
         # Parse each label before converting it to a date so mixed DST offsets
         # and timezone-aware Parquet indexes keep their written calendar day.
         date_labels = dates.map(
             lambda value: pd.Timestamp(
-                pd.to_datetime(value, format=date_fmt, errors="coerce")
+                pd.to_datetime(
+                    value,
+                    format=date_fmt,
+                    errors="coerce",
+                    dayfirst=day_first and bool(_NUMERIC_DATE.match(str(value))),
+                )
             ).date()
         )
         df["trade_date"] = pd.to_datetime(date_labels)
         if df["trade_date"].dropna().duplicated().any():
             raise ValueError("session_date sources require one bar per calendar date")
     else:
-        parsed_dates = pd.to_datetime(dates, format=date_fmt, errors="coerce", utc=True)
+        parsed_dates = pd.to_datetime(
+            dates, format=date_fmt, errors="coerce", utc=True, dayfirst=day_first
+        )
         if date_fmt is None and parsed_dates.isna().any():
             # Preserve column-wide date inference, recovering only ISO rows
             # rejected because their timestamp precision differs.
             iso_dates = pd.to_datetime(dates, format="ISO8601", errors="coerce", utc=True)
             parsed_dates = parsed_dates.fillna(iso_dates)
         df["trade_date"] = parsed_dates.dt.tz_convert(None)
+    unreadable = df["trade_date"].isna().to_numpy()
+    if unreadable.any():
+        logger.warning(
+            "local loader: dropped %d row(s) with an unreadable date, first %r; "
+            "check date_format",
+            int(unreadable.sum()),
+            dates.iloc[int(unreadable.argmax())],
+        )
     df = df.dropna(subset=["trade_date"])
     df = df.set_index("trade_date").sort_index()
 
