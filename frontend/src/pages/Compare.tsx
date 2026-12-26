@@ -17,9 +17,24 @@ import { compareEquity, windowChange, type PairedEquity } from "@/lib/compareEqu
 import { formatBarTime, useBarTimeMode } from "@/lib/barTime";
 import { SkeletonChart, SkeletonMetrics } from "@/components/common/Skeleton";
 
+type CompareMetricLabelKey =
+  | "compare.totalReturn"
+  | "compare.annualizedReturn"
+  | "compare.sharpeRatio"
+  | "compare.calmarRatio"
+  | "compare.sortinoRatio"
+  | "compare.maxDrawdown"
+  | "compare.volatility"
+  | "compare.winRate"
+  | "compare.profitFactor"
+  | "compare.profitLossRatio"
+  | "compare.trades"
+  | "compare.maxConsecLosses"
+  | "compare.avgHoldingPeriod";
+
 interface MetricDef {
   key: string;
-  label: string;
+  labelKey: CompareMetricLabelKey;
   type: "pct" | "num" | "int" | "days";
   higherIsBetter: boolean;
 }
@@ -74,20 +89,21 @@ function runLabel(r: RunListItem): string {
   return r.run_id;
 }
 
-const metricDefinitions = (): MetricDef[] => [
-  { key: "total_return",           label: i18n.t("compare.totalReturn"),         type: "pct", higherIsBetter: true },
-  { key: "annualized_return",      label: i18n.t("compare.annualizedReturn"),    type: "pct", higherIsBetter: true },
-  { key: "sharpe",                 label: i18n.t("compare.sharpeRatio"),         type: "num", higherIsBetter: true },
-  { key: "calmar_ratio",           label: i18n.t("compare.calmarRatio"),         type: "num", higherIsBetter: true },
-  { key: "sortino_ratio",          label: i18n.t("compare.sortinoRatio"),        type: "num", higherIsBetter: true },
+const METRICS: MetricDef[] = [
+  { key: "total_return",           labelKey: "compare.totalReturn",      type: "pct", higherIsBetter: true },
+  { key: "annualized_return",      labelKey: "compare.annualizedReturn", type: "pct", higherIsBetter: true },
+  { key: "sharpe",                 labelKey: "compare.sharpeRatio",      type: "num", higherIsBetter: true },
+  { key: "calmar_ratio",           labelKey: "compare.calmarRatio",      type: "num", higherIsBetter: true },
+  { key: "sortino_ratio",          labelKey: "compare.sortinoRatio",     type: "num", higherIsBetter: true },
   // Backtest artifacts store drawdown as a signed loss, not its magnitude.
-  { key: "max_drawdown",           label: i18n.t("compare.maxDrawdown"),         type: "pct", higherIsBetter: true },
-  { key: "volatility",             label: i18n.t("compare.volatility"),           type: "pct", higherIsBetter: false },
-  { key: "win_rate",               label: i18n.t("compare.winRate"),             type: "pct", higherIsBetter: true },
-  { key: "profit_factor",          label: i18n.t("compare.profitFactor"),        type: "num", higherIsBetter: true },
-  { key: "trade_count",            label: i18n.t("compare.trades"),               type: "int", higherIsBetter: true },
-  { key: "max_consecutive_losses", label: i18n.t("compare.maxConsecLosses"),   type: "int", higherIsBetter: false },
-  { key: "avg_holding_period",     label: i18n.t("compare.avgHoldingPeriod"),   type: "days", higherIsBetter: false },
+  { key: "max_drawdown",           labelKey: "compare.maxDrawdown",      type: "pct", higherIsBetter: true },
+  { key: "volatility",             labelKey: "compare.volatility",       type: "pct", higherIsBetter: false },
+  { key: "win_rate",               labelKey: "compare.winRate",          type: "pct", higherIsBetter: true },
+  { key: "profit_factor",          labelKey: "compare.profitFactor",     type: "num", higherIsBetter: true },
+  { key: "profit_loss_ratio",      labelKey: "compare.profitLossRatio",  type: "num", higherIsBetter: true },
+  { key: "trade_count",            labelKey: "compare.trades",           type: "int", higherIsBetter: true },
+  { key: "max_consecutive_losses", labelKey: "compare.maxConsecLosses",  type: "int", higherIsBetter: false },
+  { key: "avg_holding_period",     labelKey: "compare.avgHoldingPeriod", type: "days", higherIsBetter: false },
 ];
 
 // Also accept backend aliases
@@ -95,7 +111,6 @@ const METRIC_ALIASES: Record<string, string> = {
   annual_return: "annualized_return",
   calmar: "calmar_ratio",
   sortino: "sortino_ratio",
-  profit_loss_ratio: "profit_factor",
   max_consec_loss: "max_consecutive_losses",
   max_consecutive_loss: "max_consecutive_losses",
   avg_hold_days: "avg_holding_period",
@@ -259,7 +274,7 @@ function useComparedRun(runId: string, scope?: RunDetailParams) {
         const metrics = d.metrics ?? null;
         const curve = d.equity_curve ?? [];
         setReport({
-          data: metricDefinitions().some(({ key }) => resolveMetric(metrics, key) !== undefined) ? metrics : null,
+          data: METRICS.some(({ key }) => resolveMetric(metrics, key) !== undefined) ? metrics : null,
           curve: curve.some(point => point.time?.trim() && reportNumber(point.equity) !== null) ? curve : [],
         });
       }
@@ -434,7 +449,7 @@ function Comparison({ baseline, scope }: { baseline: string; scope: RunDetailPar
               </tr>
             </thead>
             <tbody>
-              {metricDefinitions().map(({ key, label, type, higherIsBetter }) => {
+              {METRICS.map(({ key, labelKey, type, higherIsBetter }) => {
                 const lv = resolveMetric(leftData, key);
                 const rv = resolveMetric(rightData, key);
                 const diff = diffClass(lv, rv, higherIsBetter);
@@ -449,7 +464,7 @@ function Comparison({ baseline, scope }: { baseline: string; scope: RunDetailPar
                 const rightWins = diff.verdict === "better";
                 return (
                   <tr key={key} className="border-b last:border-0 hover:bg-muted/40">
-                    <td className="px-4 py-2.5 font-medium">{label}</td>
+                    <td className="px-4 py-2.5 font-medium">{t(labelKey)}</td>
                     <td className="relative px-4 py-2.5 text-right font-mono tabular-nums">
                       {shareL > 0 && (
                         <span

@@ -2528,6 +2528,7 @@
     "volatility": "Volatilidad",
     "winRate": "Tasa de aciertos",
     "profitFactor": "Factor de ganancia",
+    "profitLossRatio": "Relación ganancia/pérdida",
     "trades": "Operaciones",
     "maxConsecLosses": "Máx. pérdidas consecutivas",
     "avgHoldingPeriod": "Período de tenencia promedio",

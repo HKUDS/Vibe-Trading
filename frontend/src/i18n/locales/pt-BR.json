@@ -2528,6 +2528,7 @@
     "volatility": "Volatilidade",
     "winRate": "Taxa de acerto",
     "profitFactor": "Fator de lucro",
+    "profitLossRatio": "Relação lucro/prejuízo",
     "trades": "Operações",
     "maxConsecLosses": "Máx. de perdas consecutivas",
     "avgHoldingPeriod": "Período médio de retenção",
