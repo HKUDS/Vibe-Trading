@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from src.session.input_rules import SAFE_ID_RE, check_session_id
 from src.session.models import Attempt, Message, Session
 from src.session.replay import project_turn
 from src.session.thread import THREAD_FILENAME, ThreadLog
@@ -30,7 +31,7 @@ class SessionStore:
         self.base_dir.mkdir(parents=True, exist_ok=True)
 
     def _session_dir(self, session_id: str) -> Path:
-        return self.base_dir / session_id
+        return self.base_dir / check_session_id(session_id)
 
     def _session_file(self, session_id: str) -> Path:
         return self._session_dir(session_id) / "session.json"
@@ -72,6 +73,8 @@ class SessionStore:
         return migrate_session(self._session_dir(session_id), session_id=session_id)
 
     def _attempt_dir(self, session_id: str, attempt_id: str) -> Path:
+        if not isinstance(attempt_id, str) or not SAFE_ID_RE.fullmatch(attempt_id):
+            raise ValueError("invalid attempt_id")
         return self._session_dir(session_id) / "attempts" / attempt_id
 
     def _attempt_file(self, session_id: str, attempt_id: str) -> Path:
@@ -134,7 +137,7 @@ class SessionStore:
             True if the directory existed and removal was attempted, otherwise False.
         """
         session_dir = self._session_dir(session_id)
-        if not session_dir.exists():
+        if session_dir.is_symlink() or not session_dir.exists():
             return False
         import shutil
 
