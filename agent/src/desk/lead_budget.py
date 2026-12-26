@@ -28,7 +28,7 @@ from .lead_receipts import _measured_usage
 from .model_client import _InputCalibration, _submit_bounded_chat
 
 _BOUNDED_BACKENDS = frozenset({"openai_compatible", "anthropic", "deepseek"})
-_UNBOUNDED_PROVIDERS = frozenset({"openai_codex", "copilot", "claude_cli"})
+_UNBOUNDED_PROVIDERS = frozenset({"openai_codex", "copilot", "claude_cli", "agy_cli"})
 
 
 @dataclass(frozen=True, slots=True)

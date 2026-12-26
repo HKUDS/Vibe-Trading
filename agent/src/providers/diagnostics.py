@@ -158,7 +158,7 @@ def provider_diagnostics(*, policy: ToolPolicy) -> dict[str, Any]:
         "packages": {name: _package_version(name) for name in package_names},
         "timeout_seconds": options.timeout_seconds,
         "max_retries": options.max_retries,
-        "tool_policy": policy.status(legacy_defaults=snapshot.backend == "claude_cli"),
+        "tool_policy": policy.status(legacy_defaults=snapshot.backend in {"claude_cli", "agy_cli"}),
         "reasoning_effort": options.langchain_reasoning_effort.strip().lower(),
         "adapter": {
             "type": adapter_type,
