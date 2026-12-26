@@ -296,3 +296,26 @@ def test_max_drawdown_falls_back_to_observed_peak_without_valid_initial_cash() -
 
     assert metrics["max_drawdown"] == pytest.approx(round((90.0 - 95.0) / 95.0, 6))
     json.dumps(metrics, allow_nan=False)
+
+
+def test_flat_options_metrics_survive_the_csv_round_trip(tmp_path) -> None:
+    """A zero-volatility options run leaves the risk ratios blank in metrics.csv.
+
+    Loading that row must not drop the metrics that are present just because
+    sharpe or annual_return has no value.
+    """
+    from src.api.run_artifacts import load_backtest_metrics
+
+    metrics = _calc_options_metrics(
+        pd.Series([100.0, 100.0, 100.0]), 100.0, [], bars_per_year=252
+    )
+    assert metrics["sharpe"] is None
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    pd.DataFrame([metrics]).to_csv(artifacts / "metrics.csv", index=False)
+
+    saved = load_backtest_metrics(tmp_path)
+
+    assert saved is not None
+    assert saved.total_return == 0.0
+    assert saved.sharpe is None

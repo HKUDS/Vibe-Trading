@@ -240,7 +240,7 @@ function SharedWindow({ pairs }: { pairs: PairedEquity[] }) {
 const emptyCurve: EquityPoint[] = [];
 
 function useComparedRun(runId: string, scope?: RunDetailParams) {
-  const [report, setReport] = useState<{ data: Record<string, number> | null; curve: EquityPoint[] }>();
+  const [report, setReport] = useState<{ data: Record<string, number | null> | null; curve: EquityPoint[] }>();
   const [loading, setLoading] = useState(false);
   const requestGeneration = useRef(0);
 

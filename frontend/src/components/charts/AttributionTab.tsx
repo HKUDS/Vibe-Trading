@@ -152,7 +152,7 @@ function FactorStatCards({ factor, metrics }: { factor: AttributionFactor | null
   const informationRatio = metrics?.information_ratio;
   const trackingError = metrics?.tracking_error;
   const hasFactor = factor !== null;
-  if (!hasFactor && informationRatio === undefined && trackingError === undefined) return null;
+  if (!hasFactor && informationRatio == null && trackingError == null) return null;
 
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
@@ -168,14 +168,14 @@ function FactorStatCards({ factor, metrics }: { factor: AttributionFactor | null
           <AttrStat label={i18n.t("runDetail.attrRSquared")} value={decimal(factor.r_squared)} />
         </>
       )}
-      {informationRatio !== undefined && (
+      {informationRatio != null && (
         <AttrStat
           label={i18n.t("runDetail.attrInformationRatio")}
           value={decimal(informationRatio, true)}
           tone={signedTone(informationRatio)}
         />
       )}
-      {trackingError !== undefined && (
+      {trackingError != null && (
         <AttrStat label={i18n.t("runDetail.attrTrackingError")} value={fmtPct(trackingError)} />
       )}
     </div>

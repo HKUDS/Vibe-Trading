@@ -16,15 +16,16 @@ const SENTIMENT_GLYPH: Partial<Record<string, string>> = { positive: "▲", nega
 const SENTIMENT_SR_KEY: Partial<Record<string, string>> = { positive: "metrics.good", negative: "metrics.poor" };
 
 interface Props {
-  metrics: Record<string, number>;
+  metrics: Record<string, number | null>;
   compact?: boolean;
   neutral?: boolean;
 }
 
 export const MetricsCard = memo(function MetricsCard({ metrics, compact = false, neutral = false }: Props) {
-  const entries = DISPLAY_ORDER
-    .filter((k) => metrics[k] != null)
-    .map((k) => ({ k, v: metrics[k], tone: neutral ? "neutral" as const : metricSentiment(k, metrics[k]) }));
+  const entries = DISPLAY_ORDER.flatMap((k) => {
+    const v = metrics[k];
+    return v == null ? [] : [{ k, v, tone: neutral ? "neutral" as const : metricSentiment(k, v) }];
+  });
 
   if (entries.length === 0) return null;
 

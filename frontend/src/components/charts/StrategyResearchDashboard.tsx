@@ -254,7 +254,7 @@ export function StrategyResearchDashboard({ run }: { run: RunData }) {
     );
   }
 
-  const metrics: Record<string, number> = personal
+  const metrics: Record<string, number | null> = personal
     ? Object.fromEntries(Object.entries(run.run_card?.metrics ?? {}).filter(
         (entry): entry is [string, number] => typeof entry[1] === "number" && Number.isFinite(entry[1]),
       ))
@@ -357,7 +357,7 @@ function TradeTable({ rows, timeMode, personal, daily }: { daily: boolean; perso
   );
 }
 
-function MetricTable({ metrics }: { metrics: Record<string, number> }) {
+function MetricTable({ metrics }: { metrics: Record<string, number | null> }) {
   const entries = Object.entries(metrics);
   return <div className="overflow-x-auto border border-[#dfe2e7]"><table className="w-full text-xs"><tbody>{entries.map(([key, value]) => <tr key={key} className="border-b border-[#dfe2e7] last:border-0"><td className="w-1/2 bg-[#f5f7fa] px-3 py-2 font-mono text-muted-foreground dark:bg-slate-900">{key}</td><td className="px-3 py-2 text-right font-mono tabular-nums">{fixed(value, 4)}</td></tr>)}</tbody></table></div>;
 }
