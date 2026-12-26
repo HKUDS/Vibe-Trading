@@ -87,14 +87,14 @@
   - **Operaciones y cuentas.** Filtra las ejecuciones por motivo, símbolo y sentido y exporta todas las coincidencias. Reproduce el valor de la cuenta simulada y sus caídas a 1×, 2× o 4×. Busca posiciones por cuenta o divisa y despliega el diario para comprobar los identificadores completos de origen y versión.
   - **Ajustes y archivos.** Busca un ajuste por nombre, consulta los adjuntos en cola e identifica los informes exportados por símbolo y versión.
 
+<details>
+<summary>Noticias anteriores</summary>
+
 - **2026-12-23** 🔎 **Recupera un análisis aunque hayas olvidado el título del chat.** Busca en los mensajes desde la barra lateral o con Ctrl+K (⌘K en Mac). En una conversación larga, abre **Ir a una pregunta** junto al selector de modelo, escribe una palabra clave y pulsa Intro para saltar a la coincidencia más reciente.
   - **Cierres diarios en el chat.** Cuando la serie diaria está completa y verificada, el gráfico indica la fuente, las fechas y los precios de cierre inicial y final. Excluye el periodo de preparación de los indicadores y los datos posteriores a la fecha final.
   - **Backtests e informes.** Puedes ver cuántos instrumentos ya tienen datos y cuándo cambia la fuente. Los informes distinguen el periodo de entrada, el de evaluación y las fechas reales de la curva de capital. Lee la versión elegida en Markdown o abre el PDF en otra pestaña.
   - **Operaciones simuladas.** El precio de ejecución incluye la divisa del instrumento aunque difiera de la de la cuenta. Despliega el historial para ver la caída diaria desde el máximo anterior, ajustada por depósitos y retiradas. Un guion indica que falta el dato.
   - **Configuración del modelo y CLI.** El selector comprueba la configuración sin enviar una consulta al modelo. La CLI distingue errores de autenticación, límites de solicitudes y saldo agotado sin mostrar la respuesta original del proveedor.
-
-<details>
-<summary>Noticias anteriores</summary>
 
 - **2026-12-22** 🧭 **Sigue el backtest en el chat y ve directamente a los resultados.** El chat destaca la fase actual del backtest (validación de la configuración, simulación o recopilación de resultados) en los 11 idiomas disponibles. Si la respuesta tiene al menos tres encabezados, abre el índice para ir a una sección como los costes de negociación o la caída máxima.
   - **Espacio de análisis.** Los informes, la comparación de estrategias, la cartera y los análisis programados tienen ilustraciones propias cuando aún no hay datos. Si cancelas una solicitud mientras se inicia el modelo, puedes volver a preguntar de inmediato en el mismo chat.
