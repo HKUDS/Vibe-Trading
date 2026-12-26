@@ -151,6 +151,12 @@ class _CopilotResult:
     content: str = ""
     model: str | None = None
     tool_calls: list[dict[str, Any]] | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+    usage_seen: bool = False
+    finish_reason: str | None = None
 
 
 def _content_text(content: Any) -> str:
@@ -238,6 +244,7 @@ async def _run_copilot(
     emit: Callable[[str, str], None] | None = None,
     cancel_event: threading.Event | None = None,
     token: str | None = None,
+    max_output_tokens: int | None = None,
 ) -> _CopilotResult:
     try:
         from copilot import CopilotClient, ToolSet
@@ -249,6 +256,9 @@ async def _run_copilot(
             SessionErrorData,
             SessionIdleData,
         )
+        from copilot import session_events as _session_events
+
+        AssistantUsageData = getattr(_session_events, "AssistantUsageData", ())
     except ImportError as exc:
         raise RuntimeError(
             "GitHub Copilot provider requires github-copilot-sdk. Install the optional "
@@ -294,6 +304,13 @@ async def _run_copilot(
                 add_tool_call(request.tool_call_id, request.name, request.arguments)
             if data.tool_requests:
                 tool_requested.set()
+        elif isinstance(data, AssistantUsageData):
+            result.usage_seen = True
+            result.input_tokens += data.input_tokens or 0
+            result.output_tokens += data.output_tokens or 0
+            result.cache_read_tokens += data.cache_read_tokens or 0
+            result.cache_write_tokens += data.cache_write_tokens or 0
+            result.finish_reason = data.finish_reason or result.finish_reason
         elif isinstance(data, ExternalToolRequestedData):
             add_tool_call(data.tool_call_id, data.tool_name, data.arguments)
             tool_requested.set()
@@ -303,68 +320,106 @@ async def _run_copilot(
         elif isinstance(data, SessionIdleData):
             finished.set()
 
-    async with CopilotClient(**_client_options(token)) as client:
-        sdk_tools = _convert_tools(tools)
-        available_tools = ToolSet()
-        for tool in sdk_tools:
-            available_tools.add_custom(tool.name)
-        session_options: dict[str, Any] = {
-            "model": model,
-            "tools": sdk_tools,
-            "available_tools": available_tools,
-            "streaming": emit is not None,
-            "enable_config_discovery": False,
-            "enable_session_store": False,
-            "enable_skills": False,
-            "skip_custom_instructions": True,
-            "on_event": on_event,
-        }
-        if system_message:
-            session_options["system_message"] = {
-                "mode": "append",
-                "content": system_message,
+    try:
+        async with CopilotClient(**_client_options(token)) as client:
+            sdk_tools = _convert_tools(tools)
+            available_tools = ToolSet()
+            for tool in sdk_tools:
+                available_tools.add_custom(tool.name)
+            session_options: dict[str, Any] = {
+                "model": model,
+                "tools": sdk_tools,
+                "available_tools": available_tools,
+                "streaming": emit is not None,
+                "enable_config_discovery": False,
+                "enable_session_store": False,
+                "enable_skills": False,
+                "skip_custom_instructions": True,
+                "on_event": on_event,
             }
-        async with await client.create_session(**session_options) as session:
-            await session.send(prompt)
-            finish_task = asyncio.create_task(finished.wait())
-            tool_task = asyncio.create_task(tool_requested.wait())
+            if max_output_tokens:
+                from copilot.session import ModelCapabilitiesOverride, ModelLimitsOverride
 
-            async def watch_cancel() -> None:
-                """Abort the SDK turn when the caller signals cancellation."""
-                if cancel_event is None:
-                    return
-                while not cancel_event.is_set():
-                    await asyncio.sleep(0.05)
-                await session.abort()
-                finished.set()
-
-            cancel_task = asyncio.create_task(watch_cancel())
-            try:
-                done, _pending = await asyncio.wait_for(
-                    asyncio.wait(
-                        {finish_task, tool_task},
-                        return_when=asyncio.FIRST_COMPLETED,
-                    ),
-                    timeout=timeout,
+                session_options["model_capabilities"] = ModelCapabilitiesOverride(
+                    limits=ModelLimitsOverride(max_output_tokens=max_output_tokens)
                 )
-                if tool_task in done:
-                    # Debounce to collect parallel tool requests before returning.
-                    await asyncio.sleep(0.1)
-            finally:
-                for task in (finish_task, tool_task, cancel_task):
-                    task.cancel()
-                await asyncio.gather(
-                    finish_task,
-                    tool_task,
-                    cancel_task,
-                    return_exceptions=True,
-                )
-            if result.tool_calls and not (cancel_event and cancel_event.is_set()):
-                await session.abort()
+            if system_message:
+                session_options["system_message"] = {
+                    "mode": "append",
+                    "content": system_message,
+                }
+            async with await client.create_session(**session_options) as session:
+                await session.send(prompt)
+                finish_task = asyncio.create_task(finished.wait())
+                tool_task = asyncio.create_task(tool_requested.wait())
 
+                async def watch_cancel() -> None:
+                    """Abort the SDK turn when the caller signals cancellation."""
+                    if cancel_event is None:
+                        return
+                    while not cancel_event.is_set():
+                        await asyncio.sleep(0.05)
+                    await session.abort()
+                    finished.set()
+
+                cancel_task = asyncio.create_task(watch_cancel())
+                try:
+                    done, _pending = await asyncio.wait_for(
+                        asyncio.wait(
+                            {finish_task, tool_task},
+                            return_when=asyncio.FIRST_COMPLETED,
+                        ),
+                        timeout=timeout,
+                    )
+                    if tool_task in done:
+                        # Debounce to collect parallel tool requests before returning.
+                        await asyncio.sleep(0.1)
+                finally:
+                    for task in (finish_task, tool_task, cancel_task):
+                        task.cancel()
+                    await asyncio.gather(
+                        finish_task,
+                        tool_task,
+                        cancel_task,
+                        return_exceptions=True,
+                    )
+                if result.tool_calls and not (cancel_event and cancel_event.is_set()):
+                    await session.abort()
+
+    except Exception as exc:
+        _attach_usage(exc, result)
+        raise
     if error:
+        _attach_usage(error[0], result)
         raise error[0]
     return result
+
+
+def _attach_usage(exc: BaseException, result: _CopilotResult) -> None:
+    usage = _usage_metadata(result)
+    if usage is not None and getattr(exc, "usage_metadata", None) is None:
+        try:
+            exc.usage_metadata = usage
+        except AttributeError:
+            pass
+
+
+def _usage_metadata(result: _CopilotResult) -> dict[str, Any] | None:
+    if not result.usage_seen:
+        return None
+    usage: dict[str, Any] = {
+        "input_tokens": result.input_tokens,
+        "output_tokens": result.output_tokens,
+        "total_tokens": result.input_tokens + result.output_tokens,
+    }
+    details = {
+        key: count
+        for key, count in (("cache_read", result.cache_read_tokens), ("cache_creation", result.cache_write_tokens))
+        if count
+    }
+    if details:
+        usage["input_token_details"] = details
+    return usage
 
 
 class CopilotSDKLLM:
@@ -375,6 +430,8 @@ class CopilotSDKLLM:
         timeout: Default request timeout in seconds.
         tools: Optional function tools offered to the Copilot session.
         token: Optional token override supplied to SDK client setup.
+        max_tokens: Optional per-turn output ceiling passed to the SDK session. Desk admits
+            requests against it before sending because the SDK exposes no HTTP request hook.
     """
 
     def __init__(
@@ -384,11 +441,14 @@ class CopilotSDKLLM:
         timeout: int = 120,
         tools: list[dict[str, Any]] | None = None,
         token: str | None = None,
+        max_tokens: int | None = None,
     ) -> None:
         self.model = model
         self.timeout = timeout
         self.tools = tools or []
         self._token = token
+        self.max_tokens = max_tokens
+        self.native_output_limit = True
 
     def bind_tools(self, tools: list[dict[str, Any]]) -> "CopilotSDKLLM":
         """Bind function tools to a copy of the Copilot model.
@@ -399,7 +459,9 @@ class CopilotSDKLLM:
         Returns:
             A new adapter with the supplied tools and the same model, timeout, and token.
         """
-        return CopilotSDKLLM(model=self.model, timeout=self.timeout, tools=tools, token=self._token)
+        return CopilotSDKLLM(
+            model=self.model, timeout=self.timeout, tools=tools, token=self._token, max_tokens=self.max_tokens,
+        )
 
     def _request(
         self, messages: list[Any], timeout: float, **stream_options: Any
@@ -410,6 +472,7 @@ class CopilotSDKLLM:
             messages=messages,
             tools=self.tools,
             timeout=timeout,
+            max_output_tokens=self.max_tokens,
             **stream_options,
         ))
 
@@ -428,11 +491,14 @@ class CopilotSDKLLM:
             A LangChain message carrying response text, tool calls, and finish and model metadata.
         """
         result = self._request(messages, float((config or {}).get("timeout") or self.timeout))
+        usage = _usage_metadata(result)
+        finish = "tool_calls" if result.tool_calls else ("length" if result.finish_reason == "length" else "stop")
         return AIMessage(
             content=result.content,
             tool_calls=result.tool_calls or [],
+            usage_metadata=usage,
             response_metadata={
-                "finish_reason": "tool_calls" if result.tool_calls else "stop",
+                "finish_reason": finish,
                 "model_name": result.model or self.model,
             },
         )

@@ -135,6 +135,8 @@ def _chat_with_usage(
     # The SDK transports can be shared across clients. Keep the hook stateless
     # outside this call and isolate its receipt in the submitting thread.
     llm = getattr(model, "_llm", None)
+    if getattr(llm, "native_output_limit", False) and getattr(llm, "max_tokens", None):
+        return _chat_native_bounded(model, llm, messages, tools=tools, timeout=timeout, admit=admit)
     sdk = getattr(llm, "root_client", None) or getattr(llm, "_client", None)
     hooks = getattr(getattr(sdk, "_client", None), "event_hooks", None)
     if admit is not None and (hooks is None or "request" not in hooks):
@@ -195,3 +197,10 @@ def _measured_usage(raw: dict | None) -> dict | None:
     if cached > counts[0] or raw.get("output_token_details", {}).get("reasoning", 0) > counts[1]:
         return None
     return _normalize_llm_usage(raw) or dict(zip(keys, counts, strict=True))
+
+
+def _chat_native_bounded(model, llm, messages, *, tools, timeout, admit) -> LLMResponse:
+    if admit is not None:
+        size = len(json.dumps({"messages": messages, "tools": tools or []}, default=str).encode("utf-8"))
+        admit(size, llm.max_tokens)
+    return model.chat(messages, tools=tools, timeout=timeout)
