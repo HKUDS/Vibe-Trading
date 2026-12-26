@@ -294,3 +294,16 @@ it("distinguishes identically named destinations consistently without showing ad
   expect(screen.getByRole("button", {name: /Delete.*#b12345678/})).toBeInTheDocument();
   expect(screen.getByText("#a963b3ad").closest("li")).toHaveTextContent("#b12345678");
 });
+
+it("marks an old confirmation closed without offering a revoked result or a new approval", async () => {
+  vi.mocked(request).mockResolvedValue({ ...feed, items: [
+    { ...feed.items[0], deliveries: [], kind: "review", result_available: false },
+    { ...feed.items[0], deliveries: [], id: "done", result_available: true },
+  ] });
+  render(<MemoryRouter><NotificationHistory labels={{ task1: "MSFT.US · Period return" }} /></MemoryRouter>);
+  fireEvent.click(screen.getByText(i18n.t("notices.history")));
+  expect(await screen.findByText(/This request is no longer pending/)).toBeVisible();
+  expect(screen.getByText(/MSFT.US · Period return/)).toBeVisible();
+  expect(screen.queryByText("Result unavailable")).toBeNull();
+  expect(screen.getAllByRole("button", { name: i18n.t("notices.openResult") })).toHaveLength(1);
+});

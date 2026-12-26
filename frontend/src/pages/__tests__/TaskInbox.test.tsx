@@ -246,7 +246,7 @@ it.each(["agent", "research", "backtest"])("keeps paused %s weight reviews visib
     })),
   });
   mount();
-  expect(await screen.findAllByText("Paused")).toHaveLength(2);
+  expect(await screen.findAllByText("Paused")).toHaveLength(3); // rule and both tasks
   expect(screen.getByRole("button", { name: "Event rules · 1 · Paused 1" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
   expect(screen.getByRole("button", { name: "Cancel" })).toBeVisible();
@@ -350,4 +350,31 @@ it("keeps the one-off study separate from the alert draft", async () => {
   expect(document.querySelector('option[value="research"]')!.closest("select")).toHaveValue("research");
   fireEvent.click(study);
   expect(screen.getByPlaceholderText("AAPL")).toHaveValue("TSLA");
+});
+
+it("shows the saved close check, keeps a fall negative and resets automatic execution", async () => {
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: /Event rules/ }));
+  expect(screen.getByLabelText("Event")).toHaveValue("close_return_pct");
+  fireEvent.change(screen.getByPlaceholderText("AAPL"), { target: { value: "msft" } });
+  fireEvent.change(screen.getByLabelText("Rule"), { target: { value: "lte" } });
+  fireEvent.change(screen.getByLabelText(/Price change/), { target: { value: "1.5" } });
+  fireEvent.change(screen.getByLabelText("When triggered"), { target: { value: "auto" } });
+  expect(screen.getByText(/Falls by at least 1.5%/)).toBeVisible();
+  api.mockResolvedValueOnce({ id: "daily" }).mockResolvedValue({
+    worker: true, counts: {}, total: 0, items: [],
+    rules: [{ id: "daily", source: "local", topic: "close_return_pct", operator: "lte", threshold: -1.5,
+      mode: "auto", kind: "research", symbol: "MSFT.US", days: 365, enabled: true, cooldown: 3600, daily_limit: 2,
+      check: { day: "2026-12-24", next_check: 1998493400, change_pct: 1.395, status: "threshold", ticket: null } }],
+  });
+  fireEvent.click(screen.getByRole("button", { name: /Save/ }));
+  expect(await screen.findByText("Below threshold")).toBeVisible();
+  expect(screen.getByText("+1.4%")).toBeVisible();
+  expect(screen.queryByText("View this task")).toBeNull();
+  expect(screen.queryByPlaceholderText("AAPL")).toBeNull();
+  const body = api.mock.calls.find(([url]) => url === "/api/inbox/rules")![1]?.body;
+  expect(JSON.parse(String(body))).toMatchObject({ topic: "close_return_pct", operator: "lte", threshold: -1.5, mode: "auto" });
+  fireEvent.click(screen.getByRole("button", { name: /Event rules/ }));
+  expect(screen.getByLabelText("When triggered")).toHaveValue("review");
+  expect(screen.getByPlaceholderText("AAPL")).toHaveValue("");
 });

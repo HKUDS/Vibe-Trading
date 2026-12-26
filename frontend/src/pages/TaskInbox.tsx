@@ -2,7 +2,7 @@ import type { ParseKeys } from "i18next";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router";
-import { Inbox, RefreshCw } from "lucide-react";
+import { ArrowLeft, Inbox, RefreshCw } from "lucide-react";
 import { WeightBreakdown, WeightChange } from "@/components/portfolio/WeightBreakdown";
 import { LinkResearch } from "@/components/projects/LinkResearch";
 import { DeskMarkdown } from "@/components/desk/DeskMarkdown";
@@ -23,8 +23,16 @@ type Rule = {
   mode: string;
   threshold: number;
   days: number;
+  objective?: string;
   daily_limit: number;
   cooldown: number;
+  check?: {
+    day: string | null;
+    change_pct: number | null;
+    next_check: number;
+    status: string;
+    ticket: string | null;
+  } | null;
 };
 type Observation = {
   topic: string;
@@ -93,7 +101,7 @@ const stateLabels: Record<string, ParseKeys> = {
   cancelling: "inbox.stopping",
   cancelled: "runDetail.trust.status.cancelled",
   interrupted: "agent.activity.interrupted",
-  review: "inbox.review",
+  review: "inbox.awaiting",
   ignored: "inbox.ignored",
   paused: "automation.paused",
   pending: "automation.queued",
@@ -101,14 +109,21 @@ const stateLabels: Record<string, ParseKeys> = {
   partial: "automation.partial",
   settled: "automation.done",
 };
+function percent(value: number, language: string) {
+  return new Intl.NumberFormat(language, {
+    style: "percent",
+    signDisplay: "exceptZero",
+    maximumFractionDigits: 2,
+  }).format(value / 100);
+}
 const pageSize = 6;
 function Result({ item }: { item: Item }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const metrics = item.result;
   if (!metrics) return null;
   const steps = Array.isArray(metrics.timeline) ? (metrics.timeline as Step[]) : [];
   const variants = Array.isArray(metrics.variants) ? (metrics.variants as Variant[]) : [];
-  const fmt = (x: number) => x.toLocaleString(undefined, { maximumFractionDigits: 3 });
+  const fmt = (x: number) => x.toLocaleString(undefined, { maximumFractionDigits: 2 });
   const labels: Record<string, ParseKeys> = {
     total_return: "compare.totalReturn",
     max_drawdown: "runDetail.maxDrawdown",
@@ -173,8 +188,9 @@ function Result({ item }: { item: Item }) {
         ) : (
           <div key={k}>
             <bdi>
-              {k} · {v.first_time.slice(0, 10)} → {v.last_time.slice(0, 10)} · {fmt(v.first_close)} →{" "}
-              {fmt(v.last_close)} · <b>{fmt(v.return_pct)}%</b>
+              {k !== item.symbol && k + " · "}
+              {v.first_time.slice(0, 10)} ({fmt(v.first_close)}) → {v.last_time.slice(0, 10)} (
+              {fmt(v.last_close)}) · <b>{percent(v.return_pct, i18n.language)}</b>
             </bdi>
           </div>
         ),
@@ -249,13 +265,15 @@ export function TaskInbox() {
   }
   const [source, setSource] = useState("local");
   const [external, setExternal] = useState(false);
-  const [topic, setTopic] = useState("return_pct");
+  const [topic, setTopic] = useState("close_return_pct");
   const unitSignal = (key: string) => key === "portfolio_opposing" || key === "portfolio_units";
   const binarySignal = source === "local" && unitSignal(topic);
   const [spacing, setSpacing] = useState("3600");
   const [operator, setOperator] = useState("abs_gte");
   const [threshold, setThreshold] = useState("10");
   const [execution, setExecution] = useState("review");
+  const daily = source === "local" && topic === "close_return_pct";
+  const signedThreshold = daily && operator === "lte" ? -Number(threshold) : Number(threshold);
   const portfolio =
     form === "rules" &&
     kind === "agent" &&
@@ -301,6 +319,15 @@ export function TaskInbox() {
         if (workerChange && data.worker === (workerChange === "start")) changing("");
         if (
           workerChange ||
+          (data.worker &&
+            data.rules.some(
+              (r) =>
+                r.enabled &&
+                !r.evidence_unavailable &&
+                r.source === "local" &&
+                r.topic === "close_return_pct" &&
+                (!r.check || r.check.next_check <= Date.now() / 1000),
+            )) ||
           (data.counts.active && (data.worker || data.items.some((item) => item.state === "running")))
         )
           wait = 1800;
@@ -348,8 +375,17 @@ export function TaskInbox() {
         mark(res.id);
         filter("all");
         page(0);
-        if (path === "tasks") {
-          setDrafts((d) => ({ ...d, tasks: {} }));
+        if (path === "tasks" || path === "rules") {
+          setDrafts((d) => ({ ...d, [path]: {} }));
+          if (path === "rules") {
+            setSource("local");
+            setExternal(false);
+            setTopic("close_return_pct");
+            setExecution("review");
+            setSpacing("3600");
+            setOperator("abs_gte");
+            setThreshold("10");
+          }
           show("");
         }
       }
@@ -378,10 +414,10 @@ export function TaskInbox() {
       (
         {
           agent: "inbox.agent",
-          research: "reports.return",
+          research: "inbox.period",
           chat_get_market_data: "reports.return",
           chat_backtest: "tools.backtest",
-          backtest: "tools.backtest",
+          backtest: "inbox.ma",
           scheduled: "scheduled.listTitle",
           session: "inbox.session",
           event: "inbox.event",
@@ -398,29 +434,39 @@ export function TaskInbox() {
         ? t("portfolio.changes.opposing")
         : k === "portfolio_weight_pp"
           ? t("portfolio.changes.weight")
-          : k === "return_pct"
-            ? t("reports.return") + " %"
-            : k === "drawdown_pct"
-              ? t("runDetail.maxDrawdown") + " %"
-              : k;
-  function condition(metric: string, op: string, value: string, local: boolean) {
+          : k === "close_return_pct"
+            ? t("inbox.daily")
+            : k === "return_pct"
+              ? t("inbox.passive")
+              : k === "drawdown_pct"
+                ? t("runDetail.maxDrawdown") + " %"
+                : k;
+  function condition(metric: string, op: string, value: string, local: boolean, withName = true) {
     if (local && unitSignal(metric)) return signal(metric);
+    const dailyPrice = local && metric === "close_return_pct";
+    if (dailyPrice && ((op === "lte" && Number(value) <= 0) || (op === "gte" && Number(value) >= 0))) {
+      return [
+        ...(withName ? [t("inbox.dailyPrice")] : []),
+        t(op === "lte" ? "inbox.falls" : "inbox.rises"),
+        Math.abs(Number(value)) + "%",
+      ].join(" ");
+    }
     const direction = t(
       op === "lte" ? "casebook.option_le" : op === "gte" ? "casebook.option_ge" : "casebook.eitherWay",
     );
     const unit = !local ? "" : metric === "portfolio_weight_pp" ? t("casebook.pp") : "%";
-    const title = local ? signal(metric).replace(/ %$/, "") : metric;
-    return [title, direction, value + unit].join(" ");
+    const title = dailyPrice ? t("inbox.dailyPrice") : local ? signal(metric).replace(/ %$/, "") : metric;
+    return [...(withName ? [title] : []), direction, value + unit].join(" ");
   }
   const ruleText = (r: Rule, compact = false) =>
     [
       r.symbol,
-      r.source === "local" ? t("casebook.localSource") : r.source,
+      ...(r.source === "local" ? [] : [r.source]),
       condition(r.topic, r.operator, String(r.threshold), r.source === "local"),
       "→",
       name(r.kind),
       ...(r.include_weight_effects ? [t("portfolio.changes.effects")] : []),
-      ...(compact ? [] : [t(r.mode === "auto" ? "automation.on" : "inbox.review")]),
+      ...(compact ? [] : ["·", t(r.mode === "auto" ? "automation.on" : "inbox.review")]),
     ].join(" ");
   const pausedCount = feed?.rules.filter((rule) => !rule.enabled).length ?? 0;
   const today = new Date().toISOString().slice(0, 10);
@@ -436,7 +482,10 @@ export function TaskInbox() {
         <button
           className={btn}
           aria-expanded={form === "rules"}
-          onClick={() => show(form === "rules" ? "" : "rules")}
+          onClick={() => {
+            leaveTicket();
+            show(form === "rules" ? "" : "rules");
+          }}
         >
           {t("inbox.rules")} · {feed?.rules.length ?? 0}
           {pausedCount > 0 && (
@@ -479,7 +528,7 @@ export function TaskInbox() {
           )}
         </div>
       )}
-      <NotificationHistory />
+
       {(error || actionError) && (
         <p role={actionError ? "alert" : "status"} className="text-sm text-destructive">
           {t(actionError ?? "inbox.error")}
@@ -508,7 +557,7 @@ export function TaskInbox() {
                     cooldown: Number(spacing === "custom" ? values.cooldown : spacing),
                     topic: source === "local" ? topic : values.customTopic,
                     mode: values.mode,
-                    threshold: binarySignal ? 1 : Number(values.threshold),
+                    threshold: binarySignal ? 1 : signedThreshold,
                     operator: binarySignal ? "abs_gte" : values.operator,
                     days: Number(values.days),
                     daily_limit: Number(values.limit),
@@ -517,7 +566,13 @@ export function TaskInbox() {
           }}
         >
           {form === "rules" && !external && (
-            <p className="col-span-full text-muted-foreground">{t("inbox.localHint")}</p>
+            <p className="col-span-full text-muted-foreground">
+              {t(daily ? "inbox.dailyHint" : "inbox.localHint")}
+              <br /> {t("inbox.delivery")}{" "}
+              <Link to="/settings#notifications" className="underline underline-offset-2">
+                {t("notices.title")}
+              </Link>
+            </p>
           )}
           <div className="grid gap-x-3 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
             <label>
@@ -536,38 +591,6 @@ export function TaskInbox() {
                 </span>
               )}
             </label>
-            <label>
-              {t("projects.col_type")}
-              <select
-                className={field}
-                value={kind}
-                onChange={(e) => {
-                  if (form === "rules" && unitSignal(topic) && e.target.value !== "agent")
-                    setTopic("return_pct");
-                  update("kind", e.target.value);
-                }}
-              >
-                <option value="agent">{t("inbox.agent")}</option>
-                <option value="research">{t("reports.return")}</option>
-                <option value="backtest">{t("inbox.ma")}</option>
-              </select>
-            </label>
-            {kind === "agent" && (
-              <label className="col-span-full">
-                {t("inbox.objective")}
-                <textarea {...bind("objective")} className={field} maxLength={1200} required />
-                <span className="text-muted-foreground">{t("inbox.agentCost")}</span>
-              </label>
-            )}
-            {form === "rules" &&
-              kind === "agent" &&
-              source === "local" &&
-              topic === "portfolio_weight_pp" && (
-                <label className="col-span-full flex items-start gap-2">
-                  <input type="checkbox" name="weightEffects" />
-                  {t("portfolio.changes.shareEffects")}
-                </label>
-              )}
             {form === "tasks" ? (
               <>
                 <label>
@@ -589,11 +612,11 @@ export function TaskInbox() {
                     onChange={(e) => {
                       setExternal(e.target.value === "api");
                       setSource(e.target.value === "api" ? "" : "local");
-                      setTopic("return_pct");
+                      setTopic("close_return_pct");
                     }}
                   >
-                    <option value="local">{t("casebook.localSource")}</option>
-                    <option value="api">API</option>
+                    <option value="local">{t("inbox.builtIn")}</option>
+                    <option value="api">{t("inbox.external")}</option>
                   </select>
                 </label>
                 {external && (
@@ -622,6 +645,7 @@ export function TaskInbox() {
                     />
                   ) : (
                     <select className={field} value={topic} onChange={(e) => setTopic(e.target.value)}>
+                      <option value="close_return_pct">{signal("close_return_pct")}</option>
                       {kind === "agent" && (
                         <option value="portfolio_units">{signal("portfolio_units")}</option>
                       )}
@@ -633,18 +657,6 @@ export function TaskInbox() {
                       <option value="drawdown_pct">{signal("drawdown_pct")}</option>
                     </select>
                   )}
-                </label>
-                <label>
-                  {t("casebook.triggerAction")}
-                  <select
-                    className={field}
-                    name="mode"
-                    value={execution}
-                    onChange={(e) => setExecution(e.target.value)}
-                  >
-                    <option value="review">{t("casebook.waitReview")}</option>
-                    <option value="auto">{t("automation.on")}</option>
-                  </select>
                 </label>
                 {binarySignal ? (
                   <p className="sm:col-span-2 text-muted-foreground">
@@ -665,12 +677,12 @@ export function TaskInbox() {
                         onChange={(e) => setOperator(e.target.value)}
                       >
                         <option value="abs_gte">{t("casebook.eitherWay")}</option>
-                        <option value="gte">{t("casebook.option_ge")}</option>
-                        <option value="lte">{t("casebook.option_le")}</option>
+                        <option value="gte">{t(daily ? "inbox.rises" : "casebook.option_ge")}</option>
+                        <option value="lte">{t(daily ? "inbox.falls" : "casebook.option_le")}</option>
                       </select>
                     </label>
                     <label>
-                      {t("inbox.value")}{" "}
+                      {t(daily ? "inbox.change" : "inbox.value")}{" "}
                       {source === "local" && (topic === "portfolio_weight_pp" ? t("casebook.pp") : "%")}
                       <input
                         className={field}
@@ -678,7 +690,7 @@ export function TaskInbox() {
                         name="threshold"
                         step="any"
                         value={threshold}
-                        min={operator === "abs_gte" ? 0 : undefined}
+                        min={daily || operator === "abs_gte" ? 0 : undefined}
                         onChange={(e) => setThreshold(e.target.value)}
                         required
                       />
@@ -686,29 +698,53 @@ export function TaskInbox() {
                   </>
                 )}
                 <label>
-                  {t("inbox.spacing")}
-                  <select className={field} value={spacing} onChange={(e) => setSpacing(e.target.value)}>
-                    {[0, 300, 900, 1800, 3600, 14400, 43200, 86400].map((seconds) => (
-                      <option key={seconds} value={seconds}>
-                        {duration(seconds)}
-                      </option>
-                    ))}
-                    <option value="custom">{t("casebook.otherValue")}</option>
+                  {t("casebook.triggerAction")}
+                  <select
+                    className={field}
+                    name="mode"
+                    value={execution}
+                    onChange={(e) => setExecution(e.target.value)}
+                  >
+                    <option value="review">{t("casebook.waitReview")}</option>
+                    <option value="auto">{t("automation.on")}</option>
                   </select>
                 </label>
-                {spacing === "custom" && (
-                  <label>
-                    {t("inbox.interval")}
-                    <input
-                      className={field}
-                      type="number"
-                      min={0}
-                      max={86400}
-                      {...bind("cooldown", "3600")}
-                      required
-                    />
-                  </label>
-                )}
+              </>
+            )}
+            <label>
+              {t(form === "rules" ? "inbox.action" : "projects.col_type")}
+              <select
+                className={field}
+                value={kind}
+                onChange={(e) => {
+                  if (form === "rules" && unitSignal(topic) && e.target.value !== "agent")
+                    setTopic("close_return_pct");
+                  update("kind", e.target.value);
+                }}
+              >
+                <option value="agent">{t("inbox.agent")}</option>
+                <option value="research">{t("inbox.period")}</option>
+                <option value="backtest">{t("inbox.ma")}</option>
+              </select>
+            </label>
+            {kind === "agent" && (
+              <label className="col-span-full">
+                {t("inbox.objective")}
+                <textarea {...bind("objective")} className={field} maxLength={1200} required />
+                <span className="text-muted-foreground">{t("inbox.agentCost")}</span>
+              </label>
+            )}
+            {form === "rules" &&
+              kind === "agent" &&
+              source === "local" &&
+              topic === "portfolio_weight_pp" && (
+                <label className="col-span-full flex items-start gap-2">
+                  <input type="checkbox" name="weightEffects" />
+                  {t("portfolio.changes.shareEffects")}
+                </label>
+              )}
+            {form === "rules" && (
+              <>
                 <label>
                   {t("inbox.days")}
                   <input
@@ -720,10 +756,61 @@ export function TaskInbox() {
                     required
                   />
                 </label>
-                <label>
-                  {t("inbox.limit")}
-                  <input className={field} type="number" min={1} max={20} {...bind("limit", "2")} required />
-                </label>
+                <details
+                  className="col-span-full"
+                  onInvalid={(e) => {
+                    e.currentTarget.open = true;
+                  }}
+                >
+                  <summary className="cursor-pointer text-muted-foreground">
+                    {t("inbox.limits")}
+                    {(spacing !== "3600" || (draft.limit ?? "2") !== "2") && (
+                      <>
+                        {" "}
+                        · {t("inbox.spacing")}{" "}
+                        {spacing === "custom" ? t("casebook.otherValue") : duration(Number(spacing))} ·{" "}
+                        {t("inbox.limit")} {draft.limit ?? 2}
+                      </>
+                    )}
+                  </summary>
+                  <div className="mt-2 grid gap-3 sm:grid-cols-3">
+                    <label>
+                      {t("inbox.spacing")}
+                      <select className={field} value={spacing} onChange={(e) => setSpacing(e.target.value)}>
+                        {[0, 300, 900, 1800, 3600, 14400, 43200, 86400].map((seconds) => (
+                          <option key={seconds} value={seconds}>
+                            {duration(seconds)}
+                          </option>
+                        ))}
+                        <option value="custom">{t("casebook.otherValue")}</option>
+                      </select>
+                    </label>
+                    {spacing === "custom" && (
+                      <label>
+                        {t("inbox.interval")}
+                        <input
+                          className={field}
+                          type="number"
+                          min={0}
+                          max={86400}
+                          {...bind("cooldown", "3600")}
+                          required
+                        />
+                      </label>
+                    )}
+                    <label>
+                      {t("inbox.limit")}
+                      <input
+                        className={field}
+                        type="number"
+                        min={1}
+                        max={20}
+                        {...bind("limit", "2")}
+                        required
+                      />
+                    </label>
+                  </div>
+                </details>
               </>
             )}
           </div>
@@ -733,7 +820,7 @@ export function TaskInbox() {
                 <p className="font-medium text-foreground">
                   {t("inbox.triggerPreview", {
                     symbol: normalized,
-                    condition: condition(topic, operator, threshold, true),
+                    condition: condition(topic, operator, String(signedThreshold), true),
                     action: t(execution === "review" ? "inbox.review" : "automation.on"),
                   })}
                 </p>
@@ -747,14 +834,23 @@ export function TaskInbox() {
               )}
             </div>
             <button
-              className={btn + " bg-primary text-primary-foreground hover:bg-primary/90"}
+              className={btn + " w-full bg-primary text-primary-foreground hover:bg-primary/90 sm:w-auto"}
               disabled={busy || !validTicker}
             >
               {t(form === "tasks" ? "inbox.run" : "settings.save")}
             </button>
           </div>
-          {form === "rules" &&
-            feed?.rules.map((r) =>
+        </form>
+      )}
+      {!ticket && !!feed?.rules.length && (
+        <section className="space-y-2 text-xs" aria-label={t("inbox.rules")}>
+          {[...feed.rules]
+            .sort(
+              (a, b) =>
+                Number(b.id === highlight) - Number(a.id === highlight) ||
+                Number(b.enabled) - Number(a.enabled),
+            )
+            .map((r) =>
               r.evidence_unavailable ? (
                 <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
                   <span className="min-w-40 flex-1 text-warning">
@@ -770,14 +866,64 @@ export function TaskInbox() {
                     (highlight === r.id ? "text-primary" : "")
                   }
                 >
-                  <span>
-                    {ruleText(r)} · {t("inbox.days")} {r.days} · {t("inbox.limit")} {r.daily_limit} ·{" "}
-                    {t("inbox.spacing")} {duration(r.cooldown)}
+                  <div className="min-w-0 flex-1 space-y-1 break-words">
+                    <p className="font-medium text-sm">
+                      {highlight === r.id && (
+                        <span role="status" className="me-2 text-primary">
+                          {t("notices.saved")}
+                        </span>
+                      )}
+                      {!r.enabled && (
+                        <span className="me-2 text-muted-foreground">{t("automation.paused")}</span>
+                      )}
+                      {ruleText(r)}
+                    </p>
+                    {r.source === "local" && r.topic === "close_return_pct" && (
+                      <div className="flex flex-wrap gap-x-3 gap-y-1">
+                        {r.check?.day && r.check.change_pct != null && (
+                          <bdi>
+                            {r.check.day} · <strong>{percent(r.check.change_pct, i18n.language)}</strong>
+                          </bdi>
+                        )}
+                        {r.check ? (
+                          <span>{t("inbox." + r.check.status, { defaultValue: t("inbox.error") })}</span>
+                        ) : (
+                          r.enabled && <span>{t(feed.worker ? "inbox.checking" : "inbox.offline")}</span>
+                        )}
+                        {r.check?.ticket && r.check.status === "matched" && (
+                          <Link
+                            className="font-medium text-primary underline underline-offset-2"
+                            to={"/scheduled?task=" + encodeURIComponent(r.check.ticket)}
+                          >
+                            {t("inbox.openTask")}
+                          </Link>
+                        )}
+                        {r.enabled && feed.worker && r.check && (
+                          <span className="text-muted-foreground">
+                            {t("automation.next")} ·{" "}
+                            {new Date(r.check.next_check * 1000).toLocaleString(i18n.language, {
+                              month: "short",
+                              day: "numeric",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                              timeZoneName: "short",
+                            })}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    <details className="text-muted-foreground">
+                      <summary className="cursor-pointer">
+                        {t("inbox.days")} {r.days} · {t("inbox.limits")}
+                      </summary>
+                      {t("inbox.limit")} {r.daily_limit} · {t("inbox.spacing")} {duration(r.cooldown)}
+                      {r.objective && <p>{r.objective}</p>}
+                    </details>
                     {r.source === "local" &&
                       ["portfolio_weight_pp", "portfolio_opposing", "portfolio_units"].includes(r.topic) && (
                         <small className="block text-muted-foreground">{t("inbox.weightPause")}</small>
                       )}
-                  </span>
+                  </div>
                   {act(
                     r.id,
                     r.enabled ? "pause" : "resume",
@@ -786,8 +932,16 @@ export function TaskInbox() {
                 </div>
               ),
             )}
-        </form>
+        </section>
       )}
+      <NotificationHistory
+        key={ticket}
+        labels={Object.fromEntries(
+          (feed?.items ?? [])
+            .filter((i) => i.symbol && !i.evidence_unavailable)
+            .map((i) => [i.id, i.symbol + " · " + name(i.kind)]),
+        )}
+      />
       <div className="flex flex-wrap gap-1">
         {(["all", "attention", "active", "history"] as const).map((k) => (
           <button
@@ -803,12 +957,15 @@ export function TaskInbox() {
               page(0);
             }}
           >
+            {ticket && k === "all" && (
+              <ArrowLeft className="me-1 inline size-3.5 rtl:rotate-180" aria-hidden="true" />
+            )}
             {t(k === "history" ? "automation.history" : `inbox.${k}`)} {feed?.counts[k] ?? ""}
           </button>
         ))}
       </div>
       {!feed && !error && <p>{t("desk.loading")}</p>}
-      {feed?.total === 0 && (
+      {feed?.total === 0 && (ticket || view !== "all" || !feed.rules.length) && (
         <p className="py-3 text-center text-sm text-muted-foreground">
           {t(ticket ? "notices.resultUnavailable" : "inbox.empty")}
         </p>
@@ -854,7 +1011,7 @@ export function TaskInbox() {
                   {name(item.kind)} · <bdi>{item.symbol}</bdi>
                 </strong>
                 <time className="me-auto text-muted-foreground">
-                  {item.updated ? new Date(item.updated * 1000).toLocaleString() : ""}
+                  {item.updated ? new Date(item.updated * 1000).toLocaleString(i18n.language) : ""}
                 </time>
                 {item.session && (
                   <Link className="underline" to={"/agent?session=" + encodeURIComponent(item.session)}>
@@ -863,7 +1020,7 @@ export function TaskInbox() {
                 )}
                 {bt && item.state === "completed" && item.run_id && (
                   <Link className="underline" to={"/runs/" + encodeURIComponent(item.run_id)}>
-                    {t("runDetail.trust.tools.backtest")}
+                    {t("reports.fullReport")}
                   </Link>
                 )}
                 {item.kind === "backtest" && item.state === "completed" && item.run_id && (
@@ -888,31 +1045,49 @@ export function TaskInbox() {
                 (item.start || item.event || item.state === "failed") && (
                   <p className="mt-1 break-words text-xs text-muted-foreground">
                     {item.objective && <span className="block">{item.objective}</span>}
-                    {item.start && (
-                      <bdi>
-                        {item.start} → {item.end}{" "}
-                      </bdi>
-                    )}
-                    {item.event && (
-                      <>
-                        {item.event.source === "local" ? t("casebook.localSource") : item.event.source} ·{" "}
-                        {signal(item.event.topic)}{" "}
-                        {unitSignal(item.event.topic) && item.event.source === "local" ? null : item.event
-                            .topic === "portfolio_weight_pp" && item.event.source === "local" ? (
-                          <WeightChange value={item.event.value} />
-                        ) : (
-                          <bdi>{item.event.value.toFixed(3)}</bdi>
-                        )}{" "}
-                        {rule && " · " + ruleText(rule, true)}
-                        {item.reason &&
-                          item.state !== "failed" &&
-                          !["retry", "cancel", "approve"].includes(item.reason) &&
-                          " · " +
-                            t("inbox." + item.reason, {
-                              defaultValue: item.reason,
-                            })}
-                      </>
-                    )}
+                    {item.start &&
+                      !(item.kind === "research" && item.result && item.state === "completed") && (
+                        <bdi className="block">
+                          {t("inbox.window")} · {item.start} → {item.end}
+                        </bdi>
+                      )}
+                    {item.event &&
+                      (item.event.source === "local" &&
+                      ["return_pct", "close_return_pct", "drawdown_pct"].includes(item.event.topic) ? (
+                        <span>
+                          {item.event.topic === "close_return_pct" &&
+                            item.event.as_of &&
+                            item.event.as_of + " · "}
+                          {signal(item.event.topic)} <bdi>{percent(item.event.value, i18n.language)}</bdi>
+                          {rule &&
+                            " · " +
+                              t("inbox.when") +
+                              " " +
+                              condition(rule.topic, rule.operator, String(rule.threshold), true, false)}
+                          {item.state === "ignored" &&
+                            item.reason &&
+                            " · " + t("inbox." + item.reason, { defaultValue: t("inbox.ignored") })}
+                        </span>
+                      ) : (
+                        <>
+                          {item.event.source === "local" ? t("casebook.localSource") : item.event.source} ·{" "}
+                          {signal(item.event.topic)}{" "}
+                          {unitSignal(item.event.topic) && item.event.source === "local" ? null : item.event
+                              .topic === "portfolio_weight_pp" && item.event.source === "local" ? (
+                            <WeightChange value={item.event.value} />
+                          ) : (
+                            <bdi>{item.event.value.toFixed(3)}</bdi>
+                          )}{" "}
+                          {rule && " · " + ruleText(rule, true)}
+                          {item.reason &&
+                            item.state !== "failed" &&
+                            !["retry", "cancel", "approve"].includes(item.reason) &&
+                            " · " +
+                              t("inbox." + item.reason, {
+                                defaultValue: item.reason,
+                              })}
+                        </>
+                      ))}
                     {item.state === "failed" && (
                       <>
                         {" "}
@@ -924,7 +1099,7 @@ export function TaskInbox() {
                             {item.reason && (
                               <span className="block text-xs text-muted-foreground">
                                 {t("inbox." + item.reason, {
-                                  defaultValue: item.reason.replace(/_/g, " "),
+                                  defaultValue: "",
                                 })}
                               </span>
                             )}

@@ -1765,3 +1765,36 @@ def test_upgrade_existing_inbox_preserves_tickets_and_creates_notifications(tmp_
         assert db.execute("SELECT resource FROM notification_events").fetchone()[0] == key
         assert db.execute("PRAGMA user_version").fetchone()[0] >= 3
     assert len(store.snapshot()["items"]) == 1
+
+
+@pytest.mark.parametrize("topic", ["close_return_pct", "return_pct", "drawdown_pct"])
+def test_paused_price_history_is_readable_only_locally(topic):
+    from src.notifications.sources import current
+
+    spec = inbox.Rule(source="local", topic=topic, symbol="MSFT.US", kind="research", threshold=1)
+    rule = inbox.subscribe(spec)
+    event = inbox.Event(source="local", topic=topic, symbol=spec.symbol, value=-3, observed=time.time(), key="close")
+    key, = inbox.ingest(event, internal=True)
+    client = _notice_client()
+    review = client.get("/api/notifications").json()["items"][0]
+    inbox.change(key, "approve")
+    with inbox._db(True) as db:
+        row = db.execute("SELECT * FROM tickets WHERE id=?", (key,)).fetchone()
+    inbox_worker._save_receipt(row, "completed", "test", {"return_pct": 2})
+    item = next(x for x in client.get("/api/notifications").json()["items"] if x["kind"] == "completed")
+    path = f"/api/notifications/events/{item['id']}/result"
+    notice = dict(item, detail="{}")
+    assert current(notice)
+    inbox.change(rule, "pause")
+    assert not current(notice)
+    assert client.get(path).json() == {"href": "/scheduled?task=" + key}
+    assert client.get(f"/api/notifications/events/{review['id']}/result").status_code == 404
+    with inbox._db(True) as db:
+        db.execute("UPDATE signals SET body=json_set(body,'$.key','wrong') WHERE id=(SELECT event FROM tickets WHERE id=?)", (key,))
+    assert client.get(path).status_code == 404
+    with inbox._db(True) as db:
+        db.execute("UPDATE signals SET body=? WHERE id=(SELECT event FROM tickets WHERE id=?)", (event.model_dump_json(), key))
+    assert client.get(path).status_code == 200
+    with inbox._db(True) as db:
+        db.execute("UPDATE tickets SET result='{}' WHERE id=?", (key,))
+    assert client.get(path).status_code == 404
