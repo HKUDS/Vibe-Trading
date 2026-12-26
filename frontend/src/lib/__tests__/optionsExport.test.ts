@@ -204,4 +204,57 @@ describe("options analysis export", () => {
       entry_spot: Number.NaN,
     })).toThrow("request");
   });
+
+  it("rejects null, string, and non-finite values in grids and comparison metrics", async () => {
+    const { buildOptionsAnalysisJson, buildOptionsScenarioCsv } = await import("../optionsExport");
+    const nullAlternative = {
+      ...comparedResult,
+      alternatives: [{
+        label: "Alt A",
+        status: "ok",
+        expiry_curve: { spot: [80, 120], pnl: [-400, 400] },
+        scenario_grid: { iv_values: [0.2], spot: [80, 120], pnl: [[null, 390]] },
+      }],
+    } as unknown as OptionsPayoffResponse;
+    expect(() => buildOptionsAnalysisJson(comparedRequest, nullAlternative)).toThrow("finite");
+    expect(() => buildOptionsScenarioCsv(nullAlternative, comparedRequest)).toThrow("finite");
+
+    const nullPrimaryPnl = {
+      ...result,
+      scenario_grid: { ...result.scenario_grid, pnl: [[1, null], [-500, 250]] },
+    } as unknown as OptionsPayoffResponse;
+    expect(() => buildOptionsAnalysisJson(request, nullPrimaryPnl)).toThrow("finite");
+    expect(() => buildOptionsScenarioCsv(nullPrimaryPnl)).toThrow("finite");
+
+    const stringSpot = {
+      ...result,
+      expiry_curve: { spot: [80, "120"], pnl: [-500, 300] },
+    } as unknown as OptionsPayoffResponse;
+    expect(() => buildOptionsScenarioCsv(stringSpot)).toThrow("finite");
+
+    const nullDelta = {
+      ...result,
+      scenario_grid: { ...result.scenario_grid, delta_to_baseline: [[0, null], [0, 0]] },
+    } as unknown as OptionsPayoffResponse;
+    expect(() => buildOptionsScenarioCsv(nullDelta)).toThrow("finite");
+
+    const nullMetric = {
+      ...comparedResult,
+      comparisons: [{
+        left_label: "Alt A",
+        right_label: "Base",
+        status: "ok",
+        metrics: {
+          max_profit_return: {
+            left_decimal: null,
+            right_decimal: 0.3,
+            relation: "higher",
+            difference_percentage_points: null,
+          },
+        },
+      }],
+    } as unknown as OptionsPayoffResponse;
+    expect(() => buildOptionsAnalysisJson(comparedRequest, nullMetric)).toThrow("finite");
+    expect(() => buildOptionsScenarioCsv(nullMetric)).toThrow("finite");
+  });
 });

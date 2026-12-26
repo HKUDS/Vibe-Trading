@@ -144,4 +144,106 @@ describe("options strategy comparison export", () => {
     expect(csv).toContain("\"'@Alt,\n\"\"A\"\"\"");
     expect(csv).toContain("'=Current");
   });
+
+  it("rejects null, string, and non-finite values in every supplied pnl and delta series", async () => {
+    const { buildOptionsStrategyComparisonJson, buildOptionsStrategyComparisonCsv } = await import("../optionsComparisonExport");
+    const callJson = (body: OptionsStrategyCompareResponse) => () => buildOptionsStrategyComparisonJson(request, body, context);
+    const callCsv = (body: OptionsStrategyCompareResponse) => () => buildOptionsStrategyComparisonCsv(request, body, context);
+
+    const nullBaselineDelta = {
+      ...result,
+      expiry_curve: {
+        ...result.expiry_curve,
+        delta_to_baseline: { "strategy-0": [50, 50], "strategy-1": [null, 0] },
+      },
+    } as unknown as OptionsStrategyCompareResponse;
+    expect(callJson(nullBaselineDelta)).toThrow("finite");
+    expect(callCsv(nullBaselineDelta)).toThrow("finite");
+
+    const nullScenarioBaselineDelta = {
+      ...result,
+      scenario_grid: {
+        ...result.scenario_grid,
+        delta_to_baseline: {
+          "strategy-0": [[50, 50], [50, 50]],
+          "strategy-1": [[0, null], [0, 0]],
+        },
+      },
+    } as unknown as OptionsStrategyCompareResponse;
+    expect(callCsv(nullScenarioBaselineDelta)).toThrow("finite");
+
+    const stringTargetPnl = {
+      ...result,
+      expiry_curve: {
+        ...result.expiry_curve,
+        pnl: { ...result.expiry_curve.pnl, "strategy-0": ["-100", 200] },
+      },
+    } as unknown as OptionsStrategyCompareResponse;
+    expect(callCsv(stringTargetPnl)).toThrow("finite");
+
+    const nullSpot = {
+      ...result,
+      expiry_curve: { ...result.expiry_curve, spot: [80, null] },
+    } as unknown as OptionsStrategyCompareResponse;
+    expect(callCsv(nullSpot)).toThrow("finite");
+
+    const stringIv = {
+      ...result,
+      scenario_grid: { ...result.scenario_grid, iv_values: ["0.2", 0.4] },
+    } as unknown as OptionsStrategyCompareResponse;
+    expect(callCsv(stringIv)).toThrow("finite");
+
+    const nullExtraSeries = {
+      ...result,
+      expiry_curve: {
+        ...result.expiry_curve,
+        pnl: { ...result.expiry_curve.pnl, extra: [null, 0] },
+      },
+    } as unknown as OptionsStrategyCompareResponse;
+    expect(callCsv(nullExtraSeries)).toThrow("finite");
+  });
+
+  it("allows omitting the optional baseline delta but rejects duplicate strategy series", async () => {
+    const { buildOptionsStrategyComparisonJson, buildOptionsStrategyComparisonCsv } = await import("../optionsComparisonExport");
+    const withoutBaselineDelta = {
+      ...result,
+      expiry_curve: {
+        ...result.expiry_curve,
+        delta_to_baseline: { "strategy-0": [50, 50] },
+      },
+      scenario_grid: {
+        ...result.scenario_grid,
+        delta_to_baseline: { "strategy-0": [[50, 50], [50, 50]] },
+      },
+    };
+    expect(() => buildOptionsStrategyComparisonJson(request, withoutBaselineDelta, context)).not.toThrow();
+    expect(() => buildOptionsStrategyComparisonCsv(request, withoutBaselineDelta, context)).not.toThrow();
+
+    const duplicateRequest = {
+      ...request,
+      strategies: [
+        { name: "strategy-0", legs: sourceRequest.legs },
+        { name: "strategy-0", legs: sourceRequest.alternatives![0].legs },
+      ],
+      baseline_index: 0,
+    };
+    const duplicateResult = {
+      ...result,
+      comparison: { baseline_index: 0, baseline_name: "strategy-0" },
+      expiry_curve: {
+        spot: [80, 120],
+        pnl: { "strategy-0": [-100, 200] },
+        delta_to_baseline: { "strategy-0": [50, 50] },
+      },
+      scenario_grid: {
+        iv_values: [0.2, 0.4],
+        spot: [80, 120],
+        pnl: { "strategy-0": [[-110, 190], [-120, 180]] },
+        delta_to_baseline: { "strategy-0": [[50, 50], [50, 50]] },
+      },
+    } as unknown as OptionsStrategyCompareResponse;
+    const duplicateContext = { ...context, target_key: "strategy-0" };
+    expect(() => buildOptionsStrategyComparisonJson(duplicateRequest, duplicateResult, duplicateContext)).toThrow("distinct");
+    expect(() => buildOptionsStrategyComparisonCsv(duplicateRequest, duplicateResult, duplicateContext)).toThrow("distinct");
+  });
 });

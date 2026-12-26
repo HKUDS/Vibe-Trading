@@ -65,6 +65,26 @@ it("exports the completed request snapshot after parameters change", async () =>
   click.mockRestore();
 });
 
+it("shows an export error instead of downloading a malformed scenario grid", async () => {
+  const malformed = {
+    ...output,
+    scenario_grid: { iv_values: [0.3], spot: [100], pnl: [[null]] },
+  } as unknown as OptionsPayoffResponse;
+  vi.mocked(api.analyzeOptionsPayoff).mockResolvedValue(malformed);
+  const createObjectURL = vi.fn(() => "blob:options-export");
+  Object.defineProperty(URL, "createObjectURL", { configurable: true, value: createObjectURL });
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  render(<OptionsLab />); await tick();
+
+  fireEvent.click(screen.getByRole("button", { name: "Export JSON" }));
+  expect(createObjectURL).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert")).toHaveTextContent("finite");
+  fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+  expect(createObjectURL).not.toHaveBeenCalled();
+  expect(click).not.toHaveBeenCalled();
+  click.mockRestore();
+});
+
 it("sends saved legs with the current strategy and displays server comparisons", async () => {
   vi.mocked(api.analyzeOptionsPayoff).mockResolvedValue({ ...output, comparisons: [{
     left_label: "Strategy 1", right_label: "Current strategy", status: "ok",
