@@ -34,6 +34,8 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.12'
+      - name: Recompute all 54 fixed portfolio checks and trace each rule and source
+        run: python -BS -m unittest -v maintenance.journal.tests.test_portfolio_integration
       - name: Withhold decision scores when either trading session is missing
         run: python -BS -m unittest -v maintenance.journal.tests.test_decision_card_gaps
       - name: Verify calendar-bound summaries and reject gaps before comparing exits
@@ -120,6 +122,8 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.12'
+      - name: Recompute all 54 fixed portfolio checks and trace each rule and source
+        run: python -BS -m unittest -v maintenance.journal.tests.test_portfolio_integration
       - name: Withhold decision scores when either trading session is missing
         run: python -BS -m unittest -v maintenance.journal.tests.test_decision_card_gaps
       - name: Verify calendar-bound summaries and reject gaps before comparing exits
@@ -188,6 +192,8 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.12'
+      - name: Recompute all 54 fixed portfolio checks and trace each rule and source
+        run: python -BS -m unittest -v maintenance.journal.tests.test_portfolio_integration
       - name: Withhold decision scores when either trading session is missing
         run: python -BS -m unittest -v maintenance.journal.tests.test_decision_card_gaps
       - name: Verify calendar-bound summaries and reject gaps before comparing exits

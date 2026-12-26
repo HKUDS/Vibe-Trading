@@ -49,20 +49,24 @@ def snapshot(case):
     return dict(IDENTITY, sources=sources)
 
 
-def write_report(root, key, raw, cases, *, projected=False):
+def write_report(root, key, raw, cases, *, projected=False, comparison=False):
     data = evaluate(raw, as_of=AS_OF)
     (root / f"{key}.input.json").write_bytes(raw)
     (root / f"{key}.json").write_bytes(encode(data) + b"\n")
-    (root / f"{key}.html").write_bytes(render(data, key, cases, projected=projected))
+    (root / f"{key}.html").write_bytes(render(data, key, cases, projected=projected, comparison=comparison))
     return data
 
 
-def trial(root: Path):
+def trial(root: Path, *, comparison=False):
     root.mkdir(mode=0o700, parents=True, exist_ok=False)
+    reports = {}
     for key in CASES:
         raw = (json.dumps(snapshot(key), indent=2, sort_keys=True) + "\n").encode()
-        data = write_report(root, key, raw, CASES)
-        print(key, data["breaches"], data["unknown"])
+        data = write_report(root, key, raw, CASES, comparison=comparison)
+        reports[key] = data
+        if not comparison:
+            print(key, data["breaches"], data["unknown"])
+    return reports
 
 
 if __name__ == "__main__":
