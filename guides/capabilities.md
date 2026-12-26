@@ -94,10 +94,14 @@ Providers: `eodhd` · `massive` · `twelve_data` · `stockdata` · `newsapi` ·
 `benzinga` (API keys, see `agent/.env.example`), `finnhub` · `alpha_vantage` ·
 `tiingo` · `fred` (existing keys), keyless `yfinance` · `polymarket` · `gdelt` ·
 `cboe` · `federal_reserve` · `sec_edgar`, and `moomoo` through **your own local
-OpenD gateway** (`MOOMOO_HOST`/`MOOMOO_PORT`) — the adapter never launches OpenD
-and never sees your moomoo password. A provider whose key is unset, whose adapter
-has no implementation for the category, or whose gateway is down is reported as
-skipped rather than silently dropped.
+OpenD gateway** (`MOOMOO_HOST`/`MOOMOO_PORT`). Its SDK installs with
+`pip install "vibe-trading-ai[futu]"`; OpenD itself is a separate download. The
+adapter never handles your moomoo password: it connects to a gateway you are
+already logged into, and with `MOOMOO_AUTOSTART=true` it starts OpenD for you when
+nothing is listening — the executable is launched with no arguments, so the login
+stays OpenD's own. A provider whose key is unset, whose adapter has no
+implementation for the category, or whose gateway is down is reported as skipped
+rather than silently dropped.
 
 Where a provider serves a category in a different *shape* than its chain peers,
 it is left out of the chain on purpose rather than left in to change the payload

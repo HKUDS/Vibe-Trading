@@ -7,7 +7,9 @@ The endpoint is read from ``MOOMOO_HOST``/``MOOMOO_PORT`` and falls back to the
 and trading connector), then to ``127.0.0.1``/``11111``. No port env var is
 required, so the provider is "available" whenever ``futu`` imports *and* a TCP
 socket to the gateway accepts — OpenD being down is an unavailability, not a
-failed request.
+failed request. With ``MOOMOO_AUTOSTART=true`` the availability check first
+tries to *start* OpenD (see :mod:`src.data_providers.opend`), so a gateway that
+is configured but not running yet no longer reads as an unconfigured one.
 
 One ``OpenQuoteContext`` is opened per call and closed in a ``finally``: the
 gateway connection is a scarce, stateful resource and a process-global socket
@@ -49,13 +51,13 @@ from __future__ import annotations
 
 import importlib
 import math
-import socket
 import threading
 from contextlib import contextmanager
 from datetime import date, timedelta
 from typing import Any, Iterator, Mapping
 
-from src.data_providers.base import Provider, env_value
+from src.data_providers import opend
+from src.data_providers.base import Provider, data_config, env_value
 from src.data_providers.errors import ProviderHTTPError, ProviderUnavailable
 from src.data_providers.registry import register_provider
 
@@ -69,8 +71,9 @@ _MARKET_CODES = frozenset(
 _DEFAULT_HOST = "127.0.0.1"
 _DEFAULT_PORT = 11111
 
-#: TCP probe budget; the resolver calls :meth:`unavailable_reason` per request.
-_PROBE_TIMEOUT_S = 0.5
+#: Message used wherever the SDK is missing. It names the extra: a bare
+#: "futu-api is not installed" leaves the reader to guess the install command.
+_MISSING_SDK = 'futu-api is not installed (pip install "vibe-trading-ai[futu]")'
 
 #: Interval token -> Futu ``KLType`` attribute name used by ``request_history_kline``.
 _KLTYPE = {
@@ -188,12 +191,13 @@ def _first(row: Mapping[str, Any], names: tuple[str, ...], default: Any = None) 
 
 
 def _tcp_open(host: str, port: int) -> bool:
-    """Return whether a TCP connection to *host*:*port* is accepted."""
-    try:
-        with socket.create_connection((host, int(port)), timeout=_PROBE_TIMEOUT_S):
-            return True
-    except OSError:
-        return False
+    """Return whether a TCP connection to *host*:*port* is accepted.
+
+    Thin alias for :func:`src.data_providers.opend.tcp_open`, so the probe that
+    decides "is the gateway up?" and the probe the launcher polls with are one
+    implementation.
+    """
+    return opend.tcp_open(host, port)
 
 
 def _env_port(value: Any) -> int:
@@ -281,18 +285,24 @@ class MoomooProvider(Provider):
 
         Non-empty when ``futu-api`` is not importable or nothing accepts a TCP
         connection at the resolved endpoint. This is the gateway-down case the
-        resolver must skip without spending a request.
+        resolver must skip without spending a request. When ``MOOMOO_AUTOSTART``
+        is on, the check first gives the launcher a chance to start OpenD, so a
+        gateway that is merely not running yet is not reported as missing.
         """
         try:
             importlib.import_module("futu")
         except ImportError:
-            return "futu-api is not installed"
+            return _MISSING_SDK
         host, port = self._endpoint()
         if not _tcp_open(host, port):
-            return (
-                f"OpenD gateway is not reachable at {host}:{port} "
-                "(OpenD must already be running and logged in)"
+            ready, reason = opend.ensure_gateway(
+                host,
+                port,
+                autostart=data_config().moomoo_autostart,
+                opend_path=data_config().moomoo_opend_path,
             )
+            if not ready:
+                return reason
         return ""
 
     @contextmanager
@@ -311,16 +321,17 @@ class MoomooProvider(Provider):
         try:
             futu = importlib.import_module("futu")
         except ImportError as exc:
-            raise ProviderUnavailable(
-                self.name, "futu-api is not installed", category=category
-            ) from exc
+            raise ProviderUnavailable(self.name, _MISSING_SDK, category=category) from exc
         host, port = self._endpoint()
         if not _tcp_open(host, port):
-            raise ProviderUnavailable(
-                self.name,
-                f"OpenD gateway is not reachable at {host}:{port}",
-                category=category,
+            ready, reason = opend.ensure_gateway(
+                host,
+                port,
+                autostart=data_config().moomoo_autostart,
+                opend_path=data_config().moomoo_opend_path,
             )
+            if not ready:
+                raise ProviderUnavailable(self.name, reason, category=category)
         try:
             ctx = futu.OpenQuoteContext(host=host, port=port)
         except Exception as exc:  # noqa: BLE001 - gateway boundary, one attempt
