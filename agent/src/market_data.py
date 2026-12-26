@@ -54,6 +54,7 @@ _SOURCE_PATTERNS = [
     # Korea: KOSPI (005930.KS) / KOSDAQ (247540.KQ), 6-digit codes. Served by
     # pykrx (KRX public data, no auth); registry falls back to Yahoo/yfinance.
     (re.compile(r"^\d{6}\.(KS|KQ)$", re.I), "pykrx"),
+    (re.compile(r"^(?=[A-Z0-9]*[A-Z])[A-Z0-9]{2,15}-USDT-PERP$", re.I), "binance"),
     (re.compile(r"^(?=[A-Z0-9]*[A-Z])[A-Z0-9]+-USDT$", re.I), "okx"),
     (re.compile(r"^(?=[A-Z0-9]*[A-Z])[A-Z0-9]+/USDT$", re.I), "ccxt"),
     # Iran: Nobitex IRT-quoted crypto pairs (BTCIRT / BTC-IRT). Toman-
@@ -495,7 +496,8 @@ def _fetch_market_data_direct(
             for symbol in attempt_symbols:
                 if market == "crypto" and symbol in partial:
                     quote = getattr(partial[symbol], "attrs", {}).get("quote_currency")
-                    expected = loader_symbols[symbol].rpartition("-")[2]
+                    base_symbol = re.sub(r"-PERP$", "", loader_symbols[symbol], flags=re.I)
+                    expected = base_symbol.rpartition("-")[2].upper()
                     if quote and expected in {"USDC", "BUSD", "USDT"} and str(quote).upper() != expected:
                         partial.pop(symbol)
                         record([symbol], serving_source, "quote_currency_mismatch")

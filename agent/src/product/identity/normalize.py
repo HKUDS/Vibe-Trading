@@ -53,6 +53,25 @@ _JOINED_CRYPTO_RE = re.compile(
 )
 
 
+_USDM_PERP_RE = re.compile(r"^(?=[A-Z0-9]*[A-Z])([A-Z0-9]{2,15})-(USDT)-PERP$")
+
+
+def _split_usdm_perp(symbol: str) -> tuple[str, str] | None:
+    """Return ``(base, quote)`` for a canonical Binance USD-M perpetual symbol.
+
+    Args:
+        symbol: Normalized uppercase symbol string.
+
+    Returns:
+        ``(base, "USDT")`` for ``BASE-USDT-PERP`` symbols with at least one
+        letter in ``base``, otherwise ``None``.
+    """
+    matched = _USDM_PERP_RE.fullmatch(symbol)
+    if matched is None:
+        return None
+    return matched.group(1), matched.group(2)
+
+
 _CANONICAL_SYMBOL_RE = re.compile(
     r"(?<![A-Za-z0-9_])(?:"
     r"[A-Z0-9]{4}\.T|"
@@ -67,8 +86,9 @@ _CANONICAL_SYMBOL_RE = re.compile(
     r"[A-Z][A-Z0-9&.-]{0,19}\.(?:US|NS|BO|FX|TO|V|BA|SA|L|VN)|"
     # Keep European venue suffixes case-sensitive so source URLs are not symbols.
     r"(?-i:[A-Z0-9][A-Z0-9&-]{0,19}\.(?:DE|PA|AS|MI|SW|WA))|"
-    r"[A-Z0-9]{2,15}(?:-|/)(?:USDT|USDC|USD|BTC|ETH)|"
-    r"[A-Z]{2,15}(?:" + "|".join(_JOINED_CRYPTO_QUOTE_SUFFIXES) + r")|"
+    r"(?=[A-Z0-9]*[A-Z])[A-Z0-9]{2,15}(?:-|/)USDT-PERP(?!-[A-Za-z0-9])|"
+    r"[A-Z0-9]{2,15}(?:-|/)(?:USDT|USDC|USD|BTC|ETH)(?![:][A-Za-z0-9]|[-/](?:PERP|SWAP|QUARTERLY|\d))|"
+    r"[A-Z]{2,15}(?:" + "|".join(_JOINED_CRYPTO_QUOTE_SUFFIXES) + r")(?![:][A-Za-z0-9]|[-/](?:PERP|SWAP|QUARTERLY|\d))|"
     r"\^[A-Z0-9&.\-]{1,20}|"
     r"[A-Z0-9]{2,15}=[FX]"
     r")(?![A-Za-z0-9_])",
@@ -169,10 +189,13 @@ _YAHOO_FX_RE = re.compile(r"^[A-Z]{6}=X$")
 
 
 def _pair_type(symbol: str) -> str | None:
-    if _BARE_FX_RE.match(symbol) or _YAHOO_FX_RE.match(symbol):
+    upper = symbol.strip().upper().replace("/", "-")
+    if _split_usdm_perp(upper) is not None:
+        return "crypto"
+    if _BARE_FX_RE.match(upper) or _YAHOO_FX_RE.match(upper):
         return "forex"
-    separator = "-" if "-" in symbol else "/"
-    base, separator, quote = symbol.partition(separator)
+    separator = "-" if "-" in upper else "/"
+    base, separator, quote = upper.partition(separator)
     if not separator:
         return None
     if quote in _CRYPTO_QUOTE_ASSETS or (quote == "USD" and base in _CRYPTO_USD_BASES):
@@ -188,6 +211,8 @@ def _infer_venue(symbol: str) -> str | None:
             return venue
     if upper.endswith("=F"):
         return "futures"
+    if _split_usdm_perp(upper) is not None:
+        return "crypto"
     pair = _pair_type(upper)
     return "crypto_or_fx" if pair == "crypto" else pair
 
@@ -204,6 +229,9 @@ def _infer_currency(symbol: str) -> str | None:
     for suffix, (_, currency) in _LISTING_MARKETS.items():
         if currency is not None and upper.endswith(suffix):
             return currency
+    perp = _split_usdm_perp(upper)
+    if perp is not None:
+        return perp[1]
     for separator in ("-", "/"):
         if separator in upper:
             quote = upper.rsplit(separator, 1)[-1]
@@ -218,11 +246,14 @@ def _infer_currency(symbol: str) -> str | None:
 
 def _infer_instrument_type(symbol: str, candidate_type: Any = None) -> str:
     """Normalize provider types into the identity contract."""
+    upper = _normalize_symbol(symbol)
     raw = str(candidate_type or "").strip().casefold()
     if raw == "cfd":
         return "cfd"
     if "fund" in raw or "etf" in raw or "trust" in raw:
         return "fund"
+    if "perp" in raw or "swap" in raw or _split_usdm_perp(upper) is not None:
+        return "perpetual"
     if "crypto" in raw:
         return "crypto"
     if "future" in raw:
@@ -233,7 +264,6 @@ def _infer_instrument_type(symbol: str, candidate_type: Any = None) -> str:
         return "forex"
     if "index" in raw:
         return "index"
-    upper = _normalize_symbol(symbol)
     if upper.endswith("=F"):
         return "future"
     if upper.endswith(".FX"):
