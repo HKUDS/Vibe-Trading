@@ -479,15 +479,12 @@ class ProjectWriteTool(_ProjectStoreAccess, FileBoundTool, BaseTool):
 
     name = "project_write"
     description = (
-        "Change research projects. save creates or revises a project, idea or note; with an id it "
-        "changes only the fields given (a note gets a new immutable revision; financial-facts/v1 notes "
-        "are validated). link ties runs under the run roots, a memory thesis or a goal to an entry. "
-        "attach/detach set this session's project. adapt derives a child strategy from a parent with "
-        "fresh, sufficient evidence. refresh_evidence rebuilds regime evidence from run paths. "
-        "enable/disable set an idea's lifecycle. scan runs the decay scan. Act on ids directly: every "
-        "action reads the current entry itself, so no get first. A new idea or note goes to project_id "
-        "or the attached project; with neither, project search (target projects) or create one. "
-        "Research only: nothing here trades."
+        "Manage research projects without trading. Use ids directly, no prior get needed. "
+        "save creates or patches supplied fields only. Notes append immutable revisions. "
+        "For new ideas or notes, specify project_id, attach a project, or find/create one first. "
+        "link associates runs, memory theses or goals. attach/detach set the session project. "
+        "adapt derives a strategy with fresh, sufficient evidence. refresh_evidence rebuilds regime evidence. "
+        "enable/disable change lifecycle. scan checks decay."
     )
     catalog_summary = (
         "Start projects; save hypotheses, strategies, factors, notes, financial facts; link runs; "
@@ -501,7 +498,7 @@ class ProjectWriteTool(_ProjectStoreAccess, FileBoundTool, BaseTool):
             "action": {"type": "string",
                        "enum": ["save", "link", "attach", "detach", "adapt", "refresh_evidence", "enable",
                                 "disable", "scan", "research"],
-                       "description": "research with idea id and config {schema, input} files financial-facts/v1 (+as_of), filing-section/v1, disclosure-comparison/v1, thesis-case/v1, thesis-review/v1, verify-report/v1, research-watch/v1 (preview), event-forecast/v1, event-outcome/v1, macro-vintages/v1, data-coverage/v1, factor-increment/v1, forward-pair/v1, desk-comparison/v1, thesis-strategy/v1 (backtest a valuation) or strategy-feedback/v1 (review a test). See research-projects."},
+                       "description": "research uses an idea id. See the research-projects skill for schemas and inputs."},
             "target": {"type": "string", "enum": ["project", "idea", "note"], "description": "What save writes"},
             "id": {"type": "string", "description": "Existing prj_, idea_ or note_ id; omit to create"},
             "project_id": {"type": "string",
@@ -539,7 +536,7 @@ class ProjectWriteTool(_ProjectStoreAccess, FileBoundTool, BaseTool):
                      "description": ("link: [{run_id, report_sha256?}, {study_id, report_sha256?}, {paper_account_id, binding_id + version optional together}] or [{run_dir, metrics?, notes?}], read run_card.json when "
                                      "omitted; refresh_evidence: [{strategy_id, run_dir}]")},
             "thesis_symbol": {"type": "string", "description": "Memory thesis symbol to link"},
-            "config": {"type": "object", "description": "research: {schema, input}. adapt: backtest config with source, codes, dates"},
+            "config": {"type": "object", "description": "research: {schema, input}, plus as_of for financial-facts/v1. adapt: backtest source, codes, dates"},
             "position_sizing": {"type": "string", "description": "adapt: new position sizing"},
             "manifest_path": {"type": "string", "description": "Evidence manifest; give this or runs"},
             "evidence_scope": {"type": "string", "enum": ["strategies", "all"],
