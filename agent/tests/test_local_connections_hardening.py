@@ -20,8 +20,8 @@ from src.trading.connections import (
     readonly_profile_catalog,
 )
 from src.trading.credentials import CredentialStore
-from src.trading.local_plugins import discover_plugins
-from src.trading.plugin_scaffold import scaffold_connector
+from src.trading.local_plugins import discover_plugins, load_adapter, parse_manifest
+from src.trading.plugin_scaffold import install_connector, scaffold_connector, validate_connector
 from src.trading.profiles import profile_by_id
 from src.trading.types import TradingProfile
 
@@ -358,3 +358,112 @@ def test_legacy_sdk_vault_lookup_failure_cannot_switch_accounts(tmp_path, monkey
     store.credentials = CredentialStore()
     monkeypatch.setitem(sys.modules, "keyring", None)
     assert service._sdk_config(profile, module, {"connection_id": connection.id}) == "different-account"
+
+
+# ---------------------------------------------------------------------------
+# Links out of a connector directory
+# ---------------------------------------------------------------------------
+
+
+def _symlink_or_skip(link: Path, target: Path) -> None:
+    """Create a symlink, or skip where the host refuses to (Windows without Developer Mode)."""
+    try:
+        link.symlink_to(target, target_is_directory=target.is_dir())
+    except (NotImplementedError, OSError) as exc:
+        pytest.skip(f"symlinks unavailable on this platform: {exc}")
+
+
+def _link_directory(link: Path, target: Path) -> None:
+    """Link a directory with a junction on Windows (no privilege needed), else a symlink."""
+    if sys.platform != "win32":
+        link.symlink_to(target, target_is_directory=True)
+        return
+    if not hasattr(Path, "is_junction"):
+        pytest.skip("junction detection needs Python 3.12+")
+    import _winapi
+
+    _winapi.CreateJunction(str(target), str(link))
+
+
+def _pretend_symlink(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """Report files called ``name`` as symlinks, so hosts without symlinks run the check."""
+    real_is_symlink = Path.is_symlink
+    monkeypatch.setattr(Path, "is_symlink", lambda self: self.name == name or real_is_symlink(self))
+
+
+@pytest.fixture()
+def plugin_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Point connector installs at a temporary runtime root."""
+    monkeypatch.setattr(local_plugins, "get_runtime_root", lambda: tmp_path / "runtime")
+    return tmp_path / "runtime" / "connectors"
+
+
+@pytest.fixture()
+def outside(tmp_path: Path) -> Path:
+    """Return a directory outside the connector, holding a private file."""
+    directory = tmp_path / "outside"
+    directory.mkdir()
+    (directory / "private.py").write_text("SECRET = 1\n", encoding="utf-8")
+    return directory
+
+
+@pytest.mark.parametrize("parent", [".", "package"])
+def test_install_rejects_a_linked_directory(tmp_path, plugin_root, outside, parent) -> None:
+    source = scaffold_connector("linked-broker", tmp_path)
+    (source / parent).mkdir(exist_ok=True)
+    _link_directory(source / parent / "vendor", outside)
+
+    with pytest.raises(ValueError, match="must not contain symlinks: .*vendor"):
+        validate_connector(source)
+    with pytest.raises(ValueError, match="must not contain symlinks: .*vendor"):
+        install_connector(source)
+    assert not plugin_root.exists()
+
+
+def test_install_rejects_a_symlinked_file(tmp_path, plugin_root, outside) -> None:
+    source = scaffold_connector("linked-broker", tmp_path)
+    _symlink_or_skip(source / "helper.py", outside / "private.py")
+
+    with pytest.raises(ValueError, match="must not contain symlinks: helper.py"):
+        install_connector(source)
+    assert not plugin_root.exists()
+
+
+def test_install_accepts_a_link_to_the_connector_directory(tmp_path, plugin_root) -> None:
+    source = scaffold_connector("clean-broker", tmp_path / "source")
+    _link_directory(tmp_path / "alias", source)
+
+    installed = install_connector(tmp_path / "alias")
+
+    assert installed == plugin_root / "clean-broker"
+    assert (installed / "adapter.py").is_file()
+
+
+@pytest.mark.parametrize(("name", "kind"), [("connector.json", "manifest"), ("adapter.py", "entrypoint")])
+def test_manifest_rejects_symlinked_connector_files(tmp_path, name, kind) -> None:
+    source = scaffold_connector("linked-broker", tmp_path / "connectors")
+    original = (source / name).rename(tmp_path / name)
+    _symlink_or_skip(source / name, original)
+
+    with pytest.raises(ValueError, match=f"connector {kind} must not be a symlink"):
+        parse_manifest(source / "connector.json")
+
+
+@pytest.mark.parametrize(("name", "kind"), [("connector.json", "manifest"), ("adapter.py", "entrypoint")])
+def test_discovery_reports_connector_files_seen_as_symlinks(tmp_path, monkeypatch, name, kind) -> None:
+    scaffold_connector("linked-broker", tmp_path)
+    _pretend_symlink(monkeypatch, name)
+
+    plugins, errors = discover_plugins(tmp_path)
+
+    assert plugins == []
+    assert f"connector {kind} must not be a symlink" in errors[0]["error"]
+
+
+def test_load_adapter_rejects_an_entrypoint_linked_after_discovery(tmp_path, monkeypatch) -> None:
+    scaffold_connector("swapped-broker", tmp_path)
+    [plugin], _ = discover_plugins(tmp_path)
+    _pretend_symlink(monkeypatch, "adapter.py")
+
+    with pytest.raises(RuntimeError, match="connector entrypoint must not be a symlink"):
+        load_adapter(plugin)
