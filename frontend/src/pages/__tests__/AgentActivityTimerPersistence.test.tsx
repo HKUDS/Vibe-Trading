@@ -450,4 +450,40 @@ describe("Agent completion trusts the backend's attempt start", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("ends a live turn when the backend pauses to ask the user", async () => {
+    const router = createMemoryRouter(
+      [{ path: "/", element: <Agent /> }],
+      { initialEntries: ["/?session=session-ask"] },
+    );
+    render(<RouterProvider router={router} />);
+    await waitFor(() => expect(sseMock.connect).toHaveBeenCalled());
+
+    act(() => {
+      latestHandlers()["run.started"]({ turn_id: "attempt-ask", started_at: Math.floor(Date.now() / 1000) });
+    });
+    expect(useAgentStore.getState().status).toBe("streaming");
+
+    const waitingUser = latestHandlers()["run.waiting_user"];
+    expect(waitingUser).toBeTypeOf("function");
+
+    await act(async () => {
+      latestHandlers()["item.completed"]({
+        turn_id: "attempt-ask", kind: "item.completed", seq: 1,
+        item: { seq: 1, ts: 1_000, turn_id: "attempt-ask", type: "question", question_id: "q1", prompt: "Overwrite report.md?", options: ["Yes", "No"], allow_free_text: false },
+      });
+      latestHandlers()["item.completed"]({
+        turn_id: "attempt-ask", kind: "item.completed", seq: 2,
+        item: { seq: 2, ts: 1_100, turn_id: "attempt-ask", type: "turn_end", status: "waiting_user", summary: "Overwrite report.md?", elapsed_ms: 100 },
+      });
+      waitingUser({ turn_id: "attempt-ask", status: "waiting_user", summary: "Overwrite report.md?", started_at: 1, ended_at: 1.1 });
+    });
+
+    expect(useAgentStore.getState().status).toBe("idle");
+    expect(useAgentStore.getState().activity).toBeNull();
+    expect(useAgentStore.getState().turnMeta["attempt-ask"]?.error).toBeUndefined();
+    expect(useAgentStore.getState().turnMeta["attempt-ask"]?.timedOut).toBeUndefined();
+    const question = useAgentStore.getState().messages.find((message) => message.type === "question");
+    expect(question?.question?.prompt).toBe("Overwrite report.md?");
+  });
+
 });
