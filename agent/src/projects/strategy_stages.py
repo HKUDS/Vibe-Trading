@@ -177,6 +177,7 @@ def _shadow(record):
         trace=path["days"],
         account=record["account_id"],
         binding=receipt["binding_id"],
+        paper_version=receipt["version"],
         attached=path.get("attached"),
         currency=path.get("currency"),
         reason=reason,

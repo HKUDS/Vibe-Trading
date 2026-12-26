@@ -1,3 +1,4 @@
+import { displayDate } from "./researchInputs";
 import { ResearchBook } from "./ResearchBook";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router";
@@ -197,11 +198,11 @@ export function IdeaPanel({ ideaId, onClose, onChanged }: { ideaId: string; onCl
           {detail.bench_history && detail.bench_history.length > 0 && (
             <Section title={t("projects.benchHistory")}>
               <Table
-                head={[t("projects.col_date"), t("projects.col_type"), t("projects.col_category"), t("projects.col_sharpe"), t("projects.col_return"), t("projects.col_drawdown"), t("projects.col_ic"), t("projects.col_ir")]}
+                head={[t("projects.col_date"), t("projects.col_type"), t("projects.col_category"), t("projects.col_sharpe"), t("compare.annualizedReturn"), t("projects.col_drawdown"), t("projects.col_ic"), t("projects.col_ir")]}
                 rows={detail.bench_history.map((bench) => [
-                  <>{text(bench.created_at)}{bench.launch_matches === false &&
+                  <>{displayDate(bench.created_at)}{bench.launch_matches === false &&
                     <span className="block text-warning">{t("projects.launchChanged")}</span>}</>,
-                  text(bench.bench_type), text(bench.category), decimal(bench.sharpe),
+                  bench.bench_type === "manual" ? t("alphaRun.manual") : text(bench.bench_type), text(bench.category), decimal(bench.sharpe),
                   percent(bench.annual_return), percent(bench.max_drawdown), decimal(bench.ic_mean), decimal(bench.ir),
                 ])}
               />

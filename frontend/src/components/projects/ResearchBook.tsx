@@ -1,3 +1,4 @@
+import { ThesisStrategy, type Trial } from "./ThesisStrategy";
 import { RotateCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
@@ -287,6 +288,21 @@ export function ResearchBook({
       ref={top}
       className="scroll-mt-10 min-w-0 space-y-4 rounded-xl border border-stone-300/70 bg-[#fffcf5] p-3 text-xs leading-relaxed shadow-sm dark:border-border dark:bg-card [overflow-wrap:anywhere]"
     >
+      {data && !editing && idea.kind === "hypothesis" && (
+        <ThesisStrategy
+          key={query.get("trial") ?? ""}
+          initial={query.get("trial") ?? ""}
+          idea={idea}
+          history={own}
+          trials={(data.trials ?? []) as unknown as Trial[]}
+          refresh={() => { refresh((v) => v + 1); changed?.(); }}
+        />
+      )}
+      {idea.kind === "strategy" && idea.derived_from?.startsWith("idea_") && (
+        <Link className="block text-sm underline" to={`/projects/${idea.project_id}?idea=${idea.derived_from}&trial=${idea.idea_id}`}>
+          {t("thesisTrade.review")}
+        </Link>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-1">
         <h3 className="flex items-center gap-2 text-sm font-semibold">
           {editing

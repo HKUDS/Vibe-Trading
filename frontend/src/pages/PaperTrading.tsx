@@ -130,6 +130,8 @@ export function PaperTrading() {
   const [accounts, setAccounts] = useState<PaperSummary[]>([]);
   const [hidden, showHidden] = useState(false);
   const linked = query.get("account") ?? "";
+  const thesis = query.get("thesis");
+  const trial = query.get("trial");
   const [requested, select] = useState(linked);
   const [listed, markListed] = useState(false);
   const selected = accounts.some(row => row.id === requested && (hidden || !row.hidden)) ? requested : "";
@@ -231,7 +233,7 @@ export function PaperTrading() {
             {t("paper.description")}
           </p>
         </div>
-        {pin === null && <div className="flex flex-wrap items-center gap-3">
+        {pin === null && !pinned && <div className="flex flex-wrap items-center gap-3">
         {!setup && !snapshot && <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={automatic} onChange={e=>setAutomatic(e.target.checked)}/>{t("paper.daily")}</label>}
         {!setup && <Link className={primary} to="/" state={{ paperDraft: snapshot || automatic ? draft : draft + " " + t("paper.manualDraft") }}>
           {run
@@ -327,6 +329,11 @@ export function PaperTrading() {
           </p>}
           {!changed && account && account.id === selected && (
             <fieldset key={account.id} className="min-w-0 space-y-6">
+              {pinned && project && thesis && trial && (
+                <Link className="inline-block text-sm underline" to={`/projects/${encodeURIComponent(project)}?${new URLSearchParams({ idea: thesis, trial })}`}>
+                  {t("thesisTrade.review")}
+                </Link>
+              )}
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <details className="text-xs text-muted-foreground">
                   <summary className="cursor-pointer">{account.label} · {account.base_currency}</summary>

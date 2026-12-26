@@ -1206,6 +1206,7 @@ class ProjectStore:
         review_links: list[ReviewLink] | None = None,
         prior_filing: str | None = None,
         _watch_proof: object = None,
+        _strategy_proof: object = None,
     ) -> tuple[NoteRevision, bool]:
         """Create a note or append a revision; an identical save is idempotent.
 
@@ -1318,7 +1319,8 @@ class ProjectStore:
             if any(not isinstance(item, dict) for item in evidence):
                 raise ValueError("evidence must contain JSON objects")
             from .research_schemas import SCHEMAS
-            if latest and latest.schema in (*SCHEMAS,"research-watch/v1","watch-day/v1"):
+            from .thesis_strategy import RECHECK, TEST, _PROOF
+            if latest and latest.schema in (*SCHEMAS,TEST,RECHECK,"research-watch/v1","watch-day/v1"):
                 raise ValueError("immutable observation")
             submitted_content = content
             research_schemas = ("thesis-case/v1", "thesis-review/v1")
@@ -1365,6 +1367,14 @@ class ProjectStore:
                         review = self.get_revision(review_id) if review_id else None
                         if not latest or not review or json.loads(review.content)["input"]["case_ref"] != latest.revision_id:
                             raise ValueError("review the current case before revising")
+            elif schema in (TEST, RECHECK):
+                if _strategy_proof is not _PROOF or latest or not idea_id:
+                    raise ValueError("use project research to verify strategy evidence")
+                parent = self.get_idea(idea_id)
+                if not parent or parent.kind != "hypothesis" or parent.project_id != project_id:
+                    raise ValueError("select a hypothesis in this project")
+                # The result contains only server-produced hashes and metrics.
+                submitted_content = canonical_json(json.loads(content)["input"])
             elif schema in SCHEMAS:
                 from .observations import validate
 

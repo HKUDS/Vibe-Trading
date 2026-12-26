@@ -150,7 +150,7 @@ class ProjectTool(_ProjectStoreAccess, BaseTool):
         "type": "object",
         "properties": {
             "action": {"type": "string", "enum": ["search", "get", "compare", "export", "decay_check", "research"],
-                       "description": "research with idea id reads DCF, operating reviews or staged performance"},
+                       "description": "research with idea id reads DCF, operating reviews, valuation trials, feedback or staged performance"},
             "target": {"type": "string", "enum": ["projects", "ideas", "notes"],
                        "description": "What search looks for (default ideas)"},
             "id": {"type": "string", "description": "prj_, idea_ or note_ id. To get or export a filed review or investigation note, use its exact project_revision without a range."},
@@ -501,7 +501,7 @@ class ProjectWriteTool(_ProjectStoreAccess, FileBoundTool, BaseTool):
             "action": {"type": "string",
                        "enum": ["save", "link", "attach", "detach", "adapt", "refresh_evidence", "enable",
                                 "disable", "scan", "research"],
-                       "description": "research with idea id and config {schema, input} files financial-facts/v1 (+as_of), filing-section/v1, disclosure-comparison/v1, thesis-case/v1, thesis-review/v1, verify-report/v1, research-watch/v1 (preview), event-forecast/v1, event-outcome/v1, macro-vintages/v1, data-coverage/v1, factor-increment/v1, forward-pair/v1 or desk-comparison/v1. See research-projects."},
+                       "description": "research with idea id and config {schema, input} files financial-facts/v1 (+as_of), filing-section/v1, disclosure-comparison/v1, thesis-case/v1, thesis-review/v1, verify-report/v1, research-watch/v1 (preview), event-forecast/v1, event-outcome/v1, macro-vintages/v1, data-coverage/v1, factor-increment/v1, forward-pair/v1, desk-comparison/v1, thesis-strategy/v1 (backtest a valuation) or strategy-feedback/v1 (review a test). See research-projects."},
             "target": {"type": "string", "enum": ["project", "idea", "note"], "description": "What save writes"},
             "id": {"type": "string", "description": "Existing prj_, idea_ or note_ id; omit to create"},
             "project_id": {"type": "string",
@@ -622,6 +622,9 @@ class ProjectWriteTool(_ProjectStoreAccess, FileBoundTool, BaseTool):
             raise ValueError("research requires idea id and config")
         self._check_target(idea.project_id)
         try:
+            from src.projects.thesis_strategy import TEST, RECHECK, execute
+            if config.get("schema") in (TEST, RECHECK):
+                return _ok(**execute(self.store, idea, config["schema"], config.get("input"), self.source, self.roots))
             return _ok(**write(self.store, idea, config, self.source))
         except (TypeError, AttributeError, OverflowError, IndexError) as exc:
             raise ValueError("invalid research input; check field types and dates") from exc

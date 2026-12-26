@@ -371,10 +371,22 @@ def research(store, idea):
     from src.memory.store import MemoryStore
     from src.memory.theses import get_thesis
 
+    from .thesis_strategy import TEST, RECHECK, check_result
+    trials = []
     documents = []
     prices = {}
     for note in store.list_notes(idea.project_id):
         for rev in store.revisions(note.note_id):
+            if rev.schema in (TEST, RECHECK) and rev.idea_id == idea.idea_id:
+                record = json.loads(rev.content)
+                item = dict(schema=rev.schema, revision=rev.revision_id, created_at=rev.created_at, **record)
+                if rev.schema == TEST:
+                    try:
+                        item["check"] = check_result(store, idea, record)
+                    except (KeyError, ValueError, OSError):
+                        item["check"] = {"error": "invalid_evidence"}
+                trials.append(item)
+                continue
             if rev.schema == "factor-bars/v1":
                 continue
             if rev.schema not in (*SCHEMAS, CASE, REVIEW, FACTS, "research-watch/v1", "watch-day/v1") or (
@@ -423,6 +435,7 @@ def research(store, idea):
                 )
     return dict(
         **extra,
+        trials=sorted(trials, key=lambda r: r["created_at"], reverse=True),
         calibration=calibration(documents),
         documents=sorted(documents, key=lambda r: r["created_at"], reverse=True),
         prices=prices,

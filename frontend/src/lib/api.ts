@@ -866,6 +866,8 @@ export interface NoteExport {
 }
 
 export interface CreateIdeaRequest {
+  instruments?: string[];
+  invalidation?: string;
   kind: IdeaKind;
   title: string;
   thesis?: string;

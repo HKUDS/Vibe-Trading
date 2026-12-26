@@ -365,18 +365,24 @@ function ProjectDetailView({ projectId }: { projectId: string }) {
                   )}
                   {detail.notes.length === 0 && <p className="text-sm text-muted-foreground">{t("projects.noNotes")}</p>}
                   <ul className="space-y-2">
-                    {detail.notes.filter(n=>!n.subject.startsWith("factor-bars/v1 · ")).map((note) => (
+                    {detail.notes.filter(n=>!n.subject.startsWith("factor-bars/v1 · ")).map((note) => {
+                      const [schema, ticker] = note.subject.split(" · ");
+                      const trial = schema === "thesis-strategy/v1" || schema === "strategy-feedback/v1";
+                      const title = schema === "thesis-strategy/v1" ? t("thesisTrade.title") : t("thesisTrade.review");
+                      return (
                       <li key={note.note_id}>
-                        <button type="button" aria-current={selectedSeries === note.note_id ? "true" : undefined} onClick={() => select("note", note.note_id)}
+                        <button type="button" aria-current={selectedSeries === note.note_id ? "true" : undefined} onClick={() => trial && note.idea_id
+                          ? setSearchParams({ idea: note.idea_id, trial: note.note_id + "_r" + note.revision })
+                          : select("note", note.note_id)}
                           className={`w-full rounded-lg border p-3 text-start transition hover:bg-muted/50 ${selectedSeries === note.note_id ? "border-primary/50 bg-primary/5" : ""}`}>
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="font-medium">{note.model ? readableModel(note.model) : shortTitle(note.subject) ? t("casebook."+shortTitle(note.subject),{defaultValue:note.subject}) : note.subject}</span>
+                            <span className="font-medium">{trial ? title + " · " + ticker : note.model ? readableModel(note.model) : shortTitle(note.subject) ? t("casebook."+shortTitle(note.subject),{defaultValue:note.subject}) : note.subject}</span>
                             <span className="text-xs text-muted-foreground">{note.revision>1 ? t("casebook.revision")+" "+note.revision : ""}</span>
                           </div>
                           <p className="mt-1 text-xs text-muted-foreground">{t("projects.dataAsOf")}: {displayDate(note.data_as_of)}</p>
                         </button>
                       </li>
-                    ))}
+                    )})}
                   </ul>
                 </section>
 
@@ -417,6 +423,8 @@ function IdeaForm({ projectId, onDone }: { projectId: string; onDone: (createdId
   const [thesis, setThesis] = useState("");
   const [universe, setUniverse] = useState("");
   const [stage, setStage] = useState("exploring");
+  const [ticker, setTicker] = useState("");
+  const [risk, setRisk] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -427,6 +435,8 @@ function IdeaForm({ projectId, onDone }: { projectId: string; onDone: (createdId
     try {
       const result = await api.createProjectIdea(projectId, {
         kind, title: title.trim(), stage,
+        ...(kind === "hypothesis" && ticker.trim() ? { instruments: ticker.toUpperCase().trim().split(/[,，\s]+/).filter(Boolean) } : {}),
+        ...(kind === "hypothesis" && risk.trim() ? { invalidation: risk.trim() } : {}),
         ...(thesis.trim() ? { thesis: thesis.trim() } : {}),
         ...(universe.trim() ? { universe: universe.trim() } : {}),
       });
@@ -457,6 +467,16 @@ function IdeaForm({ projectId, onDone }: { projectId: string; onDone: (createdId
       <label className="block text-sm">{t("projects.thesis")}
         <textarea rows={3} className={field} value={thesis} onChange={(event) => setThesis(event.target.value)} />
       </label>
+      {kind === "hypothesis" && (
+        <>
+          <label className="block text-sm">{t("thesisTrade.symbol")}
+            <input className={field} placeholder="AAPL.US" value={ticker} onChange={event => setTicker(event.target.value)} />
+          </label>
+          <label className="block text-sm">{t("thesisTrade.risk")}
+            <textarea className={field} rows={2} value={risk} onChange={event => setRisk(event.target.value)} />
+          </label>
+        </>
+      )}
       <label className="block text-sm">{t("projects.universe")}
         <input className={field} value={universe} onChange={(event) => setUniverse(event.target.value)} />
       </label>
