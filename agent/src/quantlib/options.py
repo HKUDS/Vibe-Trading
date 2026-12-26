@@ -650,6 +650,20 @@ def barrier_option_price(
 
 
 
+def _rebate_greeks(T: float, r: float, rebate: float) -> dict[str, float]:
+    """Analytical Greeks for a fixed expiry cash rebate ``rebate * exp(-r * T)``."""
+    if T <= 0.0:
+        return {"delta": 0.0, "gamma": 0.0, "theta": 0.0, "vega": 0.0, "rho": 0.0}
+    rebate_pv = rebate * float(np.exp(-r * T))
+    return {
+        "delta": 0.0,
+        "gamma": 0.0,
+        "theta": float(r * rebate_pv / 365.0),
+        "vega": 0.0,
+        "rho": float(-T * rebate_pv / 100.0),
+    }
+
+
 def barrier_greeks(
     S: float,
     K: float,
@@ -662,7 +676,7 @@ def barrier_greeks(
     q: float = 0.0,
     rebate: float = 0.0,
 ) -> dict[str, float]:
-    """Compute sensitivity Greeks for single-barrier options via central finite differences.
+    """Compute sensitivity Greeks for single-barrier options via finite differences.
 
     Matches the conventions of :func:`bs_greeks`:
       * delta: per 1.0 of spot
@@ -671,6 +685,11 @@ def barrier_greeks(
       * vega: per 1 percentage point of volatility (0.01)
       * rho: per 1 percentage point of interest rate (0.01)
 
+    Already-breached, expired, and non-positive-volatility states delegate to
+    their analytical vanilla or discounted-rebate Greeks. For live options near
+    the barrier, the spot stencil stays strictly on the un-breached side so it
+    never straddles the barrier kink.
+
     Args:
         S, K, H, T, r, sigma, barrier_type, option_type, q, rebate: Standard barrier inputs.
 
@@ -678,32 +697,57 @@ def barrier_greeks(
         dict with keys: ``delta``, ``gamma``, ``theta``, ``vega``, ``rho``.
     """
     p = barrier_option_price(S, K, H, T, r, sigma, barrier_type, option_type, q, rebate)
+    b_type = normalise_barrier_type(barrier_type)
+    opt_type = normalise_option_type(option_type)
+    is_down = "down" in b_type
+    is_out = "out" in b_type
 
-    dS = max(1e-4, 1e-4 * S)
-    p_up = barrier_option_price(S + dS, K, H, T, r, sigma, barrier_type, option_type, q, rebate)
-    p_down = barrier_option_price(S - dS, K, H, T, r, sigma, barrier_type, option_type, q, rebate)
+    if T <= 0.0 or sigma <= 0.0:
+        if T > 0.0 and sigma <= 0.0:
+            F = S * float(np.exp((r - q) * T))
+            breached = (min(S, F) <= H) if is_down else (max(S, F) >= H)
+        else:
+            breached = (S <= H) if is_down else (S >= H)
+        if is_out:
+            return _rebate_greeks(T, r, rebate) if breached else bs_greeks(S, K, T, r, sigma, opt_type, q)
+        return bs_greeks(S, K, T, r, sigma, opt_type, q) if breached else _rebate_greeks(T, r, rebate)
 
-    delta = float((p_up - p_down) / (2.0 * dS))
-    gamma = float((p_up - 2.0 * p + p_down) / (dS**2))
+    if (is_down and S <= H) or ((not is_down) and S >= H):
+        if is_out:
+            return _rebate_greeks(T, r, rebate)
+        return bs_greeks(S, K, T, r, sigma, opt_type, q)
 
-    # Theta (per calendar day): time decay moves forward, so T - dt
-    dt = 1.0 / 365.0
-    if T > dt:
-        p_dt = barrier_option_price(S, K, H, T - dt, r, sigma, barrier_type, option_type, q, rebate)
-        theta = float(p_dt - p)
+    dS = 1e-4 * S
+    if abs(S - H) > dS:
+        p_up = barrier_option_price(S + dS, K, H, T, r, sigma, b_type, opt_type, q, rebate)
+        p_down = barrier_option_price(S - dS, K, H, T, r, sigma, b_type, opt_type, q, rebate)
+        delta = float((p_up - p_down) / (2.0 * dS))
+        gamma = float((p_up - 2.0 * p + p_down) / (dS**2))
     else:
-        theta = 0.0
+        # Step strictly into the live side so the stencil never crosses H.
+        step = dS if is_down else -dS
+        p1 = barrier_option_price(S + step, K, H, T, r, sigma, b_type, opt_type, q, rebate)
+        p2 = barrier_option_price(S + 2.0 * step, K, H, T, r, sigma, b_type, opt_type, q, rebate)
+        p3 = barrier_option_price(S + 3.0 * step, K, H, T, r, sigma, b_type, opt_type, q, rebate)
+        delta = float((-3.0 * p + 4.0 * p1 - p2) / (2.0 * step))
+        gamma = float((2.0 * p - 5.0 * p1 + 4.0 * p2 - p3) / (dS**2))
 
-    # Vega (per 1 percentage point = 0.01)
-    dvol = 1e-4
-    p_vol_up = barrier_option_price(S, K, H, T, r, sigma + dvol, barrier_type, option_type, q, rebate)
-    p_vol_down = barrier_option_price(S, K, H, T, r, max(1e-6, sigma - dvol), barrier_type, option_type, q, rebate)
+    # Theta (per calendar day): -dV/dT / 365 with a symmetric step strictly inside (0, T).
+    dt = min(1e-4, 1e-4 * T)
+    p_t_minus = barrier_option_price(S, K, H, T - dt, r, sigma, b_type, opt_type, q, rebate)
+    p_t_plus = barrier_option_price(S, K, H, T + dt, r, sigma, b_type, opt_type, q, rebate)
+    theta = float((p_t_minus - p_t_plus) / (2.0 * dt) / 365.0)
+
+    # Vega (per 1 percentage point = 0.01): keep symmetric step inside sigma > 0.
+    dvol = min(1e-4, 0.5 * sigma)
+    p_vol_up = barrier_option_price(S, K, H, T, r, sigma + dvol, b_type, opt_type, q, rebate)
+    p_vol_down = barrier_option_price(S, K, H, T, r, sigma - dvol, b_type, opt_type, q, rebate)
     vega = float((p_vol_up - p_vol_down) / (2.0 * dvol) * 0.01)
 
     # Rho (per 1 percentage point = 0.01)
     dr = 1e-4
-    p_r_up = barrier_option_price(S, K, H, T, r + dr, sigma, barrier_type, option_type, q, rebate)
-    p_r_down = barrier_option_price(S, K, H, T, r - dr, sigma, barrier_type, option_type, q, rebate)
+    p_r_up = barrier_option_price(S, K, H, T, r + dr, sigma, b_type, opt_type, q, rebate)
+    p_r_down = barrier_option_price(S, K, H, T, r - dr, sigma, b_type, opt_type, q, rebate)
     rho = float((p_r_up - p_r_down) / (2.0 * dr) * 0.01)
 
     return {

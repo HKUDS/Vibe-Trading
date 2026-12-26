@@ -612,3 +612,113 @@ class TestBarrierOptions:
             assert knocked_out + knocked_in == pytest.approx(
                 vanilla + rebate_pv, rel=1e-8, abs=1e-8
             )
+
+    @pytest.mark.parametrize(
+        ("S", "H", "direction"),
+        [
+            (90.0, 90.0, "down"),
+            (89.995, 90.0, "down"),
+            (110.0, 110.0, "up"),
+            (110.005, 110.0, "up"),
+        ],
+    )
+    def test_barrier_greeks_already_breached_returns_settled_state(
+        self, S: float, H: float, direction: str
+    ) -> None:
+        K, T, r, sigma, q, rebate = 100.0, 0.5, 0.05, 0.25, 0.02, 5.0
+        rebate_pv = rebate * float(np.exp(-r * T))
+
+        knocked_out = barrier_greeks(
+            S, K, H, T, r, sigma, f"{direction}-and-out", "call", q=q, rebate=rebate
+        )
+        assert knocked_out["delta"] == 0.0
+        assert knocked_out["gamma"] == 0.0
+        assert knocked_out["vega"] == 0.0
+        assert knocked_out["theta"] == pytest.approx(r * rebate_pv / 365.0, rel=1e-12)
+        assert knocked_out["rho"] == pytest.approx(-T * rebate_pv / 100.0, rel=1e-12)
+
+        knocked_in = barrier_greeks(
+            S, K, H, T, r, sigma, f"{direction}-and-in", "call", q=q, rebate=rebate
+        )
+        vanilla = bs_greeks(S, K, T, r, sigma, "call", q=q)
+        for key in ("delta", "gamma", "theta", "vega", "rho"):
+            assert knocked_in[key] == pytest.approx(vanilla[key], rel=1e-12)
+
+    @pytest.mark.parametrize(
+        ("S", "H", "direction"),
+        [
+            (90.005, 90.0, "down"),
+            (109.995, 110.0, "up"),
+        ],
+    )
+    def test_barrier_greeks_near_barrier_stays_on_live_side(
+        self, S: float, H: float, direction: str
+    ) -> None:
+        K, T, r, sigma, q, rebate = 100.0, 0.5, 0.05, 0.25, 0.02, 5.0
+        out_type = f"{direction}-and-out"
+        in_type = f"{direction}-and-in"
+
+        g_out = barrier_greeks(S, K, H, T, r, sigma, out_type, "call", q=q, rebate=rebate)
+        g_in = barrier_greeks(S, K, H, T, r, sigma, in_type, "call", q=q, rebate=rebate)
+        vanilla = bs_greeks(S, K, T, r, sigma, "call", q=q)
+
+        # Reference interior central difference that never crosses H.
+        h = 1e-4
+        p0 = barrier_option_price(S, K, H, T, r, sigma, out_type, "call", q=q, rebate=rebate)
+        p_up = barrier_option_price(S + h, K, H, T, r, sigma, out_type, "call", q=q, rebate=rebate)
+        p_dn = barrier_option_price(S - h, K, H, T, r, sigma, out_type, "call", q=q, rebate=rebate)
+        ref_delta = (p_up - p_dn) / (2.0 * h)
+        ref_gamma = (p_up - 2.0 * p0 + p_dn) / (h**2)
+
+        assert g_out["delta"] == pytest.approx(ref_delta, rel=1e-4, abs=1e-5)
+        assert g_out["gamma"] == pytest.approx(ref_gamma, rel=1e-3, abs=1e-4)
+
+        rebate_pv = rebate * float(np.exp(-r * T))
+        assert g_out["delta"] + g_in["delta"] == pytest.approx(vanilla["delta"], rel=1e-5, abs=1e-6)
+        assert g_out["gamma"] + g_in["gamma"] == pytest.approx(vanilla["gamma"], rel=1e-3, abs=1e-4)
+        assert g_out["theta"] + g_in["theta"] == pytest.approx(
+            vanilla["theta"] + r * rebate_pv / 365.0, rel=1e-4, abs=1e-6
+        )
+        assert g_out["vega"] + g_in["vega"] == pytest.approx(vanilla["vega"], rel=1e-5, abs=1e-6)
+        assert g_out["rho"] + g_in["rho"] == pytest.approx(
+            vanilla["rho"] - T * rebate_pv / 100.0, rel=1e-5, abs=1e-6
+        )
+
+    def test_barrier_greeks_small_spot_does_not_step_non_positive(self) -> None:
+        S, K, H, T, r, sigma = 5e-5, 5e-5, 4e-5, 0.5, 0.05, 0.25
+        g_out = barrier_greeks(S, K, H, T, r, sigma, "down-and-out", "call")
+        g_in = barrier_greeks(S, K, H, T, r, sigma, "down-and-in", "call")
+        vanilla = bs_greeks(S, K, T, r, sigma, "call")
+
+        assert all(np.isfinite(val) for val in g_out.values())
+        assert g_out["delta"] + g_in["delta"] == pytest.approx(vanilla["delta"], rel=1e-5, abs=1e-6)
+        assert g_out["gamma"] + g_in["gamma"] == pytest.approx(vanilla["gamma"], rel=1e-4, abs=1e-4)
+
+    def test_barrier_greeks_final_day_and_small_sigma_match_bs_limit(self) -> None:
+        # Final calendar day (0 < T < 1/365), barrier far away -> theta matches BS.
+        g_short = barrier_greeks(100.0, 100.0, 80.0, 0.5 / 365.0, 0.05, 0.25, "down-and-out", "call")
+        v_short = bs_greeks(100.0, 100.0, 0.5 / 365.0, 0.05, 0.25, "call")
+        assert g_short["theta"] == pytest.approx(v_short["theta"], rel=1e-5)
+
+        # Forward-ATM small sigma (sigma < 1e-4), barrier far away -> vega matches BS.
+        K_fwd = 100.0 * float(np.exp(0.05 * 0.5))
+        g_vol = barrier_greeks(100.0, K_fwd, 80.0, 0.5, 0.05, 5e-5, "down-and-out", "call")
+        v_vol = bs_greeks(100.0, K_fwd, 0.5, 0.05, 5e-5, "call")
+        assert g_vol["vega"] == pytest.approx(v_vol["vega"], rel=1e-5)
+
+    def test_barrier_greeks_expired_and_zero_vol_match_pricing_branches(self) -> None:
+        # At expiry, un-breached down-and-out settles as vanilla; down-and-in pays rebate only.
+        assert barrier_greeks(105.0, 100.0, 90.0, 0.0, 0.05, 0.20, "down-and-out", "call") == bs_greeks(
+            105.0, 100.0, 0.0, 0.05, 0.20, "call"
+        )
+        assert barrier_greeks(105.0, 100.0, 90.0, 0.0, 0.05, 0.20, "down-and-in", "call", rebate=5.0) == {
+            "delta": 0.0,
+            "gamma": 0.0,
+            "theta": 0.0,
+            "vega": 0.0,
+            "rho": 0.0,
+        }
+        # Zero vol with deterministic forward staying above down barrier -> vanilla zero-vol Greeks.
+        assert barrier_greeks(100.0, 100.0, 90.0, 0.5, 0.05, 0.0, "down-and-out", "call") == bs_greeks(
+            100.0, 100.0, 0.5, 0.05, 0.0, "call"
+        )
