@@ -19,6 +19,18 @@ from src.providers.content_filter import CONTENT_FILTER_SKIP_MESSAGE, MAX_CONSEC
 from src.providers.messages import attach_tool_call_thought_signatures
 
 
+FINAL_ITERATION_WRITE_TOOLS = frozenset({"write_file", "edit_file", "bash"})
+
+
+def _final_iteration_definitions(registry) -> list[dict]:
+    """Keep only completion writes available on the final normal iteration."""
+    return [
+        definition
+        for definition in request_definitions(registry)
+        if definition.get("function", {}).get("name") in FINAL_ITERATION_WRITE_TOOLS
+    ]
+
+
 class IterationSteps:
     """Prepare a turn, request a response, and apply tool results in the host.
 
@@ -129,9 +141,22 @@ class IterationSteps:
         if self.activity.cancel.is_set() or self.goals.stop_reason is not None:
             return Stop(self.goals.stop_reason or "cancelled")
         self.pacing.write_directives(state, self.writes)
-        if iteration.text_only or getattr(state.trace, "background_wake", False) is True:
+        if getattr(state.trace, "background_wake", False) is True:
             state.trace.write({"type": "forced_text_only", "iter": state.current_iter})
             view.tools = None
+        elif iteration.text_only:
+            if iteration.final_answer_retry:
+                state.trace.write({"type": "forced_text_only", "iter": state.current_iter})
+                view.tools = None
+            else:
+                write_definitions = _final_iteration_definitions(self.tools.env.registry)
+                pending_write = self.writes.pending(state.user_message, state.run_started_wall)
+                if write_definitions and pending_write:
+                    state.trace.write({"type": "write_tools_only", "iter": state.current_iter})
+                    view.tools = write_definitions
+                else:
+                    state.trace.write({"type": "forced_text_only", "iter": state.current_iter})
+                    view.tools = None
         else:
             view.tools = request_definitions(self.tools.env.registry)
         if self.pacing.manages_context:
