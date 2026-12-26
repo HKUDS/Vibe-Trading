@@ -14,6 +14,9 @@ on:
       - "tools/wiki/**"
       - ".github/workflows/wiki.yml"
 
+permissions:
+  contents: read
+
 jobs:
   validate:
     runs-on: ubuntu-latest
@@ -21,6 +24,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -45,7 +50,7 @@ jobs:
           node --check wiki/scripts/gen_sitemap.mjs
 
       - name: Install wiki check dependencies
-        run: npm ci --prefix tools/wiki --no-audit --no-fund
+        run: npm ci --ignore-scripts --prefix tools/wiki --no-audit --no-fund
 
       - name: Generate docs and verify metadata, languages and actual Pages routes
         run: npm test --prefix tools/wiki
@@ -61,7 +66,7 @@ jobs:
 
       - name: Check every translatable string has Chinese
         run: |
-          python -m pip install --quiet jinja2
+          python -m pip install --quiet jinja2==3.1.6
           python wiki/scripts/check_i18n.py
 
       - name: Check social card metadata
