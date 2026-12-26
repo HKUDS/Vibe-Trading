@@ -175,6 +175,14 @@ def bar_returns(close: Any, *, label: str = "") -> Any:
     return ret.replace([np.inf, -np.inf], np.nan).fillna(0.0)
 
 
+def _usable_entry_open(value: Any) -> Optional[float]:
+    """Return a valid opening price, or None to enter at the close."""
+    if pd.isna(value):
+        return None
+    price = float(value)
+    return price if np.isfinite(price) and price > 0 else None
+
+
 def entry_returns(
     close: pd.Series,
     open_: Optional[pd.Series] = None,
@@ -211,9 +219,9 @@ def entry_returns(
     entry = int(np.argmax(traded.to_numpy()))
     ret.iloc[:entry + 1] = 0.0
     if open_ is not None:
-        entry_open = float(open_.reindex(close.index).iloc[entry])
+        entry_open = _usable_entry_open(open_.reindex(close.index).iloc[entry])
         entry_close = float(close.iloc[entry])
-        if np.isfinite(entry_open) and entry_open > 0 and np.isfinite(entry_close):
+        if entry_open is not None and np.isfinite(entry_close):
             ret.iloc[entry] = entry_close / entry_open - 1.0
     return ret
 
