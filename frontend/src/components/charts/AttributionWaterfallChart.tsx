@@ -56,6 +56,9 @@ export function AttributionWaterfallChart({ brinson, height = 300 }: Props) {
     const valueLabel = i18n.t("runDetail.returnPct");
 
     const placeholders = bars.map((bar) => +(Math.min(bar.base, bar.base + bar.value) * 100).toFixed(4));
+    // A bar that ends below zero carries its label underneath it; keep that
+    // label clear of the category labels along the bottom of the grid.
+    const belowZero = placeholders.some((level) => level < 0);
     const values = bars.map((bar) => ({
       value: +(Math.abs(bar.value) * 100).toFixed(4),
       itemStyle: {
@@ -97,6 +100,7 @@ export function AttributionWaterfallChart({ brinson, height = 300 }: Props) {
       },
       yAxis: {
         type: "value",
+        ...(belowZero ? { boundaryGap: ["15%", 0] } : {}),
         splitLine: { lineStyle: { color: t.gridColor } },
         axisLabel: { color: t.textColor, fontSize: 10, formatter: "{value}%" },
       },
@@ -115,6 +119,7 @@ export function AttributionWaterfallChart({ brinson, height = 300 }: Props) {
           name: valueLabel,
           type: "bar",
           stack: "waterfall",
+          stackStrategy: "all",
           data: values,
           barWidth: "45%",
         },
