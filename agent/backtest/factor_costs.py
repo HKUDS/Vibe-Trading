@@ -256,7 +256,7 @@ def borrow_cost(
     Raises:
         ValueError: If ``periods_per_year`` is not positive, if neither
             ``annual_rate`` nor ``market`` is supplied, if ``market`` is
-            unknown, or if any rate is negative.
+            unknown, or if a rate used for a short is negative or non-finite.
     """
     if periods_per_year <= 0:
         raise ValueError(f"periods_per_year must be positive, got {periods_per_year}")
@@ -288,6 +288,8 @@ def borrow_cost(
     else:
         rates = pd.Series(float(annual_rate), index=shorts.index)
 
+    if not np.isfinite(rates.to_numpy(dtype=float)).all():
+        raise ValueError("borrow rates must be finite")
     if (rates < 0.0).any():
         raise ValueError("borrow rates must be non-negative")
 
