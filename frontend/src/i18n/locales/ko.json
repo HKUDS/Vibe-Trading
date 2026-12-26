@@ -1,5 +1,11 @@
 {
   "desk": {
+    "waitingReport": "필수 단계가 완료되었습니다. 보고서를 기다리는 중입니다.",
+    "checkFigures": "자동 검증되지 않은 수치입니다. 원본을 확인하세요.",
+    "sourceHint": "원본과 수치를 비교하세요.",
+    "browseSources": "연구 자료 보기",
+    "runDetails": "분석 단계와 모델 사용량",
+    "planDetails": "데이터 및 실행 한도",
     "outstanding": "미완료 단계",
     "attempts": "단계 실행 횟수",
     "leadRequiredProgress": "필수 단계 완료 현황",
@@ -603,6 +609,8 @@
     "researchLab": "리서치 실험실"
   },
   "projects": {
+    "researchDraft": "{{question}}\n원자료를 확인하고 간략히 답해 주세요. 결론, 근거와 미확인 사항을 현재 프로젝트에 노트로 저장해 주세요.",
+    "askResearch": "조사 요청",
     "latestRun": "최근 실행",
     "linkEvidence": "프로젝트에 연결",
     "unverified": "미검증",
@@ -1101,6 +1109,8 @@
     "error": "입력이나 연결을 확인하세요."
   },
   "automation": {
+    "viewAccount": "보유 종목과 손익 보기",
+    "firstClose": "개설 전 손익은 제외되며 개설 후 첫 장 마감 뒤 평가합니다.",
     "strategyCheck": "전략 버전과 목표 보유 내역을 원본과 비교하세요.",
     "pricePending": "종가 미확정으로 당일 평가액은 대기 중입니다.",
     "empty": "아직 투자 추적 내역이 없습니다.",
@@ -3910,6 +3920,10 @@
     "stopToEdit": "설정을 변경하기 전에 실행기를 중지하세요."
   },
   "paper": {
+    "manualDraft": "자동 정산을 끄세요.",
+    "accountDraft": "모의 계좌의 시장, 이름, 현금, 종목, 수량, 평균 단가를 물어보고 확인 후 생성하세요.",
+    "checkHoldings": "시장, 종목, 수량과 단가를 확인하세요. 중복 종목은 제외하세요.",
+    "remainingCash": "주식 제외 보유 현금",
     "replaySpeed": "재생 속도: {{speed}}배",
     "replay": "재생",
     "snapshot": "계좌 스냅샷",

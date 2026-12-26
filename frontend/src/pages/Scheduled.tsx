@@ -149,6 +149,8 @@ export function Scheduled() {
   const [protectPdf, setProtectPdf] = useState(false);
   const [emailPdfPasswordConfigured, setEmailPdfPasswordConfigured] = useState(false);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [savedId, setSavedId] = useState("");
+  const savedRun = runs.find(run => run.id === savedId);
   const [saving, setSaving] = useState(false);
   const [composerError, setComposerError] = useState<string | null>(null);
 
@@ -351,11 +353,10 @@ export function Scheduled() {
         // On edit, null removes the project; an unchanged id leaves the job's note in place.
         project_id: projectId || null,
       };
-      if (editing) {
-        await api.updateScheduledRun(editing.id, payload, editing.revision);
-      } else {
-        await api.createScheduledRun(payload);
-      }
+      const saved = editing
+        ? await api.updateScheduledRun(editing.id, payload, editing.revision)
+        : await api.createScheduledRun(payload);
+      setSavedId(saved?.id ?? "");
       resetComposer();
       await refresh();
     } catch (error) {
@@ -395,7 +396,7 @@ export function Scheduled() {
 
   function verdictCell(run: ScheduledRun): ReactNode {
     const verdict = run.last_verdict;
-    if (verdict === null) {
+    if (verdict == null) {
       return (
         <p className={hintClass} data-testid={`verdict-empty-${run.id}`}>
           {t("scheduled.verdictEmpty")}
@@ -540,6 +541,9 @@ export function Scheduled() {
               {t("automation.history")} · {runs.length}
             </a>
           </div>
+          {savedRun && !editing && !savedRun.paused && <p role="status" className="text-sm text-emerald-800 dark:text-emerald-300">
+            {t("notices.saved")} · <a className="underline" href="#saved-schedule">{t("scheduled.nextRun", {when:formatInZone(savedRun.next_run_at, displayZone(savedRun), locale)})}</a>
+          </p>}
           {pin && (
             <p className="flex flex-wrap items-center gap-2 rounded-md bg-muted p-3 text-sm">
               <span className="font-medium">{t(watchPin ? "casebook.watchSetup" : "casebook.review")}</span>
@@ -919,7 +923,7 @@ export function Scheduled() {
               const latest = run.run_history?.[0];
               const zone = displayZone(run);
               return (
-                <li key={run.id} ref={run === target ? linkedJob : undefined}
+                <li key={run.id} id={run === savedRun ? "saved-schedule" : undefined} ref={run === target ? linkedJob : undefined}
                   tabIndex={run === target ? -1 : undefined}
                   className={cn("flex flex-wrap items-start gap-3 p-4",
                     run === target && "border-s-2 border-primary bg-primary/5")}>
@@ -931,13 +935,13 @@ export function Scheduled() {
                       <StatusPill label={status.label} tone={status.tone} />
                     </div>
                     <p className="line-clamp-2 break-words text-sm text-muted-foreground">{visiblePrompt(run.prompt)}</p>
-                    <p className={hintClass}>
-                      {run.paused || ["expired", "failed", "cancelled"].includes(run.status)
+                    {!run.paused && <p className={hintClass}>
+                      {["expired", "failed", "cancelled"].includes(run.status)
                         ? t("scheduled.noFurtherRuns", { defaultValue: "No further runs" })
                         : t("scheduled.nextRun", {
                             when: formatInZone(run.next_run_at, zone, locale),
                           })}
-                    </p>
+                    </p>}
                     {run.end_at != null && (
                       <p className={hintClass}>
                         {t("scheduled.endsAt", {
@@ -1013,7 +1017,13 @@ export function Scheduled() {
                         </p>
                       </>
                     )}
-                    {verdictCell(run)}
+                    {latest?.session_id && <div className="flex flex-wrap items-center gap-2 pt-1 text-sm">
+                      <Link className="font-medium text-primary underline underline-offset-4" to={"/?session=" + encodeURIComponent(latest.session_id)}>
+                        {t(latest.result === "completed" ? "notices.openResult" : latest.result === "queued" ? "inbox.progress" : "projects.col_detail")}
+                      </Link>
+                      <time className={hintClass}>{formatInZone(latest.at, zone, locale)}</time>
+                    </div>}
+                    {(!latest || run.last_verdict) && verdictCell(run)}
                     {!!run.run_history?.length && (
                       <details className={hintClass}>
                         <summary className="cursor-pointer">{t("automation.history")}</summary>

@@ -99,12 +99,13 @@ it("sends the reviewed revision when controlling research", async () => {
 it("retries an unavailable snapshot without claiming an empty list or exposing diagnostics", async () => {
   vi.mocked(request).mockRejectedValueOnce(new Error("/private/path"))
     .mockResolvedValueOnce({ total: 0, tasks: [], research: { enabled: false, running: false } });
-  render(<AutomationPanel />);
+  render(<MemoryRouter><AutomationPanel /></MemoryRouter>);
   expect(await screen.findByText("connection.requestFailed")).toBeVisible();
   expect(screen.queryByText(/private|automation.empty/)).toBeNull();
   fireEvent.click(screen.getByText("scheduled.retry"));
   expect(await screen.findByText("automation.empty")).toBeVisible();
-  expect(screen.getByText("scheduled.schedulerOff")).toBeVisible();
+  expect(screen.getByRole("link", { name: /paper.newAccount/ })).toHaveAttribute("href", "/paper-trading?setup=tracking");
+  expect(screen.queryByText("scheduled.pauseResearch")).toBeNull();
 });
 
 it.each([
@@ -113,7 +114,7 @@ it.each([
   [undefined, "schedulerUnknown"],
 ])("keeps scheduler status separate from tracking jobs (%s)", async (research, key) => {
   vi.mocked(request).mockResolvedValueOnce({ total: 0, tasks: [], research });
-  render(<AutomationPanel />);
+  render(<AutomationPanel scheduleOnly />);
   expect(await screen.findByText("scheduled." + key)).toBeVisible();
 });
 
@@ -137,7 +138,7 @@ it("changes only research dispatch and displays the server result", async () => 
     .mockResolvedValueOnce(paused)
     .mockResolvedValueOnce({ total: 0, tasks: [], research: paused })
     .mockRejectedValueOnce(new Error("Denied"));
-  render(<AutomationPanel />);
+  render(<AutomationPanel scheduleOnly />);
   fireEvent.click(await screen.findByText("scheduled.pauseResearch"));
   expect(await screen.findByText("scheduled.schedulerPaused")).toBeVisible();
   expect(request).toHaveBeenCalledWith("/scheduled-runs/status", {

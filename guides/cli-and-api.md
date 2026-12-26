@@ -88,6 +88,10 @@ vibe-trading --upload report.pdf
 Use `desk inspect PRESET` to see inputs, `desk runs` to list runs, and `desk show RUN_ID` or `desk cancel RUN_ID` to inspect or stop one.
 In chat, `/desk run` returns a run ID immediately. Use `vibe-trading desk compose "Compare two ETFs"` to save an editable workflow. MCP clients can use `run_desk` with action `roles`, `compose`, or `run` and `desk_runs` to list, inspect, read, or cancel runs.
 
+In the web app, enter a question in Desk, review the saved plan and start the run from that page. Open a recent report to browse its recorded sources. A matching price in a source does not establish that every claim in the report was verified. The source path toggle changes the display only. Downloads retain the original Markdown.
+
+To save research in a specific project, open the active project and choose **Ask the research assistant**. Edit the question before sending. The app pins the new session to that project before sending the request. Check the project's Notes list for the saved result.
+
 Use `vibe-trading desk retry <id> --resume` or `/desk retry <id> --resume` to keep completed Desk steps.
 Omit the resume flag for a fresh run. Agent and MCP clients can call
 `desk_runs` with `action="retry"` or `action="resume"`.

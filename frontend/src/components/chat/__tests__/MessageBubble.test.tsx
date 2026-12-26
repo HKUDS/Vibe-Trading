@@ -145,6 +145,11 @@ describe("MessageBubble", () => {
       expect(screen.getByRole("status")).toHaveTextContent("Copied");
     });
 
+    it("carries rounded seconds into the next minute", () => {
+      render(<MessageBubble msg={makeMsg({ type: "answer", elapsed_ms: 119850 })} />);
+      expect(screen.getByText("2m 0s")).toBeInTheDocument();
+    });
+
     it("shows the total response time without exposing token counts", () => {
       render(<MessageBubble msg={makeMsg({ type: "answer", elapsed_ms: 2340 })} />);
       expect(screen.getByText("2.3 s")).toBeInTheDocument();

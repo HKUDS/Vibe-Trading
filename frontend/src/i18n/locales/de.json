@@ -1,5 +1,11 @@
 {
   "desk": {
+    "waitingReport": "Erforderliche Schritte abgeschlossen. Warten auf den Bericht.",
+    "checkFigures": "Zahlen nicht automatisch bestätigt. Quelle prüfen.",
+    "sourceHint": "Angaben mit den Originaldaten abgleichen.",
+    "browseSources": "Quellen anzeigen",
+    "runDetails": "Schritte und Modellnutzung",
+    "planDetails": "Daten und Grenzen",
     "outstanding": "Offene Schritte",
     "attempts": "Ausführungsversuche",
     "leadRequiredProgress": "Abgeschlossene Pflichtschritte",
@@ -609,6 +615,8 @@
     "researchLab": "Forschungslabor"
   },
   "projects": {
+    "researchDraft": "{{question}}\nPrüfe die Originalquellen und antworte kurz. Speichere Ergebnisse, Quellen und offene Fragen als Notiz im aktuellen Projekt.",
+    "askResearch": "Recherche starten",
     "latestRun": "Letzter Lauf",
     "linkEvidence": "Mit Projekt verknüpfen",
     "unverified": "Ungeprüft",
@@ -1107,6 +1115,8 @@
     "error": "Eingabe oder Verbindung prüfen."
   },
   "automation": {
+    "viewAccount": "Positionen und Ergebnis",
+    "firstClose": "Frühere Gewinne und Verluste zählen nicht. Die erste Bewertung erfolgt nach dem nächsten Börsenschluss.",
     "strategyCheck": "Strategieversion und Zielpositionen mit dem Original abgleichen.",
     "pricePending": "Für die Tagesbewertung fehlen bestätigte Schlusskurse.",
     "empty": "Noch keine Anlageüberwachung vorhanden.",
@@ -3910,6 +3920,10 @@
     "stopToEdit": "Vor Änderungen den Runner stoppen."
   },
   "paper": {
+    "manualDraft": "Automatische Abrechnung auslassen.",
+    "accountDraft": "Frage nach Markt, Name, Bargeld, Symbolen, Mengen und Kosten. Erstelle das Demokonto erst nach meiner Bestätigung.",
+    "checkHoldings": "Konto nicht erstellt. Markt, Symbole, Stückzahlen und Kosten prüfen. Keine doppelten Symbole.",
+    "remainingCash": "Bargeld ohne Positionen",
     "replaySpeed": "Wiedergabegeschwindigkeit: {{speed}}×",
     "replay": "Wiedergabe",
     "snapshot": "Kontostand importieren",

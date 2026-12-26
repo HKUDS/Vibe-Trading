@@ -1,5 +1,11 @@
 {
   "desk": {
+    "waitingReport": "必要な手順が完了しました。レポートを待っています。",
+    "checkFigures": "自動検証できなかった数値。資料で確認してください。",
+    "sourceHint": "元の記録と数値を比較できます。",
+    "browseSources": "調査資料を見る",
+    "runDetails": "手順とモデル使用量",
+    "planDetails": "必要なデータと上限",
     "outstanding": "未完了のステップ",
     "attempts": "実行回数",
     "leadRequiredProgress": "必須ステップの完了状況",
@@ -603,6 +609,8 @@
     "researchLab": "リサーチラボ"
   },
   "projects": {
+    "researchDraft": "{{question}}\n一次資料を確認し、簡潔に回答してください。結論、根拠、未確認事項を現在のプロジェクトのノートに保存してください。",
+    "askResearch": "調査を依頼",
     "latestRun": "最新の実行",
     "linkEvidence": "プロジェクトに追加",
     "unverified": "未検証",
@@ -1101,6 +1109,8 @@
     "error": "入力または接続を確認してください。"
   },
   "automation": {
+    "viewAccount": "保有銘柄と損益",
+    "firstClose": "作成前の損益は含みません。作成後最初の取引終了後に評価します。",
     "strategyCheck": "戦略のバージョンと目標保有内容を元の記録と照合してください。",
     "pricePending": "終値が未確定のため、当日の評価額を計算できません。",
     "empty": "投資の追跡記録はまだありません。",
@@ -3910,6 +3920,10 @@
     "stopToEdit": "変更する前にランナーを停止してください。"
   },
   "paper": {
+    "manualDraft": "自動精算は無効にしてください。",
+    "accountDraft": "模擬口座の市場、名前、残金、銘柄、数量、取得単価を聞き、確認後に作成してください。",
+    "checkHoldings": "市場・銘柄・数量・取得単価を確認してください。銘柄の重複はできません。",
+    "remainingCash": "保有銘柄を除いた現金",
     "replaySpeed": "再生速度：{{speed}}倍",
     "replay": "再生",
     "snapshot": "口座スナップショット",

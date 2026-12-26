@@ -292,7 +292,14 @@ function ProjectDetailView({ projectId }: { projectId: string }) {
                     <p className="mt-2 max-w-3xl whitespace-pre-wrap text-sm text-muted-foreground">{project.question}</p>
 
                   </div>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
+                    {project.status === "active" && <Link to="/" className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
+                      state={{ projectDraft: {
+                        id: projectId, name: project.name,
+                        text: t("projects.researchDraft", { question: project.question?.trim() || project.name }),
+                      } }}>
+                      {t("projects.askResearch")}
+                    </Link>}
                     <button type="button" className={button} onClick={() => { setName(project.name); setQuestion(project.question); setEditing(true); }}>
                       <Pencil className="h-4 w-4" aria-hidden />{t("projects.edit")}
                     </button>

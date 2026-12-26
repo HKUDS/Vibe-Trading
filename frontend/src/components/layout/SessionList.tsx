@@ -1,3 +1,4 @@
+import { sessionTitle } from "@/lib/presentation/sessionTitle";
 import { userError } from "@/lib/presentation/errors";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
@@ -108,6 +109,7 @@ export const SessionList = memo(function SessionList({ sessions, activeSessionId
           const isActive = s.session_id === activeSessionId;
           const isDeleting = deleteTarget === s.session_id;
           const isRenaming = renameTarget === s.session_id;
+          const displayTitle = sessionTitle(s.title, t("scheduled.listTitle")) || t("shell.untitled");
           const menuOpen = menuTarget === s.session_id;
           return (
             <div key={s.session_id} ref={isActive ? selectedRef : undefined} data-session-actions-open={menuOpen || undefined}
@@ -134,7 +136,7 @@ export const SessionList = memo(function SessionList({ sessions, activeSessionId
                   onChange={(e) => setRenameValue(e.target.value)}
                   onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) renameSession(s.session_id); }}
                   onBlur={() => renameSession(s.session_id)}
-                  aria-label={`${t('layout.rename')}: ${s.title || t("shell.untitled")}`}
+                  aria-label={`${t('layout.rename')}: ${displayTitle}`}
                   className="flex-1 min-w-0 ps-3 pe-2 py-1.5 rounded-md text-xs [@media(hover:none)]:min-h-11 [@media(hover:none)]:text-base border border-primary bg-background outline-none focus:ring-2 focus:ring-primary/40"
                 />
               ) : (
@@ -148,9 +150,9 @@ export const SessionList = memo(function SessionList({ sessions, activeSessionId
                       ? "font-medium text-foreground"
                       : "text-foreground/80 hover:bg-background/60 hover:text-foreground"
                   )}
-                  title={s.title || t("shell.untitled")}
+                  title={displayTitle}
                 >
-                  <SessionRow session={s} streamingSessionId={streamingSessionId} title={s.title || t("shell.untitled")} />
+                  <SessionRow session={s} streamingSessionId={streamingSessionId} title={displayTitle} />
                 </Link>
               )}
               {!isRenaming && <>
@@ -158,24 +160,24 @@ export const SessionList = memo(function SessionList({ sessions, activeSessionId
                   "session-actions absolute end-1 top-0 flex shrink-0 items-center rounded-md",
                   !menuOpen && "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"
                 )}>
-                  <button type="button" aria-label={`${t("topbar.actions")} · ${s.title || t("shell.untitled")}`}
+                  <button type="button" aria-label={`${t("topbar.actions")} · ${displayTitle}`}
                     title={t("topbar.actions")} aria-expanded={menuOpen}
                     onClick={() => { setMenuTarget(menuOpen ? null : s.session_id); setDeleteTarget(null); }}
                     className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground">
                     <Ellipsis className="h-4 w-4" />
                   </button>
                 </div>
-                {menuOpen && <div role="group" aria-label={s.title || t("shell.untitled")}
+                {menuOpen && <div role="group" aria-label={displayTitle}
                   className="mb-2 mt-1 w-full basis-full rounded-lg border bg-background p-2 shadow-sm">
-                  <p className="break-words px-1 pb-2 text-xs leading-relaxed text-foreground">{s.title || t("shell.untitled")}</p>
+                  <p className="break-words px-1 pb-2 text-xs leading-relaxed text-foreground">{displayTitle}</p>
                   <div className="flex flex-wrap gap-1">
                     {isDeleting ? <>
                       <button type="button" title={t("layout.confirm")} aria-label={t("layout.confirm") + " · " + t("layout.delete")}
-                        aria-description={s.title || t("shell.untitled")} onClick={() => deleteSession(s.session_id)}
+                        aria-description={displayTitle} onClick={() => deleteSession(s.session_id)}
                         className="min-h-11 rounded-md px-3 text-xs font-medium text-danger hover:bg-danger/10">{t("layout.delete")}</button>
                       <button type="button" title={t("layout.cancel")} onClick={() => setDeleteTarget(null)} className="min-h-11 rounded-md px-3 text-xs text-muted-foreground hover:bg-muted">{t("layout.cancel")}</button>
                     </> : <>
-                      <button type="button" onClick={() => { setMenuTarget(null); setRenameTarget(s.session_id); setRenameValue(s.title || ""); }}
+                      <button type="button" onClick={() => { setMenuTarget(null); setRenameTarget(s.session_id); setRenameValue(s.title ? displayTitle : ""); }}
                         className="flex min-h-11 items-center gap-2 rounded-md px-3 text-xs hover:bg-muted"><Pencil className="h-3.5 w-3.5" />{t("layout.rename")}</button>
                       <button type="button" onClick={event => { event.currentTarget.focus({ preventScroll: true }); setDeleteTarget(s.session_id); }}
                         className="flex min-h-11 items-center gap-2 rounded-md px-3 text-xs text-danger hover:bg-danger/10"><Trash2 className="h-3.5 w-3.5" />{t("layout.delete")}</button>

@@ -228,6 +228,12 @@ function Run({ id, version }: { id: string; version?: string }) {
     const label = roleName ?? (step ? t(stepKindLabels[step.kind]) : agent.role);
     return label ? [[agent.agentId, label] as const] : [];
   }));
+  for (const task of lead?.subtasks ?? []) {
+    if (task.role_id?.startsWith("builtin/")) {
+      const role = deskRoleName({}, t, i18n.language, task.role_id.slice("builtin/".length));
+      if (role) stepLabels.set(task.step_id, role);
+    }
+  }
   const report = lead ? lead.report_markdown : status?.finalReport;
   const format = new Intl.NumberFormat(i18n.resolvedLanguage);
   const seconds = new Intl.NumberFormat(i18n.resolvedLanguage, {
@@ -242,7 +248,7 @@ function Run({ id, version }: { id: string; version?: string }) {
       <h1 className="break-words text-2xl font-semibold tracking-tight">
         {displayName ? <bdi>{displayName}</bdi> : t("desk.runTitle")}
       </h1>
-      {definitionId && (displayName ? <bdi className={deskDefinitionIdClass}>{deskDefinitionRef(definitionId)}</bdi>
+      {definitionId && (displayName ? <bdi className={deskDefinitionIdClass+" sr-only"}>{deskDefinitionRef(definitionId)}</bdi>
         : <p className="break-words text-sm text-muted-foreground">
           <bdi>{deskTemplateCopy(definitionId, t)?.title ?? definitionId}</bdi>
         </p>)}
@@ -256,7 +262,10 @@ function Run({ id, version }: { id: string; version?: string }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-semibold">{t("desk.progress")}</h2>
         <span className="text-sm text-muted-foreground" role="status">
-          {t(lead ? leadStatusKeys[lead.status] : STATUS_TRANSLATION_KEYS[status.status])}
+          {lead?.status === "running" && lead.required_progress && lead.required_progress.total > 0 &&
+           lead.required_progress.completed === lead.required_progress.total
+            ? t("desk.waitingReport")
+            : t(lead ? leadStatusKeys[lead.status] : STATUS_TRANSLATION_KEYS[status.status])}
         </span>
         {isActive(status) && <button type="button" className={deskButton} onClick={cancel} disabled={cancelling}>{t("desk.cancel")}</button>}
       </div>
@@ -273,7 +282,6 @@ function Run({ id, version }: { id: string; version?: string }) {
       {lead ? <>
         <div className="space-y-2 text-sm">
           <div className="flex flex-wrap gap-x-5 gap-y-1 tabular-nums">
-            {lead.required_progress && lead.required_progress.total > 0 && <span>{t("desk.leadRequiredProgress")}</span>}
             <span>{t("desk.attempts")} · {format.format(lead.subtasks.length)}</span>
             <span>{t("desk.evidence")} · {format.format(lead.evidence_ids.length)}</span>
           </div>
@@ -287,6 +295,8 @@ function Run({ id, version }: { id: string; version?: string }) {
             </ul>
           </details>}
         </div>
+        <details className="space-y-2 text-sm">
+          <summary className="cursor-pointer text-muted-foreground">{t("desk.runDetails")}</summary>
         <dl className="grid grid-cols-2 gap-x-4 gap-y-3 border-y py-3 text-sm md:grid-cols-4">
           {([
             ["desk.leadTotalTokens", lead.usage.tokens_used],
@@ -298,7 +308,7 @@ function Run({ id, version }: { id: string; version?: string }) {
             <dd className="font-medium tabular-nums"><bdi>{value == null ? "—" : format.format(value)}</bdi></dd>
           </div>)}
         </dl>
-        {lead.deliver_by && <p className="text-sm">{t("desk.author")} · <bdi>{lead.deliver_by}</bdi></p>}
+        {lead.deliver_by && <p className="text-sm">{t("desk.author")} · <bdi>{stepLabels.get(lead.deliver_by) ?? lead.deliver_by}</bdi></p>}
         {!!lead.workflow_changes?.length && <details className="rounded-lg border p-3 text-sm">
           <summary className="cursor-pointer font-medium">{t("desk.changes")} ({lead.workflow_changes.length})</summary>
           <ol className="mt-2 space-y-2 break-words">
@@ -322,7 +332,7 @@ function Run({ id, version }: { id: string; version?: string }) {
             </thead>
             <tbody className="divide-y">
               {lead.subtasks.map((task) => <tr key={task.attempt_id}>
-                <th scope="row" className="break-words px-3 py-2 text-start font-medium"><bdi>{task.step_id}</bdi></th>
+                <th scope="row" className="break-words px-3 py-2 text-start font-medium"><bdi>{stepLabels.get(task.step_id) ?? task.step_id}</bdi></th>
                 <td className="px-3 py-2">{t(leadStatusKeys[task.status])}</td>
                 <td className="px-3 py-2 text-end tabular-nums">{task.tokens_used == null ? "—" : format.format(task.tokens_used)}</td>
                 <td className="px-3 py-2 text-end tabular-nums">{task.elapsed_seconds == null ? "—" : seconds.format(task.elapsed_seconds)}</td>
@@ -330,6 +340,7 @@ function Run({ id, version }: { id: string; version?: string }) {
             </tbody>
           </table>
         </div>}
+        </details>
         {lead.unverified_count > 0 && <p className="text-sm font-medium">
           {t("desk.leadUnverified", { count: lead.unverified_count })}
         </p>}

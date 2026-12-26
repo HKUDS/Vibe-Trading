@@ -1,5 +1,11 @@
 {
   "desk": {
+    "waitingReport": "Required steps complete. Waiting for the report.",
+    "checkFigures": "Figures not verified automatically. Check the source.",
+    "sourceHint": "Compare the report with the original records.",
+    "browseSources": "Browse research sources",
+    "runDetails": "Research steps and model usage",
+    "planDetails": "Data requirements and limits",
     "outstanding": "Outstanding steps",
     "attempts": "Step attempts",
     "leadRequiredProgress": "Required steps completed",
@@ -21,7 +27,7 @@
       "earlierStage": "Move stage earlier",
       "laterStage": "Move stage later",
       "task": "Research question",
-      "composeHint": "The agent picks roles and saves a workflow. Review it before starting research.",
+      "composeHint": "Prepare a saved research plan, review the question and date, then start the study.",
       "compose": "Build my team",
       "composing": "Choosing roles…",
       "composeError": "Couldn’t build the team. Check your model settings or shorten the question and try again.",
@@ -609,6 +615,8 @@
     "researchLab": "Research Lab"
   },
   "projects": {
+    "researchDraft": "{{question}}\nCheck the original sources. Give a short answer and save the findings, sources and uncertainties as a note in the current project.",
+    "askResearch": "Ask the research assistant",
     "latestRun": "Latest run",
     "linkEvidence": "Link to project",
     "unverified": "Unverified",
@@ -1107,6 +1115,8 @@
     "error": "Check the inputs or connection and try again."
   },
   "automation": {
+    "viewAccount": "View positions and performance",
+    "firstClose": "Tracking begins when you create the account. Earlier gains and losses are excluded. The first valuation follows the first market close after setup.",
     "strategyCheck": "Check the strategy version and target holdings against the original simulation.",
     "pricePending": "Closing prices are still unconfirmed. The day's account value is pending.",
     "empty": "No investment tracking yet.",
@@ -3910,6 +3920,10 @@
     "stopToEdit": "Stop the runner before editing these settings."
   },
   "paper": {
+    "manualDraft": "Keep automatic settlement off.",
+    "accountDraft": "Help me set up a paper account. Ask for the market, name, remaining cash, tickers, quantities and average costs. Wait for my confirmation.",
+    "checkHoldings": "Could not create the account. Check the market, tickers, quantities and costs. Enter each ticker once.",
+    "remainingCash": "Cash excluding positions",
     "replaySpeed": "Replay speed: {{speed}}×",
     "replay": "Replay",
     "snapshot": "Account snapshot",

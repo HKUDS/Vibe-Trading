@@ -1,3 +1,4 @@
+import { DeskMarkdown } from "@/components/desk/DeskMarkdown";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { shortTitle,displayDate } from "./researchInputs";
 import { NoteResearch } from "./ResearchResults";
@@ -135,7 +136,7 @@ function FiledPaperComparison({ comparison }: { comparison: NoteComparison }) {
 }
 
 export function NotePanel({ noteId, projectId, onClose, onChanged }: { noteId: string; projectId: string; onClose: () => void; onChanged: () => void }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [detail, setDetail] = useState<NoteDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -268,7 +269,7 @@ export function NotePanel({ noteId, projectId, onClose, onChanged }: { noteId: s
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="font-medium">{note && shortTitle(note.subject) ? t("casebook."+shortTitle(note.subject),{defaultValue:note.subject}) : note?.subject ?? series.split("@")[0]}</h2>
-          <p className="mt-1 font-mono text-[10px] text-muted-foreground">{series.split("@")[0]}</p>
+
         </div>
         <button type="button" onClick={onClose} aria-label={t("projects.close")} className="rounded p-1 text-muted-foreground hover:bg-muted"><X className="h-4 w-4" aria-hidden /></button>
       </div>
@@ -279,7 +280,7 @@ export function NotePanel({ noteId, projectId, onClose, onChanged }: { noteId: s
         <>
           <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
             {pinned && <strong className="text-foreground">{t(detail?.investigation_check ? "projects.investigationNote" : "projects.filedReview")}</strong>}
-            <span>r{note.revision_number}</span>
+            <span>{t("casebook.revision")} · {note.revision_number}</span>
             {note.universe && <span>{note.universe}</span>}
             <span>{t("projects.dataAsOf")}: {displayDate(note.data_as_of)}</span>
             <span>{t("projects.verification")}: {note.verification_status === "unverified" ? t("projects.unverified") : note.verification_status}</span>
@@ -413,10 +414,13 @@ export function NotePanel({ noteId, projectId, onClose, onChanged }: { noteId: s
           {note.evidence.map((record, index) => <InvestigationEvidence key={index} record={record} check={detail.investigation_check} />)}
           {note.evidence_missing && <p className="flex items-center gap-1 text-xs text-warning"><AlertTriangle className="h-3.5 w-3.5" aria-hidden />{t("projects.evidenceMissing")}</p>}
           {note.schema ? <NoteResearch idea={note.idea_id} schema={note.schema} text={note.content} /> :
-            <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-md bg-muted/40 p-3 font-sans text-sm">{note.content}</pre>}
+            <div dir="auto" className="prose prose-sm max-w-none overflow-x-auto break-words rounded-md bg-muted/40 p-4 dark:prose-invert">
+              <DeskMarkdown>{note.content}</DeskMarkdown>
+            </div>}
           {note.evidence.length > 0 && (
             <details className="text-sm">
               <summary className="cursor-pointer">{t("projects.evidence")}</summary>
+              <p className="mt-2 font-mono text-xs">{series.split("@")[0]}</p>
               <pre className="mt-2 overflow-auto whitespace-pre-wrap text-xs">{JSON.stringify(note.evidence, null, 2)}</pre>
             </details>
           )}
@@ -523,7 +527,9 @@ export function NotePanel({ noteId, projectId, onClose, onChanged }: { noteId: s
                   ) : <span className="font-medium">r{revision.revision_number}</span>}
                   <span>{t("projects.dataAsOf")}: {revision.data_as_of}</span>
                   <span>{t("projects.verification")}: {revision.verification_status === "unverified" ? t("projects.unverified") : revision.verification_status}</span>
-                  <span className="text-muted-foreground">{revision.created_at}</span>
+                  <time dateTime={revision.created_at} className="text-muted-foreground">
+                    {new Date(revision.created_at).toLocaleString(i18n.language)}
+                  </time>
                 </li>
               ))}
             </ol>

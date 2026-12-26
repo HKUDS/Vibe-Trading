@@ -1,5 +1,11 @@
 {
   "desk": {
+    "waitingReport": "Langkah wajib selesai. Menunggu laporan.",
+    "checkFigures": "Angka belum terverifikasi. Periksa sumber.",
+    "sourceHint": "Bandingkan angka dengan catatan asli.",
+    "browseSources": "Lihat sumber riset",
+    "runDetails": "Langkah dan penggunaan model",
+    "planDetails": "Data dan batas",
     "outstanding": "Langkah yang belum selesai",
     "attempts": "Percobaan eksekusi",
     "leadRequiredProgress": "Langkah wajib yang selesai",
@@ -609,6 +615,8 @@
     "researchLab": "Laboratorium riset"
   },
   "projects": {
+    "researchDraft": "{{question}}\nPeriksa sumber asli dan jawab singkat. Simpan temuan, sumber dan hal yang belum pasti sebagai catatan di proyek ini.",
+    "askResearch": "Minta riset",
     "latestRun": "Eksekusi terakhir",
     "linkEvidence": "Tautkan ke proyek",
     "unverified": "Belum diverifikasi",
@@ -1107,6 +1115,8 @@
     "error": "Periksa masukan atau koneksi."
   },
   "automation": {
+    "viewAccount": "Lihat posisi dan kinerja",
+    "firstClose": "Laba rugi sebelum pembuatan tidak dihitung. Penilaian pertama setelah penutupan berikutnya.",
     "strategyCheck": "Cocokkan versi strategi dan target posisi dengan catatan awal.",
     "pricePending": "Harga penutupan belum pasti, nilai akun hari ini masih tertunda.",
     "empty": "Belum ada pemantauan investasi.",
@@ -3910,6 +3920,10 @@
     "stopToEdit": "Hentikan runner sebelum mengubah pengaturan."
   },
   "paper": {
+    "manualDraft": "Nonaktifkan penyelesaian otomatis.",
+    "accountDraft": "Tanyakan pasar, nama, kas, kode, jumlah dan biaya. Tunggu konfirmasi sebelum membuat akun simulasi.",
+    "checkHoldings": "Periksa pasar, kode, jumlah dan biaya. Hindari kode ganda.",
+    "remainingCash": "Kas di luar posisi",
     "replaySpeed": "Kecepatan pemutaran: {{speed}}×",
     "replay": "Putar ulang",
     "snapshot": "Snapshot akun",

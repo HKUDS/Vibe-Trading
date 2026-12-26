@@ -1,16 +1,17 @@
 import { AnswerReader } from "./AnswerReader";
 import { useCopyText } from "@/lib/clipboard";
 import i18n from '@/i18n';
-import { Component, lazy, memo, Suspense, type ReactNode } from "react";
+import { Component, lazy, memo, Suspense, useEffect, useState, type ReactNode } from "react";
 import { XCircle, RefreshCw, Copy, Check, Paperclip, Users, Target, Clock3 } from "lucide-react";
 import ReactMarkdown, { type Options as ReactMarkdownOptions } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { toast } from "sonner";
 import { normalizeMathDelimiters } from "@/lib/markdown";
-import { downloadGeneratedReport } from "@/lib/api";
+import { Link } from "react-router";
+import { api, downloadGeneratedReport } from "@/lib/api";
 import type { AgentMessage } from "@/types/agent";
-import type { StoredAgentMessage } from "@/stores/agent";
+import { useAgentStore, type StoredAgentMessage } from "@/stores/agent";
 import { AgentAvatar } from "./AgentAvatar";
 import { RunCompleteCard } from "./RunCompleteCard";
 
@@ -78,7 +79,42 @@ class MarkdownErrorBoundary extends Component<MarkdownErrorBoundaryProps, Markdo
   }
 }
 
+function SavedNote({ reference }: { reference: string }) {
+  const sid = useAgentStore(state => state.sessionId);
+  const [note, setNote] = useState<{ title: string; path: string }>();
+  useEffect(() => {
+    if (!sid) return;
+    let active = true;
+    // Only turn a model-supplied reference into a link after the attached
+    // project confirms both the note and its current revision.
+    void api.getSessionProject(sid).then(async ({ project }) => {
+      if (!project || !active) return;
+      const detail = await api.getProject(project.project_id);
+      const found = detail.notes.find(item => item.note_id === reference ||
+        item.note_id + "_r" + item.revision === reference);
+      if (active && found && detail.project.project_id === project.project_id) {
+        setNote({ title: found.subject,
+          path: "/projects/" + encodeURIComponent(project.project_id) + "?note=" + encodeURIComponent(found.note_id) });
+      }
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [sid, reference]);
+  return note ? <Link className="text-primary underline" to={note.path}>{note.title}</Link> : <code>{reference}</code>;
+}
+
+const answerComponents: ReactMarkdownOptions["components"] = {
+  ...markdownComponents,
+  code: ({ node, children, ...props }) => {
+    void node;
+    if (!props.className && typeof children === "string" && /^note_[a-f0-9]{12}(?:_r[1-9]\d*)?$/.test(children)) {
+      return <SavedNote key={children} reference={children} />;
+    }
+    return <code {...props}>{children}</code>;
+  },
+};
+
 interface MarkdownContentProps {
+  resolveNotes?: boolean;
   content: string;
   streaming?: boolean;
   showCursor?: boolean;
@@ -88,6 +124,7 @@ export const MarkdownContent = memo(function MarkdownContent({
   content,
   streaming = false,
   showCursor = false,
+  resolveNotes = false,
 }: MarkdownContentProps) {
   let normalized = content;
   try {
@@ -110,7 +147,7 @@ export const MarkdownContent = memo(function MarkdownContent({
             <EnhancedMarkdown
               content={normalized}
               remarkPlugins={remarkPlugins}
-              components={markdownComponents}
+              components={resolveNotes ? answerComponents : markdownComponents}
             />
           </Suspense>
         )}
@@ -163,7 +200,7 @@ interface Props {
 
 function formatElapsed(elapsedMs: number): string {
   if (elapsedMs < 1000) return `${Math.max(1, Math.round(elapsedMs))} ms`;
-  const seconds = elapsedMs / 1000;
+  const seconds = elapsedMs < 10000 ? elapsedMs / 1000 : Math.round(elapsedMs / 1000);
   if (seconds < 60) return `${seconds < 10 ? seconds.toFixed(1) : Math.round(seconds)} s`;
   const minutes = Math.floor(seconds / 60);
   return `${minutes}m ${Math.round(seconds % 60)}s`;
@@ -222,7 +259,7 @@ export const MessageBubble = memo(function MessageBubble({ msg, onRetry }: Props
         <AgentAvatar />
         <div className="flex-1 min-w-0 space-y-1.5">
           <CopyButton text={msg.content} />
-          <AnswerReader><MarkdownContent content={msg.content} /></AnswerReader>
+          <AnswerReader><MarkdownContent content={msg.content} resolveNotes /></AnswerReader>
           {msg.elapsed_ms != null && (
             <div className="mt-1 flex items-center gap-2 text-[10px] text-muted-foreground/55">
               <span className="inline-flex items-center gap-1 tabular-nums" title={i18n.t("messageBubble.elapsedTime")}>

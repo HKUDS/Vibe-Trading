@@ -1,5 +1,11 @@
 {
   "desk": {
+    "waitingReport": "Pasos obligatorios completados. Esperando el informe.",
+    "checkFigures": "Cifras sin verificación automática. Consulta la fuente.",
+    "sourceHint": "Compara las cifras con los registros originales.",
+    "browseSources": "Ver fuentes del estudio",
+    "runDetails": "Pasos y uso del modelo",
+    "planDetails": "Datos y límites",
     "outstanding": "Pasos pendientes",
     "attempts": "Intentos de ejecución",
     "leadRequiredProgress": "Pasos obligatorios completados",
@@ -609,6 +615,8 @@
     "researchLab": "Laboratorio de investigación"
   },
   "projects": {
+    "researchDraft": "{{question}}\nRevisa las fuentes originales y responde brevemente. Guarda las conclusiones, fuentes y dudas en una nota del proyecto actual.",
+    "askResearch": "Pedir investigación",
     "latestRun": "Última ejecución",
     "linkEvidence": "Vincular al proyecto",
     "unverified": "Sin verificar",
@@ -1107,6 +1115,8 @@
     "error": "Revisa los datos o la conexión."
   },
   "automation": {
+    "viewAccount": "Ver posiciones y resultados",
+    "firstClose": "No incluye pérdidas ni ganancias previas. Se valora tras el primer cierre posterior al alta.",
     "strategyCheck": "Comprueba la versión de la estrategia y las posiciones objetivo con el registro original.",
     "pricePending": "Faltan precios de cierre confirmados para calcular el valor de la cuenta.",
     "empty": "Aún no hay seguimiento de inversiones.",
@@ -3910,6 +3920,10 @@
     "stopToEdit": "Detenga el ejecutor antes de cambiar estos ajustes."
   },
   "paper": {
+    "manualDraft": "Desactiva la liquidación automática.",
+    "accountDraft": "Pregúntame por el mercado, nombre, efectivo, símbolos, cantidades y costes. Espera mi confirmación antes de crear la cuenta simulada.",
+    "checkHoldings": "No se pudo crear la cuenta. Revisa mercado, símbolos, cantidades y costes. Evita duplicados.",
+    "remainingCash": "Efectivo sin posiciones",
     "replaySpeed": "Velocidad de reproducción: {{speed}}×",
     "replay": "Reproducir",
     "snapshot": "Instantánea de cuenta",

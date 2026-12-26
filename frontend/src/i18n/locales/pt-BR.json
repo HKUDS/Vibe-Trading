@@ -1,5 +1,11 @@
 {
   "desk": {
+    "waitingReport": "Etapas necessárias concluídas. Aguardando o relatório.",
+    "checkFigures": "Valores não verificados. Confira a fonte.",
+    "sourceHint": "Confira os números nos registros originais.",
+    "browseSources": "Ver fontes",
+    "runDetails": "Etapas e uso do modelo",
+    "planDetails": "Dados e limites",
     "outstanding": "Etapas pendentes",
     "attempts": "Tentativas de execução",
     "leadRequiredProgress": "Etapas obrigatórias concluídas",
@@ -609,6 +615,8 @@
     "researchLab": "Laboratório de pesquisa"
   },
   "projects": {
+    "researchDraft": "{{question}}\nConfira as fontes originais e responda brevemente. Salve as conclusões, fontes e dúvidas em uma nota do projeto atual.",
+    "askResearch": "Pedir pesquisa",
     "latestRun": "Última execução",
     "linkEvidence": "Vincular ao projeto",
     "unverified": "Não verificada",
@@ -1107,6 +1115,8 @@
     "error": "Confira os dados ou a conexão."
   },
   "automation": {
+    "viewAccount": "Ver posições e desempenho",
+    "firstClose": "Ganhos anteriores não entram no cálculo. A primeira avaliação ocorre após o próximo fechamento.",
     "strategyCheck": "Compare a versão da estratégia e as posições-alvo com o registro original.",
     "pricePending": "Faltam preços de fechamento confirmados para calcular o saldo do dia.",
     "empty": "Ainda não há acompanhamento de investimentos.",
@@ -3910,6 +3920,10 @@
     "stopToEdit": "Pare o executor antes de alterar as configurações."
   },
   "paper": {
+    "manualDraft": "Desative a liquidação automática.",
+    "accountDraft": "Pergunte mercado, nome, caixa, ativos, quantidades e custos. Aguarde confirmação para criar a conta simulada.",
+    "checkHoldings": "Confira mercado, códigos, quantidades e custos. Evite códigos duplicados.",
+    "remainingCash": "Caixa sem posições",
     "replaySpeed": "Velocidade de reprodução: {{speed}}×",
     "replay": "Reproduzir",
     "snapshot": "Resumo da conta",

@@ -89,7 +89,6 @@ export function AutomationPanel({
           return;
         }
         setState(data);
-        setError(false);
         pending = data.tasks.some((task) => task.running || task.queued);
         if (pending) delay = 1500;
         const seq = data.tasks[0]?.history[0]?.seq ?? 0;
@@ -133,6 +132,7 @@ export function AutomationPanel({
   }
   async function act(task: Task, action: string) {
     setBusy(task.id);
+    setError(false);
     try {
       if (!task.host && task.kind !== "thesis" && action === "check") {
         const reply = await request<{ status: string }>(
@@ -237,7 +237,12 @@ export function AutomationPanel({
               {t("automation.tracking")} · {state.total}
             </h2>
           )}
-          <span
+          {!scheduleOnly && (
+            <Link className={button+" bg-primary text-primary-foreground hover:bg-primary/90"} to="/paper-trading?setup=tracking">
+              + {t("paper.newAccount")}
+            </Link>
+          )}
+          {scheduleOnly && <><span
             role="status"
             className={
               scheduler === "schedulerRunning"
@@ -262,15 +267,17 @@ export function AutomationPanel({
               )}
             </>
           )}
+          </>}
         </header>
       )}
       {error && (
         <p role="alert" className="p-3 text-danger">
-          {t("scheduled.statusFailed")}
+          {t("inbox.error")}
         </p>
       )}
       {!scheduleOnly && <>
       {state.total === 0 && empty}
+      {!account && !state.allowed && <p className="px-5 py-2 text-xs text-warning">{t("scheduled.schedulerOff")}</p>}
       <div className="divide-y">
         {[...state.tasks]
           .sort((a, b) => Number(attention(b)) - Number(attention(a)))
@@ -319,7 +326,7 @@ export function AutomationPanel({
                       ? t("automation.paused") + " · "
                       : ""}
                     {t(`automation.${status}`)}
-                    {item.host ? " · " + t(`automation.${item.host}`) : ""}
+
                   </span>
                 </div>
                 <div className="grid gap-3 tabular-nums sm:grid-cols-2">
@@ -342,13 +349,14 @@ export function AutomationPanel({
                   <div>
                     <div className="text-xs text-muted-foreground">
                       {t("automation.next")}
-                      {item.host && item.due ? " · "+Intl.DateTimeFormat().resolvedOptions().timeZone : ""}
+                      {item.enabled && item.host && item.due ? " · "+Intl.DateTimeFormat().resolvedOptions().timeZone : ""}
                     </div>
                     {item.enabled && item.host && item.due
                       ? when(item.due)
                       : "—"}
                   </div>
                 </div>
+                {paper && item.details.status === "waiting" && <p className="text-xs text-muted-foreground">{t("automation.firstClose")}</p>}
                 {item.details.last_success && (
                   <p>
                     {t("paper.settledThrough")} {item.details.last_success}
@@ -424,6 +432,7 @@ export function AutomationPanel({
                   </p>
                 )}
                 <div className="flex flex-wrap items-center gap-2">
+                  {!account && paper && <Link className={button} to={"/paper-trading?account="+encodeURIComponent(item.id.slice(6))}>{t("automation.viewAccount")}</Link>}
                   <button
                     className={button}
                     disabled={!!busy || active || (!item.host && !paper)}

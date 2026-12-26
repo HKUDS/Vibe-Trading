@@ -1,5 +1,11 @@
 {
   "desk": {
+    "waitingReport": "Gerekli adımlar tamamlandı. Rapor bekleniyor.",
+    "checkFigures": "Sayılar doğrulanamadı. Kaynağı kontrol edin.",
+    "sourceHint": "Rakamları asıl kayıtlarla karşılaştırın.",
+    "browseSources": "Araştırma kaynakları",
+    "runDetails": "Adımlar ve model kullanımı",
+    "planDetails": "Veri ve sınırlar",
     "outstanding": "Tamamlanmamış adımlar",
     "attempts": "Adım denemeleri",
     "leadRequiredProgress": "Tamamlanan zorunlu adımlar",
@@ -569,6 +575,8 @@
     "researchLab": "Araştırma laboratuvarı"
   },
   "projects": {
+    "researchDraft": "{{question}}\nÖzgün kaynakları kontrol edip kısa yanıt ver. Bulguları, kaynakları ve belirsizlikleri mevcut projeye not olarak kaydet.",
+    "askResearch": "Araştırma iste",
     "latestRun": "Son çalıştırma",
     "linkEvidence": "Projeye bağla",
     "unverified": "Doğrulanmadı",
@@ -1067,6 +1075,8 @@
     "error": "Girdiyi veya bağlantıyı denetleyin."
   },
   "automation": {
+    "viewAccount": "Pozisyonlar ve performans",
+    "firstClose": "Önceki kâr ve zarar dahil edilmez. İlk değerleme hesap açıldıktan sonraki ilk kapanışta yapılır.",
     "strategyCheck": "Strateji sürümünü ve hedef pozisyonları ilk kayıtla karşılaştırın.",
     "pricePending": "Kapanış fiyatları doğrulanmadığı için günlük hesap değeri bekliyor.",
     "empty": "Henüz yatırım takibi yok.",
@@ -3910,6 +3920,10 @@
     "stopToEdit": "Ayarları değiştirmeden önce çalıştırıcıyı durdurun."
   },
   "paper": {
+    "manualDraft": "Otomatik uzlaşmayı kapalı tut.",
+    "accountDraft": "Deneme hesabı açmadan önce piyasa, ad, nakit, sembol, adet ve maliyetleri sor ve onayımı bekle.",
+    "checkHoldings": "Piyasa, sembol, adet ve maliyeti kontrol edin. Aynı sembolü tekrar girmeyin.",
+    "remainingCash": "Pozisyonlar hariç nakit",
     "replaySpeed": "Oynatma hızı: {{speed}}×",
     "replay": "Tekrar oynat",
     "snapshot": "Hesap anlık görüntüsü",

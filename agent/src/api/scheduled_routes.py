@@ -65,9 +65,13 @@ async def _dispatch_scheduled_research_job(job) -> Optional[str]:
     config = dict(job.config)
     if job.project_id:
         config["attach_policy"] = "explicit"
-    session = svc.create_session(
-        title=f"scheduled-research:{job.id}", config=config
-    )
+    # Reuse the question as a readable conversation title. A saved project
+    # reference and its private instructions don't belong in the sidebar.
+    question = job.prompt.strip()
+    if question.startswith(("review:note_", "watch:note_")):
+        question = ""
+    title = " ".join((job.title or question).split())[:60]
+    session = svc.create_session(title=title or "Scheduled research", config=config)
     if job.project_id:
         # The run works in the job's project, pinned like a user's attach
         # (#2518). A project deleted since the job was saved must not stop the
