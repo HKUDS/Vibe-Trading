@@ -82,9 +82,12 @@ not a persistent market-data cache.
 
 `llm_usage.json` includes provider-reported compaction, cancelled-response and
 failed-stream usage. Auxiliary calls carry a `purpose`; `call_index` distinguishes
-several calls in one iteration. Unavailable usage is emitted explicitly rather
-than reported as zero. A goal's token budget stops further model/tool work once
-reported usage reaches the limit; the last in-flight response can exceed it.
+several calls in one iteration. Each `run.usage` event also carries a monotonic
+`usage_seq`; subagent events omit `call_index` but keep this sequence, so live
+consumers can deduplicate child calls without treating them as parent calls.
+Unavailable usage is emitted explicitly rather than reported as zero. A goal's
+token budget stops further model/tool work once reported usage reaches the limit;
+the last in-flight response can exceed it.
 `LANGCHAIN_MAX_TOKENS` remains an optional output cap and is forwarded by both
 DeepSeek adapters without changing the model or reasoning settings.
 

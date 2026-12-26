@@ -789,9 +789,12 @@ export function Agent() {
 
       if (eventType === "item.delta") {
         if (kind === "run.usage") {
-          if (turnId && !turnIsOver(turnId)) recordLlmUsage(turnId, Number(d.iter || 0), d);
+          if (turnId && !turnIsOver(turnId)) {
+            recordLlmUsage(String(d.attempt_id || turnId), Number(d.iter || 0), d);
+          }
           return;
         }
+        if (kind === "run.usage_unavailable") return;
         if (kind === "text.delta" || kind === "reasoning.delta") {
           if (!identifyActivity(turnId, kind === "text.delta" ? "responding" : "thinking")) return;
           markStreaming();
@@ -964,7 +967,7 @@ export function Agent() {
       "run.usage": (d) => {
         touch();
         replayAttemptSeenRef.current = true;
-        recordLlmUsage(String(d.turn_id || ""), Number(d.iter || 0), d);
+        recordLlmUsage(String(d.attempt_id || d.turn_id || ""), Number(d.iter || 0), d);
       },
 
       "goal.created": () => {

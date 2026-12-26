@@ -1,12 +1,16 @@
 /**
- * Live per-attempt LLM token counter, fed by the `run.usage` item delta.
+ * Live per-attempt LLM token counter, fed by the `item.delta` `run.usage`
+ * event.
  *
- * The backend emits a `run.usage` event per agent iteration carrying the
- * provider-reported usage delta with its iteration and attempt
- * through item.delta. useSSE dedups by Last-Event-ID, but a
- * reconnect replay can still deliver an already-applied iteration, so
- * use the event ID or call index before falling back to iteration. A new
- * attempt_id resets the running totals to zero.
+ * The backend emits one `run.usage` item delta per provider call carrying the
+ * provider-reported usage DELTA plus `iter` and `attempt_id`
+ * (emitted at agent/src/product/usage.py; `turn_id` injected at
+ * agent/src/session/event_projection.py). useSSE dedups by Last-Event-ID,
+ * but compaction and subagent calls can issue several calls in one iteration,
+ * so accumulation prefers the cumulative `call_index` when present, then the
+ * parent ledger's `usage_seq` for child calls, then the SSE event ID, and
+ * falls back to `(attemptId, iter)` for older events. A new attempt resets
+ * the totals.
  */
 
 import { useCallback, useRef, useState } from "react";
@@ -32,6 +36,19 @@ function toTokenCount(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
 }
 
+function usageEventKey(attemptId: string, iter: number, delta: UsageDelta): string {
+  if (typeof delta.call_index === "number" && Number.isFinite(delta.call_index)) {
+    return `${attemptId}:call:${delta.call_index}`;
+  }
+  if (typeof delta.usage_seq === "number" && Number.isFinite(delta.usage_seq)) {
+    return `${attemptId}:usage:${delta.usage_seq}`;
+  }
+  if (typeof delta._sseEventId === "string" && delta._sseEventId) {
+    return `${attemptId}:event:${delta._sseEventId}`;
+  }
+  return `${attemptId}:${iter}`;
+}
+
 export function useLlmUsageCounter(): LlmUsageCounter {
   // The ref owns the truth so records batched before a re-render still
   // accumulate independently; state only mirrors it for rendering.
@@ -50,9 +67,7 @@ export function useLlmUsageCounter(): LlmUsageCounter {
       seenKeysRef.current.clear();
       totalsRef.current = { ...ZERO };
     }
-    // Child calls may share their parent's iteration.
-    const key = typeof delta.call_index === "number" ? `call:${delta.call_index}`
-      : delta._sseEventId ? `event:${delta._sseEventId}` : `iter:${iter}`;
+    const key = usageEventKey(attemptId, iter, delta);
     if (seenKeysRef.current.has(key)) return;
     seenKeysRef.current.add(key);
     const prev = totalsRef.current;

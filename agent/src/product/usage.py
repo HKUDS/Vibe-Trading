@@ -153,6 +153,7 @@ class UsageLedger:
         self.goals = goals
         self.memory = memory
         self._lock = threading.Lock()
+        self._usage_seq = 0
 
     def begin_turn(self, llm, goals) -> None:
         """Start a fresh ledger while existing background charges retain theirs.
@@ -187,11 +188,16 @@ class UsageLedger:
             delta = _record_llm_usage(run_dir, self.summary, usage, iteration, purpose=purpose)
             self.goals.account(delta)
             call_index = self.summary["totals"]["calls"]
+            if delta:
+                self._usage_seq += 1
+                usage_seq = self._usage_seq
+            else:
+                usage_seq = None
         metadata: dict[str, Any] = {"iter": iteration}
         if purpose is not None:
             metadata["purpose"] = purpose
         if delta:
-            event = {**delta, **metadata}
+            event = {**delta, **metadata, "usage_seq": usage_seq}
             if include_call_index:
                 event["call_index"] = call_index
             self.emit(vocabulary.ITEM_DELTA, {"kind": vocabulary.RUN_USAGE, **event})
