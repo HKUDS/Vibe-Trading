@@ -285,6 +285,45 @@ def _print_load_errors(reg: Registry) -> None:
         _print(f"  - {entry.get('alpha_id')}: {entry.get('reason')}")
 
 
+def _resolve_alpha_source_path(reg: Registry, alpha: Any) -> Path | None:
+    """Resolve an alpha's ``.py`` path from registry metadata without importing it."""
+    py_path: Path | None = getattr(reg, "_py_paths", {}).get(alpha.id)  # noqa: SLF001
+    if py_path is not None:
+        return py_path
+    zoo_root: Path | None = getattr(reg, "_zoo_root", None)  # noqa: SLF001
+    prefix = "src.factors.zoo."
+    if zoo_root is not None and alpha.module_path.startswith(prefix):
+        rel_parts = alpha.module_path.removeprefix(prefix).split(".")
+        if rel_parts and all(rel_parts):
+            return zoo_root.joinpath(*rel_parts).with_suffix(".py")
+    return None
+
+
+def _read_alpha_source_for_display(reg: Registry, alpha: Any) -> str | None:
+    """Read alpha source text for ``alpha show`` without executing module code."""
+    zoo_root: Path | None = getattr(reg, "_zoo_root", None)  # noqa: SLF001
+    py_path = _resolve_alpha_source_path(reg, alpha)
+    if py_path is not None and py_path.is_file():
+        resolved = py_path.resolve()
+        if zoo_root is not None and not resolved.is_relative_to(zoo_root.resolve()):
+            _err(f"warning: source path escapes zoo root: {py_path}")
+            return None
+        try:
+            return resolved.read_text(encoding="utf-8")
+        except OSError as exc:
+            _err(f"warning: could not read source file {py_path}: {exc}")
+            return None
+    cached_mod = sys.modules.get(alpha.module_path)
+    if cached_mod is not None:
+        try:
+            import inspect
+
+            return inspect.getsource(cached_mod)
+        except Exception as exc:  # noqa: BLE001
+            _err(f"warning: could not inspect loaded module source: {exc}")
+    return None
+
+
 def cmd_alpha_show(args: argparse.Namespace) -> int:
     """``vibe-trading alpha show <alpha_id> [--brief]`` — metadata + source."""
     try:
@@ -347,25 +386,8 @@ def cmd_alpha_show(args: argparse.Namespace) -> int:
             )
             return 0
 
-        # Source code — read via the registry's _py_paths cache (semi-private but
-        # accepted in the parcel contract; falls back to importlib.getsource).
-        py_path: Path | None = reg._py_paths.get(alpha.id)  # noqa: SLF001
-        source: str | None = None
-        if py_path is not None and py_path.is_file():
-            try:
-                source = py_path.read_text(encoding="utf-8")
-            except OSError as exc:
-                _err(f"warning: could not read source file {py_path}: {exc}")
-        if source is None:
-            try:
-                import importlib
-                import inspect
-
-                module = importlib.import_module(alpha.module_path)
-                source = inspect.getsource(module)
-            except Exception as exc:  # noqa: BLE001
-                _err(f"warning: could not load source via importlib: {exc}")
-                source = None
+        # Source code — read from disk within zoo_root without executing module code.
+        source = _read_alpha_source_for_display(reg, alpha)
 
         if source:
             _print("[bold]source[/bold]:" if _console else "source:")
