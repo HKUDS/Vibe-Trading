@@ -206,8 +206,28 @@ def _path_candidates(value: object, parts: tuple, *, root: bool = True) -> Itera
                 yield key, *tail
 
 
+def _pointer_path(value: object, pointer: str) -> tuple:
+    """Resolve exact JSON pointer tokens against a frozen evidence record."""
+    path = []
+    for token in pointer.split("/")[1:]:
+        if re.search(r"~(?![01])", token):
+            return ()
+        key = token.replace("~1", "/").replace("~0", "~")
+        if isinstance(value, Mapping) and _visible_field(key, root=not path) and key in value:
+            path.append(key)
+            value = value[key]
+        elif isinstance(value, (tuple, list)) and re.fullmatch(r"0|[1-9][0-9]{0,17}", key) and int(key) < len(value):
+            path.append(int(key))
+            value = value[int(key)]
+        else:
+            return ()
+    return tuple(path)
+
+
 def _record_path(value: object, text: str) -> tuple:
     """Resolve a field path, accepting dotted keys only when unambiguous."""
+    if text.startswith("/"):
+        return _pointer_path(value, text)
     path = _exact_path(text)
     if not path or _value_at(value, path, missing=_MISSING) is not _MISSING:
         return path
