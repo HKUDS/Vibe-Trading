@@ -63,6 +63,9 @@ __all__ = [
 TRADING_DAYS_PER_YEAR = 252
 """Day count used to annualise drift/volatility and to size a simulation step."""
 
+# Reuse at most one MiB of shocks, or one whole path for longer horizons.
+_GBM_WORKSPACE_BYTES = 1024 * 1024
+
 GPD_SHAPE_SIGNIFICANCE_SIGMAS = 2.0
 """Standard errors a GPD shape must clear before ``fit_gpd_tail`` calls the tail
 fat or bounded rather than exponential.
@@ -557,11 +560,24 @@ def monte_carlo_gbm(
 
     dt = 1.0 / steps_per_year
     rng = np.random.default_rng(seed)
-    shocks = rng.standard_normal((n_paths, n_steps))
-    log_returns = (mu - 0.5 * sigma**2) * dt + sigma * np.sqrt(dt) * shocks
     paths = np.empty((n_paths, n_steps + 1), dtype=float)
     paths[:, 0] = s0
-    paths[:, 1:] = s0 * np.exp(np.cumsum(log_returns, axis=1))
+    drift = (mu - 0.5 * sigma**2) * dt
+    diffusion = sigma * np.sqrt(dt)
+
+    # Draw whole paths in row order from one generator. This keeps seeded
+    # draws and cumulative sums unchanged, including the final partial batch.
+    batch_size = min(n_paths, max(1, _GBM_WORKSPACE_BYTES // paths.itemsize // n_steps))
+    workspace = np.empty((batch_size, n_steps), dtype=float)
+    for first in range(0, n_paths, batch_size):
+        prices = paths[first : first + batch_size, 1:]
+        shocks = workspace[: len(prices)]
+        rng.standard_normal(out=shocks)
+        shocks *= diffusion
+        shocks += drift
+        np.cumsum(shocks, axis=1, out=shocks)
+        np.exp(shocks, out=shocks)
+        np.multiply(shocks, s0, out=prices)
     return paths
 
 
