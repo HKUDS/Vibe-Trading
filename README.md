@@ -964,6 +964,8 @@ Thank you for the reports, reproductions and fixes behind this release.
 
 ## Disclaimer
 
+**Vibe-Trading has never issued a token and will not issue one.** We do not endorse any token that uses our name or logo, even if its listing links to this repository.
+
 Vibe-Trading is research and trading software. It is not investment advice, holds no funds, and runs no execution venue. Trading through a broker channel you explicitly authorize (e.g. Robinhood Agentic Trading) happens only within the limits you set and which you can halt at any time. This broker-trading capability is experimental and not verified by us against a real broker account — use it at your own risk. Past performance does not guarantee future results.
 
 ## License

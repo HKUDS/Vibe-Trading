@@ -914,6 +914,8 @@ Terima kasih atas laporan, langkah reproduksi dan perbaikannya.
 
 ## Penafian
 
+**Vibe-Trading tidak pernah dan tidak akan menerbitkan token.** Kami tidak mendukung token apa pun yang menggunakan nama atau logo kami, meskipun halamannya memuat tautan ke repositori ini.
+
 Vibe-Trading adalah software riset dan trading. Ini bukan saran investasi, tidak menyimpan dana, dan tidak menjalankan execution venue. Trading melalui channel broker yang Anda otorisasi secara eksplisit (mis. Robinhood Agentic Trading) hanya terjadi dalam batas yang Anda tetapkan dan dapat dihentikan kapan saja. Kapabilitas broker-trading ini masih eksperimental dan belum kami verifikasi terhadap akun broker nyata — gunakan dengan risiko Anda sendiri. Kinerja masa lalu tidak menjamin hasil di masa depan.
 
 ## Lisensi

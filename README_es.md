@@ -914,6 +914,8 @@ Gracias por los informes, las reproducciones y las correcciones.
 
 ## Aviso legal
 
+**Vibe-Trading nunca ha emitido un token ni lo hará.** No respaldamos ningún token que use nuestro nombre o logotipo, aunque su página incluya un enlace a este repositorio.
+
 Vibe-Trading es software de investigación y trading. No constituye asesoría de inversión, no custodia fondos y no opera ningún centro de ejecución. El trading a través de un canal de broker que tú autorizas explícitamente (por ejemplo, Robinhood Agentic Trading) ocurre únicamente dentro de los límites que tú estableces y que puedes detener en cualquier momento. Esta capacidad de trading a través de broker es experimental y no ha sido verificada por nosotros frente a una cuenta de broker real — utilízala bajo tu propio riesgo. El rendimiento pasado no garantiza resultados futuros.
 
 ## Licencia
