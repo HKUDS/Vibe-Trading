@@ -12,7 +12,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from pydantic import Field, computed_field, field_validator
@@ -21,7 +21,7 @@ from src.utils.markdown_tables import render_plain_table
 from src.channels.bus.events import InboundMessage, OutboundMessage
 from src.channels.bus.queue import MessageBus
 from src.channels.base import BaseChannel
-from src.channels.utils import get_media_dir
+from src.channels.utils import get_media_dir, is_path_within
 from pydantic import BaseModel
 from src.channels.pairing import (
     PAIRING_CODE_META_KEY,
@@ -249,7 +249,7 @@ class SignalDMConfig(BaseModel):
     """Signal DM policy configuration."""
 
     enabled: bool = False
-    policy: str = "allowlist"  # "open" or "allowlist"
+    policy: Literal["open", "allowlist"] = "allowlist"
     allow_from: list[str] = Field(default_factory=list)  # Allowed phone numbers/UUIDs
 
 
@@ -257,7 +257,7 @@ class SignalGroupConfig(BaseModel):
     """Signal group policy configuration."""
 
     enabled: bool = False
-    policy: str = "allowlist"  # "open" or "allowlist" - which groups to operate in
+    policy: Literal["open", "allowlist"] = "allowlist"  # which groups to operate in
     allow_from: list[str] = Field(default_factory=list)  # Allowed group IDs if allowlist policy
     require_mention: bool = True  # Whether bot must be mentioned to respond
 
@@ -288,11 +288,11 @@ class SignalConfig(BaseModel):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def allow_from(self) -> list[str]:
-        """Aggregate allowlist for the base-class is_allowed() check.
+        """Aggregate allowlist for the manager's startup configuration check.
 
-        Returns the union of dm.allow_from and group.allow_from so the base
-        channel gate sees a populated list when either sub-policy is configured.
-        A ``"*"`` wildcard in either sub-list propagates to allow all.
+        Returns the union of dm.allow_from and group.allow_from so the check
+        sees a populated list when either sub-policy is configured. Not a sender
+        gate: ``SignalChannel.is_allowed()`` reads dm.allow_from only.
         """
         return list(dict.fromkeys(self.dm.allow_from + self.group.allow_from))
 
@@ -345,7 +345,8 @@ class SignalChannel(BaseChannel):
         not. Delegates to ``_sender_matches_allowlist`` so the base gate
         matches the per-policy DM gate.
         """
-        allow_list = self.config.allow_from
+        # Sender gate: DM allowlist only. group.allow_from holds group IDs.
+        allow_list = self.config.dm.allow_from
         if "*" in allow_list:
             return True
         if self._sender_matches_allowlist(sender_id, allow_list):
@@ -916,7 +917,12 @@ class SignalChannel(BaseChannel):
                 if not attachment_id:
                     continue
                 try:
-                    source_path = self._signal_attachments_dir() / attachment_id
+                    attachments_dir = self._signal_attachments_dir()
+                    source_path = attachments_dir / attachment_id
+                    if not is_path_within(source_path, attachments_dir):
+                        self.logger.warning("Attachment path escapes attachments dir: %s", attachment_id)
+                        content_parts.append(f"[attachment: {filename} - error]")
+                        continue
                     if source_path.exists():
                         # Separate attachment IDs without lengthening the
                         # filename component or relying on sanitized IDs.
