@@ -44,14 +44,13 @@ TODO that needs the real broker catalog.
 
 from __future__ import annotations
 
-import json
 import logging
-import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
+from src.live.mandate.commit import _atomic_write_json
 from src.live.mandate.store import load_mandate
 from src.live.paths import broker_dir
 from src.live.state_json import decode_state
@@ -577,10 +576,11 @@ def _persist_state(
 ) -> None:
     """Persist the new last-known state atomically (temp + ``os.replace``).
 
-    A same-directory temp file is written then atomically renamed over the
-    target, so a SIGKILL mid-write can never leave a truncated state file a later
-    reconcile would misread (mirrors the mandate commit + scheduler store
-    pattern, SPEC §7.5 component 1).
+    A unique same-directory 0600 temp file is written then atomically renamed
+    over the target, so neither a SIGKILL mid-write nor another process
+    reconciling the same broker can leave a truncated state file a later
+    reconcile would misread (shares the mandate commit writer, SPEC §7.5
+    component 1).
 
     Args:
         broker: Broker key.
@@ -597,13 +597,4 @@ def _persist_state(
         "positions": [dict(p) for p in positions],
         "balance": dict(balance),
     }
-    path = _state_path(broker)
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    tmp = path.with_name(f".{path.name}.tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-    try:
-        os.chmod(tmp, 0o600)
-    except OSError:
-        # Best-effort on platforms without POSIX perms (e.g. Windows).
-        pass
-    os.replace(tmp, path)
+    _atomic_write_json(_state_path(broker), payload)
