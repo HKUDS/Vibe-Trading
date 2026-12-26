@@ -8,8 +8,10 @@ from src.product.tool_policy import ToolPolicy
 from tests.provider_helpers import chat_with_adapter
 
 import json
+import os
 import sys
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from langchain_core.messages import AIMessage, AIMessageChunk
@@ -305,3 +307,35 @@ def test_mcp_tools_that_bypass_the_registry_still_honour_the_deny_list(monkeypat
 
     with pytest.raises(ToolError, match="disabled by the active tool policy"):
         asyncio.run(call_denied())
+
+
+def test_doctor_reports_policy_from_dotenv(monkeypatch, tmp_path):
+    """Doctor must load .env before reading the policy, or it reports defaults."""
+    from cli.commands import common, providers
+    from src.providers import settings
+
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "LANGCHAIN_PROVIDER=openai\n"
+        "LANGCHAIN_MODEL_NAME=test-model\n"
+        "OPENAI_API_KEY=test-key\n"
+        "VIBE_TRADING_BASH_POLICY=python-only\n"
+        "VIBE_TRADING_DENY_TOOL_PREFIXES=trading_,etoro_\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(settings, "_ENV_CANDIDATES", [env_file])
+    monkeypatch.setattr(settings, "_dotenv_loaded", False)
+    reports = []
+    monkeypatch.setattr(common.console, "print_json", lambda *, data: reports.append(data))
+
+    # Loading .env writes to os.environ directly; patch.dict restores it.
+    with patch.dict(os.environ):
+        get_env_config()  # Cache the defaults, as CLI startup does.
+        assert providers.cmd_provider_doctor() == common.EXIT_SUCCESS
+
+    assert reports[0]["tool_policy"] == {
+        "deny_tool_prefixes": ["trading_", "etoro_"],
+        "deny_tool_prefixes_source": "VIBE_TRADING_DENY_TOOL_PREFIXES",
+        "bash_policy": "python-only",
+        "bash_policy_source": "VIBE_TRADING_BASH_POLICY",
+    }

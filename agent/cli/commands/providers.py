@@ -177,5 +177,6 @@ def cmd_provider_doctor() -> int:
     """
     from src.providers.diagnostics import provider_diagnostics
 
+    dotenv.load_cli_env()
     common.console.print_json(data=provider_diagnostics(policy=ToolPolicy.from_config(get_env_config())))
     return common.EXIT_SUCCESS
