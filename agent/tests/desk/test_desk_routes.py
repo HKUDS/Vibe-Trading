@@ -101,7 +101,7 @@ def test_launch_rejects_invalid_variables_before_building_provider(client, monke
     ({"LANGCHAIN_MODEL_NAME": "configured-model"}, "desk_model_key_missing", "Add an API key"),
     ({"LANGCHAIN_MODEL_NAME": "configured-model", "OPENAI_API_KEY": "offline key"},
      "desk_model_configuration_invalid", "Check the model provider configuration"),
-    ({"LANGCHAIN_PROVIDER": "claude-cli"}, "desk_model_provider_unsupported", "output-token limits"),
+    ({"LANGCHAIN_PROVIDER": "copilot"}, "desk_model_provider_unsupported", "output-token limits"),
 ])
 def test_launch_returns_actionable_model_configuration_error(client, monkeypatch, settings, code, message):
     monkeypatch.setattr(entry, "current_settings", lambda: settings)
