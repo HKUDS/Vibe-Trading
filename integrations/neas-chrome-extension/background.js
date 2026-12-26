@@ -1,0 +1,11 @@
+import { calculateSignal } from './signal-engine.js';
+const allowed=new Set(['BTCUSDT','ETHUSDT','BNBUSDT','SOLUSDT','XRPUSDT','DOGEUSDT','ADAUSDT','LTCUSDT','LINKUSDT','AVAXUSDT']);
+const feeds=new Map();
+function send(tabId,data){chrome.tabs.sendMessage(tabId,{type:'NEAS_DATA',...data}).catch(()=>{});}
+function watch(tabId,symbol,interval){feeds.get(tabId)?.ws?.close();if(!allowed.has(symbol)){send(tabId,{status:'blocked',signal:'WAIT',reason:'Unsupported symbol. OTC, forex and synthetic broker prices cannot be replaced with exchange data.'});return;}
+const ws=new WebSocket('wss://stream.binance.com:9443/ws/'+symbol.toLowerCase()+'@kline_'+interval);const state={ws,candles:[]};feeds.set(tabId,state);
+ws.onopen=()=>send(tabId,{status:'connected',symbol,source:'Binance Spot public feed',signal:'WAIT',reason:'Waiting for closed candles.'});
+ws.onmessage=e=>{try{const k=JSON.parse(e.data).k;if(!k)return;const c={openTime:k.t,open:+k.o,high:+k.h,low:+k.l,close:+k.c,closed:!!k.x};const i=state.candles.findIndex(x=>x.openTime===c.openTime);if(i<0)state.candles.push(c);else state.candles[i]=c;state.candles=state.candles.slice(-200);if(!c.closed){send(tabId,{status:'connected',symbol,price:c.close,signal:'WAIT',reason:'Current candle is forming; wait for close.'});return;}send(tabId,{status:'connected',symbol,source:'Binance Spot public feed',price:c.close,...calculateSignal(state.candles)});}catch{send(tabId,{status:'error',signal:'WAIT',reason:'Invalid market message.'});}};
+ws.onerror=()=>send(tabId,{status:'error',signal:'WAIT',reason:'Market feed failed.'});ws.onclose=()=>send(tabId,{status:'disconnected',signal:'WAIT',reason:'Feed disconnected; prior signal cleared.'});}
+chrome.runtime.onMessage.addListener((m,s)=>{const id=s.tab?.id;if(id==null)return;if(m?.type==='NEAS_WATCH')watch(id,m.symbol,m.interval||'1m');if(m?.type==='NEAS_STOP'){feeds.get(id)?.ws?.close();feeds.delete(id);}});
+chrome.tabs.onRemoved.addListener(id=>{feeds.get(id)?.ws?.close();feeds.delete(id);});
