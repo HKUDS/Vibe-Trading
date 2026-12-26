@@ -31,6 +31,16 @@ from src.channels.utils import email_tls_context, get_media_dir, safe_filename, 
 
 logger = logging.getLogger(__name__)
 
+# Maximum raw RFC822 message size fetched/parsed per inbound email. Checked
+# against IMAP RFC822.SIZE before downloading BODY.PEEK[] (and re-verified on
+# the fetched payload) so oversized messages cannot exhaust memory or bandwidth.
+EMAIL_MAX_MESSAGE_BYTES = 15 * 1024 * 1024  # 15 MiB
+# Hard cap on the preflight minimal header slice (From + Authentication-Results).
+EMAIL_MAX_HEADER_BYTES = 256 * 1024  # 256 KiB
+_IMAP_PREFLIGHT_QUERY = (
+    "(UID RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM AUTHENTICATION-RESULTS)])"
+)
+
 
 class EmailConfig(BaseModel):
     """Email channel configuration (IMAP inbound + SMTP outbound)."""
@@ -552,6 +562,385 @@ class EmailChannel(BaseChannel):
 
         return messages, skipped_uids
 
+    def _record_skipped_email(
+        self,
+        uid: str,
+        *,
+        dedupe: bool,
+        cycle_uids: set[str],
+        skipped_uids: set[str],
+        client: Any = None,
+        imap_id: bytes | None = None,
+        mark_seen: bool = False,
+    ) -> None:
+        self._remember_processed_uid(uid, dedupe, cycle_uids)
+        if mark_seen and client is not None and imap_id is not None:
+            client.store(imap_id, "+FLAGS", "\\Seen")
+        if uid:
+            skipped_uids.add(uid)
+
+    def _auth_failure_mechanism(self, parsed_msg: Any) -> str | None:
+        """Return the failing auth mechanism ('SPF' or 'DKIM'), or None if checks pass."""
+        spf_pass, dkim_pass = self._check_authentication_results(
+            parsed_msg, self.config.trusted_authserv_id
+        )
+        if self.config.verify_spf and not spf_pass:
+            return "SPF"
+        if self.config.verify_dkim and not dkim_pass:
+            return "DKIM"
+        return None
+
+    def _verify_auth_headers(self, parsed_msg: Any, sender: str) -> bool:
+        """Verify SPF/DKIM against Authentication-Results using original failure semantics."""
+        failed = self._auth_failure_mechanism(parsed_msg)
+        if failed is not None:
+            self.logger.warning(
+                "From %s rejected: %s verification failed (no aligned "
+                "'%s=pass' in a trusted Authentication-Results header)",
+                sender,
+                failed,
+                failed.lower(),
+            )
+            return False
+        return True
+
+    def _is_uid_seen_in_cycle(self, uid: str, *, dedupe: bool, cycle_uids: set[str]) -> bool:
+        if not uid:
+            return False
+        return uid in cycle_uids or (dedupe and uid in self._processed_uids)
+
+    def _reject_oversized_preflight(
+        self,
+        uid: str,
+        imap_id: bytes,
+        actual_bytes: int,
+        limit_bytes: int,
+        label: str,
+        *,
+        dedupe: bool,
+        cycle_uids: set[str],
+        skipped_uids: set[str],
+    ) -> bool:
+        if actual_bytes <= limit_bytes:
+            return False
+        self.logger.warning(
+            "Email UID %s rejected before body fetch: %s %s exceeds limit %s bytes",
+            uid or imap_id,
+            label,
+            actual_bytes,
+            limit_bytes,
+        )
+        self._record_skipped_email(
+            uid, dedupe=dedupe, cycle_uids=cycle_uids, skipped_uids=skipped_uids
+        )
+        return True
+
+    def _fetch_preflight_headers(
+        self,
+        client: Any,
+        imap_id: bytes,
+        *,
+        max_message_bytes: int,
+        max_header_bytes: int,
+        dedupe: bool,
+        cycle_uids: set[str],
+        skipped_uids: set[str],
+    ) -> tuple[str, Any] | None:
+        """Phase 1a: Fetch UID, RFC822.SIZE, and bounded minimal headers before BODY.PEEK[]."""
+        status, preflight = client.fetch(imap_id, _IMAP_PREFLIGHT_QUERY)
+        if status != "OK" or not preflight:
+            return None
+
+        uid = self._extract_uid(preflight)
+        if self._is_uid_seen_in_cycle(uid, dedupe=dedupe, cycle_uids=cycle_uids):
+            return None
+
+        rfc822_size = self._extract_rfc822_size(preflight)
+        if rfc822_size is not None and self._reject_oversized_preflight(
+            uid,
+            imap_id,
+            rfc822_size,
+            max_message_bytes,
+            "size",
+            dedupe=dedupe,
+            cycle_uids=cycle_uids,
+            skipped_uids=skipped_uids,
+        ):
+            return None
+
+        header_bytes = self._extract_message_bytes(preflight)
+        if header_bytes is None or self._reject_oversized_preflight(
+            uid,
+            imap_id,
+            len(header_bytes),
+            max_header_bytes,
+            "preflight headers",
+            dedupe=dedupe,
+            cycle_uids=cycle_uids,
+            skipped_uids=skipped_uids,
+        ):
+            return None
+
+        return uid, BytesParser(policy=policy.default).parsebytes(header_bytes)
+
+    def _authorize_preflight_sender(
+        self,
+        client: Any,
+        imap_id: bytes,
+        uid: str,
+        header_msg: Any,
+        *,
+        mark_seen: bool,
+        dedupe: bool,
+        cycle_uids: set[str],
+        skipped_uids: set[str],
+    ) -> str | None:
+        """Phase 1b: Run pre-auth sender/SPF/DKIM/allowlist checks in original order."""
+        sender = parseaddr(header_msg.get("From", ""))[1].strip().lower()
+        if not sender:
+            return None
+        if self._is_self_address(sender):
+            self.logger.info("From %s ignored: matches bot-owned address", sender)
+            self._record_skipped_email(
+                uid,
+                dedupe=dedupe,
+                cycle_uids=cycle_uids,
+                skipped_uids=skipped_uids,
+                client=client,
+                imap_id=imap_id,
+                mark_seen=mark_seen,
+            )
+            return None
+
+        # --- Anti-spoofing: verify Authentication-Results before body fetch ---
+        if not self._verify_auth_headers(header_msg, sender):
+            self._record_skipped_email(
+                uid, dedupe=dedupe, cycle_uids=cycle_uids, skipped_uids=skipped_uids
+            )
+            return None
+
+        if not self.is_allowed(sender):
+            self._record_skipped_email(
+                uid,
+                dedupe=dedupe,
+                cycle_uids=cycle_uids,
+                skipped_uids=skipped_uids,
+                client=client,
+                imap_id=imap_id,
+                mark_seen=mark_seen,
+            )
+            return None
+
+        return sender
+
+    def _verify_full_message_headers(
+        self,
+        parsed: Any,
+        uid: str,
+        imap_id: bytes,
+        sender: str,
+        *,
+        dedupe: bool,
+        cycle_uids: set[str],
+        skipped_uids: set[str],
+    ) -> bool:
+        """Defense in depth: ensure full BODY.PEEK[] headers match preflight verdicts."""
+        full_sender = parseaddr(parsed.get("From", ""))[1].strip().lower()
+        if full_sender != sender:
+            self.logger.warning(
+                "Email UID %s From header changed between preflight and body fetch; skipping",
+                uid or imap_id,
+            )
+            return False
+        if (
+            self.config.verify_spf or self.config.verify_dkim
+        ) and self._auth_failure_mechanism(parsed) is not None:
+            self.logger.warning(
+                "Email UID %s Authentication-Results mismatch on full message; skipping",
+                uid or imap_id,
+            )
+            self._record_skipped_email(
+                uid, dedupe=dedupe, cycle_uids=cycle_uids, skipped_uids=skipped_uids
+            )
+            return False
+        return True
+
+    def _reconcile_body_uid(
+        self,
+        preflight_uid: str,
+        fetched: list[Any],
+        *,
+        dedupe: bool,
+        cycle_uids: set[str],
+    ) -> str | None:
+        """Confirm body UID matches preflight UID and has not already been processed."""
+        body_uid = self._extract_uid(fetched)
+        if preflight_uid and body_uid and body_uid != preflight_uid:
+            self.logger.warning(
+                "Email UID changed between preflight (%s) and body fetch (%s); skipping",
+                preflight_uid,
+                body_uid,
+            )
+            return None
+        if not preflight_uid and body_uid:
+            if self._is_uid_seen_in_cycle(body_uid, dedupe=dedupe, cycle_uids=cycle_uids):
+                return None
+            return body_uid
+        return preflight_uid
+
+    def _fetch_verified_body(
+        self,
+        client: Any,
+        imap_id: bytes,
+        *,
+        uid: str,
+        sender: str,
+        max_message_bytes: int,
+        dedupe: bool,
+        cycle_uids: set[str],
+        skipped_uids: set[str],
+    ) -> tuple[str, Any] | None:
+        """Phase 2: Fetch full BODY.PEEK[] and re-verify UID, size, From, and auth headers."""
+        status, fetched = client.fetch(imap_id, "(BODY.PEEK[] UID)")
+        if status != "OK" or not fetched:
+            return None
+
+        resolved_uid = self._reconcile_body_uid(
+            uid, fetched, dedupe=dedupe, cycle_uids=cycle_uids
+        )
+        if resolved_uid is None:
+            return None
+
+        raw_bytes = self._extract_message_bytes(fetched)
+        if raw_bytes is None:
+            return None
+        if len(raw_bytes) > max_message_bytes:
+            self.logger.warning(
+                "Email UID %s rejected after body fetch: actual size %s exceeds limit %s bytes",
+                resolved_uid or imap_id,
+                len(raw_bytes),
+                max_message_bytes,
+            )
+            self._record_skipped_email(
+                resolved_uid, dedupe=dedupe, cycle_uids=cycle_uids, skipped_uids=skipped_uids
+            )
+            return None
+
+        parsed = BytesParser(policy=policy.default).parsebytes(raw_bytes)
+        if not self._verify_full_message_headers(
+            parsed,
+            resolved_uid,
+            imap_id,
+            sender,
+            dedupe=dedupe,
+            cycle_uids=cycle_uids,
+            skipped_uids=skipped_uids,
+        ):
+            return None
+        return resolved_uid, parsed
+
+    def _build_inbound_email_record(self, parsed: Any, sender: str, uid: str) -> dict[str, Any]:
+        subject = self._decode_header_value(parsed.get("Subject", ""))
+        date_value = parsed.get("Date", "")
+        message_id = parsed.get("Message-ID", "").strip()
+        body = self._extract_text_body(parsed) or "(empty email body)"
+        body = body[: self.config.max_body_chars]
+        content = (
+            f"[EMAIL-CONTEXT] Email received.\n"
+            f"From: {sender}\n"
+            f"Subject: {subject}\n"
+            f"Date: {date_value}\n\n"
+            f"{body}"
+        )
+
+        # --- Attachment extraction ---
+        attachment_paths: list[str] = []
+        if self.config.allowed_attachment_types:
+            saved = self._extract_attachments(
+                parsed,
+                uid or "noid",
+                allowed_types=self.config.allowed_attachment_types,
+                max_size=self.config.max_attachment_size,
+                max_count=self.config.max_attachments_per_email,
+            )
+            for p in saved:
+                attachment_paths.append(str(p))
+                content += f"\n[attachment: {p.name} — saved to {p}]"
+
+        metadata = {
+            "message_id": message_id,
+            "subject": subject,
+            "date": date_value,
+            "sender_email": sender,
+            "uid": uid,
+        }
+        return {
+            "sender": sender,
+            "subject": subject,
+            "message_id": message_id,
+            "content": content,
+            "metadata": metadata,
+            "media": attachment_paths,
+        }
+
+    def _process_imap_message(
+        self,
+        client: Any,
+        imap_id: bytes,
+        *,
+        max_message_bytes: int,
+        max_header_bytes: int,
+        mark_seen: bool,
+        dedupe: bool,
+        messages: list[dict[str, Any]],
+        skipped_uids: set[str],
+        cycle_uids: set[str],
+    ) -> None:
+        preflight = self._fetch_preflight_headers(
+            client,
+            imap_id,
+            max_message_bytes=max_message_bytes,
+            max_header_bytes=max_header_bytes,
+            dedupe=dedupe,
+            cycle_uids=cycle_uids,
+            skipped_uids=skipped_uids,
+        )
+        if preflight is None:
+            return
+        uid, header_msg = preflight
+
+        sender = self._authorize_preflight_sender(
+            client,
+            imap_id,
+            uid,
+            header_msg,
+            mark_seen=mark_seen,
+            dedupe=dedupe,
+            cycle_uids=cycle_uids,
+            skipped_uids=skipped_uids,
+        )
+        if sender is None:
+            return
+
+        verified = self._fetch_verified_body(
+            client,
+            imap_id,
+            uid=uid,
+            sender=sender,
+            max_message_bytes=max_message_bytes,
+            dedupe=dedupe,
+            cycle_uids=cycle_uids,
+            skipped_uids=skipped_uids,
+        )
+        if verified is None:
+            return
+        uid, parsed = verified
+
+        messages.append(self._build_inbound_email_record(parsed, sender, uid))
+        self._remember_processed_uid(uid, dedupe, cycle_uids)
+        if mark_seen:
+            client.store(imap_id, "+FLAGS", "\\Seen")
+
     def _fetch_messages_once(
         self,
         search_criteria: tuple[str, ...],
@@ -577,120 +966,20 @@ class EmailChannel(BaseChannel):
             ids = data[0].split()
             if limit > 0 and len(ids) > limit:
                 ids = ids[-limit:]
+            max_message_bytes = max(1, int(EMAIL_MAX_MESSAGE_BYTES))
+            max_header_bytes = min(max_message_bytes, max(1, int(EMAIL_MAX_HEADER_BYTES)))
             for imap_id in ids:
-                status, fetched = client.fetch(imap_id, "(BODY.PEEK[] UID)")
-                if status != "OK" or not fetched:
-                    continue
-
-                raw_bytes = self._extract_message_bytes(fetched)
-                if raw_bytes is None:
-                    continue
-
-                uid = self._extract_uid(fetched)
-                if uid and uid in cycle_uids:
-                    continue
-                if dedupe and uid and uid in self._processed_uids:
-                    continue
-
-                parsed = BytesParser(policy=policy.default).parsebytes(raw_bytes)
-                sender = parseaddr(parsed.get("From", ""))[1].strip().lower()
-                if not sender:
-                    continue
-                if self._is_self_address(sender):
-                    self.logger.info("From %s ignored: matches bot-owned address", sender)
-                    self._remember_processed_uid(uid, dedupe, cycle_uids)
-                    if mark_seen:
-                        client.store(imap_id, "+FLAGS", "\\Seen")
-                    if uid:
-                        skipped_uids.add(uid)
-                    continue
-
-                # --- Anti-spoofing: verify Authentication-Results ---
-                spf_pass, dkim_pass = self._check_authentication_results(
-                    parsed, self.config.trusted_authserv_id
+                self._process_imap_message(
+                    client,
+                    imap_id,
+                    max_message_bytes=max_message_bytes,
+                    max_header_bytes=max_header_bytes,
+                    mark_seen=mark_seen,
+                    dedupe=dedupe,
+                    messages=messages,
+                    skipped_uids=skipped_uids,
+                    cycle_uids=cycle_uids,
                 )
-                if self.config.verify_spf and not spf_pass:
-                    self.logger.warning(
-                        "From %s rejected: SPF verification failed (no aligned "
-                        "'spf=pass' in a trusted Authentication-Results header)",
-                        sender,
-                    )
-                    self._remember_processed_uid(uid, dedupe, cycle_uids)
-                    if uid:
-                        skipped_uids.add(uid)
-                    continue
-                if self.config.verify_dkim and not dkim_pass:
-                    self.logger.warning(
-                        "From %s rejected: DKIM verification failed (no aligned "
-                        "'dkim=pass' in a trusted Authentication-Results header)",
-                        sender,
-                    )
-                    self._remember_processed_uid(uid, dedupe, cycle_uids)
-                    if uid:
-                        skipped_uids.add(uid)
-                    continue
-
-                if not self.is_allowed(sender):
-                    self._remember_processed_uid(uid, dedupe, cycle_uids)
-                    if mark_seen:
-                        client.store(imap_id, "+FLAGS", "\\Seen")
-                    if uid:
-                        skipped_uids.add(uid)
-                    continue
-
-                subject = self._decode_header_value(parsed.get("Subject", ""))
-                date_value = parsed.get("Date", "")
-                message_id = parsed.get("Message-ID", "").strip()
-                body = self._extract_text_body(parsed)
-
-                if not body:
-                    body = "(empty email body)"
-
-                body = body[: self.config.max_body_chars]
-                content = (
-                    f"[EMAIL-CONTEXT] Email received.\n"
-                    f"From: {sender}\n"
-                    f"Subject: {subject}\n"
-                    f"Date: {date_value}\n\n"
-                    f"{body}"
-                )
-
-                # --- Attachment extraction ---
-                attachment_paths: list[str] = []
-                if self.config.allowed_attachment_types:
-                    saved = self._extract_attachments(
-                        parsed,
-                        uid or "noid",
-                        allowed_types=self.config.allowed_attachment_types,
-                        max_size=self.config.max_attachment_size,
-                        max_count=self.config.max_attachments_per_email,
-                    )
-                    for p in saved:
-                        attachment_paths.append(str(p))
-                        content += f"\n[attachment: {p.name} — saved to {p}]"
-
-                metadata = {
-                    "message_id": message_id,
-                    "subject": subject,
-                    "date": date_value,
-                    "sender_email": sender,
-                    "uid": uid,
-                }
-                messages.append(
-                    {
-                        "sender": sender,
-                        "subject": subject,
-                        "message_id": message_id,
-                        "content": content,
-                        "metadata": metadata,
-                        "media": attachment_paths,
-                    }
-                )
-
-                self._remember_processed_uid(uid, dedupe, cycle_uids)
-
-                if mark_seen:
-                    client.store(imap_id, "+FLAGS", "\\Seen")
         finally:
             self._close_imap_client(client)
 
@@ -909,14 +1198,28 @@ class EmailChannel(BaseChannel):
         return None
 
     @staticmethod
-    def _extract_uid(fetched: list[Any]) -> str:
+    def _iter_fetch_metadata(fetched: list[Any]):
         for item in fetched:
             if isinstance(item, tuple) and item and isinstance(item[0], (bytes, bytearray)):
-                head = bytes(item[0]).decode("utf-8", errors="ignore")
-                m = re.search(r"UID\s+(\d+)", head)
-                if m:
-                    return m.group(1)
+                yield bytes(item[0]).decode("utf-8", errors="ignore")
+            elif isinstance(item, (bytes, bytearray)):
+                yield bytes(item).decode("utf-8", errors="ignore")
+
+    @classmethod
+    def _extract_uid(cls, fetched: list[Any]) -> str:
+        for head in cls._iter_fetch_metadata(fetched):
+            m = re.search(r"\bUID\s+(\d+)", head, flags=re.IGNORECASE)
+            if m:
+                return m.group(1)
         return ""
+
+    @classmethod
+    def _extract_rfc822_size(cls, fetched: list[Any]) -> int | None:
+        for head in cls._iter_fetch_metadata(fetched):
+            m = re.search(r"\bRFC822\.SIZE\s+(\d+)", head, flags=re.IGNORECASE)
+            if m:
+                return int(m.group(1))
+        return None
 
     @staticmethod
     def _decode_header_value(value: str) -> str:
