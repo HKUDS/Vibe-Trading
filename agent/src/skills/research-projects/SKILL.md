@@ -15,7 +15,7 @@ A research project collects work on one research question across sessions. It ho
 - **notes**: versioned research write-ups. Each save appends a revision with its data-as-of date, evidence and verification status; `financial-facts/v1` documents are notes too (see the `financial-facts` skill);
 - **links**: edges from ideas and notes to the runs, memory theses, goals and parent ideas (`derived_from`) they rest on.
 
-`project` reads (search, get, compare, export, decay_check) and changes nothing. `project_write` writes (save, link, attach, detach, adapt, refresh_evidence, enable, disable, scan). Child agents and Desk steps (formerly Swarm nodes) get only `project`.
+`project` reads (search, get, compare, export, decay_check, research) and changes nothing. `project_write` writes (save, link, attach, detach, adapt, refresh_evidence, enable, disable, scan, research). Child agents and Desk steps (formerly Swarm nodes) get only `project`.
 
 **A saved record is earlier work, not evidence for this turn.** A note, a stage or a bench row says what someone concluded or measured when it was saved. Report it with its date, and re-run or re-fetch what the current answer depends on. Never present a stored figure as newly verified.
 
@@ -32,7 +32,10 @@ Use `project(action="research", id=idea_id)` to read exact revisions, dated obse
 - To test an investor's valuation on a hypothesis, use `thesis-strategy/v1`. Supply `case_ref` and `scenario` for a saved DCF, or `symbol, claim, risk, source, available, eps, multiple` for annual EPS times the investor's assumed P/E. Both require ISO dates `start, end` after the information cutoff, integer `cash` in trading currency, and percentages `entry, full, cap, review_loss`. Hong Kong also requires `lot_size`. Never guess the multiple or enter prices or returns. Read `trials` and separate historical backtest and cash-reset replay from forward paper performance.
 - If asked to start a simulation, use the replay run and its exact report hash with `paper_trade`, then link the paper account to the **derived strategy** using project_write action link. Keep automatic settlement off unless requested. On the original hypothesis file `strategy-feedback/v1` with `test` (the exact trial revision), the investor's `decision` (keep, revise, pause), `updated_claim` and `reason`. A decision records a view only. Carry its revision in `prior_feedback` on the next test. A repeat on the same dates measures sensitivity. Missing closes give no forward return.
 - For strategies show every stage with its definition, version, benchmark, dates, costs and exclusions. Keep overlapping samples separate. A failed or changed record confers no evidence. A forward-pair/v1 suggestion cannot switch a strategy.
-- Use macro-vintages/v1 for supplied, licensed historical observations, factor-increment/v1 for date-stamped local panels, data-coverage/v1 for gap analysis and desk-comparison/v1 for paired offline receipts. For an empty comparison input return the task catalog. Event forecasts require an explicit binary settlement rule. Only the owner can confirm research-watch/v1. Never create a schedule from a preview.
+- Use macro-vintages/v1 for supplied, licensed historical observations, factor-increment/v1 for date-stamped local panels, data-coverage/v1 for gap analysis and desk-comparison/v1 for paired offline receipts. For an empty comparison input return the task catalog. Only the owner can confirm research-watch/v1. Never create a schedule from a preview.
+
+- Use `event-forecast/v1` with event, probability, closes, an explicit binary rule, source and locator. For `event-outcome/v1`, supply the forecast revision in `forecast`, result (yes, no or cancelled), published, source and locator.
+- Use `verify-report/v1` with the exported report package as input. Supply an independently saved `expected_sha256` when available.
 
 ## When to Use
 
