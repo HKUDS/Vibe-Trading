@@ -268,3 +268,43 @@ class TestNoqaSuppression:
         source = 'import os\nx = os.getenv("FOO")  # noqa\n'
         violations, _ = _run_visitor(source)
         assert len(violations) == 1
+
+
+# ---------------------------------------------------------------------------
+# `from os import ...` aliases
+# ---------------------------------------------------------------------------
+
+
+class TestFromOsImportFlagged:
+    """`from os import environ` reaches the same variable under another name."""
+
+    def test_from_os_import_environ_get(self) -> None:
+        violations, _ = _run_visitor(
+            "from os import environ\nx = environ.get('FOO')\n"
+        )
+        assert len(violations) == 1
+        assert "environ" in violations[0][1]
+
+    def test_from_os_import_environ_subscript(self) -> None:
+        violations, _ = _run_visitor(
+            "from os import environ\nx = environ['FOO']\n"
+        )
+        assert len(violations) == 1
+
+    def test_from_os_import_getenv(self) -> None:
+        violations, _ = _run_visitor(
+            "from os import getenv\nx = getenv('FOO')\n"
+        )
+        assert len(violations) == 1
+
+    def test_an_alias_is_followed(self) -> None:
+        violations, _ = _run_visitor(
+            "from os import environ as env\nx = env.get('FOO')\n"
+        )
+        assert len(violations) == 1
+
+    def test_an_unrelated_name_from_os_is_ignored(self) -> None:
+        violations, _ = _run_visitor(
+            "from os import path\nx = path.join('a', 'b')\n"
+        )
+        assert violations == []
