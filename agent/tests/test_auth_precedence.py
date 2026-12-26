@@ -141,3 +141,28 @@ def test_event_stream_allowed_in_dev_mode_without_key() -> None:
     response = _loopback_client().get("/sessions/missing/events")
 
     assert response.status_code in {404, 501}
+
+
+# A bearer token with non-ASCII bytes is a wrong key, not a server error.
+# Starlette decodes headers as latin-1, and hmac.compare_digest raises TypeError
+# on non-ASCII str operands.
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/runs"),
+        ("GET", "/sessions/missing/events"),
+        ("POST", "/api/paper-accounts"),
+        ("POST", "/system/shutdown"),
+    ],
+)
+def test_non_ascii_bearer_rejected_with_401(
+    monkeypatch: pytest.MonkeyPatch, method: str, path: str
+) -> None:
+    _set_key(monkeypatch)
+
+    client = TestClient(api_server.app, raise_server_exceptions=False)
+    response = client.request(
+        method, path, headers={"Authorization": "Bearer café".encode("utf-8")}
+    )
+
+    assert response.status_code == 401

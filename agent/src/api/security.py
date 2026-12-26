@@ -373,6 +373,18 @@ def _auth_credential_from_header_or_query(
     return ""
 
 
+def _api_key_matches(token: str, api_key: str) -> bool:
+    """Compare a supplied credential with the configured key in constant time.
+
+    Compares bytes: ``hmac.compare_digest`` raises ``TypeError`` for non-ASCII
+    ``str`` operands, and Starlette decodes header bytes as latin-1.
+    """
+    return hmac.compare_digest(
+        token.encode("utf-8", "surrogateescape"),
+        api_key.encode("utf-8", "surrogateescape"),
+    )
+
+
 def _is_loopback_origin(origin: str) -> bool:
     """Return whether a browser Origin header names a loopback web UI."""
     try:
@@ -434,7 +446,7 @@ def _require_shutdown_authorization(
     api_key = _configured_api_key()
     if api_key:
         token = _auth_credential_from_header_or_query(cred, None, allow_query=False)
-        if not token or not hmac.compare_digest(token, api_key):
+        if not token or not _api_key_matches(token, api_key):
             raise HTTPException(status_code=401, detail="Invalid or missing API key")
         return
     if not _is_local_client(request):
@@ -485,7 +497,7 @@ def _validate_api_auth(
     api_key = _configured_api_key()
     if api_key:
         token = _auth_credential_from_header_or_query(cred, query_api_key, allow_query=allow_query)
-        if not token or not hmac.compare_digest(token, api_key):
+        if not token or not _api_key_matches(token, api_key):
             raise HTTPException(status_code=401, detail="Invalid or missing API key")
         return Principal(subject=SHARED_KEY_SUBJECT, auth_method=AuthMethod.SHARED_KEY)
 
@@ -596,7 +608,7 @@ async def require_event_stream_auth(
     api_key = _configured_api_key()
     if api_key:
         token = cred.credentials if (cred and cred.credentials) else ""
-        if token and hmac.compare_digest(token, api_key):
+        if token and _api_key_matches(token, api_key):
             return
         if ticket and _consume_sse_ticket(ticket):
             return
@@ -636,7 +648,7 @@ async def require_settings_write_auth(
     api_key = _configured_api_key()
     if api_key:
         token = _auth_credential_from_header_or_query(cred, None, allow_query=False)
-        if not token or not hmac.compare_digest(token, api_key):
+        if not token or not _api_key_matches(token, api_key):
             raise HTTPException(status_code=401, detail="Invalid or missing API key")
         return
 
