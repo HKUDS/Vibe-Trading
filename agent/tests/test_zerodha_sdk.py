@@ -17,6 +17,27 @@ import pytest
 from src.trading.connectors.zerodha import sdk as zsdk
 
 
+_NSE_RELIANCE = {
+    "exchange": "NSE",
+    "segment": "NSE",
+    "instrument_type": "EQ",
+    "tradingsymbol": "RELIANCE",
+    "exchange_token": "2885",
+    "instrument_token": 738561,
+}
+_BSE_RELIANCE = {
+    "exchange": "BSE",
+    "segment": "BSE",
+    "instrument_type": "EQ",
+    "tradingsymbol": "RELIANCE",
+    "exchange_token": "500325",
+    "instrument_token": 128083204,
+}
+_BSE_NUMERIC_TICKER = dict(
+    _BSE_RELIANCE, tradingsymbol="500325", exchange_token="123456", instrument_token=999
+)
+
+
 def _ist(y: int, m: int, d: int, hh: int = 0, mm: int = 0) -> datetime:
     return datetime(y, m, d, hh, mm, tzinfo=zsdk._IST)
 
@@ -25,16 +46,13 @@ class _FakeKite:
     """Minimal kiteconnect stand-in recording calls."""
 
     def __init__(self) -> None:
-        self._instruments = [
-            {"tradingsymbol": "RELIANCE", "instrument_token": "12345"},
-            {"tradingsymbol": "500325", "instrument_token": "67890"},
-        ]
+        self._instruments = {"NSE": [_NSE_RELIANCE], "BSE": [_BSE_RELIANCE]}
         self.instruments_calls = 0
         self.historical_calls: list[dict] = []
 
     def instruments(self, exchange: str = "NSE"):
         self.instruments_calls += 1
-        return self._instruments
+        return self._instruments[exchange]
 
     def margins(self):
         return {
@@ -198,6 +216,41 @@ def test_token_resolved_once_before_pagination(monkeypatch) -> None:
     _patch_kite(monkeypatch, fake)
     zsdk.get_historical_bars("RELIANCE", config=_cfg(), period="1d", limit=2000)
     assert fake.instruments_calls == 1  # not once per chunk
+
+
+def test_bse_history_by_scrip_code_and_ticker(monkeypatch) -> None:
+    fake = _FakeKite()
+    _patch_kite(monkeypatch, fake)
+
+    queries = [("BSE", "500325"), ("BSE", "RELIANCE"), ("NSE", "RELIANCE")]
+    for exchange, symbol in queries:
+        result = zsdk.get_historical_bars(symbol, exchange=exchange, config=_cfg())
+        assert result["status"] == "ok" and result["bars"]
+    tokens = [call["instrument_token"] for call in fake.historical_calls]
+    assert tokens == [128083204, 128083204, 738561]
+    assert fake.instruments_calls == 2
+
+
+@pytest.mark.parametrize(
+    ("exchange", "symbol", "rows"),
+    [
+        ("NSE", "2885", [_NSE_RELIANCE]),
+        ("BSE", "128083204", [_BSE_RELIANCE]),
+        ("BSE", "500325", [_BSE_RELIANCE | {"exchange": "NSE"}]),
+        ("BSE", "500325", [_BSE_RELIANCE | {"segment": "INDICES"}]),
+        ("BSE", "500325", [_BSE_RELIANCE | {"instrument_type": "FUT"}]),
+        ("BSE", "500325", [_BSE_RELIANCE | {"expiry": "2026-12-31"}]),
+        ("BSE", "500325", [_BSE_RELIANCE, _BSE_RELIANCE | {"instrument_token": 999}]),
+        ("BSE", "500325", [_BSE_RELIANCE, _BSE_NUMERIC_TICKER]),
+    ],
+)
+def test_history_rejects_invalid_codes(monkeypatch, exchange, symbol, rows) -> None:
+    fake = _FakeKite()
+    fake._instruments[exchange] = rows
+    _patch_kite(monkeypatch, fake)
+    result = zsdk.get_historical_bars(symbol, exchange=exchange, config=_cfg())
+    assert result["status"] == "error"
+    assert not fake.historical_calls
 
 
 # ---------------------------------------------------------------------------
