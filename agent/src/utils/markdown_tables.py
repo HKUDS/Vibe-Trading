@@ -59,13 +59,14 @@ def render_plain_table(table_lines: list[str]) -> str:
     rows: list[list[str]] = []
     has_separator = False
     for line in table_lines:
-        cells = split_pipe_row(line)
+        raw_cells = split_pipe_row(line)
+        if raw_cells and all(re.match(r"^:?-+:?$", cell) for cell in raw_cells):
+            has_separator = True
+            continue
+        cells = raw_cells
         for pattern in _CELL_FORMATTING:
             cells = [pattern.sub(r"\1", cell) for cell in cells]
         cells = [cell.strip() for cell in cells]
-        if all(re.match(r"^:?-+:?$", cell) for cell in cells if cell):
-            has_separator = True
-            continue
         rows.append(cells)
     if not rows or not has_separator:
         return "\n".join(table_lines)
