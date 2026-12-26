@@ -105,6 +105,41 @@ class ToolExecution:
                 outcomes[tc.id] = internal_messages[-1]["content"]
         return outcomes
 
+    def _deliver_waiting_user_blocked(
+        self, tool_calls: list, context: ContextBuilder, messages: list,
+        trace: Any, iteration: int,
+    ) -> bool:
+        """Block the rest of a batch while an ask_user question is pending.
+
+        Args:
+            tool_calls: Calls that came after the pending question.
+            context: Context builder for formatting messages.
+            messages: Conversation messages to append to in place.
+            trace: Writer for execution events.
+            iteration: Current iteration number.
+
+        Returns:
+            True when a question is pending and the calls were not run.
+        """
+        if self.delivery.waiting_user is None:
+            return False
+        not_run = json.dumps(
+            {
+                "status": "error",
+                "error_code": "waiting_user",
+                "message": (
+                    "Not run: waiting for the user to answer "
+                    "the pending question; no action was performed."
+                ),
+            },
+            ensure_ascii=False,
+        )
+        for pending in tool_calls:
+            self.delivery.deliver_blocked_call(
+                pending, not_run, context, messages, trace, iteration,
+            )
+        return True
+
     def process(
         self,
         tool_calls: list,
@@ -158,12 +193,20 @@ class ToolExecution:
         # Each resolver commits its identity before the next tool segment.
         if len(tool_calls) > 1 and any(tc.name == "search_symbol" for tc in tool_calls):
             compact_requested, focus_topic = False, ""
+            parts: list[list] = []
             for is_resolver, group in groupby(tool_calls, key=lambda tc: tc.name == "search_symbol"):
-                parts = ([tc] for tc in group) if is_resolver else (list(group),)
-                for part in parts:
-                    compact, focus = self.process(part, context, messages, trace, iteration)
-                    compact_requested |= compact
-                    focus_topic = focus or focus_topic
+                parts.extend([tc] for tc in group) if is_resolver else parts.append(list(group))
+            for index, part in enumerate(parts):
+                compact, focus = self.process(part, context, messages, trace, iteration)
+                compact_requested |= compact
+                focus_topic = focus or focus_topic
+                # A pending ask_user question gates the rest of the batch:
+                # later calls must not run before the user answers.
+                remaining = [tc for later in parts[index + 1:] for tc in later]
+                if remaining and self._deliver_waiting_user_blocked(
+                    remaining, context, messages, trace, iteration,
+                ):
+                    break
             return compact_requested, focus_topic
 
         # A mutation can change what any later call would read, so the calls after
@@ -174,6 +217,12 @@ class ToolExecution:
                 compact_a, focus_a = self.process(
                     tool_calls[:index + 1], context, messages, trace, iteration,
                 )
+                # A pending ask_user question gates the rest of the batch:
+                # later calls must not run before the user answers.
+                if self._deliver_waiting_user_blocked(
+                    tool_calls[index + 1:], context, messages, trace, iteration,
+                ):
+                    return compact_a, focus_a
                 compact_b, focus_b = self.process(
                     tool_calls[index + 1:], context, messages, trace, iteration,
                 )
