@@ -24,6 +24,7 @@ on:
       - '.dockerignore'
       - '.github/workflows/docker-build.yml'
       - 'pyproject.toml'
+      - 'requirements-build-lock.txt'
   push:
     branches: [main]
     paths:
@@ -31,6 +32,7 @@ on:
       - '.dockerignore'
       - '.github/workflows/docker-build.yml'
       - 'pyproject.toml'
+      - 'requirements-build-lock.txt'
 
 env:
   GHCR_REGISTRY: ghcr.io
