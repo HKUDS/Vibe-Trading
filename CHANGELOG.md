@@ -5,6 +5,8 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- [Test a company valuation](guides/research-2026-12-26.md#from-a-company-thesis-to-paper-trades-and-back) using a saved DCF scenario or annual earnings and an assumed multiple. The discount determines the next target weight. Compare backtest fills with a separate historical replay, open an optional paper account and record a decision against the original thesis before retesting.
+
 - [December 26 research workflows](guides/research-2026-12-26.md) connect cited filing revisions to margin scenarios and operating reviews. Projects can compare versioned backtests, reserved periods and eligible Paper sessions, inspect missed decisions, replay dated macro observations and check report exports.
 - Research Lab adds optional history checks and daily cash capacity observations. Alpha Zoo links selected US factors to a dated project comparison. Offline Desk comparisons report coverage and errors separately.
 - Automation can check US closing moves and start research automatically or after confirmation. Open scheduled results from notifications and inspect which paper holdings a rule will follow.
