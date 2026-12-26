@@ -94,6 +94,49 @@ def test_a_sampled_csv_export_is_not_reinterpreted_as_consecutive_prices(tmp_pat
     assert sources[0]["sampled"] is True
 
 
+def test_csv_column_preserves_gaps_and_date_coverage(tmp_path: Path) -> None:
+    path = tmp_path / "prices.csv"
+    path.write_text(
+        "date,close\n2024-01-01,100\n2024-01-02,90\n2024-01-03,\n2024-01-04,110\n"
+    )
+    roots = FileRoots.from_config(get_env_config().api)
+    sources: list[dict] = []
+    returns = resolve_data_refs(
+        reference(path, column="close", index="date", transform="pct_change"),
+        str(tmp_path),
+        sources,
+        roots=roots,
+    )
+    assert returns.tolist() == pytest.approx([-0.1])
+    assert list(returns.index) == [pd.Timestamp("2024-01-02", tz="UTC")]
+    assert sources[0]["input_rows"] == 4
+    assert sources[0]["missing_returns"] == 2
+    assert sources[0]["output_rows"] == 1
+    assert sources[0]["sampled"] is False
+
+
+def test_csv_sampling_depends_on_the_selected_rows(tmp_path: Path) -> None:
+    path = tmp_path / "mixed.csv"
+    path.write_text("close,sampled\n100,false\n110, True \n")
+    roots = FileRoots.from_config(get_env_config().api)
+    with pytest.raises(ValueError, match="Sampled rows"):
+        resolve_data_refs(
+            reference(path, column="close", transform="pct_change"),
+            str(tmp_path),
+            [],
+            roots=roots,
+        )
+    sources: list[dict] = []
+    for row in (0, 1):
+        resolve_data_refs(
+            reference(path, pointer=f"/{row}/close"),
+            str(tmp_path),
+            sources,
+            roots=roots,
+        )
+    assert [source["sampled"] for source in sources] == [False, True]
+
+
 def test_data_boundaries_hashes_csv_and_pointer_escaping(tmp_path):
     root = tmp_path / "task"
     root.mkdir()
