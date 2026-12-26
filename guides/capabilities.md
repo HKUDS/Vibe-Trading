@@ -43,6 +43,78 @@ configured `date_format`; an explicitly mapped date column takes precedence.
 - **Canada / Vietnam / Argentina** → `yahoo` · `yfinance` · `local`
 - **China futures** → `akshare` · `local` &nbsp;·&nbsp; **funds** → `tushare` · `akshare` · `local` &nbsp;·&nbsp; **macro** → `akshare` · `tushare` · `local`
 
+### Category provider chains (`get_category_data`)
+
+OHLCV is not the only data several vendors carry. `get_category_data` serves one
+**category** per call — daily bars, news, fundamentals, analyst ratings, earnings
+and economic calendars, technical indicators, options, short interest,
+institutional holdings, macro series, prediction markets, corporate actions,
+sentiment, capital flow, market breadth, FedWatch and more — from an ordered
+chain of providers per category.
+
+**The failover rule:** the first provider in the chain that *answers* wins. A
+provider that refuses — HTTP 404/403/429/5xx, an HTML or in-band `Information`
+body instead of data, or a local OpenD permission error — is skipped for that
+request and the **next** provider is tried. Nothing is retried, the same provider
+is never asked twice in one request, and two providers' answers are never blended
+into one. Every result carries the attempt trace (who served it, who was skipped
+and why); `explain=true` returns that trace without spending a request.
+
+Each row is the chain as it actually runs: the operator's stated priority first,
+then providers measured to serve that category on the configured credentials
+appended at the tail.
+
+| Category | Chain |
+|----------|-------|
+| `core_stock_apis` | `eodhd` · `moomoo` · `yfinance` · `tiingo` · `twelve_data` · `stockdata` · `benzinga` · `massive` · `alpha_vantage` |
+| `news_data` | `eodhd` · `benzinga` · `moomoo` · `yfinance` · `alpha_vantage` · `stockdata` · `newsapi` · `massive` · `finnhub` · `gdelt` |
+| `fundamental_data` | `moomoo` · `yfinance` · `tiingo` · `alpha_vantage` · `sec_edgar` · `twelve_data` |
+| `analyst_ratings` | `moomoo` · `finnhub` · `yfinance` · `benzinga` |
+| `earnings_calendar` | `moomoo` · `finnhub` · `yfinance` · `benzinga` · `twelve_data` |
+| `technical_indicators` | `moomoo` · `yfinance` · `alpha_vantage` · `twelve_data` |
+| `options_data` | `moomoo` · `yfinance` · `cboe` · `massive` |
+| `short_interest` | `moomoo` · `yfinance` · `massive` |
+| `institution_data` | `moomoo` · `yfinance` |
+| `macro_data` | `fred` · `moomoo` · `alpha_vantage` |
+| `prediction_markets` | `polymarket` · `moomoo` |
+| `corporate_actions` | `eodhd` · `moomoo` · `benzinga` · `twelve_data` · `yfinance` · `massive` |
+| `news_sentiment` | `eodhd` · `alpha_vantage` · `gdelt` |
+| `risk_free_curve` | `federal_reserve` · `fred` · `alpha_vantage` |
+| `exchange_symbols` | `eodhd` · `moomoo` · `massive` · `twelve_data` · `stockdata` · `finnhub` · `alpha_vantage` |
+| `equity_screener` | `yfinance` · `moomoo` |
+| `market_movers` | `yfinance` · `moomoo` |
+| `smart_money` | `moomoo` · `yfinance` · `finnhub` |
+| `economic_calendar` | `moomoo` · `benzinga` |
+| `analyst_actions` | `benzinga` · `moomoo` |
+| `sec_filings` → `sec_edgar` · `options_surface` → `cboe` | single-vendor |
+| `capital_flow` · `earnings_catalyst` · `earnings_surprise` · `expected_move` · `fed_watch` · `market_breadth` · `revenue_breakdown` | `moomoo` |
+| `fda_calendar` · `guidance_revisions` · `offerings_calendar` · `news_retractions` | `benzinga` |
+
+Providers: `eodhd` · `massive` · `twelve_data` · `stockdata` · `newsapi` ·
+`benzinga` (API keys, see `agent/.env.example`), `finnhub` · `alpha_vantage` ·
+`tiingo` · `fred` (existing keys), keyless `yfinance` · `polymarket` · `gdelt` ·
+`cboe` · `federal_reserve` · `sec_edgar`, and `moomoo` through **your own local
+OpenD gateway** (`MOOMOO_HOST`/`MOOMOO_PORT`). Its SDK installs with
+`pip install "vibe-trading-ai[futu]"`; OpenD itself is a separate download. The
+adapter never handles your moomoo password: it connects to a gateway you are
+already logged into, and with `MOOMOO_AUTOSTART=true` it starts OpenD for you when
+nothing is listening — the executable is launched with no arguments, so the login
+stays OpenD's own. A provider whose key is unset, whose adapter has no
+implementation for the category, or whose gateway is down is reported as skipped
+rather than silently dropped.
+
+Where a provider serves a category in a different *shape* than its chain peers,
+it is left out of the chain on purpose rather than left in to change the payload
+depending on who answered — for example finnhub is not a `fundamental_data`
+fallback, because it returns a flat metrics/profile bundle rather than the
+`{periods, statements}` series its peers share.
+
+Tier limits are surfaced, not hidden: EODHD's standard key answers `403` on
+fundamentals/intraday/technicals/calendars, Finnhub's free tier `403`s candles
+and institutional data, Alpha Vantage answers **HTTP 200** with a premium-gate
+`Information` body, and Twelve Data's free tier is 8 credits/minute. All of those
+fail over to the next provider instead of retrying.
+
 ### A-share installation and availability
 
 The base install includes Tencent's loader (standard-library HTTP) and AKShare.
@@ -440,7 +512,7 @@ Vibe-Trading/
 │   │   │   ├── decay_scan.py       #   decay scan over active / monitoring ideas
 │   │   │   └── importer.py         #   one-time import of the pre-#2518 research stores
 │   │   │
-│   │   ├── tools/                  # 103 auto-discovered agent tools
+│   │   ├── tools/                  # 104 auto-discovered agent tools
 │   │   │   ├── backtest_tool.py    #   run backtests
 │   │   │   ├── remember_tool.py    #   memory: save/recall/forget notes, open/review theses
 │   │   │   ├── skill_writer_tool.py #  skill CRUD (save/patch/delete/file)
@@ -448,6 +520,11 @@ Vibe-Trading/
 │   │   │   ├── desk_tool.py       #   launch Desk workflows
 │   │   │   ├── web_search_tool.py  #   DuckDuckGo web search
 │   │   │   └── ...                 #   bash, file I/O, factor analysis, options, alpha browser + bench, etc.
+│   │   │
+│   │   ├── data_providers/         # Category chains — 17 providers, one ordered chain per data category
+│   │   │   ├── categories.py       #   the chains: category → ordered provider list
+│   │   │   ├── resolver.py         #   one attempt per provider, no retry, ChainExhausted carries the trace
+│   │   │   └── providers/          #   eodhd, massive, twelve_data, stockdata, newsapi, benzinga, finnhub, …
 │   │   │
 │   │   ├── factors/                # Alpha Zoo — 478 alphas across 5 families
 │   │   │   ├── base.py             #   19 operators (rank/scale/ts_*/delta/decay_linear/safe_div/vwap)

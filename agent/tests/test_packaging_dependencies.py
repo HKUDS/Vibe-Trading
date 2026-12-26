@@ -182,7 +182,11 @@ def test_broker_sdks_are_optional_and_available_as_extras() -> None:
         for line in (ROOT / "agent" / "requirements.txt").read_text().splitlines()
         if line and not line.startswith("#")
     }
-    for extra, package in (("longbridge", "longbridge"), ("okx", "python-okx")):
+    for extra, package in (
+        ("longbridge", "longbridge"),
+        ("okx", "python-okx"),
+        ("futu", "futu-api"),
+    ):
         dependencies = {
             _normalized_requirement_name(requirement)
             for requirement in pyproject["project"]["optional-dependencies"][extra]
