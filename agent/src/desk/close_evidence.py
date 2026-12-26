@@ -89,13 +89,17 @@ def _daily_page(data, paging):
             and returned == following == 2 * len(symbols) < total and isinstance(data.get("_coverage"), Mapping))
 
 
-def _sessions(rows, source, cutoff):
+def _sessions(rows, source, cutoff, meta):
     labels = tuple(row["trade_date"] for row in rows)
     if all(isinstance(label, str) and len(label) == 10 for label in labels):
         return tuple(map(date.fromisoformat, labels)), ""
     # MarketDataTool serializes daily indices as timestamps. Only recognize
     # the conventions of the readers we can identify, never strip an offset.
-    if not cutoff or cutoff.tzinfo is None or source not in {"sina", "okx"}:
+    # Yahoo daily midnight stamps are exchange-date labels only when the
+    # gateway explicitly declares that basis. Keep the closed-bar cutoff.
+    if source == "yahoo" and meta.get("timestamp_basis") != "session_date":
+        return None
+    if not cutoff or cutoff.tzinfo is None or source not in {"sina", "okx", "yahoo"}:
         return None
     suffix = "T16:00:00" if source == "okx" else "T00:00:00"
     if not all(isinstance(s, str) and len(s) == 19 and s.endswith(suffix) for s in labels):
@@ -143,7 +147,9 @@ def close_pairs(inputs, presented, *, cutoffs=None, window=None) -> dict[str, Cl
             if len(rows) != 2 or not isinstance(meta, Mapping):
                 continue
             currency = meta.get("quote_currency")
-            source = meta.get("detected_source") or meta.get("source")
+            # The gateway's detected_source is the first route attempted.
+            # Only the provider that delivered these bars defines their dates.
+            source = meta.get("source") or meta.get("detected_source")
             if source == "okx" and re.fullmatch(r"[A-Z0-9]+-USDT", symbol):
                 if currency not in (None, "USDT") or meta.get("currency_conversion", "none") != "none":
                     continue
@@ -153,7 +159,7 @@ def close_pairs(inputs, presented, *, cutoffs=None, window=None) -> dict[str, Cl
             if not all(isinstance(s, str) and re.fullmatch(r"[\w.-]+", s) for s in (currency, source, adjustment)):
                 continue
             try:
-                sessions = _sessions(rows, source, (cutoffs or {}).get(key))
+                sessions = _sessions(rows, source, (cutoffs or {}).get(key), meta)
                 if not sessions:
                     continue
                 (first, second), session = sessions

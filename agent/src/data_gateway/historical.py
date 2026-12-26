@@ -292,7 +292,11 @@ def _walk_bars(gateway, *, exact_source=False, respect_cooldown=False, **params)
                     )
                     if network_failed or result.get("_provenance"):
                         gateway.router.record(scope, source, not network_failed, time.monotonic() - started)
-                combined.update({k: v for k, v in result.items() if not k.startswith("_")})
+                # A single-source refusal has a tool error envelope. Keep its
+                # diagnostics, but never merge the envelope as ticker data:
+                # another route can still supply the requested bars.
+                if result.get("status") != "error":
+                    combined.update({k: v for k, v in result.items() if not k.startswith("_")})
                 for symbol, stamp in result.get("_provenance", {}).items():
                     provenance[symbol] = {
                         **stamp,

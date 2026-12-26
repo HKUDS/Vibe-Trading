@@ -1555,7 +1555,7 @@ def project(
     evidence is missing or insufficient is never recommended.
 
     Args:
-        action: search, get, compare, export or decay_check.
+        action: search, get, compare, export, decay_check or research (idea ID for thesis history or strategy stages).
         target: What search looks for: projects, ideas (default) or notes.
         id: prj_, idea_ or note_ id (or an alpha_zoo: id) for get, compare, export, decay_check.
         project_id: Limit a search to one project.
@@ -1611,10 +1611,10 @@ def project_write(
     the child's own first bench. refresh_evidence rebuilds the disposable
     per-regime evidence cache from local run artifacts: give exactly one of
     manifest_path or runs, or id to use an idea's linked runs. Nothing here
-    places or cancels an order. Saving ideas and notes is left to the app.
+    places or cancels an order. research files financial-facts/v1 (+as_of), thesis-case/v1 or thesis-review/v1 (case_ref, observations, as_of).
 
     Args:
-        action: adapt or refresh_evidence.
+        action: adapt, refresh_evidence or research (idea id, config with schema and input).
         id: adapt: the parent strategy idea id; refresh_evidence: an idea whose linked runs are used.
         name: adapt: the child's name.
         universe: adapt: the child's universe.
@@ -1627,8 +1627,8 @@ def project_write(
     Returns:
         JSON envelope.
     """
-    if action not in ("adapt", "refresh_evidence"):
-        return json.dumps({"status": "error", "error": "action must be adapt or refresh_evidence"})
+    if action not in ("adapt", "refresh_evidence", "research"):
+        return json.dumps({"status": "error", "error": "Use adapt or refresh_evidence for strategies, or research for an idea"})
     args = {k: v for k, v in locals().items() if v is not None}
     from src.tools.path_utils import FileRoots
     from src.tools.project_tool import ProjectWriteTool
@@ -2616,6 +2616,7 @@ def get_macro_series(
     start_date: str | None = None,
     end_date: str | None = None,
     limit: int = 2000,
+    vintage_date: str | None = None,
 ) -> str:
     """Fetch a FRED macroeconomic time series from the St. Louis Fed.
 
@@ -2629,6 +2630,7 @@ def get_macro_series(
         series_id: FRED series identifier (e.g. "CPIAUCSL", "UNRATE").
         start_date: Inclusive window start, YYYY-MM-DD. Omit for full history.
         end_date: Inclusive window end, YYYY-MM-DD. Omit for the latest date.
+        vintage_date: FRED real-time date, YYYY-MM-DD. Day precision only.
         limit: Maximum number of most-recent observations to return (max
             5000). A series longer than that is capped and says so in the
             result: truncated, observations_available, and a hint. The shared
@@ -2639,6 +2641,8 @@ def get_macro_series(
         params["start_date"] = start_date
     if end_date:
         params["end_date"] = end_date
+    if vintage_date is not None:
+        params["vintage_date"] = vintage_date
     return _execute_key_gated("get_macro_series", params)
 
 @mcp.tool

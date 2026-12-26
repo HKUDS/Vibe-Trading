@@ -1989,7 +1989,7 @@ def test_pre_upgrade_investigation_survives_first_read_without_rewriting_its_rec
     assert i.snapshot()["items"][0]["receipt_sha256"] == digest
     assert i.investigation_note(key, expected=digest)["content"].endswith("Historical")
     with i._db() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 6
         assert not db.execute("SELECT * FROM completed_results").fetchall()
     assert i.steer(key, i.Direction(message="Review the evidence"))
 
@@ -2092,7 +2092,7 @@ def test_version_four_unpinned_receipt_keeps_its_original_compatibility():
     assert i.investigation_note(key, expected=digest)["content"].endswith("Historical")
     assert i.receipt_status(key, digest) == "matches"
     with i._db() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 6
         assert db.execute("SELECT ticket FROM legacy_completed_results WHERE ticket=?", (key,)).fetchone()
 
 
@@ -2111,3 +2111,119 @@ def test_replayed_upgrade_cannot_grant_a_current_receipt_legacy_exemption():
         assert not db.execute("SELECT 1 FROM legacy_completed_results WHERE ticket=?", (key,)).fetchone()
     with pytest.raises(ValueError):
         i.investigation_note(key)
+
+
+def test_close_check_uses_completed_sessions_and_early_close():
+    from datetime import UTC, datetime
+
+    from src.scheduling.close_alerts import _sessions
+
+    # Thursday is Thanksgiving, Friday closes early and the weekend adds no data.
+    before = datetime(2026, 11, 27, 18, 29, tzinfo=UTC)
+    start, end, due = _sessions(before)
+    assert [str(start), str(end)] == ["2026-11-24", "2026-11-25"]
+    assert due == datetime(2026, 11, 27, 18, 30, tzinfo=UTC).timestamp()
+    start, end, due = _sessions(datetime(2026, 11, 29, 22, tzinfo=UTC))
+    assert [str(start), str(end)] == ["2026-11-25", "2026-11-27"]
+    assert due == datetime(2026, 11, 30, 21, 30, tzinfo=UTC).timestamp()
+
+
+def test_close_check_is_scoped_and_survives_restart(monkeypatch):
+    from src.scheduling import close_alerts as alerts
+
+    i.subscribe(rule(source="local", topic="return_pct", mode="auto"))
+    with i._db() as db:
+        assert alerts.due_symbol(db) is None
+    first = i.subscribe(rule(source="local", topic="close_return_pct"))
+    second = i.subscribe(rule(source="local", topic="close_return_pct", mode="auto"))
+    miss = i.subscribe(rule(source="local", topic="close_return_pct", operator="gte"))
+    calls = []
+
+    def read(symbol, start, end):
+        calls.append((symbol, start, end))
+        return -10.5
+
+    monkeypatch.setattr(alerts, "_change", read)
+    alerts.check_due("AAPL.US")
+    alerts.check_due("AAPL.US")
+    assert len(calls) == 1
+    data = i.snapshot()
+    assert {r["rule"]: r["state"] for r in data["items"]} == {first: "review", second: "queued"}
+    assert all(r["event"]["as_of"] == r["end"] == str(calls[0][2]) for r in data["items"])
+    checks = {r["id"]: r["check"] for r in data["rules"] if "check" in r}
+    assert checks[miss]["status"] == "threshold" and checks[miss]["ticket"] is None
+    assert checks[first]["ticket"] == data["items"][0]["id"]
+    i.change(first, "pause")
+    i.change(first, "resume")
+    with i._db() as db:
+        assert alerts.due_symbol(db) is None
+    with pytest.raises(ValueError, match="reserved_source"):
+        i.ingest(observation("fake", source="local", topic="close_return_pct"))
+
+
+def test_close_check_cannot_publish_after_pause_or_with_missing_quotes(monkeypatch):
+    from src.scheduling import close_alerts as alerts
+
+    key = i.subscribe(rule(source="local", topic="close_return_pct", mode="auto"))
+
+    def fail(*args):
+        raise ValueError("missing")
+
+    monkeypatch.setattr(alerts, "_change", fail)
+    alerts.check_due("AAPL.US")
+    data = i.snapshot()
+    assert not data["items"]
+    assert data["rules"][0]["check"]["status"] == "missing_data"
+    with i._db(True) as db:
+        assert alerts.due_symbol(db) is None
+        db.execute("UPDATE close_checks SET next_check=0")
+
+    def pause(*args):
+        i.change(key, "pause")
+        return 20
+
+    monkeypatch.setattr(alerts, "_change", pause)
+    alerts.check_due("AAPL.US")
+    assert not i.snapshot()["items"]
+
+
+def test_close_check_rejects_a_missing_or_stale_bar(monkeypatch):
+    from datetime import date
+    import json
+
+    from src.agent.tools import ToolRegistry
+    from src.scheduling import close_alerts as alerts
+
+    rows = [{"trade_date": "2026-11-25", "close": 100}, {"trade_date": "2026-11-26", "close": 101}]
+    monkeypatch.setattr(ToolRegistry, "execute", lambda *args: json.dumps({"AAPL.US": rows}))
+    with pytest.raises(ValueError):
+        alerts._change("AAPL.US", date(2026, 11, 25), date(2026, 11, 27))
+    rows.pop()
+    with pytest.raises(ValueError):
+        alerts._change("AAPL.US", date(2026, 11, 25), date(2026, 11, 27))
+
+
+@pytest.mark.parametrize("bad", [0.0, -10.0, float("nan"), float("inf")])
+def test_close_check_rejects_invalid_prices(monkeypatch, bad):
+    from datetime import date
+    import json
+
+    from src.agent.tools import ToolRegistry
+    from src.scheduling import close_alerts as alerts
+
+    rows = [{"trade_date": "2026-11-25", "close": 100}, {"trade_date": "2026-11-27", "close": bad}]
+    monkeypatch.setattr(ToolRegistry, "execute", lambda *args: json.dumps({"AAPL.US": rows}))
+    with pytest.raises(ValueError, match="Invalid close"):
+        alerts._change("AAPL.US", date(2026, 11, 25), date(2026, 11, 27))
+
+
+def test_close_alert_obeys_data_policy_without_sending_request(monkeypatch):
+    from src.scheduling import close_alerts as alerts
+    from src.agent.tools import ToolRegistry
+
+    i.subscribe(rule(source="local", topic="close_return_pct", mode="auto"))
+    monkeypatch.setattr(w.ToolPolicy, "denies", lambda self, name: name == "get_market_data")
+    monkeypatch.setattr(ToolRegistry, "execute", lambda *args: pytest.fail("No data request allowed"))
+    alerts.check_due("AAPL.US")
+    assert i.snapshot()["rules"][0]["check"]["status"] == "policy"
+    assert not i.snapshot()["items"]

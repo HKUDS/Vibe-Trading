@@ -3,7 +3,7 @@ import { downloadBlob } from "@/lib/download";
 import { useTranslation } from 'react-i18next';
 import i18n from "@/i18n";
 import { useEffect, useLayoutEffect, useRef, useState, useMemo, useCallback } from "react";
-import { useLocation, useSearchParams } from "react-router";
+import { Link, useLocation, useSearchParams } from "react-router";
 import { ArrowDown } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -241,14 +241,12 @@ export function Agent() {
   const [searchParams, setSearchParams] = useSearchParams();
   const listRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<ComposerHandle>(null);
-  const paperLocation = useLocation();
-  const paperDraftKey = useRef<string | null>(null);
-  useEffect(() => {
-    const draft = paperLocation.state?.paperDraft;
-    if (typeof draft !== "string" || paperDraftKey.current === paperLocation.key) return;
-    paperDraftKey.current = paperLocation.key;
-    composerRef.current?.fill(draft);
-  }, [paperLocation]);
+  const draftLocation = useLocation();
+  const paperDraft = !searchParams.has("session") && typeof draftLocation.state?.paperDraft === "string"
+    ? draftLocation.state.paperDraft as string : undefined;
+  const projectDraft = !searchParams.has("session") ? draftLocation.state?.projectDraft as
+    { id: string; name: string; text: string } | undefined : undefined;
+  const initialDraft = projectDraft?.text ?? paperDraft;
   const liveRuntimeRef = useRef<LiveRuntimePanelHandle>(null);
   const goalOpenRequestRef = useRef(0);
   const sseSessionRef = useRef<string | null>(null);
@@ -1276,10 +1274,25 @@ export function Agent() {
     act().updateThread((view) => ({ ...view, loaded: true }));
   }, []);
 
+  const createChat = useCallback(async (title: string) => {
+    if (!projectDraft) return api.createSession(title.slice(0, 50), draftModel);
+    const session = await api.createSession(title.slice(0, 50), draftModel, "explicit");
+    try {
+      const { project } = await api.setSessionProject(session.session_id, projectDraft.id);
+      if (project?.project_id !== projectDraft.id || !project.pinned || project.status !== "active") {
+        throw new Error();
+      }
+      return session;
+    } catch {
+      // Never send the research request to an unrelated or unbound project.
+      throw new ApiError(t("projects.attach.error"), 409, "project_attach_failed");
+    }
+  }, [draftModel, projectDraft, t]);
+
   const ensureGoalSession = useCallback(async (title: string): Promise<string> => {
     let sid = act().sessionId;
     if (sid) return sid;
-    const session = await api.createSession(title.slice(0, 50), draftModel);
+    const session = await createChat(title);
     useSessionsStore.getState().upsert(session);
     sid = session.session_id;
     pendingGoalSessionRef.current = sid;
@@ -1287,7 +1300,7 @@ export function Agent() {
     setSearchParams({ session: sid }, { replace: true });
     setupSSE(sid);
     return sid;
-  }, [adoptNewSession, draftModel, setSearchParams, setupSSE]);
+  }, [adoptNewSession, createChat, setSearchParams, setupSSE]);
 
   /** Send a message that starts a turn. A session busy elsewhere queues it instead. */
   const sendTurn = useCallback(async (sid: string, requestText: string) => {
@@ -1423,7 +1436,7 @@ export function Agent() {
       if (!sid) {
         const sessionTitle = prompt.trim()
           || attachments.map(({ filename }) => filename).join(", ");
-        const session = await api.createSession(sessionTitle.slice(0, 50), draftModel);
+        const session = await createChat(sessionTitle);
         useSessionsStore.getState().upsert(session);
         sid = session.session_id;
         adoptNewSession(sid);
@@ -1434,7 +1447,7 @@ export function Agent() {
       useAgentStore.setState({ activity: null, toolCalls: [] });
       act().setStatus("error");
       const message = isAuthRequiredError(error) ? AUTH_REQUIRED_MESSAGE
-        : error instanceof ApiError && ['message_too_long', 'network_error', 'request_timeout'].includes(error.code || '') ? error.message : t('agent.failedToSend');
+        : error instanceof ApiError && ['message_too_long', 'network_error', 'request_timeout', 'project_attach_failed'].includes(error.code || '') ? error.message : t('agent.failedToSend');
       toast.error(message);
       act().addMessage({ id: "", type: "error", content: message, timestamp: Date.now() });
       return false as const;
@@ -1443,7 +1456,7 @@ export function Agent() {
     adoptNewSession,
     clearStreamingView,
     ensureGoalSession,
-    draftModel,
+    createChat,
     forceScrollToBottom,
     goalComposerActive,
     queuePrompt,
@@ -1971,9 +1984,15 @@ export function Agent() {
             // Project lines are research context, not live-trading activity.
             hasLiveItems={liveItems.some((item) => item.kind !== "project_attached")}
           >
+            {projectDraft && !sessionId && <Link to={"/projects/" + encodeURIComponent(projectDraft.id)}
+              className="mb-2 inline-block text-sm text-primary underline underline-offset-2">
+              {t("projects.attach.label")} · {projectDraft.name}
+            </Link>}
             <Composer
               ref={composerRef}
-              sessionKey={sessionId ?? ""}
+              sessionKey={sessionId ?? (initialDraft ? "draft:" + draftLocation.key : "")}
+              initialDraft={sessionId ? undefined : initialDraft}
+              paperLabel={paperDraft ? draftLocation.state?.paperLabel || t("paper.title") : undefined}
               modelControl={showWelcome ? modelControl : undefined}
               streaming={status === "streaming"}
               canQueue={sessionId != null && !goalComposerActive}

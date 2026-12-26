@@ -650,3 +650,32 @@ def test_mcp_get_market_data_forwards_adjustment(monkeypatch):
 
     assert _RawCapable.requests == ["raw"]
     assert out["_provenance"]["600519.SH"]["adjustment"] == "raw"
+
+
+@pytest.mark.parametrize("fallback", [True, False])
+def test_tool_status_reflects_final_gateway_outcome(chain, tmp_path, monkeypatch, fallback):
+    from backtest.loaders import registry
+    from src import data_gateway
+    from src.data_gateway.config import Config
+    from src.data_gateway.service import MarketDataGateway
+
+    if not fallback:
+        registry.FALLBACK_CHAINS["a_share"] = ["yahoo"]
+    gateway = MarketDataGateway(Config(tmp_path))
+    monkeypatch.setattr(data_gateway, "get_gateway", lambda: gateway)
+    try:
+        out = json.loads(_tool().execute(
+            codes=["600519.SH"], start_date="2025-09-01", end_date="2025-09-02", adjustment="raw",
+        ))
+    finally:
+        gateway.close()
+
+    assert out["_diagnostics"]["600519.SH"][0]["reason"] == "adjustment_unsupported"
+    if fallback:
+        assert not {"status", "error", "error_code"}.intersection(out)
+        assert out["600519.SH"] and not out["_unresolved"]
+        assert out["_provenance"]["600519.SH"]["source"] == "tencent"
+        assert out["_provenance"]["600519.SH"]["adjustment"] == "raw"
+    else:
+        assert out["status"] == "error" and out["error_code"] == "no_market_data"
+        assert "600519.SH" not in out and out["_unresolved"] == ["600519.SH"]

@@ -768,13 +768,14 @@ def _forward_baskets(db, aid, anchor, end, market):
         try:
             current = session(market, date.fromisoformat(day))
             checked_decision(row["targets"], "personal", isolation="builtin")
-            # Built-in rules may replay prior closes later. It is the version
-            # binding, not the replay's wall clock, that must precede commitment.
+            # The journal reconciles historical transfers too. Flag delayed
+            # decisions separately below. Projects excludes these from forward scores.
             if (not current
                     or row["result_ref"] != timestamp(current.opens)
                     or not row["sha256"] or row["request_hash"] != row["version_sha256"]
                     or row["sha256"] != row["version_sha256"]
                     or row["effective_from_utc"] != row["stored_at_utc"]
+                    or not datetime.fromisoformat(row["stored_at_utc"]) <= datetime.fromisoformat(row["computed_at_utc"])
                     or datetime.fromisoformat(row["stored_at_utc"]) >= current.commitment):
                 continue
             baskets[day] = (row, timestamp(current.commitment))
@@ -1096,6 +1097,10 @@ def compare(ledger, aid, *, sources=None, marks=None, gap_history=None, split_ma
             "paper": float(decimal(paper[through]["market_value_base"]) / before_paper) if before_paper else None,
         }
         returns.finish(result)
+        late = [day for day, basket in baskets.items() if day <= through and basket
+                and datetime.fromisoformat(basket[0]["computed_at_utc"]) >= datetime.fromisoformat(basket[1])]
+        if late:
+            result["first_late_decision"] = min(late)
     return result
 
 

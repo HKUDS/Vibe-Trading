@@ -31,6 +31,7 @@ function EvidencePicker({ evidence, origin: initialOrigin, canShareWeights = fal
   const [failed, fail] = useState(false);
   const [shareWeights, setShareWeights] = useState(false);
   const offerWeights = canShareWeights && "investigation_id" in evidence;
+  const [savedIdea, showIdea] = useState("");
   const [saved, finish] = useState<ResearchProject>();
   const [note, showNote] = useState("");
 
@@ -99,6 +100,7 @@ function EvidencePicker({ evidence, origin: initialOrigin, canShareWeights = fal
       const result = await request<{ linked: Array<{ note_id?: string; project_revision?: string }> }>("/api/projects/links", {
         method: "POST", body: JSON.stringify({ id: idea || project, runs: [offerWeights && shareWeights ? { ...evidence, include_weight_effects: true } : evidence] }),
       });
+      showIdea(idea);
       showNote(result.linked[0]?.project_revision ?? result.linked[0]?.note_id ?? "");
       const target = projects?.find(p => p.project_id === project);
       if (target && onLinked) onLinked(target);
@@ -112,6 +114,7 @@ function EvidencePicker({ evidence, origin: initialOrigin, canShareWeights = fal
     {saved && <Link className="text-primary underline" to={`/projects/${encodeURIComponent(saved.project_id)}${note ? "?note=" + encodeURIComponent(note) : ""}`}>
       {saved.name}
     </Link>}
+    {savedIdea && <Link className="underline" to={`/projects/${project}?idea=${savedIdea}`}>{t("casebook.stages")}</Link>}
     {saved && "paper_account_id" in evidence &&
       <Link className="text-primary underline" to={`/scheduled?project=${encodeURIComponent(saved.project_id)}`}>{t("projects.review")}</Link>}
     <button type="button" className={control} disabled={saving} onClick={() => { destination(""); setProjects(undefined); expand(!open); }}>

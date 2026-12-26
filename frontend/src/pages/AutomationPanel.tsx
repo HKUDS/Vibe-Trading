@@ -50,9 +50,11 @@ const when = (s: number) =>
 
 export function AutomationPanel({
   account,
+  scheduleOnly = false,
   updated,
 }: {
   account?: string;
+  scheduleOnly?: boolean;
   updated?: () => void;
 }) {
   const { t } = useTranslation();
@@ -87,7 +89,6 @@ export function AutomationPanel({
           return;
         }
         setState(data);
-        setError(false);
         pending = data.tasks.some((task) => task.running || task.queued);
         if (pending) delay = 1500;
         const seq = data.tasks[0]?.history[0]?.seq ?? 0;
@@ -131,6 +132,7 @@ export function AutomationPanel({
   }
   async function act(task: Task, action: string) {
     setBusy(task.id);
+    setError(false);
     try {
       if (!task.host && task.kind !== "thesis" && action === "check") {
         const reply = await request<{ status: string }>(
@@ -156,6 +158,31 @@ export function AutomationPanel({
       setError(true);
     } finally {
       setBusy("");
+    }
+  }
+  function reason(code?: string) {
+    switch (code) {
+      case undefined:
+      case "":
+        return null;
+      case "journal_outdated":
+        return t("automation.journal");
+      case "strategy_digest_mismatch":
+        return t("automation.strategyCheck");
+      case "cashflow_break":
+        return t("portfolio.comparison.flowBreak");
+      case "ledger_evidence_break":
+        return t("portfolio.comparison.ledgerBreak");
+      case "nonpositive_base":
+        return t("paper.nonpositiveBase");
+      case "valuation_pending":
+      case "not_ready":
+        return t("automation.pricePending");
+      default:
+        return <details className="break-words text-xs">
+          <summary className="cursor-pointer">{t("projects.col_detail")}</summary>
+          {code}
+        </details>;
     }
   }
   function result(code: string) {
@@ -200,28 +227,57 @@ export function AutomationPanel({
   return (
     <section className="rounded-xl border border-border bg-card text-sm">
       {!account && (
-        <header className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-3">
-          <h2 className="font-semibold">
-            {t("automation.tracking")} · {state.total}
-          </h2>
-          <span role="status" className="text-xs text-muted-foreground">{t(`scheduled.${scheduler}`)}</span>
+        <header
+          className={
+            "flex flex-wrap items-center justify-between gap-2 px-5 py-3" + (scheduleOnly ? "" : " border-b")
+          }
+        >
+          {!scheduleOnly && (
+            <h2 className="font-semibold">
+              {t("automation.tracking")} · {state.total}
+            </h2>
+          )}
+          {!scheduleOnly && (
+            <Link className={button+" bg-primary text-primary-foreground hover:bg-primary/90"} to="/paper-trading?setup=tracking">
+              + {t("paper.newAccount")}
+            </Link>
+          )}
+          {scheduleOnly && <><span
+            role="status"
+            className={
+              scheduler === "schedulerRunning"
+                ? "text-sm text-emerald-800 dark:text-emerald-300"
+                : "text-sm text-amber-900 dark:text-amber-300"
+            }
+          >
+            {t(`scheduled.${scheduler}`)}
+          </span>
           {service?.enabled && service.running && typeof service.paused === "boolean" && (
             <>
-              <button type="button" className={button} disabled={!!busy}
-                onClick={() => void pauseResearch(!service.paused)}>
+              <button
+                type="button"
+                className={button}
+                disabled={!!busy}
+                onClick={() => void pauseResearch(!service.paused)}
+              >
                 {t(service.paused ? "scheduled.resumeResearch" : "scheduled.pauseResearch")}
               </button>
-              {!service.paused && <p className="w-full text-xs text-muted-foreground">{t("scheduled.pauseHint")}</p>}
+              {!service.paused && (
+                <p className="w-full text-xs text-muted-foreground">{t("scheduled.pauseHint")}</p>
+              )}
             </>
           )}
+          </>}
         </header>
       )}
       {error && (
         <p role="alert" className="p-3 text-danger">
-          {t("scheduled.statusFailed")}
+          {t("inbox.error")}
         </p>
       )}
+      {!scheduleOnly && <>
       {state.total === 0 && empty}
+      {!account && !state.allowed && <p className="px-5 py-2 text-xs text-warning">{t("scheduled.schedulerOff")}</p>}
       <div className="divide-y">
         {[...state.tasks]
           .sort((a, b) => Number(attention(b)) - Number(attention(a)))
@@ -270,7 +326,7 @@ export function AutomationPanel({
                       ? t("automation.paused") + " · "
                       : ""}
                     {t(`automation.${status}`)}
-                    {item.host ? " · " + t(`automation.${item.host}`) : ""}
+
                   </span>
                 </div>
                 <div className="grid gap-3 tabular-nums sm:grid-cols-2">
@@ -292,14 +348,15 @@ export function AutomationPanel({
                   </div>
                   <div>
                     <div className="text-xs text-muted-foreground">
-                      {t("automation.next")} ·{" "}
-                      {Intl.DateTimeFormat().resolvedOptions().timeZone}
+                      {t("automation.next")}
+                      {item.enabled && item.host && item.due ? " · "+Intl.DateTimeFormat().resolvedOptions().timeZone : ""}
                     </div>
                     {item.enabled && item.host && item.due
                       ? when(item.due)
                       : "—"}
                   </div>
                 </div>
+                {paper && item.details.status === "waiting" && <p className="text-xs text-muted-foreground">{t("automation.firstClose")}</p>}
                 {item.details.last_success && (
                   <p>
                     {t("paper.settledThrough")} {item.details.last_success}
@@ -365,23 +422,17 @@ export function AutomationPanel({
                     </table>
                   </div>
                 )}
-                {Boolean(item.details.reason) && (
-                  <p className="text-danger">
-                    {item.details.reason === "journal_outdated"
-                      ? t("automation.journal")
-                      : item.details.reason}
-                  </p>
-                )}
-                {!item.host && (
+                {item.details.reason && <div className="text-destructive">{reason(item.details.reason)}</div>}
+                {!item.host && (account || state.allowed) && (
                   <p className="text-xs text-muted-foreground">
-                    {!state.allowed
-                      ? "VIBE_TRADING_ENABLE_SCHEDULER=0"
+                    {!state.allowed ? t("scheduled.schedulerOff")
                       : paper && !state.paper_allowed
-                        ? "VIBE_TRADING_PAPER_AUTO_SETTLE=0"
+                        ? t("casebook.paperOff")
                         : t("automation.unknown")}
                   </p>
                 )}
                 <div className="flex flex-wrap items-center gap-2">
+                  {!account && paper && <Link className={button} to={"/paper-trading?account="+encodeURIComponent(item.id.slice(6))}>{t("automation.viewAccount")}</Link>}
                   <button
                     className={button}
                     disabled={!!busy || active || (!item.host && !paper)}
@@ -427,9 +478,9 @@ export function AutomationPanel({
                         className="mt-2 flex flex-wrap justify-between gap-2"
                       >
                         <span>{when(r.ended)}</span>
-                        <span>
-                          {result(r.outcome)} {r.reason}
-                        </span>
+                        <div>
+                          {result(r.outcome)} {reason(r.reason)}
+                        </div>
                         {!!r.calls && (
                           <span>
                             AI × {r.calls} · {r.tokens ?? "—"}{" "}
@@ -468,6 +519,7 @@ export function AutomationPanel({
       <p className="border-t px-5 py-3 text-xs leading-relaxed text-muted-foreground">
         {t("automation.host")}
       </p>
+      </>}
     </section>
   );
 }

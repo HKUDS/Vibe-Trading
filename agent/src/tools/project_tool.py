@@ -149,8 +149,8 @@ class ProjectTool(_ProjectStoreAccess, BaseTool):
     parameters = {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["search", "get", "compare", "export", "decay_check"],
-                       "description": "What to do"},
+            "action": {"type": "string", "enum": ["search", "get", "compare", "export", "decay_check", "research"],
+                       "description": "research with idea id reads DCF, operating reviews, valuation trials, feedback or staged performance"},
             "target": {"type": "string", "enum": ["projects", "ideas", "notes"],
                        "description": "What search looks for (default ideas)"},
             "id": {"type": "string", "description": "prj_, idea_ or note_ id. To get or export a filed review or investigation note, use its exact project_revision without a range."},
@@ -227,7 +227,7 @@ class ProjectTool(_ProjectStoreAccess, BaseTool):
         """
         handlers: dict[str, Callable[[dict[str, Any]], str]] = {
             "search": self._search, "get": self._get, "compare": self._compare,
-            "export": self._export, "decay_check": self._decay_check,
+            "research": self._research, "export": self._export, "decay_check": self._decay_check,
         }
         handler = handlers.get(str(kwargs.get("action") or ""))
         if handler is None:
@@ -236,6 +236,22 @@ class ProjectTool(_ProjectStoreAccess, BaseTool):
             return handler(kwargs)
         except (KeyError, ValueError) as exc:
             return _error(str(exc.args[0]) if exc.args else str(exc))
+
+    def _research(self, kwargs):
+        from src.projects.thesis_case import research
+
+        idea = self.store.get_idea(_text(kwargs, "id") or "")
+        if not idea:
+            raise KeyError("idea not found")
+        result = research(self.store, idea)
+        if "limit" in kwargs or "offset" in kwargs:
+            limit = _int(kwargs, "limit", 20) or 20
+            offset = _int(kwargs, "offset", 0) or 0
+            if not 1 <= limit <= 200 or offset < 0:
+                raise ValueError("use 1..200 records and a nonnegative offset")
+            result["total"] = len(result["documents"])
+            result["documents"] = result["documents"][offset:offset + limit]
+        return _ok(**result)
 
     # -- search ----------------------------------------------------------------
 
@@ -320,7 +336,15 @@ class ProjectTool(_ProjectStoreAccess, BaseTool):
         ideas = [{"idea_id": i.idea_id, "kind": i.kind, "title": i.title, "stage": i.stage,
                   "lifecycle": i.lifecycle, "universe": i.universe}
                  for i in entries]
+        def comparison_title(note):
+            if note.schema == "desk-comparison/v1":
+                pairs = json.loads(note.content)["result"].get("paired", {})
+                if pairs:
+                    return {"model": next(iter(pairs.values()))["single"]["model"]}
+            return {}
+
         notes = [{"note_id": n.note_id, "subject": n.subject, "revision": n.revision_number,
+                  **comparison_title(n),
                   "data_as_of": n.data_as_of, "idea_id": n.idea_id,
                   **({"investigation_revision": n.filed_reference} if n.review_links is None
                      and n.filed_reference and self.store.verify_revision(n) else {})}
@@ -476,8 +500,8 @@ class ProjectWriteTool(_ProjectStoreAccess, FileBoundTool, BaseTool):
         "properties": {
             "action": {"type": "string",
                        "enum": ["save", "link", "attach", "detach", "adapt", "refresh_evidence", "enable",
-                                "disable", "scan"],
-                       "description": "What to do"},
+                                "disable", "scan", "research"],
+                       "description": "research with idea id and config {schema, input} files financial-facts/v1 (+as_of), filing-section/v1, disclosure-comparison/v1, thesis-case/v1, thesis-review/v1, verify-report/v1, research-watch/v1 (preview), event-forecast/v1, event-outcome/v1, macro-vintages/v1, data-coverage/v1, factor-increment/v1, forward-pair/v1, desk-comparison/v1, thesis-strategy/v1 (backtest a valuation) or strategy-feedback/v1 (review a test). See research-projects."},
             "target": {"type": "string", "enum": ["project", "idea", "note"], "description": "What save writes"},
             "id": {"type": "string", "description": "Existing prj_, idea_ or note_ id; omit to create"},
             "project_id": {"type": "string",
@@ -515,7 +539,7 @@ class ProjectWriteTool(_ProjectStoreAccess, FileBoundTool, BaseTool):
                      "description": ("link: [{run_id, report_sha256?}, {study_id, report_sha256?}, {paper_account_id, binding_id + version optional together}] or [{run_dir, metrics?, notes?}], read run_card.json when "
                                      "omitted; refresh_evidence: [{strategy_id, run_dir}]")},
             "thesis_symbol": {"type": "string", "description": "Memory thesis symbol to link"},
-            "config": {"type": "object", "description": "adapt: backtest config with source, codes, dates"},
+            "config": {"type": "object", "description": "research: {schema, input}. adapt: backtest config with source, codes, dates"},
             "position_sizing": {"type": "string", "description": "adapt: new position sizing"},
             "manifest_path": {"type": "string", "description": "Evidence manifest; give this or runs"},
             "evidence_scope": {"type": "string", "enum": ["strategies", "all"],
@@ -574,7 +598,7 @@ class ProjectWriteTool(_ProjectStoreAccess, FileBoundTool, BaseTool):
             "save": self._save, "link": self._link, "attach": self._attach, "detach": self._detach,
             "adapt": self._adapt,
             "refresh_evidence": self._refresh_evidence, "enable": self._enable,
-            "disable": self._disable, "scan": self._scan,
+            "research": self._research, "disable": self._disable, "scan": self._scan,
         }
         handler = handlers.get(str(kwargs.get("action") or ""))
         if handler is None:
@@ -588,6 +612,22 @@ class ProjectWriteTool(_ProjectStoreAccess, FileBoundTool, BaseTool):
             return json.dumps({"status": "refused", "error": str(exc)}, ensure_ascii=False)
         except (KeyError, ValueError) as exc:
             return _error(str(exc.args[0]) if exc.args else str(exc))
+
+    def _research(self, kwargs):
+        from src.projects.thesis_case import write
+
+        idea = self.store.get_idea(_text(kwargs, "id") or "")
+        config = kwargs.get("config")
+        if not idea or not isinstance(config, dict):
+            raise ValueError("research requires idea id and config")
+        self._check_target(idea.project_id)
+        try:
+            from src.projects.thesis_strategy import TEST, RECHECK, execute
+            if config.get("schema") in (TEST, RECHECK):
+                return _ok(**execute(self.store, idea, config["schema"], config.get("input"), self.source, self.roots))
+            return _ok(**write(self.store, idea, config, self.source))
+        except (TypeError, AttributeError, OverflowError, IndexError) as exc:
+            raise ValueError("invalid research input; check field types and dates") from exc
 
     # -- save --------------------------------------------------------------------
 

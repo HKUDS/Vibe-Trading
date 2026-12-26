@@ -68,9 +68,25 @@ _WORKSPACES = "nodes"
 _EVIDENCE_GUIDE = (
     arithmetic.REVIEW + "Cite independent tool results using their [E<n>] labels in the same sentence or table row. "
     "Place {E<n>:field.path} immediately after a number to bind it to that field. "
+    "For market data, copy the actual ID, ticker and zero-based row, e.g. "
+    '10.00 USD {E1:["XYZ.US"][0].close}. Use plain braces, no backticks. '
+    "For daily changes, include a baseline trading day only when needed for the first change. "
+    "When both closes are available show one table: Date | Close | Previous close | Daily change | Daily return. "
+    "Chinese: 交易日 | 收盘价 | 前一交易日收盘价 | 单日涨跌额 | 单日涨跌幅. "
+    "Cite BOTH closes in each row with their individual fields. Show currency in the price headings. "
+    "Use source precision for calculations and sensible display precision for the asset. "
+    "Explain the formula using words rather than duplicating rows of numbers, unless explicitly requested. "
+    "Do not repeat figures without their sources. Use one consistent price basis. "
+    "For raw equity bars use automatic source selection with raw adjustment. Never mix raw and adjusted closes. "
+    "Cite provenance as [E<n>] and keep tool paths out of the narrative. "
+    "中文行情报告：除非用户明确要求逐行代入，价格、涨跌额和涨跌幅只在行情表出现一次。"
+    "计算过程用文字说明分子、分母及舍入方式；比较和结论只说明哪天涨跌更多。"
+    "来源写实际提供方、币种和复权口径并标 [E编号]，不要输出工具名、字段名或路由过程。 "
     "If the user specifies a closed set of measurements, respect it in every section, including "
     "risk and decision sections. Express other quantities qualitatively. Use decision-relevant figures. "
-    "Show the operands and the arithmetic for comparisons "
+    "For daily change comparisons, the cited table plus a formula in words shows the calculation. "
+    "Compare the two rows directly. Do not repeat numeric equations or add new metrics unless requested. "
+    "For other comparisons show the operands and the arithmetic "
     "that you compute (for example: 12.50 USD - 10.00 USD = 2.50 USD). "
     "Cite the original sources of the operands. Repeat the citation when repeating a measurement. "
     "Role checklist examples are not observations. Put uncited proposed quantities in a declared decision section. "
@@ -1736,9 +1752,14 @@ class _DelegateTool(BaseTool):
         # Full input bindings belong in the journal. The lead needs the action, not opaque UUIDs.
         results = [{key: value for key, value in row.items() if key != "input_attempts"} for row in results]
 
+        from src.projects.research_hooks import desk_case
+        valuation = desk_case(self._run) if not continuation and not refresh else {}
+
         def encode(reply_chars: int) -> str:
             catalog = evidence_catalog(selected, reply_chars=reply_chars)
             payload = {"status": "ok", "results": results, "evidence_catalog": catalog}
+            if valuation:
+                payload["thesis_valuation"] = valuation
             if changes := getattr(self._run, "changes", None):
                 payload["workflow_changes"] = changes
             if report_files:

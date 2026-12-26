@@ -936,10 +936,13 @@ def test_python_cash_uses_native_ledger_and_action_cutoff(local_universe):
     projected = _resize(run, pin, codes[0], {first: 1000, later: None})
     assert projected[first] < sized[first] and projected[later] > projected[first]
     study = service.run("cost_sensitivity", {
-        "run_dir": run.name, "source_card_sha256": pin, "scenarios": [{"name": "base"}],
+        "run_dir": run.name, "source_card_sha256": pin, "scenarios": [{"name": "base"}, {"name":"smaller","initial_cash":1000}],
     })
     assert study["status"] == "completed", study.get("error")
     assert study["result"]["rows"][0]["replay"]["identical"]
+    assert study["result"]["rows"][1]["capacity"]["status"] == "clear"
+    capacity = study["result"]["rows"][0]["capacity"]
+    assert capacity["status"] == "limited" and capacity["first"] == rows[0]
     (run / "config.json").write_text(json.dumps(dict(config, initial_cash=1)))
     with pytest.raises(ValueError, match="configuration"):
         _account(run, pin)

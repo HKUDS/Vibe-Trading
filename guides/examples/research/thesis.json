@@ -1,0 +1,162 @@
+{
+  "schema": "thesis-case/v1",
+  "input": {
+    "instrument": "DEMO",
+    "as_of": "2025-02-28T12:00:00Z",
+    "valuation_date": "2024-12-31",
+    "currency": "USD",
+    "scale": "thousands",
+    "claim": "Switching costs protect margins",
+    "alternative": "Inputs got cheaper",
+    "evidence_refs": [
+      {
+        "revision": "FILING_REVISION",
+        "locator": "annual",
+        "side": "for",
+        "quote": "Renewal pricing held."
+      },
+      {
+        "revision": "FILING_REVISION",
+        "locator": "annual",
+        "side": "against",
+        "quote": "Discounts rose."
+      }
+    ],
+    "facts": [
+      "FILING_REVISION"
+    ],
+    "mapped": [
+      "revenue"
+    ],
+    "driver": "gross_margin",
+    "unit": "ratio",
+    "periods": [
+      2025,
+      2026,
+      2027
+    ],
+    "opening": {
+      "revenue": 1000,
+      "cash": 200,
+      "net_working_capital": 150,
+      "ppe": 800,
+      "revolver_balance": 300,
+      "paid_in_capital": 500,
+      "retained_earnings": 350
+    },
+    "drivers": {
+      "revenue_growth": [
+        0.1,
+        0.08,
+        0.05
+      ],
+      "opex_pct_revenue": [
+        0.2,
+        0.19,
+        0.18
+      ],
+      "capex_pct_revenue": [
+        0.05,
+        0.05,
+        0.04
+      ],
+      "nwc_pct_revenue": [
+        0.15,
+        0.15,
+        0.14
+      ],
+      "tax_rate": [
+        0.25,
+        0.25,
+        0.25
+      ],
+      "dividend_payout_ratio": [
+        0.3,
+        0.3,
+        0.3
+      ],
+      "depreciation_amortization": [
+        60,
+        65,
+        68
+      ],
+      "interest_rate": [
+        0.06,
+        0.06,
+        0.06
+      ],
+      "minimum_cash": [
+        200,
+        200,
+        200
+      ]
+    },
+    "dcf": {
+      "minority_interest": 0,
+      "preferred_equity": 0,
+      "associate_investments": 0,
+      "diluted_shares": 100,
+      "risk_free_rate": 0.04,
+      "beta": 1.2,
+      "equity_risk_premium": 0.05,
+      "size_premium": 0.01,
+      "country_risk_premium": 0,
+      "pretax_cost_of_debt": 0.06,
+      "target_equity_weight": 0.7,
+      "target_debt_weight": 0.3,
+      "terminal_growth": 0.03,
+      "exit_multiple": 8.0
+    },
+    "basis": "Two points of stress",
+    "kind": "stress",
+    "baseline_basis": "Synthetic opening, fixed terminal growth and multiples",
+    "scenarios": [
+      {
+        "id": "base",
+        "values": [
+          0.4,
+          0.42,
+          0.42
+        ]
+      },
+      {
+        "id": "recovery",
+        "values": [
+          0.4,
+          0.4,
+          0.42
+        ]
+      },
+      {
+        "id": "persistent",
+        "values": [
+          0.4,
+          0.4,
+          0.4
+        ]
+      }
+    ],
+    "test": {
+      "metric": "gross_margin",
+      "frequency": "quarter",
+      "scope": "consolidated",
+      "definition": "GAAP",
+      "mode": "alert",
+      "op": "lt",
+      "value": 0.4,
+      "consecutive": 2,
+      "window": [
+        {
+          "start": "2025-04-01",
+          "end": "2025-06-30",
+          "due": "2025-07-30T00:00:00Z"
+        },
+        {
+          "start": "2025-07-01",
+          "end": "2025-09-30",
+          "due": "2025-10-29T00:00:00Z"
+        }
+      ]
+    }
+  }
+}

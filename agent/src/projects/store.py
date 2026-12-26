@@ -1205,6 +1205,8 @@ class ProjectStore:
         source: str = "agent",
         review_links: list[ReviewLink] | None = None,
         prior_filing: str | None = None,
+        _watch_proof: object = None,
+        _strategy_proof: object = None,
     ) -> tuple[NoteRevision, bool]:
         """Create a note or append a revision; an identical save is idempotent.
 
@@ -1316,11 +1318,89 @@ class ProjectStore:
                     return latest, False
             if any(not isinstance(item, dict) for item in evidence):
                 raise ValueError("evidence must contain JSON objects")
-            if schema == FINANCIAL_FACTS_SCHEMA:
+            from .research_schemas import SCHEMAS
+            from .thesis_strategy import RECHECK, TEST, _PROOF
+            if latest and latest.schema in (*SCHEMAS,TEST,RECHECK,"research-watch/v1","watch-day/v1"):
+                raise ValueError("immutable observation")
+            submitted_content = content
+            research_schemas = ("thesis-case/v1", "thesis-review/v1")
+            if latest and latest.schema in research_schemas and schema != latest.schema:
+                raise ValueError("preserve research schema")
+            if schema in research_schemas:
+                from .thesis_case import CASE, REVIEW, prepare
+
+                idea = self.get_idea(idea_id) if idea_id else None
+                if not idea or idea.project_id != project_id or idea.kind != "hypothesis":
+                    raise ValueError("select a hypothesis in this project")
+                envelope = json.loads(content)
+                if not isinstance(envelope, dict) or "input" not in envelope:
+                    raise ValueError("structured research input required")
+                doc = prepare(self, idea, schema, envelope["input"])
+                if doc["input"]["as_of"] != data_as_of:
+                    raise ValueError("research cutoff mismatch")
+                content = canonical_json(doc)
+                _clip_check("the note", content, "note_chars")
+                # The host generates high-precision financial decimals and hashes.
+                # Scan every submitted byte and normalized input, never accept a supplied result.
+                _check_note_secrets(submitted_content, evidence)
+                submitted_content = canonical_json(doc["input"])
+                if schema == REVIEW:
+                    if latest:
+                        raise ValueError("reviews are append-only")
+                    for note in self.list_notes(project_id):
+                        if note.schema == REVIEW and note.idea_id == idea_id:
+                            prior = json.loads(note.content)
+                            prior["input"]["as_of"] = data_as_of
+                            if prior == doc:
+                                return note, False
+                if schema == CASE:
+                    if latest and (latest.schema != schema or latest.idea_id != idea_id):
+                        raise ValueError("case series mismatch")
+                    candidates = history if latest else (
+                        n for n in self.list_notes(project_id) if n.schema == CASE and n.idea_id == idea_id
+                    )
+                    for prior in candidates:
+                        if prior.content == content:
+                            return prior, False
+                    review_id = doc["input"]["review_ref"]
+                    if latest or review_id:
+                        review = self.get_revision(review_id) if review_id else None
+                        if not latest or not review or json.loads(review.content)["input"]["case_ref"] != latest.revision_id:
+                            raise ValueError("review the current case before revising")
+            elif schema in (TEST, RECHECK):
+                if _strategy_proof is not _PROOF or latest or not idea_id:
+                    raise ValueError("use project research to verify strategy evidence")
+                parent = self.get_idea(idea_id)
+                if not parent or parent.kind != "hypothesis" or parent.project_id != project_id:
+                    raise ValueError("select a hypothesis in this project")
+                # The result contains only server-produced hashes and metrics.
+                submitted_content = canonical_json(json.loads(content)["input"])
+            elif schema in SCHEMAS:
+                from .observations import validate
+
+                idea = self.get_idea(idea_id) if idea_id else None
+                if latest or not idea or idea.project_id != project_id:
+                    raise ValueError("observation needs original idea")
+                request = json.loads(content)["input"]
+                content = canonical_json(validate(self, idea, schema, request))
+                if schema in ("desk-comparison/v1","factor-increment/v1","factor-bars/v1") and find_sensitive(submitted_content)=="card number":
+                    from .observations import scan_input
+                    submitted_content = canonical_json(scan_input(schema, request))
+                _clip_check("the note", content, "note_chars")
+            elif schema in ("research-watch/v1","watch-day/v1"):
+                from .watch import _OWNER
+                if _watch_proof is not _OWNER:
+                    raise ValueError("use the watch preview and confirmation flow")
+                if source != "user" or latest or not idea_id or self.get_idea(idea_id).project_id != project_id:
+                    raise ValueError("watch needs explicit owner consent")
+                if schema == "watch-day/v1" and any(n.schema == schema and n.subject == subject
+                        and n.data_as_of == data_as_of for n in self.list_notes(project_id)):
+                    raise ValueError("daily watch already dispatched")
+            elif schema == FINANCIAL_FACTS_SCHEMA:
                 decode_financial_facts(content)
             elif schema is not None:
                 raise ValueError(f"unknown note schema: {schema!r}")
-            _check_note_secrets(f"{subject}\n{universe}\n{content}", evidence)
+            _check_note_secrets(f"{subject}\n{universe}\n{submitted_content}", evidence)
             provenance = {
                 "subject": subject,
                 "universe": universe,

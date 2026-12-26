@@ -161,9 +161,10 @@ def test_dispatch_attaches_the_job_session_pinned(home, store, monkeypatch) -> N
     monkeypatch.setattr(service, "send_message", send_message)
     monkeypatch.setitem(sys.modules, "api_server", types.SimpleNamespace(_get_session_service=lambda: service))
     project = store.create_project("P", "")
-    job = ScheduledResearchJob(id="job-1", prompt="p", schedule="3600000", project_id=project.project_id)
+    job = ScheduledResearchJob(id="job-1", prompt="Compare\n two closes", schedule="3600000", project_id=project.project_id)
     session_id = asyncio.run(scheduled_routes._dispatch_scheduled_research_job(job))
     assert sent == [session_id]
+    assert service.get_session(session_id).title == "Compare two closes"
     assert session_state_project(session_id, home / "sessions") == {
         "id": project.project_id, "pinned": True, "summary_digest": None, "summary_turn": None}
     assert service.get_session(session_id).config["attach_policy"] == "explicit"

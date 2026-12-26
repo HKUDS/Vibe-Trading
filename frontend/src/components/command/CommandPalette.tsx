@@ -1,3 +1,4 @@
+import { sessionTitle } from "@/lib/presentation/sessionTitle";
 import { useContentHeight } from "@/hooks/useContentHeight";
 import { useOverlayPresence } from "@/hooks/useOverlayPresence";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -49,9 +50,9 @@ function Palette({ open, onClose }: { open: boolean; onClose: () => void }) {
   const untitled = t("shell.untitled");
   const sessions = useMemo(() => matches.map(session => ({
     icon: MessageSquare, id: `session-${session.session_id}`,
-    label: <SessionRow session={session} title={session.title || untitled} streamingSessionId={streamingSessionId} />,
+    label: <SessionRow session={session} title={sessionTitle(session.title, t("scheduled.listTitle")) || untitled} streamingSessionId={streamingSessionId} />,
     to: `/agent?session=${encodeURIComponent(session.session_id)}`,
-  })), [matches, streamingSessionId, untitled]);
+  })), [matches, streamingSessionId, untitled, t]);
   const count = pages.length + settings.length + sessions.length;
   const groups = [
     { name: t("layout.mainNavigation"), rows: pages, offset: 0 },

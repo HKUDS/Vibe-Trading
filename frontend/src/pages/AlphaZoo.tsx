@@ -1,3 +1,4 @@
+import { WorkspaceBook } from "@/components/projects/ResearchBook";
 import { deskPage } from "@/components/desk/ui";
 import { AlphaStrategyBuilder } from "./AlphaStrategyBuilder";
 import i18n from '@/i18n';
@@ -1078,6 +1079,7 @@ function CompareView() {
         </p>
       </div>
 
+      {universe === "sp500" && <WorkspaceBook entries={[]} factors={ids} />}
       <form onSubmit={startCompare} className="space-y-3 rounded-xl border border-border/60 bg-card p-4 shadow-sm">
         <div>
           <label htmlFor="compare-ids" className="text-xs text-muted-foreground block mb-1">

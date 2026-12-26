@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { PhrasingContent, Root, RootContent } from "mdast";
+import rehypeKatex from "rehype-katex";
+import "katex/dist/katex.min.css";
 import { api } from "@/lib/api";
 import { DeskMarkdown } from "./DeskMarkdown";
 import { deskButton, deskErrorKey, type DeskErrorKey } from "./ui";
 import { useDeskOperation } from "./useDeskOperation";
-import type { DeskDebate, DeskEvidence } from "./types";
+import type { DeskDebate, DeskEvidence, DeskEvidenceRecord } from "./types";
 
 const evidenceAnchor = "#desk-evidence-";
 
@@ -34,7 +36,9 @@ function citationOccurrences(root: Root, markdown: string): Map<number, string> 
   return occurrences;
 }
 
-function remarkDeskCitations({ leadEvidence }: { leadEvidence?: string[] }) {
+const fieldPath = /\[(E\d+):\/[a-zA-Z0-9_./~-]+\]/g;
+
+function remarkDeskCitations({ leadEvidence, showPaths }: { leadEvidence?: string[]; showPaths?: boolean }) {
   return (root: Root, file: { value: unknown }) => {
     const markdown = String(file.value);
     const leadIds = new Set(leadEvidence);
@@ -101,10 +105,53 @@ function remarkDeskCitations({ leadEvidence }: { leadEvidence?: string[] }) {
           offset = match.index + match[0].length;
         }
         if (offset < child.value.length) parts.push({ type: "text", value: child.value.slice(offset) });
+        // Field paths in model prose are not authenticated citation links.
+        // Hide only known source paths and let readers restore the original text.
+        if (isLead && !showPaths) {
+          for (const part of parts) {
+            if (part.type === "text") part.value = part.value.replace(fieldPath,
+              (path, id: string) => leadIds.has(id) ? "" : path);
+          }
+        }
         return parts;
       });
     }
     rewrite(root);
+    // Keep all citation offsets relative to the untouched report.
+    if (!isLead) return;
+    root.children.forEach((node, index) => {
+      if (!node.position) return;
+      const raw = markdown.slice(node.position.start.offset, node.position.end.offset);
+      if (node.type === "blockquote" && /^> (未核实|建议值|Unverified|Proposed) — /.test(raw)) {
+        node.data = { hProperties: { "data-check-figures": "true" } };
+      }
+      if (node.type === "paragraph" && raw.startsWith("\\[\n") && raw.endsWith("\n\\]") &&
+          node.children.every(child => child.type === "text")) {
+        root.children[index] = { type: "code", lang: "math", value: raw.slice(2, -2).trim() };
+      }
+      if (node.type === "table") {
+        for (const row of node.children) for (const cell of row.children) {
+          const last = cell.children[cell.children.length - 1];
+          if (last?.type === "text") last.value = last.value.replace(/(\d)\s+``\s*$/, "$1");
+        }
+      }
+    });
+  };
+}
+
+function marketPrices(record?: DeskEvidenceRecord) {
+  if (record?.source !== "get_market_data" || !record.value || typeof record.value !== "object") return;
+  const data = record.value as Record<string, unknown>;
+  const rows = data[record.subject];
+  if (!Array.isArray(rows) || !rows.length ||
+      !rows.every(row => typeof row?.trade_date === "string" && Number.isFinite(row.close))) return;
+  const origins = data._provenance as Record<string, Record<string, unknown>> | undefined;
+  const origin = origins?.[record.subject];
+  return {
+    rows: rows as { trade_date: string; close: number }[],
+    source: typeof origin?.source === "string" ? origin.source : "",
+    currency: typeof origin?.quote_currency === "string" ? origin.quote_currency : record.currency,
+    adjusted: origin?.adjustment === "split_dividend",
   };
 }
 
@@ -133,7 +180,15 @@ export function DeskReport({ runId, version, markdown, partial, debates, debateE
   const [expandRelated, setExpandRelated] = useState(false);
   const debateHeading = useRef<HTMLHeadingElement>(null);
   const evidenceHeading = useRef<HTMLHeadingElement>(null);
-  const selectedRecord = evidence?.projection.records.find((item) => item.evidence_id === selection?.id);
+  const [showPaths, setShowPaths] = useState(false);
+  const hasPaths = leadEvidence && [...markdown.matchAll(fieldPath)].some(match => leadEvidence.includes(match[1]));
+  const records = evidence?.projection.records ?? [];
+  const selectedRecord = selection?.id
+    ? records.find(item => item.evidence_id === selection.id)
+    : [...records].reverse().find(item => leadEvidence?.includes(item.evidence_id) && marketPrices(item))
+      ?? records.find(item => leadEvidence?.includes(item.evidence_id));
+
+  const prices = marketPrices(selectedRecord);
 
   useEffect(() => {
     if (!selection) return;
@@ -174,11 +229,22 @@ export function DeskReport({ runId, version, markdown, partial, debates, debateE
       <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
         <h2 id="desk-report" className="text-lg font-semibold">{t("desk.report")}</h2>
         {partial && <span className="text-sm font-medium text-warning">{t("notices.partial")}</span>}
+        {hasPaths && <label className="flex items-center gap-1 text-xs text-muted-foreground">
+          <input type="checkbox" checked={showPaths} onChange={event => setShowPaths(event.target.checked)} />
+          {t("desk.locator")}
+        </label>}
         <button type="button" className={deskButton} onClick={download}>{t("desk.download")}</button>
       </div>
       {downloadError && <p role="alert" className="text-sm text-destructive">{t(downloadError)}</p>}
       <div className="prose prose-sm max-w-none overflow-x-auto break-words dark:prose-invert" dir="auto">
-        <DeskMarkdown remarkPlugins={[[remarkDeskCitations, { leadEvidence }]]} strong={({ node, children }) =>
+        <DeskMarkdown rehypePlugins={[rehypeKatex]} blockquote={({ node, children }) =>
+          node?.properties["data-check-figures"] === "true"
+            ? <details className="text-xs text-muted-foreground">
+                <summary className="cursor-pointer font-medium text-warning">{t("desk.checkFigures")}</summary>
+                {children}
+              </details>
+            : <blockquote>{children}</blockquote>
+        } remarkPlugins={[[remarkDeskCitations, { leadEvidence, showPaths }]]} strong={({ node, children }) =>
           node?.properties["data-desk-verification"] === "unverified"
             ? <DeskVerificationStatus>{children}</DeskVerificationStatus>
             : <strong>{children}</strong>
@@ -198,11 +264,43 @@ export function DeskReport({ runId, version, markdown, partial, debates, debateE
     <aside className="min-w-0 space-y-4">
       <section className="space-y-3 rounded-lg border bg-card p-3 sm:p-4" aria-labelledby="desk-evidence">
         <h2 id="desk-evidence" ref={evidenceHeading} tabIndex={-1} className="font-semibold">{t("desk.evidence")}</h2>
-        {!selection && <p className="text-sm text-muted-foreground">{t("desk.evidenceHint")}</p>}
+        {leadEvidence?.length ? <>
+          <p className="text-sm text-muted-foreground">{t("desk.sourceHint")}</p>
+          {!selection ? <button type="button" className={deskButton}
+            onClick={() => setSelection({ id: "" })}>
+            {t("desk.browseSources")}
+          </button> : <div className="flex flex-wrap gap-2">
+            {leadEvidence.map((id, index) => <button key={id} type="button"
+              className={deskButton + " aria-pressed:bg-muted"} aria-pressed={selectedRecord?.evidence_id === id}
+              onClick={() => setSelection({ id })}>{t("desk.source")} {index + 1}
+              {records.find(record => record.evidence_id === id && marketPrices(record)) && " · " + t("casebook.close")}</button>)}
+          </div>}
+        </> : !selection && <p className="text-sm text-muted-foreground">{t(leadEvidence ? "desk.empty" : "desk.evidenceHint")}</p>}
         {selection && !error && !evidence && <p role="status" className="text-sm">{t("desk.loading")}</p>}
         {error && <p role="alert" className="break-words text-sm text-destructive">{t(error)}</p>}
         {evidence && !selectedRecord && <p className="text-sm">{t("desk.evidenceMissing")}</p>}
         {selectedRecord && evidence && <>
+          {prices && <>
+            <p className="text-sm font-medium">{[selectedRecord.subject, prices.source, prices.currency,
+              prices.adjusted && t("home.adjustedClose")].filter(Boolean).join(" · ")}</p>
+            <div className="max-h-80 overflow-auto">
+              <table className="w-full text-start text-sm tabular-nums">
+                <thead><tr><th className="text-start">{t("projects.col_date")}</th>
+                  <th className="text-end">{t("casebook.close")}</th></tr></thead>
+                <tbody>{prices.rows.map((row, index) => <tr className="border-t" key={index}>
+                  <td className="py-1"><bdi>{row.trade_date.replace(/T00:00:00$/, "")}</bdi></td>
+                  <td className="text-end"><bdi>{row.close.toLocaleString(i18n.resolvedLanguage,
+                    { minimumFractionDigits: 2, maximumFractionDigits: 4 })}</bdi></td>
+                </tr>)}</tbody>
+              </table>
+            </div>
+          </>}
+          {selectedRecord.source === "delegate_reply" && typeof selectedRecord.value === "string" &&
+            <div className="prose prose-sm max-h-96 overflow-auto dark:prose-invert">
+              <DeskMarkdown>{selectedRecord.value}</DeskMarkdown>
+            </div>}
+          <details key={selectedRecord.evidence_id} open={!prices && selectedRecord.source !== "delegate_reply"}>
+          <summary className="cursor-pointer text-sm">{t("projects.col_detail")}</summary>
           <p className="break-words text-sm font-medium"><bdi>{selectedRecord.subject} · {selectedRecord.field ?? selectedRecord.evidence_id}</bdi></p>
           <dl className="space-y-2 text-sm">
             {([
@@ -211,7 +309,7 @@ export function DeskReport({ runId, version, markdown, partial, debates, debateE
               ["available", selectedRecord.available_at && date(selectedRecord.available_at)],
               ["retrieved", date(selectedRecord.retrieved_at)],
               ["unit", [selectedRecord.unit, selectedRecord.currency, selectedRecord.adjustment].filter(Boolean).join(" · ")],
-              ["snapshot", evidence.snapshot.snapshot_id], ["asOf", date(evidence.projection.as_of)],
+              ["snapshot", evidence.snapshot.snapshot_id], ["asOf", !evidence.projection.as_of.startsWith("9999-") && date(evidence.projection.as_of)],
             ] as const).map(([key, value]) => value && <div key={key}>
               <dt className="font-medium">{t(`desk.${key}`)}</dt>
               <dd className="break-all text-muted-foreground"><bdi>{value}</bdi></dd>
@@ -220,6 +318,7 @@ export function DeskReport({ runId, version, markdown, partial, debates, debateE
           <pre className="max-h-64 overflow-auto rounded bg-muted p-2 text-xs" dir="ltr">
             {typeof selectedRecord.value === "string" ? selectedRecord.value : JSON.stringify(selectedRecord.value, null, 2)}
           </pre>
+          </details>
           {debates.some((debate) => debate.rounds.some((round) =>
             [...round.claims, ...round.rebuttals].some((line) => line.evidence_ids.includes(selectedRecord.evidence_id)))) &&
             <button type="button" className={deskButton} onClick={() => {

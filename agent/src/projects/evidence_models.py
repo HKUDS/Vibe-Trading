@@ -29,10 +29,9 @@ from datetime import date, timedelta
 REGIMES = ("bear_market", "bull_market", "structural")
 
 #: Evidence-stage ladder (issue #969 discussion, initial-d). Every row names
-#: the stage of the pipeline that produced it; today only ``backtest`` is
-#: written (the harness computes over backtest artifacts), the remaining
-#: stages are reserved so holdout/shadow/live evidence can join later
-#: without a schema change.
+#: the stage of the pipeline that produced it. The regime cache holds
+#: backtests. The project stage view builds holdout and shadow rows on
+#: demand so a changed report or binding cannot leave a cached result.
 EVIDENCE_STAGES = (
     "hypothesis",
     "backtest",

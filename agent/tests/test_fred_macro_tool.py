@@ -341,3 +341,23 @@ def test_upstream_partial_history_does_not_claim_complete(monkeypatch):
     result = json.loads(FredMacroTool().execute(series_id="TEST"))
     assert result["ok"] is False
     assert "narrow the date window" in result["error"]
+
+
+def test_vintage_uses_one_real_time_day_across_mcp_and_tool(monkeypatch):
+    import mcp_server
+    from src.config.accessor import reset_env_config
+
+    captured = {}
+    monkeypatch.setenv("FRED_API_KEY", "offline-test")
+    reset_env_config()
+    monkeypatch.setattr(mcp_server, "_registry", None)
+
+    def response(url, **kwargs):
+        captured.update(kwargs["params"])
+        return _ok_payload()
+
+    monkeypatch.setattr(fred_macro_tool, "throttled_get_json", response)
+    result = json.loads(mcp_server.get_macro_series("GDPC1", vintage_date="2025-02-28"))
+    assert result["ok"] and result["data"]["intraday_eligible"] is False, result
+    assert captured["realtime_start"] == captured["realtime_end"] == "2025-02-28"
+    assert not json.loads(FredMacroTool().execute(series_id="GDPC1", vintage_date="2025-02-30"))["ok"]

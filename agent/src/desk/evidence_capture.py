@@ -448,7 +448,7 @@ class _ReadEvidenceTool(BaseTool):
         ):
             return _error("Evidence fields must be a list of exact paths")
         paths = {field: _exact_path(field) for field in fields or ()}
-        if any(not path for path in paths.values()):
+        if any(not path and not field.startswith("/") for field, path in paths.items()):
             return _error("Invalid evidence field path")
         records = self._capture.records(self._owner)
         if not records.keys() >= set(ids):
@@ -471,6 +471,8 @@ class _ReadEvidenceTool(BaseTool):
             root = _record_value(record)
             for name in paths:
                 path = _record_path(root, name)
+                if not path:
+                    return _error("Invalid evidence field path")
                 found = _value_at(root, path, missing=_ABSENT)
                 if found is not _ABSENT:
                     selected[name] = found

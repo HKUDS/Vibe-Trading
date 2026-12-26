@@ -1,3 +1,4 @@
+import { sessionTitle } from "@/lib/presentation/sessionTitle";
 import { NewsPlayer } from "@/components/chat/NewsPlayer";
 import "./sidebar.css";
 import { userError } from "@/lib/presentation/errors";
@@ -120,7 +121,7 @@ export function Layout() {
   const isAgentPage = pathname === "/" || pathname.startsWith("/agent");
   const listedTitle = isAgentPage && activeSessionId
     ? sessions.find(session => session.session_id === activeSessionId)?.title : null;
-  const browserTitle = listedTitle || (isAgentPage && !activeSessionId ? t("layout.newChat") : pageTitle);
+  const browserTitle = sessionTitle(listedTitle, t("scheduled.listTitle")) || (isAgentPage && !activeSessionId ? t("layout.newChat") : pageTitle);
   useEffect(() => {
     const apply = () => {
       if (!(document.hidden && document.title.startsWith("● ")))

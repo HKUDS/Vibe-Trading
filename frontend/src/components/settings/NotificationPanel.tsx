@@ -130,12 +130,13 @@ function OpenResult({ item }: { item: Item }) {
   </>;
 }
 
-function History({ model, limit }: { model: Model; limit?: number }) {
+function History({ model, limit, labels }: { model: Model; limit?: number; labels?: Record<string, string> }) {
   const { t, i18n } = useTranslation();
   const { data, change, busy, goTo } = model;
   if (!data) return null;
   const { offset } = data;
   const when = (value: number) => new Date(value * 1000).toLocaleString(i18n.language);
+  const closedReview = (item: Item) => item.source === "inbox" && item.kind === "review" && !item.result_available;
   return <div className="space-y-2 text-xs">
     <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
       <span className={data.host.online ? "text-emerald-700 dark:text-emerald-400" : "text-destructive"}>
@@ -151,10 +152,17 @@ function History({ model, limit }: { model: Model; limit?: number }) {
       <ol key={offset} className="max-h-80 divide-y overflow-auto">
         {data.items.slice(0, limit).map(item => <li key={item.id} className="grid gap-2 py-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
           <div className="min-w-0">
-            <div className="font-medium">{t(`notices.${item.source}`)}{item.kind !== "test" && <> · {t(`notices.${item.kind}`)}</>}</div>
-            <div className="mt-1 break-all text-muted-foreground"><bdi>#{item.id.slice(0,8)}</bdi> · {when(item.occurred)}</div>
+            <div className="font-medium">
+              {(item.source === "inbox" && item.result_available && labels?.[item.resource]) || t(`notices.${item.source}`)}
+              {closedReview(item) ? <> · {t("inbox.expired")}</> :
+                item.kind !== "test" && <> · {t(`notices.${item.kind}`)}</>}
+            </div>
+            <div className="mt-1 break-all text-muted-foreground">
+              {(!labels || item.source !== "inbox" || item.deliveries.length > 0) &&
+                <><bdi>#{item.id.slice(0,8)}</bdi> · </>}{when(item.occurred)}
+            </div>
             {item.result_available ? <OpenResult item={item} />
-              : item.source !== "test" && <span className="text-muted-foreground">{t("notices.resultUnavailable")}</span>}
+              : item.source !== "test" && !closedReview(item) && <span className="text-muted-foreground">{t("notices.resultUnavailable")}</span>}
           </div>
           <div className="space-y-1">
             {item.deliveries.length === 0 && <span className="text-muted-foreground">{t(item.processed ? "scheduled.proposalInApp" : "notices.checkingRules")}</span>}
@@ -325,14 +333,14 @@ export function NotificationSettings({ onChanged }: { onChanged?: () => void }) 
   </section>;
 }
 
-export function NotificationHistory() {
+export function NotificationHistory({ labels }: { labels?: Record<string, string> } = {}) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const model = useFeed(open);
   return <details className="space-y-3 border-y py-2 text-sm" onToggle={e => setOpen(e.currentTarget.open)}>
     <summary className="cursor-pointer font-medium">{t("notices.history")}</summary>
     {open && <>
-      <History model={model} />
+      <History model={model} labels={labels} />
       {!model.data && <Result model={model}/>}
       <Link className="inline-block text-xs text-primary underline" to="/settings#notifications">{t("notices.title")}</Link>
     </>}

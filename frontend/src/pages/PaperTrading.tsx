@@ -122,6 +122,7 @@ export function PaperTrading() {
   const { t } = useTranslation();
   const [query] = useSearchParams();
   const navigate = useNavigate();
+  const setup = query.get("setup") === "tracking";
   const project = query.get("project");
   const idea = query.get("idea");
   const [automatic, setAutomatic] = useState(true);
@@ -129,6 +130,8 @@ export function PaperTrading() {
   const [accounts, setAccounts] = useState<PaperSummary[]>([]);
   const [hidden, showHidden] = useState(false);
   const linked = query.get("account") ?? "";
+  const thesis = query.get("thesis");
+  const trial = query.get("trial");
   const [requested, select] = useState(linked);
   const [listed, markListed] = useState(false);
   const selected = accounts.some(row => row.id === requested && (hidden || !row.hidden)) ? requested : "";
@@ -156,7 +159,7 @@ export function PaperTrading() {
         if (!current) return;
         setAccounts(rows);
         markListed(true);
-        select((id) => id || rows[0]?.id || "");
+        select((id) => id || (setup ? "" : rows[0]?.id) || "");
       })
       .catch((e) => {
         if (current) {
@@ -168,10 +171,10 @@ export function PaperTrading() {
     return () => {
       current = false;
     };
-  }, [hidden, refresh]);
+  }, [hidden, refresh, setup]);
   useEffect(() => {
     let current = true;
-    if (!selected) setAccount(undefined);
+    setAccount(current => current?.id === selected ? current : undefined);
     if (selected)
       paperApi
         .get(selected)
@@ -220,7 +223,7 @@ export function PaperTrading() {
       ? t("paper.track") +
         " · " +
         JSON.stringify({ snapshot_id: snapshot, portfolio_source: source })
-      : t("paper.newAccount");
+      : t("paper.accountDraft");
   return (
     <main className={`${deskPage} pb-16 text-sm lg:pb-16`}>
       <header className="flex flex-wrap items-center justify-between gap-4">
@@ -230,16 +233,16 @@ export function PaperTrading() {
             {t("paper.description")}
           </p>
         </div>
-        {pin === null && <div className="flex flex-wrap items-center gap-3">
-        {!snapshot && <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={automatic} onChange={e=>setAutomatic(e.target.checked)}/>{t("paper.daily")}</label>}
-        <Link className={primary} to="/" state={{ paperDraft: snapshot || automatic ? draft : draft+" · automatic=false" }}>
+        {pin === null && !pinned && <div className="flex flex-wrap items-center gap-3">
+        {!setup && !snapshot && <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={automatic} onChange={e=>setAutomatic(e.target.checked)}/>{t("paper.daily")}</label>}
+        {!setup && <Link className={primary} to="/" state={{ paperDraft: snapshot || automatic ? draft : draft + " " + t("paper.manualDraft") }}>
           {run
             ? t("paper.fromRun")
             : snapshot && source
               ? t("paper.track")
               : t("paper.newAccount")}{" "}
           · {t("paper.askAgent")} →
-        </Link>
+        </Link>}
         </div>}
       </header>
       {pin !== null && (
@@ -282,7 +285,12 @@ export function PaperTrading() {
         <PersonalStrategy />
       ) : (
         <>
-          <PaperSnapshot onCreated={(id) => { select(id); setRefresh((n) => n + 1); }} />
+          <PaperSnapshot key={String(setup)} tracking={setup} onCreated={(id) => {
+            select(id);
+            if(setup) navigate("/paper-trading?account="+encodeURIComponent(id),{replace:true});
+            setRefresh((n) => n + 1);
+          }} />
+          <Link to="/scheduled?view=tracking" className="inline-block text-primary underline underline-offset-2">{t("automation.tracking")}</Link>
           {accounts.filter((a) => a.shadow).length >= 2 && (
             <CombinedShadows accounts={accounts.filter((a) => a.shadow)} />
           )}
@@ -321,10 +329,17 @@ export function PaperTrading() {
           </p>}
           {!changed && account && account.id === selected && (
             <fieldset key={account.id} className="min-w-0 space-y-6">
+              {pinned && project && thesis && trial && (
+                <Link className="inline-block text-sm underline" to={`/projects/${encodeURIComponent(project)}?${new URLSearchParams({ idea: thesis, trial })}`}>
+                  {t("thesisTrade.review")}
+                </Link>
+              )}
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <code className="break-all text-xs text-muted-foreground">
-                  {account.id}
-                </code>
+                <details className="text-xs text-muted-foreground">
+                  <summary className="cursor-pointer">{account.label} · {account.base_currency}</summary>
+                  <code className="break-all">{account.id}</code>
+                </details>
+                {pinned && project && idea && <Link className="text-xs underline" to={`/projects/${encodeURIComponent(project)}?idea=${encodeURIComponent(idea)}`}>{t("casebook.trail")}</Link>}
                 {account.mode === "strategy" && !account.hidden && !account.comparison && binding?.sha256 &&
                   <LinkResearch origin={pinned && project && query.get("source_run") && query.get("source_report")
                     ? { project, idea, run: query.get("source_run")!, report: query.get("source_report")! }
@@ -337,6 +352,7 @@ export function PaperTrading() {
                       className="text-primary"
                       to="/"
                       state={{
+                        paperLabel: account.label,
                         paperDraft:
                           t("paper.updatePrompt") + " · id=" + account.id,
                       }}
@@ -349,6 +365,7 @@ export function PaperTrading() {
                       className="text-muted-foreground"
                       to="/"
                       state={{
+                        paperLabel: account.label,
                         paperDraft:
                           t("paper.stopTracking") + " · id=" + account.id,
                       }}

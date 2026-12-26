@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import type { Comparison } from "@/lib/api";
 
-export function ShadowEvidence({ data }: { data: Pick<Comparison, "opening_basis" | "segments"> }) {
+export function ShadowEvidence({ data }: { data: Pick<Comparison, "opening_basis" | "segments" | "first_late_decision"> }) {
   const { t, i18n } = useTranslation();
   const checked = data.opening_basis === "portfolio_snapshot";
   const opening = data.segments?.[0];
@@ -10,6 +10,7 @@ export function ShadowEvidence({ data }: { data: Pick<Comparison, "opening_basis
   const label = checked ? t("paper.openingChecked") : data.opening_basis === "journal"
     ? t("paper.openingJournal") : t("paper.openingUnknown");
   return <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+    {data.first_late_decision && <span className="block text-warning">{data.first_late_decision} · {t("casebook.late_decision")}</span>}
     {label}
     {capturedAt && captured && <> · {Number.isFinite(captured.getTime())
       ? <time dateTime={capturedAt} title={capturedAt}><bdi>{captured.toLocaleString(i18n.language, { timeZoneName: "short" })}</bdi></time>

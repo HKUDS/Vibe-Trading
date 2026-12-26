@@ -376,7 +376,10 @@ def deliver_report(run, author, work, stop, limit, execution):
             "\nOnly peer notes are available so far. Refer to peers by role. No note ID can substantiate "
             "a measurement. Omit unsupported numerical examples from the report."
         )
+    from src.projects.research_hooks import desk_case
+    valuation = desk_case(run)
     prompt = run.playbook.goal + "\n" + json.dumps({
+        **({"thesis_valuation": valuation} if valuation else {}),
         "author_mandate": seat.instruction,
         "workflow_changes": run.changes,
         "findings": {k: {"role": run.steps[k].role_id, "requested_by": run.steps[k].requested_by,
