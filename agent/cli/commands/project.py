@@ -28,7 +28,7 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> None:
     research = commands.add_parser("research", help="Read thesis history or strategy stages, or file validated research")
     research.add_argument("id")
     options = research.add_mutually_exclusive_group()
-    options.add_argument("--query", help="index, revision ID, or rows:<panel revision>[:symbol]")
+    options.add_argument("--query", help="index, revision ID, audit:<basket revision>, or rows:<panel revision>[:symbol]")
     research.add_argument("--offset", type=int, default=0, help="Skip this many computed panel rows")
     research.add_argument("--limit", type=int, default=20, help="Maximum panel rows (1–200)")
     options.add_argument("--file", help="JSON with schema and input (omit for read-only)")

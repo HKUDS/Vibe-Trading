@@ -275,6 +275,10 @@ class ProjectTool(_ProjectStoreAccess, BaseTool):
             revision, _, symbol = query[5:].partition(":")
             return _ok(**slice_rows(self.store, idea, revision, symbol,
                                     _int(kwargs, "offset", 0), _int(kwargs, "limit", 20)))
+        if query.startswith("audit:note_"):
+            from src.projects.basket import audit
+
+            return _ok(audit=audit(self.store, idea, query.removeprefix("audit:")))
         full = query.startswith("full:note_")
         if full:
             query = query.removeprefix("full:")
@@ -356,6 +360,15 @@ class ProjectTool(_ProjectStoreAccess, BaseTool):
                     "Use timestamp with offset. Do not read or copy every page. For numeric claim checks "
                     "inspect project(action=research,query=disclosure-comparison/v1) and use claims."
                 )
+            if any(row["schema"] == "basket-replay/v1" for row in rows):
+                result["basket_actions"] = (
+                    "This ledger is in Projects, separate from regular paper accounts. "
+                    "For complete accounting checks read project(action=research,id=idea_id,"
+                    "query='audit:note_..._r1') with the selected basket revision. "
+                    "Use project_write action=research on this strategy with cooldown/v1 "
+                    "{basket,rule,losses,drawdown,cooldown} "
+                    "Use revision IDs. Never copy daily records."
+                )
             if any(row["schema"] == "history-panel/v1" for row in rows):
                 result["panel_rows"] = (
                     "Read actual computed rows including provenance and gaps, even outside preview: "
@@ -372,6 +385,11 @@ class ProjectTool(_ProjectStoreAccess, BaseTool):
                         "Backtest panel-trial/v1 with {revision:rule revision,symbol,cash,slippage_bps?}. Native Paper fees, 5 warmup bars. "
                         "Reuse panel inputs. No Python or new market downloads."
                     )
+                result["incremental_update"] = (
+                    "project_write(action=research,id=idea_id,config={schema:panel-feed/v1,input:{"
+                    "action:preview,rule:{panel:history-panel revision,parts:[panel-part revision]}}}). "
+                    "For repeat delivery preview the same part with result.panel. No need to read rows."
+                )
         if "limit" in kwargs or "offset" in kwargs:
             limit = _int(kwargs, "limit", 20) or 20
             offset = _int(kwargs, "offset", 0) or 0
@@ -434,7 +452,7 @@ class ProjectTool(_ProjectStoreAccess, BaseTool):
                 reply["next"] = (
                     "No matching saved idea. If the user requests new research, use project_write action=save "
                     "target=idea in a selected project. For new shared historical rules use kind=strategy, "
-                    "then project action=research query=list for panel schemas. "
+                    "then project action=research query=list for panel and basket schemas. "
                     "For read-only requests report the missing input without creating records."
                 )
         if scope in ("all", "zoo"):

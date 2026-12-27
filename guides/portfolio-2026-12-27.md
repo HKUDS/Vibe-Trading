@@ -1,8 +1,10 @@
-# Research updates · 23 additions through day 1
+# Research updates · 49 additions through day 2
 
 Start with [the existing research workflow](research-2026-12-26.md). Build the Web UI from the same checkout as the server. Open Projects → a hypothesis → Research. Save two dated quarterly materials, ask a question in the evidence grid, then follow the cited passage back to its revision. Use an explicit as-of timestamp. A correction must leave the original decision accessible.
 
 To annotate a chart, use a strategy in the same project. Freeze dated observations with raw US daily bars, save a rule, run a single-symbol historical trial and open the chart in the resulting report. The panel, rule and trial are shared dependencies for this path. Portfolio review can already match a selected idea to direct and disclosed fund holdings. A saved target remains a research assumption.
+
+On day 2, reopen the original grid. Build a point-in-time panel, inspect historical membership, compare rules and open a daily trial in Paper. Verify the version, clock and fees. Keep historical replay separate from newly bound forward observations. Use Portfolio → review for event imports, lot selection, depth replay, simulated protection and transfer reconciliation. A transfer review records no order. Allocation, relative attribution and Shadow replay follow on day 3.
 
 ## Entry points
 
@@ -43,3 +45,45 @@ vibe-trading project research "$HYPOTHESIS" --file frontend/src/components/proje
 | 99 (E2.2) | Start from the thesis or from a measured anomaly in a linked financial fact. Open the chosen review and test against the saved plan. Revise the thesis, select **Next test** and repeat. | The pinned quarterly window uses the mean of comparable ratios. A missing observation stays unknown. Existing disclosures evaluated after publication are historical. Follow the revision links to the original quotes, the earlier test and the revised thesis. |
 | 100 (E2.3) | Include a correction to a prior period alongside a new quarter in that review. Inspect dependencies by revision, metric, dates and scope. | Only affected claims go back for review. A later period appears separately. The original judgment remains readable. |
 | 101 (E2.4) | From an assessment select **Local scenario**. Change one opening value, the first forecast year of the selected driver, or the scope. Enter the rationale. | A value or assumption runs through the original valuation bridge. Inspect per-share changes and the forecast, terminal and equity components. A scope change tests the evidence only. A missing comparable scope remains unknown. |
+
+<a id="quantamental-research"></a>
+
+## 第二天 · 量化研究与模拟交易（26 项）
+
+**December 28 · Quantamental Research** connects a cited claim to a rule you can test. For example, did revenue beat expectations when the company reported higher sales in the Americas?
+
+1. In the hypothesis, select the verified passage in the evidence grid. Check its source, publication time and receipt time. A matching passage supplies an event flag. Inspect the quote yourself to check what management actually said.
+2. Build a historical panel with that grid revision, dated revenue and consensus figures, membership and raw daily bars. Use the same fiscal period, units and currency. If the last estimate before disclosure was 95 and reported revenue was 100, the surprise is 5. A later estimate of 105 cannot change it.
+3. In the strategy, try `surprise > 0 and event >= 1`. Set the event duration and target weight explicitly. Check the signal date and execution date, then run a historical trial. For a supported trial, open Paper and compare the inputs, orders, fills and cash against the same strategy version.
+4. Follow the revision links back to the passage and review the original explanation. A historical replay measures agreement on that window. Forward observations start only after binding.
+
+**从原文到信号再回到原观点。** 例如，管理层提到美洲销售增长，当期收入是否也超过了披露前的预期？在证据矩阵核对原句，把该修订作为事件加入历史面板。用同财期、同单位的数据计算预期差，设定事件有效期和目标仓位，检查信号日与实际成交日。用同一版本回放模拟交易，发现偏差时沿修订记录回查原文。历史回放和绑定后的前向观察分开记录。
+
+| ID | Try this | Check |
+| --- | --- | --- |
+| 07 | Align signal, target, order, fill and NAV by version, clock, capital and event key. | Unknown records stay separate from the first confirmed difference. Restart compares open orders and positions without sending anything. |
+| 35 | Import enriched generic or Futu CSV. Replay out of order with a late duplicate and cancellation. | Six of ten filled, fee 0.6, four cancelled. Supply cursor, sequence, disconnect times and recovery positions to check continuity. A missing cursor leaves continuity unknown. This is offline reconstruction. |
+| 37 | Set `lots` to a map from sell ID to opening ID, or keep FIFO. Replay two buys and three sells across a split and a reporting boundary. | Earlier matches consume inventory once. Inspect remaining quantity, price and allocated fee. No tax calculation. |
+| 38 | Simulate one entry or sliced entries against the same bars. Replay the ordered prefix after a restart. | Protect filled quantity only. A simultaneous high/low trigger, unknown cancel or suspension never implies a second fill. The optional tape path uses observed depth. |
+| 41 | Train, reload and retrain a numeric ridge model with a fitted scaler, ordered features and label times. Optionally pin an existing Lab backtest. | Parameter changes, future labels, wrong feature order and out-of-window predictions fail. A numerical retraining failure retains the previous reference. The saved model is numeric JSON. |
+| 42 | Compare two local model revisions on a common US calendar with separate simulated order books. | Inspect response states, calls, fills, costs and drawdown. Changed or late decisions lose eligibility. An existing forward Paper pair uses separate bindings and the original version checks. No autonomous LLM contest. |
+| 43 | Run the search fixture, resume with a new attempt budget, then explicitly finalize. | Inspect failed and duplicate candidates, feedback rounds, formula fingerprints and the frozen holdout. A sealed panel cannot be scored again in this project. |
+| 47 | Supply effective listing intervals, issuer keys and raw corporate events. Include an old ticker assigned later to another issuer. | Rename and exchange require explicit links. Splits, payment dates, receivables and delisting are recorded once. Missing distribution basis is unknown. The history summary uses average cost. Trade matching uses the chosen lots. |
+| 49 | Edit a theme screen against a local dated panel. Save a watchlist or use the theme revision in a factor experiment. | Missing values have their own reason. Changing the rule leaves prior rosters intact. |
+| 51 | Short availability. Enter dated limits and rates, or provide locates in Alpha Zoo cost replay. | A target of 100 with 30 available reaches at most 30. Zero, missing, recall and changes of rate have different effects. This does not enable live shorting. |
+| 53 | Trading cooldown. Use a local pair, a daily Paper simulation or dated decisions. Resume from the last revision. | Losses, drawdown, invalid data and optional decay have independent timers. New risk may be blocked while an exit is permitted. |
+| 60 | Preview rolling retraining from a trained model. Supply cutoffs, completion times, decision points and mature labels. | Three windows exercise failure, expiry and late completion. Enabled runs record actual completion. Historical catch-up is labelled separately. Outputs are local simulation targets. |
+| 61 | From a model pair select two observations and two training revisions. | Baseline plus contributions equals each forecast. The input and model changes sum to the prediction difference. |
+| 62 | Select same-version daily runs and a common date window in First divergence. | A revised close first changes inputs. A per-unit fee alone first changes fees. Missing stages remain gaps. |
+| 63 | Select a saved factor attempt from another project, then validate the destination panel. | Reuse requires matching computation and context. Overlapping reserved dates block independent final scoring. |
+| 70 | Reopen 100 × 60 raw observations and filter 60 dates. A release of 100 against 95 gives a surprise of 5 even when a later estimate is 105. | Each version pins its clock, metric, units and sources. The same reference can feed a theme, factor search, model and strategy. |
+| 71 | Replay seven sessions with one fill. Compare inputs, targets, fees, cash and NAV, reopen, then extend by one session. | The native continuation uses one US daily listing and SPY bars. Replay and bound local observation have separate ledgers. No real forward elapsed period was measured. |
+| 75 | Run two US symbols, two intervals and two cost settings. Open individual reports, including failures and no-trade cells. | Separate Lab trials per symbol. A reserved date limits the grid. |
+| 76 | Compare a daily rule with a monthly revision. A match before the first month end stays in cash. September 30 signals apply October 1. | Numeric AND comparisons in English or Chinese, with explicit edits. Unparsed text fails. |
+| 78 | Import dated member rows with stable security ID, sector, ticker and exit return. Inspect listing conflicts, missing returns and current-only status. | A current roster cannot enter a historical trial. Single-listing continuation rejects corporate exits requiring separate treatment. |
+| 79 | Supply a full session of finer bars for an ambiguous protective exit. Reverse their order and compare exits. | Incomplete or mismatched evidence leaves the ambiguity in place. |
+| 81 | Projects, `panel-feed/v1` | A Friday after-close event configured for two trading sessions survives the September 7 US holiday, is visible September 8 and 9, then expires. A delayed correction creates a successor panel. Duplicate delivery leaves the checkpoint unchanged. Each field shows its effective date, known time, edition and source. |
+| 82 | Projects, `basket-replay/v1` | The 100-security, 43-session case uses two monthly top-five rules. Cash, price marks and fees are shared. Suspended sales leave inventory. Choose hold or pause for missing inputs. Exclusion must be explicit. The original single-listing trial remains available. |
+| 83 | Expand a basket day and individual sleeves | A demand of +100 and −60 crosses 60 internally. A net fill of 25 leaves 15 outstanding. External fills follow the declared sleeve order. Fees follow external fills. The shared ledger checks cash and units. A pause applies before netting and follows a month-end signal to the next open. Idle funds, outstanding sale proceeds, withdrawals and margin are withheld. |
+| 85 | Factor search, add expressions | Select a field and a permitted transformation. Scaling a two-day mean produces a duplicate. A three-day window reports rank correlation and overlap. Comparisons exclude the holdout. Cross-project derivation requires a selected ancestor. |
+| 93 | Portfolio → transfer reconciliation | Match both account receipts to the source lot, expand the statement entries and confirm. A transfer of 20 before a 2-for-1 split with 30 received leaves 10 in transit. Missing basis or FX stays unknown. No sale, transfer or gain is generated. |

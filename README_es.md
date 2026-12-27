@@ -75,6 +75,13 @@
 
 ## 📰 Noticias
 
+- **2026-12-28** 🧠 **Investigación cuantamental (Quantamental Research) — De la idea de inversión a una estrategia verificable.** Presentamos 26 novedades en investigación cuantitativa y trading simulado. Combina el análisis cualitativo con datos cuantitativos, convierte tu tesis en reglas de negociación y utiliza los resultados históricos para revisar tus supuestos iniciales.
+  - **Conecta el análisis fundamental con el cuantitativo.** Convierte estados financieros, presentaciones de resultados, previsiones de analistas y eventos corporativos en señales verificables. Parte de una tesis de inversión o de una anomalía en los datos, compara posibles explicaciones y revisa tus conclusiones cuando surjan nuevas pruebas.
+  - **Crea y prueba estrategias en lenguaje natural.** Describe tu lógica de inversión, edita las reglas generadas y consulta por qué se seleccionó cada acción. Reconstruye el universo de inversión de cada fecha, ordena los valores por varios factores y prueba la estrategia solo con la información disponible entonces.
+  - **Descubre factores y entrena modelos predictivos.** Genera y evalúa fórmulas dentro de tu presupuesto de investigación. Detecta señales redundantes, reutiliza experimentos y compara versiones del modelo. Examina la contribución de cada variable a una predicción, vigila la deriva del modelo y programa su reentrenamiento periódico.
+  - **Pasa de las pruebas históricas al trading simulado.** Conserva la misma versión de la estrategia en las modalidades compatibles. Comparte capital entre estrategias, compensa órdenes opuestas, simula restricciones de ejecución y concilia posiciones, efectivo, comisiones y resultados.
+  - **Investiga las discrepancias.** Localiza el primer momento y la etapa en que la simulación se apartó de la prueba histórica. Reproduce las órdenes y las ejecuciones parciales y vuelve a las fuentes que sustentaron tu decisión. [Ver las 26 novedades](guides/portfolio-2026-12-27.md#quantamental-research).
+
 - **2026-12-27** 🔍 **23 novedades en análisis fundamental.** Tu agente puede seguir a una empresa trimestre a trimestre, poner a prueba tu tesis de inversión y mostrarte qué cambios afectarían a tu valoración.
   - **Compara documentos.** Haz las mismas preguntas sobre informes trimestrales y transcripciones de presentaciones de resultados de distintos periodos. Contrasta las previsiones de la dirección y de los analistas con los resultados reales y consulta el pasaje original de cada respuesta.
   - **Pon a prueba tu tesis.** Parte de una idea de inversión o de una anomalía financiera. Compara posibles explicaciones y elige la siguiente prueba que permita distinguirlas. Cuando surjan nuevos datos, revisa solo las conclusiones afectadas.
@@ -83,14 +90,14 @@
 
 - **2026-12-26** 📊 **24 novedades en análisis de empresas y pruebas de estrategias.** Compara empresas del mismo sector, sigue los cambios en previsiones e informes anuales, verifica citas y revisa tu tesis al ver cómo afectan los resultados y los supuestos a la valoración. Las pruebas históricas permiten ajustar el peso de cada posición según el descuento sobre el valor estimado. Reproduce estrategias publicadas y evalúa nuevos factores con los componentes de los índices y los datos macroeconómicos disponibles en cada fecha. Compara versiones en pruebas históricas, fuera de muestra y en operaciones simuladas. Revisa lagunas de precios, uso de datos futuros, efectos de la fecha inicial y del capital, decisiones y ejecuciones, e informes exportados. También puedes comparar un analista de IA con un equipo, evaluar pronósticos, configurar alertas, programar análisis y seguir posiciones. [Ver 10 novedades de análisis empresarial y 14 de investigación cuantitativa](guides/research-2026-12-26.md).
 
+<details>
+<summary>Noticias anteriores</summary>
+
 - **2026-12-25** 🔎 **Pregunta por un precio desde el gráfico.** Abre el **Espacio de análisis** desde el chat, elige una posición y marca un cierre diario o un intervalo para preparar una pregunta. Arrastra los paneles para verlos en paralelo y ajusta el ancho del espacio. Si vuelves al chat antes de recargar la página, recuperarás la selección y las evidencias.
   - **Mercados y noticias.** La portada muestra las velas diarias de los índices junto a los tres titulares más recientes. El globo abre los horarios de negociación, las noticias por empresa y los documentos presentados ante la SEC. En **Noticias de mercado** puedes leer el resumen y abrir la fuente original.
   - **Voz.** En la web y en la aplicación de escritorio, activa **Escuchar noticias** en Ajustes → Pulso del mercado. La voz del sistema lee los tres últimos titulares y los que van llegando. La lectura está desactivada por defecto. Con [Whisper en el servidor de la API](guides/cli-and-api.md#voice-input-in-chat-and-the-research-workspace) también puedes dictar borradores o buscar gráficos por voz.
   - **Análisis y opciones.** Compara ETF sectoriales en fechas comunes, prueba distintos beneficios por acción y múltiplos PER, y reúne argumentos a favor y en contra de una tesis. Compara calls y puts por precio de ejercicio, gira la superficie de volatilidad implícita y observa cómo varía el resultado con el precio y el tiempo.
   - **Resultados y tareas.** Consulta el último backtest vinculado a cada proyecto y el desglose de la rentabilidad por cuenta. Puedes pausar los nuevos análisis programados sin interrumpir las entregas ni las tareas del sistema.
-
-<details>
-<summary>Noticias anteriores</summary>
 
 - **2026-12-24** 📊 **Compara estrategias y precios de cierre en fechas comunes.** Elige el período bajo la curva de capital para ver la rentabilidad de cada estrategia y la diferencia en puntos porcentuales. En el chat, cambia la fecha final para comparar cierres diarios verificados en su moneda original. Solo se usan fechas con datos de todas las series.
   - **Investigación y opciones.** Explora los pares con mayor correlación positiva o negativa. Desk muestra el progreso de los pasos obligatorios, los intentos y los pasos pendientes. En el laboratorio de opciones, selecciona el precio del subyacente y la volatilidad implícita para ver las ganancias o pérdidas antes del vencimiento y la diferencia frente a la estrategia base.

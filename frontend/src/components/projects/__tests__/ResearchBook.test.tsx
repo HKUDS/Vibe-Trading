@@ -247,6 +247,45 @@ it("opens the exact management sentence and previews evidence before committing"
     confirm: false,
   });
 });
+it("allows reopening a sealed model and resuming the current search", async () => {
+  request.mockResolvedValue({
+    documents: [
+      {
+        revision: "r2",
+        schema: schemas.factorSearch,
+        document: {
+          input: {},
+          result: {
+            status: "budget_exhausted",
+            attempts: [{ round: 1, status: "measured" }],
+            selected: { candidate: "alpha" },
+          },
+        },
+      },
+    ],
+  });
+  mount({ ...idea, kind: "strategy" });
+  fireEvent.click(await screen.findByText("Continue search"));
+  expect(screen.getByDisplayValue("r2")).toBeVisible();
+  expect(screen.getByDisplayValue("2")).toBeVisible();
+});
+
+it("opens a Paper cooldown draft from the selected portfolio simulation without saving it", async () => {
+  request.mockResolvedValue({ documents: [] });
+  const state = {
+    idea: idea.idea_id,
+    simulation: { symbol: "DEMO.US", source: "Selected bars", quantity: 17 },
+  };
+  render(
+    <MemoryRouter initialEntries={[{ pathname: "/projects/prj_1", state }]}>
+      <ResearchBook idea={{ ...idea, kind: "strategy" }} />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByDisplayValue("Selected bars")).toBeVisible();
+  expect(screen.getByDisplayValue("17")).toBeVisible();
+  expect(request.mock.calls.every((c) => !c[1]?.method)).toBe(true);
+});
+
 it("transfers only the chosen evidence cell into an unsent draft", async () => {
   const rows = ["alpha", "beta"].map((question) => ({
     key: question,
@@ -326,4 +365,19 @@ it("keeps documented trading halts separate from calendar closures", async () =>
   mount();
   expect(await screen.findByText(/2024-09-06 · Trading halt · 2024-055/)).toBeVisible();
   expect(screen.getByText(/Expected sessions · 1 · Incomplete window/)).toHaveTextContent("2024-09-07");
+});
+
+it("lets a factor reuse only its own saved market and member parts", async () => {
+  const part = { schema: "panel-part/v1", revision: "note_prices_r1", idea_id: idea.idea_id,
+    count: 60, start: "2024-09-16", end: "2024-09-27", kinds: ["bar"], symbols: ["AAL.US", "PLTR.US"] };
+  request.mockResolvedValueOnce({ documents: [] })
+    .mockResolvedValue({ documents: [part, { ...part, idea_id: "other", revision: "note_forbidden_r1" }] });
+  mount({ ...idea, kind: "factor" });
+  const choose = await screen.findByLabelText(i18n.t("projects.kind"));
+  await waitFor(() => expect(choose).toBeEnabled());
+  fireEvent.change(choose, { target: { value: "panel" } });
+  const prices = await screen.findByRole("checkbox", { name: /AAL.US, PLTR.US/ });
+  expect(screen.queryByText("note_forbidden_r1")).toBeNull();
+  fireEvent.click(prices);
+  expect(prices).toBeChecked();
 });

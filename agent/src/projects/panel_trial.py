@@ -2,9 +2,10 @@
 
 import json
 import re
+from datetime import date, datetime, UTC
 from typing import Literal
 from pydantic import Field
-from .panel import resolve, BAR_FIELDS, FIELDS, PANEL, ordered_fields, field_checksum
+from .panel import resolve, BAR_FIELDS, FIELDS, PANEL, _extension, ordered_fields, field_checksum
 from .thesis_case import Text, _Model, _ref
 from .trained import digest
 from .updates import Test, passed
@@ -251,9 +252,18 @@ def historical(store, idea, data, roots):
 def execute(store, idea, schema, data, source, roots):
     from .store import now_iso
 
-    if schema != TRIAL:
-        raise ValueError("Only single-symbol historical trials are supported")
-    result = historical(store, idea, data, roots)
+    if schema == "basket-replay/v1":
+        from .basket import replay
+
+        result = replay(store, idea, data)
+    elif schema == BATCH:
+        result = batch(store, idea, data, roots)
+    elif schema == TRIAL:
+        result = historical(store, idea, data, roots)
+    else:
+        if source != "user":
+            raise ValueError("owner must choose a Paper replay")
+        result = advance(store, idea, data)
     rev, created = store.save_note(
         project_id=idea.project_id,
         idea_id=idea.idea_id,
@@ -265,3 +275,277 @@ def execute(store, idea, schema, data, source, roots):
         _panel_proof=_OWNER,
     )
     return dict(revision=rev.revision_id, created=created, document=json.loads(rev.content))
+
+
+def advance(store, idea, data):
+    """Advance a dedicated local ledger only, never a broker or an existing user account."""
+    from .strategy_stages import _card, local_run
+    from src.paper.calendar import session, READY_DELAY, PROBES
+    from src.paper.binding import prepare
+    from src.paper.prices import Prices, Instrument
+    from src.paper.ledger import Ledger
+    from src.paper.settle import settle
+    from .divergence import differences
+    import csv
+    import pandas as pd
+
+    d = Continue.model_validate(data)
+    test = json.loads(_ref(store, idea, d.trial, TRIAL).content)["result"]
+    if test["definition"] != idea_definition_sha256(idea):
+        raise ValueError("review changed strategy")
+    root = local_run(test["run"])
+    _, files, config, version = _card(root, test["report"])
+    symbol = test["symbol"]
+    ref = d.panel or test["panel"]
+    panel, series, frame = dataset(store, idea, ref, symbol)
+    prior = None
+    if d.previous:
+        prior = json.loads(_ref(store, idea, d.previous, PAPER).content)["result"]
+        if prior["trial"] != d.trial or prior["through"] > d.through:
+            raise ValueError("select same trial and later date")
+    origin = prior["panel"] if prior else test["panel"]
+    if ref != origin:
+        if panel["input"]["previous"] != origin:
+            raise ValueError("extend the selected input revision")
+        _, before, _ = dataset(store, idea, origin, symbol)
+        if series[: len(before)] != before:
+            raise ValueError("changed_history_replay_separately")
+    through = date.fromisoformat(d.through)
+    end = session("us", through)
+    if not end or str(through) > series[-1]["day"] or d.through < test["warmup"]:
+        raise ValueError("select a covered trading day")
+    clock = datetime.now(UTC)
+    finish = end.closes + READY_DELAY
+    if finish > clock:
+        raise ValueError("future session")
+    replay = d.mode == "replay"
+    if (
+        prior
+        and (prior["scope"] == "historical_replay") != replay
+        or not prior
+        and d.mode == "advance"
+        or prior
+        and d.mode == "bind"
+    ):
+        raise ValueError("keep forward accounts separate")
+    since = (
+        prior["since"]
+        if prior
+        else (session("us", date.fromisoformat(test["warmup"])).closes + READY_DELAY if replay else clock).isoformat()
+    )
+    if d.mode == "bind":
+        from src.paper.prices import last_completed_day
+
+        if through != last_completed_day("us", clock) or not panel["input"]["clock"] == "received":
+            raise ValueError("bind after collecting the latest close and received records")
+        finish = clock
+    # A historical market calendar must never add a security or features to the strategy.
+    probe = PROBES["us"]
+    extra = d.probe_panel or (prior or {}).get("probe_panel", "")
+    if prior and extra != prior.get("probe_panel", ""):
+        raise ValueError("continue with the original market probe")
+    _, all_rows = resolve(store, idea, ref)
+    if extra:
+        if not replay or any(r["symbol"] == probe for r in all_rows):
+            raise ValueError("a separate probe is only for historical replays without SPY.US")
+        _, supplement = resolve(store, idea, extra)
+        all_rows = all_rows + [r for r in supplement if r["symbol"] == probe]
+    probe_days = {r["day"] for r in all_rows if r["symbol"] == probe}
+    if not probe_days:
+        raise ValueError("include SPY.US raw market probe bars")
+    if extra and any(test["warmup"] <= r["day"] <= d.through and r["day"] not in probe_days for r in series):
+        raise ValueError("select SPY.US coverage through the replay date")
+    key = digest([idea.idea_id, d.trial, since] + ([extra] if extra else []))
+    folder = store.project_dir(idea.project_id) / "simulation"
+    if folder.is_symlink():
+        raise ValueError("invalid ledger path")
+    folder.mkdir(exist_ok=True)
+    path = folder / (key + ".db")
+    if path.is_symlink():
+        raise ValueError("invalid ledger path")
+    def fetch(**params):
+        result = {"_provenance": {}}
+        for code in params["codes"]:
+            marks = [
+                dict(date=v["day"], **{k: v[k] for k in ("open", "high", "low", "close", "volume")})
+                for v in all_rows
+                if v["symbol"] == code and params["start_date"] <= v["day"] <= params["end_date"]
+            ]
+            if marks:
+                result[code] = pd.DataFrame(marks)
+                result[code].attrs["adjustment"] = "raw"
+                result["_provenance"][code] = dict(source="local", quote_currency="USD")
+        return result
+
+    bound = materialize(series, symbol, config["research_panel"]["fields"])
+    token = _extension.set((config["research_panel"]["version"], bound))
+    try:
+        with Ledger.open(path) as ledger:
+            prices = Prices(ledger, fetch)
+            db = ledger.connection
+            account = db.execute("SELECT id FROM accounts").fetchone()
+            if not account:
+                opening = prepare(
+                    prices,
+                    test["run"],
+                    datetime.fromisoformat(since),
+                    report_sha256=test["report"],
+                    metadata=lambda name, market, deadline: Instrument(name, market, "USD", None, False),
+                )
+                aid = ledger.create(
+                    "Panel simulation",
+                    "USD",
+                    config["initial_cash"],
+                    datetime.fromisoformat(since),
+                    request_id=key,
+                    opening=opening,
+                    automatic=False,
+                )
+            else:
+                aid = account[0]
+            if prior and aid != prior["account"]:
+                raise ValueError("missing prior ledger")
+            state = settle(ledger, prices, aid, finish)
+            decision = {
+                r["session_date"]: json.loads(r["targets"])["weights"]
+                for r in db.execute("SELECT * FROM strategy_targets")
+            }
+            fills = {}
+            for v in db.execute("SELECT f.*,o.side FROM fills f JOIN orders o ON f.order_id=o.id"):
+                fills.setdefault(v["session_date"], []).append(
+                    dict(side=v["side"], quantity=v["qty"], price=float(v["price"]), fee=float(v["fee"]))
+                )
+            actual = {}
+            for row in db.execute("SELECT * FROM nav WHERE date<=? ORDER BY date", (d.through,)):
+                day = row["date"]
+                actual[day] = dict(
+                    target=decision.get(day),
+                    cash=float(row["cash_base"]),
+                    nav=float(row["nav_base"]),
+                    fills=fills.get(day, []),
+                    hindsight=bool(row["hindsight"]),
+                )
+    finally:
+        _extension.reset(token)
+
+    def csv_rows(name):
+        if "artifacts/" + name not in files:
+            raise ValueError("unsealed daily evidence")
+        with (root / "artifacts" / name).open() as f:
+            return list(csv.DictReader(f))
+
+    expected = {
+        v["date"]: dict(cash=float(v["cash_base"]), nav=float(v["nav_base"]), fills=[]) for v in csv_rows("account.csv")
+    }
+    for v in csv_rows("target_positions.csv"):
+        expected[v["timestamp"][:10]]["target"] = {symbol: float(v[symbol])}
+    for line in (root / "artifacts/execution.jsonl").read_text().splitlines():
+        v = json.loads(line)
+        if v["filled"]:
+            expected[v["day"]]["fills"].append(
+                dict(quantity=v["filled"], side=v["side"], price=float(v["price"]), fee=float(v.get("fee", 0)))
+            )
+    values = bound[symbol]
+    for group, matrix in [(actual, values), (expected, config["research_panel"]["values"][symbol])]:
+        for day, v in group.items():
+            prev = max(k for k in matrix if k < day)
+            v["inputs"] = digest(matrix[prev])
+            v["fee"] = sum(f["fee"] for f in v["fills"])
+            v["signal"] = v["target"]
+    common = sorted(set(expected) & set(actual))
+    diff = differences(expected, actual, common[0], common[-1], version) if common and replay else None
+    return dict(
+        trial=d.trial,
+        probe_panel=extra,
+        panel=ref,
+        definition=test["definition"],
+        version=version,
+        account=aid,
+        since=since,
+        through=d.through,
+        run=test["run"],
+        report=test["report"],
+        scope="historical_replay" if replay else "bound_local",
+        status=state.status,
+        reason=state.reason,
+        members=[symbol]
+        if sum(f["quantity"] * (1 if f["side"] == "buy" else -1) for k in actual for f in actual[k]["fills"]) > 0
+        else [],
+        rows=[dict(day=k, **v) for k, v in actual.items()][-60:],
+        first=diff and diff["first"],
+        compared=len(common),
+        symbol=symbol,
+    )
+
+
+class Interval(_Model):
+    start: Text
+    end: Text
+
+
+class Batch(_Model):
+    revision: Text
+    symbols: list[Text] = Field(min_length=1, max_length=5)
+    periods: list[Interval] = Field(min_length=1, max_length=4)
+    costs: list[float] = Field(min_length=1, max_length=5)
+    cash: float = Field(gt=0)
+    holdout_start: Text
+
+
+def batch(store, idea, data, roots):
+    """Repeat a locked strategy on disjoint validation windows via native Lab cost studies."""
+    from src.research_lab.service import run
+
+    d = Batch.model_validate(data)
+    if (
+        len(set(d.symbols)) != len(d.symbols)
+        or len(set(d.costs)) != len(d.costs)
+        or any(not 0 <= v <= 100 for v in d.costs)
+    ):
+        raise ValueError("duplicate symbol or invalid fee multiplier")
+    if any(
+        date.fromisoformat(p.start) >= date.fromisoformat(p.end)
+        or date.fromisoformat(p.end) >= date.fromisoformat(d.holdout_start)
+        for p in d.periods
+    ) or any(x.end >= y.start for x, y in zip(d.periods, d.periods[1:])):
+        raise ValueError("reserve the holdout and order validation windows. For one saved rule run panel-trial/v1 with revision, symbol, cash and optional start/end.")
+    rows = []
+    for symbol in d.symbols:
+        for p in d.periods:
+            params = dict(symbol=symbol, **p.model_dump(), cash=d.cash, revision=d.revision)
+            try:
+                trial = historical(store, idea, params, roots)
+                state = run(
+                    "cost_sensitivity",
+                    dict(
+                        run_dir=trial["run"],
+                        source_card_sha256=trial["report"],
+                        scenarios=[dict(name=str(v), fee_multiplier=v) for v in d.costs],
+                    ),
+                )
+                if state["status"] != "completed":
+                    raise ValueError(state.get("error", "study failed"))
+                for item in state["result"]["rows"]:
+                    rows.append(
+                        dict(
+                            **params,
+                            run=trial["run"],
+                            report=trial["report"],
+                            study=state["id"],
+                            study_report=state["report_sha256"],
+                            fee_multiplier=item["fee_multiplier"],
+                            total_return=item["total_return"],
+                            drawdown=item.get("max_drawdown"),
+                            status="measured" if item.get("execution", {}).get("filled") else "no_trades",
+                        )
+                    )
+            except (ValueError, OSError, RuntimeError, KeyError) as exc:
+                rows.extend(dict(**params, fee_multiplier=v, status="failed", reason=str(exc)[:500]) for v in d.costs)
+    valid = [r for r in rows if r["status"] != "failed"]
+    return dict(
+        rows=rows,
+        definition=idea_definition_sha256(idea),
+        coverage=len(valid) / len(rows),
+        worst=min(valid, key=lambda r: r["total_return"], default=None),
+        failures=len(rows) - len(valid),
+    )

@@ -8,13 +8,18 @@ from typing import Literal
 from pydantic import Field
 
 from .normalization import value_position
-from .review_execution import capabilities
+from .review_history import History, history
+from .review_depth import Tape, depth, orders
+from .review_events import Import, events
+from .review_execution import Replay, capabilities, replay
+from .review_journal import Journal, paths
+from .review_paper import Simulation, simulate
 from .review_market import Disclosure, Evidence, Text, coverage
 from .review_research import Selection, linked
 from .review_selection import RunPin, preflight
 from .review_selection import marks, SelectionRange
 
-from . import paper_book
+from . import paper_book, review_receipts
 
 
 class Review(Evidence):
@@ -22,9 +27,16 @@ class Review(Evidence):
     paper_account: Text | None = None
     paper_marks: paper_book.Marks | None = None
     preflight: RunPin | None = None
+    transfers: list[review_receipts.Transfer] = Field(default_factory=list, max_length=100)
     selection: SelectionRange | None = None
     snapshot_id: Text | None = None
     disclosures: list[Disclosure] = Field(default_factory=list, max_length=50)
+    simulation: Simulation | None = None
+    imports: Import | None = None
+    execution: Replay | None = None
+    tape: Tape | None = None
+    history: History | None = None
+    journal: Journal | None = None
     research: Selection | None = None
 
 
@@ -135,6 +147,63 @@ def review(service, payload):
         result["book"] = book
     elif case.disclosures:
         raise ValueError("snapshot_required")
+    if case.transfers:
+        result["transfers"] = review_receipts.transfers(case.transfers)
+    if case.simulation:
+        result["simulation"] = simulate(case.simulation)
+    if case.imports:
+        result["imports"] = events(case.imports)
+    if case.execution:
+        basket_evidence = None
+        if case.execution.basket:
+            from .review_basket_execution import basket_execution
+
+            case.execution, basket_evidence = basket_execution(
+                case.execution.basket, reference=case.execution.reference, restart_from=case.execution.restart_from
+            )
+        if case.execution.use_import:
+            from .review_execution import Event
+
+            actual = case.execution.actual
+            restart = case.execution.restart
+            imported = result.get("imports")
+            if (
+                not imported
+                or imported["conflicts"]
+                or not restart
+                or restart.account != case.imports.account
+                or restart.environment != case.imports.environment
+                or actual.currency != case.imports.currency
+                or actual.timezone != case.imports.timezone
+                or actual.source != ("paper" if restart.environment == "paper" else "broker")
+                or any(e.stage == "fill" for e in actual.events)
+            ):
+                raise ValueError("match account, clock and currency and supply only non-fill actual events")
+            fills = [
+                Event(
+                    key=r["id"],
+                    stage="fill",
+                    **{k: r[k] for k in ("symbol", "at", "side", "order", "quantity", "price", "fee")},
+                )
+                for r in imported["rows"]
+                if r["event"] == "fill"
+            ]
+            if len(fills) + len(actual.events) > 2000:
+                raise ValueError("shorten execution window")
+            actual.events.extend(fills)
+        result["execution"] = replay(case.execution)
+        if basket_evidence:
+            result["execution"]["basket_evidence"] = basket_evidence
+        if case.execution.use_import:
+            result["execution"]["import_source"] = case.imports.source
+    if case.history:
+        result["history"] = history(case.history, result.get("imports"))
+    if case.imports or case.execution or case.simulation or case.tape:
+        result["parents"] = orders(case, result)
+    if case.tape:
+        result["tape"] = depth(case.tape, result["parents"])
+    if case.journal:
+        result["journal"] = paths(case.journal, case.execution, result.get("imports"), result.get("history"))
     if case.research:
         result["research"] = linked(case.research, snapshot, result.get("book", {}))
     json.dumps(result, allow_nan=False)

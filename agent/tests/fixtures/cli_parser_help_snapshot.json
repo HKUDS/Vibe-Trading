@@ -11013,7 +11013,7 @@
     "const": "None",
     "default": "None",
     "dest": "query",
-    "help": "index, revision ID, or rows:<panel revision>[:symbol]",
+    "help": "index, revision ID, audit:<basket revision>, or rows:<panel revision>[:symbol]",
     "kind": "_StoreAction",
     "metavar": null,
     "nargs": null,

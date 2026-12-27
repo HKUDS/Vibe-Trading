@@ -559,6 +559,21 @@ export function ExtensionResult({
       </>
     );
   if (m === "rolling") return <Ledger scope="rolling" rows={rows} columns="day status rechecked shift drift allowed" />;
+  if (m === "panel")
+    return (
+      <div className="flex flex-wrap gap-2">
+        {action("feed", { rule: { ...obj(draft("feed", idea, history).rule), panel: ref } })}
+        {idea.kind === "strategy" && action("basket", { panel: ref, through: r.end })}
+      </div>
+    );
+  if (m === "rulebook") {
+    const end = obj(history.find((d) => d.revision === r.panel)?.document.result).end || "";
+    return action("basket", {
+      panel: r.panel,
+      through: end,
+      rules: [{ revision: ref, rank_by: "surprise", share: 1, top_n: 5, descending: true, pause: "" }],
+    });
+  }
   if (m === "feed")
     return (
       <>

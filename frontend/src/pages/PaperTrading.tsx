@@ -250,7 +250,7 @@ export function PaperTrading() {
         </div>}
       </header>
       {run&&pin&&<Compatibility run={run} report={pin}/>}
-      {project&&idea&&query.get("panelTrial")&&<Link className={primary} to={"/projects/"+project+"?"+new URLSearchParams({idea,revision:query.get("panelTrial")!})}>{t("casebook.panelTrial")} ↗</Link>}
+      {project&&idea&&query.get("panelTrial")&&<Link className={primary} to={"/projects/"+project+"?"+new URLSearchParams({idea,revision:query.get("panelTrial")!})}>{t("casebook.panelPaper")} ↗</Link>}
       {pin !== null && !query.get("panelTrial") && (
         <PinnedSimulation key={JSON.stringify([run, pin, project, idea])} run={run ?? ""} pin={pin}
           onCreated={(id, attachment) => {
