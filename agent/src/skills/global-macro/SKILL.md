@@ -1,9 +1,17 @@
 ---
 name: global-macro
-description: "Macro for cross-asset allocation: cycle positioning (Merrill Lynch clock), Fed, PBOC and ECB policy, FX, capital flows and geopolitics, scored into allocation tilts. Use for macro or rates questions."
+description: "Macro releases, historical vintages and cross-asset allocation: dated revisions, Fed, PBOC and ECB policy, FX and economic cycles."
 category: analysis
 ---
 # Global Macro Analysis
+
+## Historical releases and revisions
+
+For a user's dated macro cutoff, preserve the specific statistic, unit, statistical period and release clock before interpreting the cycle. `get_macro_series` supports FRED `vintage_date` with daily precision and requires `FRED_API_KEY`. If it is unavailable, do not call a hidden tool or treat today's values as the old vintage. Public official releases and authorized local historical files remain valid evidence sources when actually obtained.
+
+To save a reopenable record use the existing Projects `macro-vintages/v1`, not an ordinary unstructured note. Load research-projects, select/create an idea, then query `project(action="research",query="macro-vintages/v1")` and submit its fields with project_write action=research. Include series, source, license, unit, definition, zone, as_of and rows with period, published, retrieved, vintage and value. An official release's exact announced time can support its publication clock; a date alone cannot resolve same-day intraday availability. Set retrieved to the actual collection time. An old release collected today is a historical publication reconstruction, not proof of collection at the old decision time.
+
+Read back result.selected, history and gaps. A BLS headline payroll change in thousands is different from the PAYEMS employment level. Keep later revisions in history while the earlier cutoff selects only its eligible version. Once the required official releases are obtained, save them and report unresolved data or permission fields; repeated full-text searches do not improve the cutoff calculation. Do not invent values, missing times or provider authorization to finish a preview.
 
 ## Overview
 

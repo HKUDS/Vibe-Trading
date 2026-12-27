@@ -1,9 +1,56 @@
 ---
 name: strategy-generate
-description: "Create, modify and optimize a trading strategy, then backtest and evaluate it. Use for any request to build or change a backtested strategy."
+description: "Create and backtest strategies; inspect saved reports, larger-capital capacity, execution costs, startup sensitivity and Paper compatibility."
 category: strategy
-tools: [backtest, read_run_artifact, project, project_write]
+tools: [backtest, read_run_artifact, project, project_write, research_lab, portfolio_summary]
 ---
+
+If a tool fails, use the returned recovery instructions, its schema or this skill. Use project and report references for prior results. Keep shell calculations in this run. Never search the host or other sessions to debug a tool.
+
+For an editable rule on an existing historical research panel (including 月末、超预期、事件有效期), use project(action=research,id=idea_id,query=index). Follow editable_rule on that strategy. Keep all numeric conditions in tests, use the exact extra keys in fields.metrics, and keep the user's text. The event field already uses the frozen event window. Set previous for a rule comparison. Run panel-trial/v1 on the chosen revision. Missing prior consensus cannot be filled with a newer estimate. No custom Python or price lookup is necessary.
+
+For a saved native daily cash report, larger capital or capacity means `research_lab(action="cost_sensitivity")` with each scenario's `initial_cash`, not another round of strategy generation. A legacy report without `cash_execution` cannot establish volume-constrained capacity: retain its incompatible result and choose a supported cash report. Startup dates, short warm-up and prefix leakage checks mean `research_lab(action="walk_forward")` with `history_audit=true`. Read **Inspect an existing strategy before continuing** for the request fields before reading the long config reference. Use `list_backtest_runs(scope="all")` when the selected report belongs to an earlier session; keep its original run directory and report digest.
+
+If a comparison needs separate backtests, put each in a **direct child** of the current run (for example `full_warmup` and `short_warmup`). The report catalog exposes these as pinned variants. Deep experiment directories are not selectable report variants. Preserve the original run and return the actual report references from each result.
+
+For an existing report's portable integrity package use `read_run_artifact(run_dir=selected_run, artifact="verification")` and preserve the returned `json` and digest. This exports the same report-only package as strategy stages. It does not include licensed prices or source code and cannot rerun the experiment; local experiment recovery is a separate requested workflow.
+
+## Inspect an existing strategy before continuing
+
+For an existing report's Paper compatibility, call `paper_account(action="preview",strategy_ref=RUN_ID,report_sha256=EXACT_CARD_DIGEST)` before any account mutation. The native CLI equivalent is `paper preview --strategy-ref RUN_ID --report-sha256 DIGEST`; Web uses the same read-only loader from the report's Paper link. If no pin is supplied, the preview returns its observed card digest. Inspect `version`, `symbols` and `differences`: compatibility does not establish identical price basis, slippage, fees or future input availability. An empty account list or a recent moving average is not this preflight. Keep account creation and automatic settlement off when the user requested preview only.
+
+The Portfolio page's equivalent is `portfolio_summary(review={"preflight":{"run":"RUN_ID","report":"RUN_CARD_SHA256"}})`. Take both values from the selected saved report. Its `version` identifies the report's signal definition; `strategy_version` identifies the frozen Paper source/config, matching `paper_account.preview.version`. Read `compatible`, `replay_only` or `panel_required`, its reason, and `differences`. A compatible loader result with different execution terms is not an identical replay. Neither preview creates an account or requires one. Keep historical windows labelled as replay. Only an explicit request for a saved simulation authorizes account creation.
+
+For larger-capital and execution-cost checks use research_lab(action="cost_sensitivity",request={run_dir,source_card_sha256,scenarios}). Each scenario has name, fee_multiplier, extra_slippage_bps and optional initial_cash. Keep identical prices and the original strategy. Inspect capacity in the result for volume, settlement and rounding constraints. Missing unit evidence remains a limitation.
+
+For a saved strategy's startup and prefix diagnostics use the existing research_lab walk_forward with history_audit=true and only the unchanged constructor parameter candidate. Keep train_bars, test_bars, holdout_bars and max_folds explicit. This reruns sealed source data with different prefixes and shorter history and compares raw signals, scores and targets. A mismatch is evidence to inspect. A clean finite test cannot establish that arbitrary strategy code is free of every form of future-data leakage. Read the report and return to the original run rather than guessing from chart shape.
+
+
+## Mainland ETF daily crossover with a holding benchmark
+
+Label any past test window as historical replay, including out-of-sample periods. Check the exchange clock. Forward Paper evidence starts only with decisions prospectively recorded after the actual account and strategy version binding. Report unobserved sessions as pending.
+
+For a single mainland equity ETF such as 510300.SH, use the two files below, then call `backtest` in this run. No engine source inspection is needed. Replace dates and costs with the user's values. These are illustrative inputs for an ETF-only simulation with 3 bp commission per side, CNY 5 minimum, 5 bp slippage per side and zero stamp tax and transfer fee. This daily China A engine reads `commission_rate`, not generic `commission`. It uses stock-style trading constraints. Do not apply these fee assumptions to a mixed stock basket. Supply a warm-up start at least 60 sessions earlier and set `evaluation_start_date` to the requested first date. Omit `warmup_bars` when using this boundary.
+
+`config.json`
+
+```json
+{"source":"auto","codes":["510300.SH"],"start_date":"2024-09-01","evaluation_start_date":"2025-01-01","end_date":"2025-12-31","interval":"1D","engine":"daily","position_adjustment":"hold","initial_cash":100000,"commission_rate":0.0003,"commission_min":5,"slippage":0.0005,"stamp_tax":0,"transfer_fee":0}
+```
+
+`code/signal_engine.py`
+
+```python
+class SignalEngine:
+    def generate(self, data_map):
+        result = {}
+        for code, frame in data_map.items():
+            close = frame["close"]
+            result[code] = (close.rolling(20).mean() > close.rolling(60).mean()).astype(float)
+        return result
+```
+
+The signal is evaluated at close for the next open. Omitting `benchmark` uses the one-symbol basket bought at the first traded open in the evaluation window. Verify `benchmark_equity` in equity.csv, fees in fills.jsonl, dates and adjustment. This holding benchmark is gross. For net holding under identical costs, run a separate constant-long engine with the same inputs. Keep both run IDs and sources. Disclose any additive adjustment warning and avoid describing the result as a reinvested total return. Never call a fallback ticker the requested external benchmark.
 
 ## Daily Alpha Zoo portfolios
 
@@ -39,7 +86,7 @@ A factor screen or in-sample result alone cannot establish out-of-sample perform
 Extract the following from the user's description:
 - **Instrument codes**: process them according to the normalization rules below
 - **Time range**: honor the requested dates. If both dates are missing for daily, weekly or monthly bars, default to **10 years back from today** and tell the user the default start and end dates. For intraday bars or an incomplete range, ask for the missing dates before running. Use the interval limits below to suggest a practical range.
-- **Indicator warm-up**: a long lookback (MA200, a 252-day z-score) needs bars from *before* the requested period. Move `start_date` back to load them **and declare the boundary with `warmup_bars`** — the requested period is what gets graded, and undeclared warm-up bars are graded too. Silently backdating `start_date` by a year turns a 10-year backtest into an 11-year one that still calls itself 10 years: the extra year's trades, CAGR and benchmark all enter the report, the run succeeds, and the numbers look internally consistent
+- **Indicator warm-up**: a long lookback (MA200, a 252-day z-score) needs bars from *before* the requested period. Move `start_date` back to load them **and declare the boundary with `evaluation_start_date` or `warmup_bars`** — the requested period is what gets graded, and undeclared warm-up bars are graded too. Silently backdating `start_date` by a year turns a 10-year backtest into an 11-year one that still calls itself 10 years: the extra year's trades, CAGR and benchmark all enter the report, the run succeeds, and the numbers look internally consistent
 - **Strategy logic**: entry / exit conditions and indicator parameters
 
 **If critical information is missing, you must ask the user instead of guessing:**
@@ -56,7 +103,7 @@ Before writing code, think through these 5 questions:
 1. **Data requirements**: what fields are needed (basic OHLCV only, daily valuation fields such as `pe/pb/roe`, or statement fields such as `income_total_revenue` / `fina_indicator_roe`?), data frequency (daily), and market (which determines the data source)
 2. **Signal logic**: what are the entry conditions? What are the exit conditions? Direction (long / short / long-short)? Are there filters (volume, trend confirmation, and so on)?
 3. **Position management**: equal-weight allocation or scaling in/out? Risk control (stop-loss, maximum position)? In portfolio strategies, once top N names are selected, each weight = 1/N
-4. **Backtest parameters**: time range, initial capital (default 1,000,000), commission (default 0.1%)
+4. **Backtest parameters**: time range, initial capital (default 1,000,000), market-specific commission and slippage (see the engine settings below)
 5. **Validation checklist**: signal consistency (no NaN signals), position check (normalized to prevent leverage), and completeness of generated artifacts
 
 There is no need to output a JSON design document. Express these design decisions directly in code.
@@ -286,7 +333,7 @@ If `artifacts/trades.csv` exists, read exit rows when an `event` column exists. 
 
 ### Layer 2 — Beta Regression
 
-For a backtest longer than 60 trading days, fetch the appropriate benchmark with `get_market_data`. Use CSI 300 (`000300.SH`) for A-shares, S&P 500 (`SPY`) for US equities, and BTC (`BTC-USDT`) for crypto. For mixed markets, use the majority market by trade count or an equal-weighted composite when no market exceeds 50%. Compute strategy daily returns from `artifacts/equity.csv` and report annualized alpha, beta, R², and alpha t-statistic. If `|t| < 2`, state that returns are not statistically distinguishable from benchmark exposure. Load `performance-attribution` for comprehensive factor attribution.
+Keep the requested buy-and-hold series as the primary benchmark when specified. For a market comparison longer than 60 trading days, fetch the separate market benchmark with `get_market_data`. Use CSI 300 (`000300.SH`) for A-shares, S&P 500 (`SPY`) for US equities, and BTC (`BTC-USDT`) for crypto. For mixed markets, use the majority market by trade count or an equal-weighted composite when no market exceeds 50%. Compute strategy daily returns from `artifacts/equity.csv` and report annualized alpha, beta, R², and alpha t-statistic. If `|t| < 2`, state that returns are not statistically distinguishable from benchmark exposure. Load `performance-attribution` for comprehensive factor attribution.
 
 ### Layer 3 — Regime Analysis
 

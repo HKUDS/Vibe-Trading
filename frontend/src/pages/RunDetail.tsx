@@ -139,7 +139,7 @@ export function RunDetail() {
     () => reportPin == null ? scope : { ...scope, report_sha256: reportPin },
     [scope, reportPin],
   );
-  const requestedInitialTab: Tab = searchParams.get("view") === "dashboard" ? "dashboard" : "chart";
+  const requestedInitialTab: Tab = searchParams.get("view")==="tearsheet"?"tearsheet":searchParams.get("view") === "dashboard" ? "dashboard" : "chart";
   const navigate = useNavigate();
   const { key } = useLocation();
   function goBack() {
@@ -443,6 +443,7 @@ export function RunDetail() {
             {t("paper.fromRun")}
           </button>
         )}
+        {!scope&&runId&&reportPin&&<Compatibility run={runId} report={reportPin}/>}
         {!variant && runId && <LinkedProjects runId={runId} allowLink reportPin={reportPin} />}
         {displayedMetrics && observations > 0 && (
           <p className={cn("text-xs", shortSample ? "text-warning" : "text-muted-foreground")}>
@@ -765,7 +766,29 @@ function StudioTab({ xray, notes }: { xray?: RiskXRayPayload; notes?: RebalanceN
   );
 }
 
+import {Compatibility} from "@/components/projects/PanelTools"
+import {request as readAnnotation} from "@/lib/api";
+import {list as chartList,obj as chartObj,type Data as AnnotationData} from "@/components/projects/researchInputs"
+import {WindowQuestion} from "@/components/projects/SelectionDraft";
 function TearsheetTab({ run }: { run: RunData }) {
+  const [query]=useSearchParams(),{runId}=useParams();
+  const [annotation,mark]=useState<{day:string;text:string}>();
+  useEffect(()=>{
+    const idea=query.get("idea"),ref=query.get("annotation");
+    let active=true;mark(undefined)
+    if(idea&&ref)readAnnotation<AnnotationData>("/api/projects/ideas/"+encodeURIComponent(idea)+"/research").then(data=>{
+      const docs=chartList(data.documents).filter(d=>d.schema==="chart-note/v1"&&d.idea_id===idea);
+      const note=chartObj(docs.find(d=>d.revision===ref)?.document),r=chartObj(note.result),a=chartObj(note.input);
+      if (active && r.run === runId && r.report === query.get("report_sha256") &&
+          a.start === query.get("start") && a.end === query.get("end") && r.status !== "pause") {
+        const count = typeof a.threshold === "number" && Array.isArray(r.hits)
+          ? ` · ${i18n.t("casebook.hitCount")} ${r.hits.length}` : "";
+        mark({ day: String(a.day), text: String(a.text) + count });
+      }
+    }).catch(() => { if (active) mark(undefined); })
+    return ()=>{active=false}
+  },[query,runId]);
+  const [range,change]=useState([query.get("start")||"",query.get("end")||""]);
   const timeMode = useBarTimeMode();
   const cash = initialCapital(run);
   const equityPoints = useMemo(
@@ -794,7 +817,10 @@ function TearsheetTab({ run }: { run: RunData }) {
   return (
     <div className="p-4 space-y-4">
       <RunCardPanel title={i18n.t("runDetail.equityDrawdown")} icon={BarChart3}>
-        <EquityChart data={chartData} drawdownZones={zones} height={300} />
+        {range.every(Boolean)&&query.has("panelTrial")&&query.has("project")&&!query.has("variant")&&!query.has("version")&&<a className="text-primary text-xs underline" href={"/projects/"+encodeURIComponent(query.get("project")!)+"?"+new URLSearchParams({idea:query.get("idea")||"",annotate:query.get("panelTrial")!,report_sha256:query.get("report_sha256")||"",start:range[0],end:range[1]})}>{i18n.t("casebook.annotation")} ↗</a>}
+        {annotation&&<p className="text-xs break-words">{annotation.day} · {annotation.text}</p>}
+        <EquityChart data={chartData} annotation={annotation} drawdownZones={range.every(Boolean)?[{startTime:range[0],endTime:range[1],rank:1}]:zones} height={300} />
+        {runId&&!query.has("variant")&&!query.has("version")&&<WindowQuestion run={runId} report={query.get("report_sha256")??undefined} range={range} change={v=>{change(v);mark(undefined)}} days={chartData.map(r=>String(r.time).slice(0,10))}/>}
       </RunCardPanel>
       <RunCardPanel title={i18n.t("runDetail.monthlyReturns")} icon={CalendarRange}>
         <MonthlyReturnsHeatmap data={monthly} annual={annual} height={heatmapHeight} />

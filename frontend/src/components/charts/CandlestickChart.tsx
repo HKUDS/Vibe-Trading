@@ -96,6 +96,7 @@ export function CandlestickChart({ data, markers, indicators, height = 500 }: Pr
     return () => {
       mounted.dispose();
       chartRef.current = null;
+      previousView.current = null;
     };
   }, [data.length === 0, dark]); // only re-init when going empty↔non-empty or theme changes
 
@@ -204,7 +205,7 @@ export function CandlestickChart({ data, markers, indicators, height = 500 }: Pr
 
     // Rebuilding series resets ECharts' inside zoom. Keep it for indicator edits only.
     const sameView = previousView.current?.data === data && previousView.current.range === range;
-    const zoom = sameView ? (chart.getOption().dataZoom as { start?: number; end?: number }[] | undefined)?.[0] : undefined;
+    const zoom = sameView ? (chart.getOption()?.dataZoom as { start?: number; end?: number }[] | undefined)?.[0] : undefined;
     previousView.current = { data, range };
     chart.setOption({
       backgroundColor: "transparent",

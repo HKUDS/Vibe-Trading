@@ -1363,10 +1363,21 @@ def _holdings_us(symbol: str, top_n: int, offset: int) -> str:
     except Exception as exc:  # noqa: BLE001 - surface as envelope
         return _error(f"SEC series/class index lookup failed: {exc}")
     if not matches or matches[0]["ticker"] != _bare_us_ticker(symbol):
+        issuer = {}
+        if _bare_us_ticker(symbol) == "SPY":
+            issuer = dict(issuer_sources=[
+                dict(symbol="SPY.US", kind="issuer_fund_page", url=
+                     "https://www.ssga.com/us/en/individual/etfs/state-street-spdr-sp-500-etf-trust-spy"),
+                dict(symbol="SPY.US", kind="issuer_daily_holdings", url=
+                     "https://www.ssga.com/library-content/products/fund-data/etfs/us/holdings-daily-us-en-spy.xlsx")],
+                issuer_status="not_fetched",
+                next_step="After confirming SPY identity, read the issuer disclosure and its own date/coverage. "
+                          "These are source links, not retrieved holdings. Keep NAV basis, cash and unknowns explicit; never normalize.")
         return _error(
             f"'{symbol}' is not a fund share class in the SEC series/class index. "
-            "Note that unit investment trusts (SPY among them) do not appear there "
-            "and file no NPORT-P. Use mode='lookup' to find the right ticker."
+            "The index excludes some funds including unit investment trusts. "
+            "Do not substitute another ticker. If identity is confirmed, use a dated issuer disclosure or authorized file and report uncovered holdings.",
+            **issuer,
         )
     fund = matches[0]
 

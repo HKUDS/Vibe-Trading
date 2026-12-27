@@ -570,6 +570,16 @@ def test_tool_class_contract(run_dir: Path) -> None:
     assert default["returned_rows"] == 3
 
 
+def test_tool_missing_alias_has_actionable_market_receipt_recovery(run_dir: Path) -> None:
+    tool = RunArtifactTool(roots=FileRoots.from_config(get_env_config().api))
+    result = json.loads(tool.execute(run_dir=str(run_dir), path="tool-results/quotes/result.json"))
+    assert result["ok"] is False
+    assert "artifact" in result["error"]
+    assert "read_file" in result["hint"] and "get_market_data" in result["hint"]
+    missing_run = json.loads(tool.execute(artifact="equity"))
+    assert missing_run["ok"] is False and "run_dir" in missing_run["error"]
+
+
 def test_default_page_survives_actual_agent_delivery_cap(run_dir):
     from src.config.limits import TOOL_RESULT_LIMIT, truncate_tool_result
     payload = read_run_artifact(str(run_dir), "equity", roots=FileRoots.from_config(get_env_config().api))
@@ -587,6 +597,8 @@ def test_oversized_json_is_an_actionable_error(run_dir):
     payload = read_run_artifact(str(run_dir), "run_card", roots=FileRoots.from_config(get_env_config().api))
     assert len(payload) <= TOOL_RESULT_LIMIT
     assert json.loads(payload)["ok"] is False
+    hint = json.loads(payload)["hint"]
+    assert str(run_dir / "run_card.json") in hint and "read_file" in hint and "pointer" in hint
 
 
 def test_oversized_row_requires_projection(run_dir):
@@ -628,3 +640,76 @@ def test_duplicate_metric_never_returns_partial_json(run_dir: Path) -> None:
     _write_run_card(run_dir, [_manifest_entry(run_dir, artifact)])
     result = json.loads(read_run_artifact(str(run_dir), artifact, roots=FileRoots.from_config(get_env_config().api)))
     assert "json" not in result and "Duplicate JSON field" in result["error"]
+
+
+def _verification_run(run_dir: Path) -> None:
+    """Make a complete manifest so the production integrity verifier runs."""
+    (run_dir / "code").mkdir()
+    (run_dir / "code/signal_engine.py").write_text("# strategy source stays private\n")
+    (run_dir / "config.json").write_text(json.dumps({
+        "codes": ["AAPL.US"], "interval": "1D",
+        "signal_parameters": {"fast_window": 20, "slow_window": 60},
+        "private_context": "not-part-of-the-export",
+    }))
+    _write_csv(run_dir / "artifacts/metrics.csv", ["total_return"], [["0.12"]])
+    _write_csv(run_dir / "artifacts/ohlcv_AAPL.US.csv", ["trade_date", "close"], [["2025-01-02", "243.85"]])
+    files = ["config.json", "code/signal_engine.py", "artifacts/equity.csv",
+             "artifacts/metrics.csv", "artifacts/ohlcv_AAPL.US.csv"]
+    card = {"schema_version": "1.0", "metrics": {"total_return": 0.12},
+            "artifacts": [_manifest_entry(run_dir, name) for name in files]}
+    (run_dir / "run_card.json").write_text(json.dumps(card))
+
+
+def test_verification_alias_reuses_report_only_package(run_dir: Path) -> None:
+    from src.reports.verification import verify
+
+    _verification_run(run_dir)
+    before = {p.relative_to(run_dir): p.read_bytes() for p in run_dir.rglob("*") if p.is_file()}
+    result = json.loads(RunArtifactTool(roots=FileRoots.from_config(get_env_config().api)).execute(
+        run_dir=str(run_dir), artifact="verification"))
+    assert verify(result["json"])["valid"] is True
+    assert result["scope"] == "integrity_only"
+    assert result["file_created"] is False
+    assert "verify-report/v1" in result["verification_action"]
+    assert "no verification.json file" in result["verification_action"]
+    assert result["json"]["summary"]["capabilities"] == {
+        "verify_report": True, "recompute_metrics": False, "rerun": False,
+    }
+    assert result["source_card_sha256"] == hashlib.sha256(before[Path("run_card.json")]).hexdigest()
+    assert "243.85" not in json.dumps(result["json"])
+    assert "source stays private" not in json.dumps(result["json"])
+    assert "private_context" not in json.dumps(result["json"])
+    assert str(run_dir) not in json.dumps(result["json"])
+    assert before == {p.relative_to(run_dir): p.read_bytes() for p in run_dir.rglob("*") if p.is_file()}
+
+
+@pytest.mark.parametrize("changed", ["artifacts/equity.csv", "code/signal_engine.py", "config.json"])
+def test_verification_alias_refuses_changed_evidence(run_dir: Path, changed: str) -> None:
+    _verification_run(run_dir)
+    with (run_dir / changed).open("a") as stream:
+        stream.write("changed")
+    result = json.loads(read_run_artifact(str(run_dir), "verification", roots=FileRoots.from_config(get_env_config().api)))
+    assert result["ok"] is False and "json" not in result
+
+
+def test_verification_alias_requires_manifest_and_safe_source(run_dir: Path, tmp_path: Path) -> None:
+    result = json.loads(read_run_artifact(str(run_dir), "verification", roots=FileRoots.from_config(get_env_config().api)))
+    assert result["ok"] is False and "json" not in result
+    _verification_run(run_dir)
+    target = tmp_path / "outside.csv"
+    target.write_bytes((run_dir / "artifacts/equity.csv").read_bytes())
+    (run_dir / "artifacts/equity.csv").unlink()
+    (run_dir / "artifacts/equity.csv").symlink_to(target)
+    result = json.loads(read_run_artifact(str(run_dir), "verification", roots=FileRoots.from_config(get_env_config().api)))
+    assert result["ok"] is False and "json" not in result
+
+
+def test_verification_alias_respects_output_budget(run_dir: Path, monkeypatch) -> None:
+    _verification_run(run_dir)
+    monkeypatch.setattr(run_artifact_tool, "_BYTE_BUDGET", 700)
+    result = json.loads(read_run_artifact(str(run_dir), "verification", roots=FileRoots.from_config(get_env_config().api)))
+    assert result["ok"] is False and "json" not in result
+    meta = read_run_artifact(str(run_dir), "verification", format="meta", roots=FileRoots.from_config(get_env_config().api))
+    assert len(meta) <= 700
+    assert json.loads(meta)["content_omitted"] is True
+    assert "json" not in json.loads(meta)

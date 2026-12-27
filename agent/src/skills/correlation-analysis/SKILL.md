@@ -2,9 +2,14 @@
 name: correlation-analysis
 description: "Static correlation and cointegration: co-movement discovery, clustering, realized correlation, Engle-Granger and Johansen tests, half-life, Kalman hedge ratio. Use to find or test pairs; for regime shifts use correlation-regime."
 category: analysis
+tools: [portfolio_risk_xray]
 ---
 
 # Correlation and Cointegration Analysis
+
+For diversification, daily return correlation or portfolio volatility from tickers, call
+`portfolio_risk_xray(symbols=["510300.SH","518880.SH"], start_date="2025-01-01", end_date="2025-12-31")`
+directly with the requested dates and symbols. Omitted weights mean equal weights. Inspect return observations, exclusions, source and interval. Report signed correlation, not average absolute correlation. Stop when answered. No function search or duplicate bar fetch is needed.
 
 ## Overview
 

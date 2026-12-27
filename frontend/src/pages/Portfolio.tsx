@@ -4,6 +4,7 @@ import { ResearchObject } from "@/components/ui/ResearchObject";
 import { downloadBlob } from "@/lib/download";
 import { JournalAttribution } from "@/components/portfolio/JournalAttribution";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { PortfolioReview } from "@/components/portfolio/PortfolioReview";
 import { RebalanceProposal } from "@/components/portfolio/RebalanceProposal";
 import { useTranslation } from "react-i18next";
 import {
@@ -499,6 +500,7 @@ export function Portfolio() {
         {refreshing && refreshState ? <RefreshProgress state={refreshState} settings={portfolioSettings} /> : null}
         {loading ? <div className="flex h-56 items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div> : null}
 
+        {!loading && !missingSettings && <PortfolioReview key={snapshot?.snapshot_id + displayCurrency} snapshot={snapshot} />}
         {!loading && !missingSettings && !snapshot && <><AccountComparison /><JournalAttribution currencies={displayCurrencies} /></>}
         {!loading && !missingSettings && !snapshot ? (
           <section className="rounded-xl border border-dashed p-12 text-center">

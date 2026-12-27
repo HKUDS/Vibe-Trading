@@ -229,11 +229,13 @@ it("restores measured source cash alongside an explicit capacity scenario", asyn
     ] },
     result: { kind: "cost_sensitivity", break_even_brackets: [], rows: [
       { name: "baseline", initial_cash: 100000, replay: { identical: true, changed: [] } },
-      { name: "scaled", initial_cash: 1000000 },
+      { name: "scaled", initial_cash: 1000000, capacity: { status: "limited",
+        first: { day: "2025-02-03", symbol: "AAPL.US", reason: "volume_limit", requested: 120, filled: 99 } } },
     ] },
   });
   render(<ResearchLab />, { wrapper: MemoryRouter });
   expect(await screen.findByText("Frozen replay matched")).toBeTruthy();
+  expect(screen.getByText(/Requested 120.*Filled 99.*Unfilled 21/)).toBeTruthy();
   expect(screen.getByLabelText(/Initial cash levels/)).toHaveValue("100000, 1000000");
 });
 
@@ -398,4 +400,56 @@ it("waits for a slow status read before polling the study again", async () => {
   } finally {
     vi.useRealTimers();
   }
+});
+
+it.each([true, false])("only links a verified source matching both run and pin (%s)", async (valid) => {
+  history.replaceState(null, "", "/?job=capital");
+  const pin = "a".repeat(64);
+  mock.getResearchLabCatalog.mockResolvedValue({ ...catalog, runs: [{ ...catalog.runs[0], source_card_sha256: pin }] });
+  mock.getResearchLabJob.mockResolvedValue({
+    id:"capital", action:"cost_sensitivity", status:"completed",
+    request:{ run_dir:"/isolated/runs/baseline", scenarios:[{ name:"small",initial_cash:100000 }] },
+    source_check:{status:"verified"}, input_hashes:{source_card_sha256:valid ? pin : "b".repeat(64)},
+    result:{kind:"cost_sensitivity",rows:[{name:"small",initial_cash:100000,final_value:99050.49}],break_even_brackets:[]},
+  });
+  render(<MemoryRouter><ResearchLab /></MemoryRouter>);
+  await screen.findByText(/99,050.49/);
+  const link = screen.queryByRole("link", {name:/baseline/});
+  if (valid) expect(link).toHaveAttribute("href", "/runs/baseline?report_sha256="+pin);
+  else expect(link).toBeNull();
+});
+
+it("opens the verified child card instead of the differently archived parent", async () => {
+  history.replaceState(null, "", "/?job=capital");
+  const pin = "d".repeat(64);
+  mock.getResearchLabCatalog.mockResolvedValue(catalog);
+  mock.getResearchLabJob.mockResolvedValue({
+    id:"capital", action:"cost_sensitivity", status:"completed",
+    request:{run_dir:"/isolated/runs/baseline/ema_full"},
+    source_check:{status:"verified", variant:{run:"baseline",name:"ema_full",sha256:pin,version:"cardVersion"}},
+    input_hashes:{source_card_sha256:pin},
+    result:{kind:"cost_sensitivity",rows:[],break_even_brackets:[]},
+  });
+  render(<MemoryRouter><ResearchLab /></MemoryRouter>);
+  expect(await screen.findByRole("link",{name:/baseline .*ema_full/})).toHaveAttribute("href",
+    "/runs/baseline?report_sha256="+pin+"&variant=ema_full&version=cardVersion");
+});
+
+it("uses checked history observations while retaining the original archived report", async () => {
+  history.replaceState(null, "", "/research-lab?job=history");
+  mock.getResearchLabJob.mockResolvedValue({
+    id: "history", action: "walk_forward", status: "completed",
+    evidence_check: { status: "verified", checked_files: 90 },
+    history_observations: { later_start: { "target_positions.csv": {
+      samples: 10, different_samples: 1, max_delta: 1,
+      first_change: { day: "2025-04-07", symbol: "AAPL.US", full: 1, changed: 0 },
+      last_change: { day: "2025-04-07" },
+    }}},
+    result: { kind: "walk_forward", oos_total_return: .1, folds: [], holdout: null,
+      history_audit: { later_start: { "target_positions.csv": {samples:10,max_delta:1} } } },
+  });
+  render(<ResearchLab />, { wrapper: MemoryRouter });
+  expect(await screen.findByText(/2025-04-07.*AAPL.US/, {selector:"strong"})).toBeVisible();
+  expect(screen.getByText(/n = 10/)).toHaveTextContent("Periods with differences 1");
+  expect(screen.getByRole("button",{name:"Download JSON"})).toBeEnabled();
 });

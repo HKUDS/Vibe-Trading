@@ -11,6 +11,7 @@ vi.mock("@/components/projects/LinkResearch", () => ({
     <output data-testid="paper-link" data-origin={JSON.stringify(origin)}>{JSON.stringify(evidence)}</output>,
 }));
 vi.mock("@/lib/api", () => ({
+  api: { reviewPortfolio: vi.fn().mockResolvedValue({preflight:{status:"compatible"}}) },
   combineShadows: vi.fn(),
   personalApi: { list: vi.fn(), execute: vi.fn() },
   paperApi: { list: vi.fn(), get: vi.fn(), write: vi.fn(), preview: vi.fn() },
@@ -57,11 +58,14 @@ function Draft() {
   const location = useLocation();
   return <p>{location.state.paperDraft}</p>;
 }
+function LocationProbe() {
+  return <output data-testid="paper-query">{useLocation().search}</output>;
+}
 function renderPage(path = "/paper-trading") {
   render(
     <MemoryRouter initialEntries={[path]}>
       <Routes>
-        <Route path="/paper-trading" element={<PaperTrading />} />
+        <Route path="/paper-trading" element={<><LocationProbe /><PaperTrading /></>} />
         <Route path="/" element={<Draft />} />
       </Routes>
     </MemoryRouter>,
@@ -633,4 +637,16 @@ test.each([
     action: "create", automatic: true, base_currency: currency, label: "My holdings",
     snapshot: { cash: "5000", positions: [{ symbol, qty: 5, avg_cost: "458.76" }] },
   })));
+});
+
+test("switching accounts persists the new selection without carrying over report pins", async () => {
+  const target = { ...account, id: "c".repeat(32), label: "Second" };
+  vi.mocked(paperApi.list).mockResolvedValue([account, target]);
+  vi.mocked(paperApi.get).mockImplementation(async id => id === target.id ? target : account);
+  renderPage("/paper-trading?account=" + account.id);
+  await screen.findByText(account.id);
+  fireEvent.change(screen.getByLabelText("paper.accounts"), { target: { value: target.id } });
+  expect(await screen.findByText(target.id)).toBeInTheDocument();
+  expect(screen.getByTestId("paper-query")).toHaveTextContent("?account=" + target.id);
+  expect(paperApi.write).not.toHaveBeenCalled();
 });

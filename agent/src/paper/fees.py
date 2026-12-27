@@ -69,6 +69,25 @@ def snapshot(schedule: str, market: str, overrides: dict) -> dict:
     return {"schedule": schedule, "overrides": {key: str(value) for key, value in values.items()}}
 
 
+def effective_terms(params: dict, market: str, day: date) -> dict:
+    """Resolve the order snapshot and date-effective rates before fill-specific exemptions."""
+    schedule = params["schedule"]
+    resolved = schedule_defaults(schedule, market)
+    for period in _CONFIG["history"].get(market, ()):
+        if period["from"] > day:
+            break
+        resolved.update({key: value for key, value in period.items() if key != "from"})
+    resolved.update(params["overrides"])
+    if market == "us" and "us_terms" in params:
+        resolved.update(params["us_terms"])
+    if market == "hk" and params.get("hk_exchange"):
+        terms = next((row for row in reversed(_CONFIG["hk_exchange"]) if row["from"] <= day), None)
+        if not terms:
+            raise ValueError("Missing exchange fee history for this Hong Kong trade")
+        resolved["hk_exchange"] = terms
+    return resolved
+
+
 def calculate(params: dict, market: str, day: date, side: str,
               quantity: int | Decimal, price: Decimal, *, is_etf: bool = False,
               order_notional: Decimal | None = None) -> Fee:
@@ -88,19 +107,7 @@ def calculate(params: dict, market: str, day: date, side: str,
         Fee total in minor units and its component breakdown.
     """
     schedule = params["schedule"]
-    resolved = dict(_CONFIG["schedules"][schedule][market])
-    for period in _CONFIG["history"].get(market, ()):
-        if period["from"] > day:
-            break
-        resolved.update({key: value for key, value in period.items() if key != "from"})
-    resolved.update(params["overrides"])
-    if market == "us" and "us_terms" in params:
-        resolved.update(params["us_terms"])
-    if market == "hk" and params.get("hk_exchange"):
-        terms = next((row for row in reversed(_CONFIG["hk_exchange"]) if row["from"] <= day), None)
-        if not terms:
-            raise ValueError("Missing exchange fee history for this Hong Kong trade")
-        resolved["hk_exchange"] = terms
+    resolved = effective_terms(params, market, day)
     fee = _fee_components(resolved, market, side, quantity, price, is_etf=is_etf,
                           whole_stamp=schedule == "legacy_v1", order_notional=order_notional)
     multiplier = decimal(params.get("execution_cost_multiplier", 1))

@@ -606,12 +606,16 @@ export function buildTranscript(
         });
       } else if (entry.type === "tool_result") {
         const { name, status, content } = entry.item;
+        let failedPaperReceipt = false;
         if (status === "ok" && (name === "paper_trade" || name === "paper_account" || name === "render_shadow_report")) {
           try {
             const receipt = JSON.parse(contentText(content));
             if (name === "render_shadow_report") {
               if (/^shadow_[A-Za-z0-9_]+$/.test(receipt?.shadow_id)) shadowId = receipt.shadow_id;
-            } else if (receipt && !receipt.error) {
+            } else if (receipt?.error || receipt?.ok === false || ["error", "rejected", "failed"].includes(receipt?.status)) {
+              // Older Paper tools returned diagnostics without a top-level error status.
+              failedPaperReceipt = true;
+            } else if (receipt) {
               const id = receipt.account_id ?? (receipt.base_currency ? receipt.id : undefined);
               if (typeof id === "string" && /^[a-f0-9]{32}$/.test(id)) paperAccountId = id;
             }
@@ -633,7 +637,7 @@ export function buildTranscript(
           block.push(step);
         }
         if (entry.state === "recorded") {
-          step.status = entry.item.status === "ok" ? "ok" : "error";
+          step.status = status === "ok" && !failedPaperReceipt ? "ok" : "error";
           const elapsed = asNumber(entry.item.elapsed_ms);
           if (elapsed !== undefined) step.elapsed_ms = Math.max(0, Math.round(elapsed));
           if (entry.item.name === "get_market_data" && step.status === "ok") {
@@ -710,28 +714,32 @@ export function buildTranscript(
       });
     }
 
+    const outputs = turn.entries.flatMap(({ item, state }) =>
+      state === "recorded" && item.type === "tool_result" && ["write_file", "edit_file"].includes(item.name ?? "") &&
+      item.status === "ok" && item.written_output && item.written_output.seq === item.seq
+        ? [item.written_output] : []);
     if (status === "completed") {
       const answer = finalEntry
         ? contentText(finalEntry.item.content)
         : turnMeta?.content ?? "";
-      if (answer.trim()) {
+      if (answer.trim() || outputs.length) {
         push({
           id: `${turn.turnId}:answer`,
           type: "answer",
           content: finalEntry ? withReportLinks(answer, turn) : answer,
           elapsed_ms: asNumber(end?.item.elapsed_ms),
-          meta: { turnId: turn.turnId, ...(start?.item.origin === "background" && { background: true }) },
+          meta: { turnId: turn.turnId, ...(outputs.length && { outputs }), ...(start?.item.origin === "background" && { background: true }) },
           timestamp: finalEntry ? entryTime(finalEntry) : lastTs,
         });
       }
     } else if (status === "failed" || status === "interrupted") {
-      if (finalEntry) {
+      if (finalEntry || outputs.length) {
         push({
           id: `${turn.turnId}:answer`,
           type: "answer",
-          content: contentText(finalEntry.item.content),
-          meta: { turnId: turn.turnId },
-          timestamp: entryTime(finalEntry),
+          content: finalEntry ? contentText(finalEntry.item.content) : "",
+          meta: { turnId: turn.turnId, ...(outputs.length && { outputs, partial: true }) },
+          timestamp: finalEntry ? entryTime(finalEntry) : lastTs,
         });
       }
       if (status === "interrupted" && !finalEntry && turnMeta?.content?.trim()) {

@@ -27,7 +27,11 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> None:
 
     research = commands.add_parser("research", help="Read thesis history or strategy stages, or file validated research")
     research.add_argument("id")
-    research.add_argument("--file", help="JSON with schema and input (omit for read-only)")
+    options = research.add_mutually_exclusive_group()
+    options.add_argument("--query", help="index, revision ID, audit:<basket revision>, or rows:<panel revision>[:symbol]")
+    research.add_argument("--offset", type=int, default=0, help="Skip this many computed panel rows")
+    research.add_argument("--limit", type=int, default=20, help="Maximum panel rows (1–200)")
+    options.add_argument("--file", help="JSON with schema and input (omit for read-only)")
     listing = commands.add_parser("list", help="List projects with idea, note and run counts")
     listing.add_argument("--status", choices=["active", "archived", "all"], default="active")
 
@@ -198,7 +202,9 @@ def dispatch(args: argparse.Namespace) -> int:
     command = args.project_command
     if command == "research":
         if not args.file:
-            return _emit(_read(action="research", id=args.id))
+            query = getattr(args, "query", None) or ""
+            paging = dict(offset=args.offset, limit=args.limit) if query.startswith("rows:") else {}
+            return _emit(_read(action="research", id=args.id, query=query, **paging))
         try:
             config = json.loads(Path(args.file).read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:

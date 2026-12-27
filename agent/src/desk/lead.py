@@ -58,6 +58,33 @@ if TYPE_CHECKING:
 
 __all__ = ["DeskRunView", "FrozenReplay", "RunBudget", "cancel_desk_run", "read_desk_run", "start_desk_run"]
 _LOG = logging.getLogger(__name__)
+
+
+def _role_stop_reason(reason: str, stop: NodeStop, *, user_cancelled: bool, run_ended: bool) -> str:
+    """Describe a confirmed Desk stop without changing the underlying outcome.
+
+    Args:
+        reason: Failure text returned by the role runtime.
+        stop: The role's deadline and inherited cancellation signal.
+        user_cancelled: Whether this Desk received an explicit cancellation.
+        run_ended: Whether the lead has begun its terminal drain.
+
+    Returns:
+        A scoped cause for a generic cancellation, or the original specific error.
+    """
+    generic = {"cancelled by user", "Desk agent cancelled or deadline reached",
+               "Child timeout, cancellation or incomplete output"}
+    if reason not in generic or not stop.is_set():
+        return reason
+    if user_cancelled:
+        return "Desk run cancelled by user"
+    if stop.expired:
+        return "Desk role execution deadline reached"
+    if run_ended:
+        return "Desk run ended before this role completed"
+    return "Desk role stopped by its parent"
+
+
 _CONFIG = Path(__file__).with_name("desk.yaml")
 _LEAD_CONFIG = Path(__file__).with_name("lead.yaml")
 _METADATA = "lead.json"
@@ -1528,6 +1555,8 @@ class _LeadRun:
             elif stop.is_set() or model.reason is not None or result.get("degraded"):
                 status = "partial"
                 error = model.reason or result.get("reason") or "Child timeout, cancellation or incomplete output"
+                error = _role_stop_reason(error, stop, user_cancelled=self.stop.is_set(),
+                                          run_ended=self.worker_stop.is_set())
             elif result.get("status") == "success" and content:
                 status = "complete"
             else:

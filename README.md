@@ -81,6 +81,8 @@
 </p>
 
 ## 📰 News
+
+- [Review company evidence and valuation changes](guides/portfolio-2026-12-27.md). See the [community checks](guides/community-verification-2026-12-27.zh.md) for outstanding evidence.
 - **2026-12-26** 📊 **24 updates to company research and strategy testing.** Compare peers, track revisions to earnings guidance and annual reports, check citations and revisit your thesis as new financials or assumptions change a valuation. Backtests can size positions by the discount to estimated value. Use historical index membership and economic data available at the time to reproduce published strategies and test new factors. Compare strategy versions across backtests, out-of-sample tests and paper trading. Check for missing prices and look-ahead bias, vary start dates and capital, trace decisions to fills and verify exported reports. You can also compare one AI analyst with a team, score event forecasts, set price alerts, schedule research and track holdings. [Explore 10 company research and 14 quantitative research updates](guides/research-2026-12-26.md).
 
 - **2026-12-25** 🔎 **Ask about a price without leaving the chart.** Switch from Chat to **Research workspace**, open a holding and select a daily close or a date range to draft a question. Drag panels side by side and resize the workspace. Switch back to a chat to recover its chart selection and evidence until you reload the page.

@@ -1,8 +1,17 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import { StrictMode } from "react";
 import { CandlestickChart } from "../CandlestickChart";
 
 const chart = vi.hoisted(() => ({ setOption: vi.fn(), getOption: vi.fn() }));
 vi.mock("@/lib/chart-lifecycle", () => ({ mountChart: () => ({ chart, dispose: vi.fn() }) }));
+
+it("initializes a fresh zoom on remount before ECharts has an option", () => {
+  chart.getOption.mockReturnValue(undefined);
+  const data = [{ time: "2026-01-01", open: 1, high: 2, low: 1, close: 2, volume: 1 }];
+  render(<StrictMode><CandlestickChart data={data} /></StrictMode>);
+  fireEvent.click(screen.getByRole("button", { name: /macd/i }));
+  expect(chart.setOption.mock.calls.at(-1)![0].dataZoom[0]).toMatchObject({ start: 0, end: 100 });
+});
 
 it("preserves zoom, MACD warmup gaps and the original OHLC values", () => {
   const data = Array.from({ length: 40 }, (_, i) => ({

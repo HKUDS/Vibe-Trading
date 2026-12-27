@@ -93,6 +93,7 @@ export function IdeaPanel({ ideaId, onClose, onChanged }: { ideaId: string; onCl
             {idea.universe && <span className="text-xs text-muted-foreground">{idea.universe}</span>}
           </div>
           {idea.thesis && <p className="whitespace-pre-wrap text-sm">{idea.thesis}</p>}
+          {(idea.kind === "hypothesis" || idea.kind === "strategy") && <Link className="text-sm text-primary underline" to={"/portfolio?idea=" + encodeURIComponent(idea.idea_id) + "#review"}>{t("portfolioReview.title")}</Link>}
           <ResearchBook key={idea.idea_id} idea={idea} changed={onChanged} />
           {idea.signal_definition && (
             <div className="text-sm"><p className="text-xs text-muted-foreground">{t("projects.signalDefinition")}</p><p className="whitespace-pre-wrap">{idea.signal_definition}</p></div>

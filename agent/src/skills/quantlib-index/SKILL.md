@@ -2,12 +2,27 @@
 name: quantlib-index
 description: "Function index for the quantlib_call tool. Load it before calling quantlib_call."
 category: tool
-tools: [quantlib_call]
+tools: [portfolio_summary, portfolio_risk_xray, quantlib_call]
 ---
 
 # quantlib_call function index
 
+For FIFO or selected-lot cost basis and realized PnL, load portfolio_summary and inspect review={"fields":"journal"}. Supply the ordered original fills to review.journal and compare against the chosen lot priority. Use review.options for option assignment and delivery. Neither requires a new account.
+
+For an existing account, a constrained rebalance, candidate lots, cash schedules or **ex ante** tracking error, use portfolio_summary(review={fields:"plan"}) and the risk-analysis skill first. Reuse the same review.paper_account and its returned review.snapshot_id. Supply dated benchmark and risk inputs for plan.active_risk and ask for plan.find_alternative where appropriate. An x-ray of past returns cannot check a proposed trade. Keep historical attribution separate.
+
+
+For diversification, daily return correlation or portfolio volatility from tickers, call
+`portfolio_risk_xray(symbols=["510300.SH","518880.SH"], start_date="2025-01-01", end_date="2025-12-31")`
+directly with the requested dates and symbols. Omitted weights mean equal weights. Inspect return observations, exclusions, source and interval. Report signed correlation, not average absolute correlation. Stop when answered. No function search or duplicate bar fetch is needed.
+
 Use `quantlib_call(action="call", module="...", function="...", kwargs={...})` with a short module name below. The tool is pure computation and does not fetch network data or write files. Use `action="describe"` only when the function signature or docstring is missing from this index. `action="list"` is a fallback for a module added after this skill was published.
+
+## Passing data: Series, DataFrames and file references
+
+An indexed Series uses `{"__series__":{"index":[...],"values":[...]}}`; a DataFrame uses `{"__dataframe__":{"index":[...],"columns":[...],"data":[[...],...]}}`. Each data row must match the columns, with unique chronological dates. A plain dictionary is not automatically a DataFrame. `__data_ref__` with `column`, `index` and optional `transform:"pct_change"` resolves one saved numeric column to a Series; it does not produce a multicolumn DataFrame. Follow the actual data tool's `_data_layout` and file receipt rather than guessing a JSON pointer.
+
+For `eventstudy.event_study`, asset returns must be a DataFrame with one symbol per column, while `market_returns` is a Series on the same dated index. For a saved publication event and real quote artifacts, prefer the existing Projects `event-reaction/v1` workflow: query that schema and pass one complete market receipt with estimation history. It derives the aligned returns and maps the exchange reaction window without copying long arrays. Its market-adjusted model is distinct from the general function's fitted market model.
 
 ## `attribution`
 - `BrinsonResult(sectors: 'tuple[SectorEffect, ...]', portfolio_return: 'float', benchmark_return: 'float', active_return: 'float', allocation: 'float', selection: 'float', interaction: 'float') -> None` — Single-period attribution for a whole portfolio.
@@ -184,6 +199,9 @@ Pass each series in time order as `{"__series__":{"values":[...]}}`. Use matchin
 - `xirr(dated_amounts: 'Sequence[tuple[date | datetime | str, float]]') -> 'float'` — Annual internal rate of return of irregularly dated amounts.
 
 ## `portfolio`
+
+For an existing account, a constrained rebalance, candidate lots, cash schedules or **ex ante** tracking error, use portfolio_summary(review={fields:"plan"}) and the risk-analysis skill first. Reuse the same review.paper_account and its returned review.snapshot_id. Supply dated benchmark and risk inputs for plan.active_risk and ask for plan.find_alternative where appropriate. An x-ray of past returns cannot check a proposed trade. Keep historical attribution separate.
+
 - `correlation_distance(corr: pandas.core.frame.DataFrame | numpy.ndarray) -> numpy.ndarray` — Calculate distance matrix d_{i,j} = sqrt(0.5 * (1 - rho_{i,j})).
 - `hierarchical_risk_parity(cov: pandas.core.frame.DataFrame | numpy.ndarray, corr: pandas.core.frame.DataFrame | numpy.ndarray | None = None, method: str = 'single') -> pandas.core.series.Series | numpy.ndarray` — Allocate portfolio weights using Hierarchical Risk Parity (López de Prado 2016).
 - `inverse_variance_weights(cov: pandas.core.frame.DataFrame | numpy.ndarray) -> numpy.ndarray` — Calculate inverse-variance weights w_i = (1/sigma_i^2) / sum(1/sigma_k^2).

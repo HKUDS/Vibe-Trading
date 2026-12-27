@@ -14,6 +14,7 @@ from .schema import (
     DateRange,
     ErrorEnvelope,
     PaperTradeSchemaError,
+    _TIMING_HELP,
     parse_request,
 )
 
@@ -202,6 +203,13 @@ def simulate(
             request.from_date, request.to_date,
             "interval 5m supports one trading day per step; the runner advances one day at a time",
             raw_payload,
+        )
+
+    if has_orders and request.from_date != request.to_date:
+        return _error_document(
+            "INVALID_REQUEST", request.account_id, request.market,
+            request.from_date, request.to_date,
+            "orders mode requires from_date == to_date. " + _TIMING_HELP, raw_payload,
         )
 
     from .cancellation import validate_request

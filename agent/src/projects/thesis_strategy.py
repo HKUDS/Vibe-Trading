@@ -180,7 +180,7 @@ def _bars(rule, value):
     return frame, meta["source"]
 
 
-def _run(store, roots, strategy, rule, value, frame, provider):
+def _run(store, roots, strategy, rule, value, frame, provider, *, research_panel=None, program=None, slippage_bps=None):
     from src.config.paths import get_runs_dir
     from src.tools.backtest_tool import run_backtest, _bench_inputs, _bench_report
     from .store import idea_definition_sha256
@@ -217,11 +217,15 @@ def _run(store, roots, strategy, rule, value, frame, provider):
         warmup_bars=WARMUP,
         frozen_data_manifest=str(manifest),
     )
+    if slippage_bps is not None:
+        config["cash_execution"]["slippage_bps"] = slippage_bps
+    if research_panel:
+        config["research_panel"] = research_panel
     if value["market"] == "hk":
         config["hk_lot_sizes"] = {symbol: rule.lot_size}
     (root / "config.json").write_text(json.dumps(config))
     (root / "code").mkdir()
-    (root / "code/signal_engine.py").write_text(signal_source(rule, value["price"]))
+    (root / "code/signal_engine.py").write_text(program or signal_source(rule, value["price"]))
     inputs = _bench_inputs(root)
     launch = idea_definition_sha256(strategy)
     result = json.loads(run_backtest(str(root), roots=roots))
@@ -230,9 +234,11 @@ def _run(store, roots, strategy, rule, value, frame, provider):
         raise ValueError("trial_failed")
     pin = _bench_report(root, config, inputs, (root / "artifacts/metrics.csv").read_bytes())
     if bench.get("status") != "recorded":
-        # The decay monitor requires closed trades. A cash-only period or an
-        # open position still has a verifiable report, but adds no observation.
-        if bench.get("status") != "skipped" or bench.get("reason") != "backtest produced no trades":
+        # Keep a report for an identical rerun or a period without closed
+        # trades. Neither is a new observation for the decay monitor.
+        if bench.get("status") != "skipped" or bench.get("reason") not in (
+            "backtest produced no trades", "identical bench already recorded"
+        ):
             raise ValueError("trial_failed")
         ref = to_ref(str(root))
         evidence = dict(launch_sha256=launch, report_sha256=pin)
@@ -265,7 +271,9 @@ def _run(store, roots, strategy, rule, value, frame, provider):
         version=version,
         **metrics,
         fills=len(executed),
-        examples=executed[-5:],
+        examples=executed if len(executed) <= 5 else [executed[0], *executed[-4:]],
+        fixed_slippage=(sum(float(r["fixed_slippage"]) for r in fills if r["filled"])
+                        if all(r.get("fixed_slippage") is not None for r in fills if r["filled"]) else None),
         first_target=float(targets[0][symbol]),
     )
 

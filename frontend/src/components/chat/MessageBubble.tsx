@@ -9,7 +9,7 @@ import remarkMath from "remark-math";
 import { toast } from "sonner";
 import { normalizeMathDelimiters } from "@/lib/markdown";
 import { Link } from "react-router";
-import { api, downloadGeneratedReport } from "@/lib/api";
+import { api, downloadGeneratedReport, downloadWrittenOutput } from "@/lib/api";
 import type { AgentMessage } from "@/types/agent";
 import { useAgentStore, type StoredAgentMessage } from "@/stores/agent";
 import { AgentAvatar } from "./AgentAvatar";
@@ -258,8 +258,22 @@ export const MessageBubble = memo(function MessageBubble({ msg, onRetry }: Props
       <div className="flex gap-3 group relative">
         <AgentAvatar />
         <div className="flex-1 min-w-0 space-y-1.5">
-          <CopyButton text={msg.content} />
-          <AnswerReader><MarkdownContent content={msg.content} resolveNotes /></AnswerReader>
+          {msg.content && <>
+            <CopyButton text={msg.content} />
+            <AnswerReader><MarkdownContent content={msg.content} resolveNotes /></AnswerReader>
+          </>}
+          {msg.meta?.partial && !!msg.meta.outputs?.length && (
+            <p className="text-sm text-muted-foreground">{i18n.t("deskStatus.partialResults")}</p>
+          )}
+          {msg.meta?.outputs?.map(file => (
+            <button key={file.seq} type="button"
+              className="flex max-w-full items-center gap-2 rounded-md border bg-background px-3 py-2 text-start text-sm hover:bg-muted"
+              onClick={() => void downloadWrittenOutput(file).catch(() => toast.error(i18n.t("settings.unknownError")))}>
+              <Paperclip aria-hidden className="h-4 w-4 shrink-0" />
+              <span className="shrink-0">{i18n.t("history.download")}</span>
+              <bdi className="min-w-0 [overflow-wrap:anywhere]">{file.filename}</bdi>
+            </button>
+          ))}
           {msg.elapsed_ms != null && (
             <div className="mt-1 flex items-center gap-2 text-[10px] text-muted-foreground/55">
               <span className="inline-flex items-center gap-1 tabular-nums" title={i18n.t("messageBubble.elapsedTime")}>

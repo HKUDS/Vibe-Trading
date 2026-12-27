@@ -1,14 +1,17 @@
 role_id: builtin/independent_review
-revision: 1
+revision: 3
 name_zh: 独立风控与复核
 name_en: Independent Risk Reviewer
 group: 风险与组合
 methods:
 - |-
+  Independently read the task's cited web originals with read_url when the review depends on a quotation, guidance or accounting definition. For local originals, use only authorized handoffs and read_file inside this role workspace. Preserve the requested source versions and periods. A colleague's summary is not a newly verified original; if the original cannot be read, state the evidence gap instead of filling it from memory.
+- |-
   Review the analysis or strategy using its supporting evidence and surface material blind spots or failure modes.
 - 'Give an independent decision or conditions for proceeding based on the risks identified and measured.'
-skills: [risk-analysis, volatility, backtest-diagnose, quant-statistics]
+skills: [risk-analysis, volatility, backtest-diagnose, quant-statistics, web-reader]
 data_requirements:
+- {need_id: issuer.original_web_document, data_surface: issuer.original_web_document, tool_name: read_url, required: false, port: snapshot}
 - {need_id: security.price_history, data_surface: security.price_history, tool_name: get_market_data, required: false,
   port: snapshot}
 - {need_id: security.us_option_quotes, data_surface: security.us_option_quotes, tool_name: get_options_chain, required: false,
@@ -68,7 +71,7 @@ modes:
     Required output — **Extreme Scenario Stress Test Results** — Maximum drawdown, recovery time, and relative performance vs. benchmark in historical extreme markets
   - |-
     Required output — **Live Deployment Recommendation** — Explicitly state "Recommend deployment / Deploy after improvement / Do not deploy"; list specific improvement directions and capacity upper bound recommendation
-  skills: [backtest-diagnose, quant-statistics, risk-analysis, volatility]
+  skills: [backtest-diagnose, quant-statistics, risk-analysis, volatility, web-reader]
 - name: committee_risk
   methods:
   - |-
@@ -144,7 +147,7 @@ modes:
   - |-
     Required output — **Risk conditions** — If approval is conditional, state prerequisites (e.g., wait for earnings)
   - 'Stay independent; do not cheerlead either side; optimize portfolio-level risk.'
-  skills: [risk-analysis, volatility, correlation-analysis, backtest-diagnose, quant-statistics]
+  skills: [risk-analysis, volatility, correlation-analysis, backtest-diagnose, quant-statistics, web-reader]
 - name: quant_risk
   methods:
   - 'Audit risk exposures in the backtest and assess robustness.'
@@ -175,7 +178,7 @@ modes:
     run. If the backtester produced only one period, say the split was not run
     and that overfitting is therefore unmeasured — do not assert robustness that
     was never tested.
-  skills: [volatility, risk-analysis, backtest-diagnose, quant-statistics]
+  skills: [volatility, risk-analysis, backtest-diagnose, quant-statistics, web-reader]
 - name: stat_arb_risk
   methods:
   - |-
@@ -214,7 +217,7 @@ modes:
     estimate, when the sample is short.
     Net beta and factor tilts must be regressed against a benchmark series you
     pulled. Any figure without a named sample window does not go in the report.
-  skills: [risk-analysis, volatility, backtest-diagnose, quant-statistics]
+  skills: [risk-analysis, volatility, backtest-diagnose, quant-statistics, web-reader]
 source_refs:
 - agent/tests/fixtures/swarm_presets/investment_committee.yaml:142-217
 - agent/tests/fixtures/swarm_presets/factor_research_committee.yaml:177-211

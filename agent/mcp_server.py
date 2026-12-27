@@ -926,21 +926,32 @@ def backtest(run_dir: str = "", alpha_strategy: dict[str, Any] | None = None) ->
 
 @mcp.tool(annotations={"readOnlyHint": True})
 def paper_account(action: str, account_id: str | None = None, include_hidden: bool = False,
-                  offset: int = 0, limit: int = 20) -> str:
+                  offset: int = 0, limit: int = 20, strategy_ref: str | None = None,
+                  report_sha256: str | None = None) -> str:
     """List local simulated accounts, show one or retrieve paged NAV history.
 
     Args:
-        action: list, show, history, strategies or compare.
+        action: list, show, history, strategies, compare or read-only preview.
         account_id: Required for show, history and compare.
         include_hidden: Include hidden simulations.
         offset: Rows to skip. Follow next_offset for comparisons and oversized history pages.
         limit: Rows per page from 1 to 500. Compare returns up to 10 daily gaps per page.
+        strategy_ref: Saved run for preview, which needs no account.
+        report_sha256: Optional exact run-card digest for preview.
 
     Returns:
         The local account data as JSON.
     """
     from src.tools.paper_account_tool import PaperAccountTool
 
+    if action == "preview":
+        fields = {k: v for k, v in {"account_id": account_id, "strategy_ref": strategy_ref,
+                                   "report_sha256": report_sha256}.items() if v is not None}
+        fields.update({k: v for k, v, default in (("include_hidden", include_hidden, False),
+                      ("offset", offset, 0), ("limit", limit, 20)) if v != default})
+        return PaperAccountTool().execute(action=action, **fields)
+    if strategy_ref is not None or report_sha256 is not None:
+        return PaperAccountTool().execute(action=action, strategy_ref=strategy_ref, report_sha256=report_sha256)
     return PaperAccountTool().execute(action=action, account_id=account_id, include_hidden=include_hidden,
                                       offset=offset, limit=limit)
 
@@ -961,7 +972,12 @@ def paper_trade(action: str, params: dict) -> str:
             source_id and version, optional target, cash and robustness. Track adds label and request_id.
             Switch uses account_id and version. Stop uses account_id.
             Create also accepts positions or a snapshot containing cash and positions, and interval 1D or 5m.
-            Simulate uses simulation with market, account_state, from_date, to_date and orders or strategy_path.
+            Settle takes only account_id. Settled does not imply a fill. Reuse request_id only for
+            create, order, fx, attach, detach and track retries. Simulate takes only simulation with
+            market, account_state {cash: number, positions: []}, from_date, to_date and orders or strategy_path.
+            No saved account needed. Orders are single-day, daily fills at close, caller order_id only for
+            cn_a 5m. For multi-day carry end_state every session or use daily strategy_path. For next-open
+            signals use a daily backtest. Selected trade dates alone cannot verify a continuous period.
             Reconcile uses account_state and result. Neither action writes the ledger.
             Order uses symbol, side, qty and optional limit_price. Cancel uses order_id. Hide uses hidden.
 
@@ -1515,6 +1531,17 @@ def _project_reply(call: Callable[[], str], name: str) -> str:
         logger.exception("research project tool %s failed", name)
         return json.dumps({"status": "error", "error": "research projects unavailable; see server logs"},
                           ensure_ascii=False)
+
+
+@mcp.tool
+def portfolio_summary(review: dict, page_cursor: str | None = None) -> str:
+    """Review portfolio coverage, scenarios and evidence without placing orders.
+
+    Args:
+        review: JSON inputs. Use {"example": true} for the offline format.
+        page_cursor: Repeat the same inputs with the returned cursor.
+    """
+    return _get_registry().execute("portfolio_summary", {"review": review, "page_cursor": page_cursor})
 
 
 @mcp.tool

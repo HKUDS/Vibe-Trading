@@ -1,7 +1,8 @@
 """Align disclosed facts, then evaluate predeclared operating tests independently."""
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import operator
 
 from .financial_facts import decode_financial_facts
@@ -9,6 +10,8 @@ from .financial_facts import decode_financial_facts
 SCALES = {
     "units": 1,
     "unit": 1,
+    "元": 1,
+    "千元": 1000,
     "万元": 10000,
     "亿元": 100000000,
     "thousand": 1000,
@@ -48,6 +51,19 @@ def _key(row):
     )
 
 
+def _money_scale(unit, currency):
+    """Read a monetary scale with an optional matching ISO currency label."""
+    name = " ".join((unit or "").lower().split())
+    code = (currency or "").lower()
+    if name == code and code:
+        return 1
+    if code and name.startswith(code + " "):
+        name = name[len(code) + 1:]
+    elif code and name.endswith(" " + code):
+        name = name[:-len(code) - 1]
+    return SCALES.get(name)
+
+
 def _normalize(f):
     unit = (f["unit"] or "").lower()
     value = Decimal(str(f["value"]))
@@ -56,9 +72,33 @@ def _normalize(f):
             return "ratio", value / _RATIOS[unit]
         if unit in ("shares", "thousand shares", "million shares"):
             return "shares", value * {"shares": 1, "thousand shares": 1000, "million shares": 10**6}[unit]
-    elif unit in SCALES or unit == f["currency"].lower():
-        return "money", value * SCALES.get(unit, 1)
+    elif f["currency"] == "CNY" and unit in ("thousands_yuan", "ten_thousands_yuan"):
+        return "money", value * (1000 if unit == "thousands_yuan" else 10000)
+    elif (scale := _money_scale(unit, f["currency"])) is not None:
+        return "money", value * scale
     raise ValueError("unit")
+
+
+def disclosure_bound(source, instrument):
+    """Use an exact release, or a date with an explicitly identified source zone.
+
+    This comparison-only boundary is never stored as a source timestamp.
+    """
+    if source.get("available_at") is not None:
+        return instant(source["available_at"])
+    symbol, _, market = instrument.partition(".")
+    raw = source.get("available_date")
+    zone = source.get("zone")
+    if not zone and market in {"SH", "SZ", "BJ"} and len(symbol) == 6 and symbol.isdigit():
+        zone = "Asia/Shanghai"
+    if (not zone or not isinstance(raw, str) or date.fromisoformat(raw).isoformat() != raw or raw == "9999-12-31"):
+        raise ValueError("exact disclosure time required")
+    try:
+        zone = ZoneInfo(zone)
+    except (ZoneInfoNotFoundError, TypeError) as exc:
+        raise ValueError("unknown source release timezone") from exc
+    return datetime.combine(date.fromisoformat(raw) + timedelta(days=1), datetime.min.time(),
+                            tzinfo=zone)
 
 
 def _rows(revisions, instrument, cutoff, *, include_preliminary=False, reconstruction=False):
@@ -71,13 +111,23 @@ def _rows(revisions, instrument, cutoff, *, include_preliminary=False, reconstru
         for raw in doc["facts"]:
             source = sources.get(raw["source_id"], {})
             fact = dict(raw, revision=revision.revision_id, source=source, issue=None)
+            for derived in ("normalized", "normalized_range", "comparison_range", "precision", "visible_from", "range_issue"):
+                fact.pop(derived, None)
             key = _key(fact)
             try:
-                disclosed, fetched = (instant(source.get(k)) for k in ("available_at", "retrieved_at"))
+                fetched = instant(source.get("retrieved_at"))
+                disclosed = disclosure_bound(source, instrument) if include_preliminary else instant(source.get("available_at"))
+                publication_day = disclosed.date()
+                if source.get("available_at") is None:
+                    publication_day = date.fromisoformat(source["available_date"])
+                    fact["precision"] = "date"
+                    fact["visible_from"] = disclosed.isoformat()
                 stage = raw.get("stage", "final")
                 if (not reconstruction and fetched > cutoff) or disclosed > cutoff:
                     fact = dict(metric=key[0], revision=revision.revision_id, issue="not_visible")
-                elif disclosed > fetched or (stage == "final" and disclosed.date() < date.fromisoformat(key[3])):
+                elif ((source.get("available_at") is not None and disclosed > fetched)
+                      or (source.get("available_at") is None and publication_day > fetched.astimezone(disclosed.tzinfo).date())
+                      or (stage == "final" and publication_day < date.fromisoformat(key[3]))):
                     fact["issue"] = "chronology"
                 elif stage != "final" and not include_preliminary:
                     fact["issue"] = "preliminary"
@@ -122,7 +172,7 @@ def _rows(revisions, instrument, cutoff, *, include_preliminary=False, reconstru
                 ):
                     continue
                 if disclosed and prior["issue"] not in ("timestamp", "not_visible", "preliminary"):
-                    earlier = instant(prior["source"]["available_at"])
+                    earlier = disclosure_bound(prior["source"], instrument)
                     if earlier > disclosed:
                         continue
                     if earlier == disclosed:
@@ -220,7 +270,9 @@ def _test(case, incoming, cutoff):
             if not issue and (
                 row["definition"] != rule.definition
                 or row.get("dimension") != "ratio"
-                or not 0 <= row["normalized"] <= 1
+                or not (
+                    -1 < row["normalized"] <= 10 if rule.metric == "revenue_growth" else 0 <= row["normalized"] <= 1
+                )
             ):
                 issue = "incompatible"
             if not issue and instant(row["source"]["available_at"]) <= instant(case.as_of):

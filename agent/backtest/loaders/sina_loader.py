@@ -125,6 +125,7 @@ class DataLoader:
 
     name = "sina"
     markets = {"us_equity"}
+    volume_units = {"us_equity": "shares"}  # US_MinKService daily v is not board lots.
     requires_auth = False
 
     def __init__(self) -> None:
@@ -162,10 +163,15 @@ class DataLoader:
             raise ValueError(f"Unsupported interval {interval!r}; sina is daily-only")
         validate_date_range(start_date, end_date)
 
-        return _fetch_cached_batch(
+        frames = _fetch_cached_batch(
             self.name, codes, interval, start_date, end_date,
             self._fetch_one, logger,
         )
+        # The daily endpoint returns exchange dates ("d"), not UTC instants.
+        # Attach this after cache lookup as older cached frames lack attributes.
+        for frame in frames.values():
+            frame.attrs.update(timezone="America/New_York", timestamp_basis="session_date")
+        return frames
 
     def _fetch_one(
         self, code: str, start_date: str, end_date: str,

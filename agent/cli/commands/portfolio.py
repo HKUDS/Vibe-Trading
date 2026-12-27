@@ -347,6 +347,19 @@ def _run_portfolio(args: common.argparse.Namespace) -> int:
         except (ValueError, OSError) as exc:
             common.console.print(f"[red]{common.rich_escape(str(exc))}[/red]")
             return 1
+    if sub == "review":
+        from src.portfolio.review import example
+
+        try:
+            payload = example() if args.sample else {"snapshot_id": args.snapshot_id}
+            if args.file:
+                payload = common.json.loads(common.Path(args.file).read_text(encoding="utf-8"))
+            result = example() if args.example else _portfolio_service().review(payload)
+            print(common.json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
+            return 0
+        except (ValueError, OSError) as exc:
+            common.console.print(f"[red]{common.rich_escape(str(exc))}[/red]")
+            return 1
     if sub == "rebalance":
         try:
             target = common.json.loads(common.Path(args.targets).read_text())

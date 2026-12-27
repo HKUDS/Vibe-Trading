@@ -1,0 +1,76 @@
+{
+  "schema": "call-guidance/v1",
+  "input": {
+    "instrument": "DEMO",
+    "metric": "eps",
+    "period_start": "2025-01-01",
+    "period_end": "2025-12-31",
+    "scope": "consolidated",
+    "currency": "USD",
+    "unit": "units",
+    "definition": "Diluted",
+    "as_of": "2026-01-31T23:00:00Z",
+    "passages": [
+      {
+        "event": "Q1",
+        "occurred": "2025-04-15T12:00:00Z",
+        "published": "2025-04-15T13:00:00Z",
+        "retrieved": "2025-08-01T12:00:00Z",
+        "revision": "v1",
+        "speaker": "CFO",
+        "role": "management",
+        "locator": "Paragraph 1",
+        "source": "Local synthetic transcript",
+        "excerpt": "EPS 4 to 5.",
+        "quote": "EPS 4 to 5.",
+        "low": 4,
+        "high": 5
+      },
+      {
+        "event": "Q2",
+        "occurred": "2025-07-15T12:00:00Z",
+        "published": "2025-07-16T13:00:00Z",
+        "retrieved": "2025-08-01T12:00:00Z",
+        "revision": "v1",
+        "speaker": "Analyst A",
+        "role": "analyst",
+        "locator": "Paragraph 2",
+        "source": "Local synthetic transcript",
+        "excerpt": "EPS 9 to 10?",
+        "quote": "EPS 9 to 10?",
+        "low": 9,
+        "high": 10
+      },
+      {
+        "event": "Q2",
+        "occurred": "2025-07-15T12:00:00Z",
+        "published": "2025-07-17T13:00:00Z",
+        "retrieved": "2025-08-01T12:00:00Z",
+        "revision": "v1",
+        "speaker": "CFO",
+        "role": "management",
+        "locator": "Paragraph 3",
+        "source": "Local synthetic transcript",
+        "excerpt": "EPS 3 to 4.",
+        "quote": "EPS 3 to 4.",
+        "low": 3,
+        "high": 4
+      },
+      {
+        "event": "Q2",
+        "occurred": "2025-07-15T12:00:00Z",
+        "published": "2025-07-18T13:00:00Z",
+        "retrieved": "2025-08-01T12:00:00Z",
+        "revision": "v2",
+        "speaker": "CFO",
+        "role": "management",
+        "locator": "Paragraph 4",
+        "source": "Local synthetic transcript",
+        "excerpt": "EPS 3.5 to 4.5.",
+        "quote": "EPS 3.5 to 4.5.",
+        "low": 3.5,
+        "high": 4.5
+      }
+    ]
+  }
+}

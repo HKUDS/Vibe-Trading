@@ -338,7 +338,8 @@ class QuantlibCallTool(FileBoundTool, BaseTool):
             "kwargs": {
                 "type": "object",
                 "description": (
-                    "Keyword arguments. Pass an indexed pandas Series as "
+                    'DCF assumptions use {"__assumption__":{"name":"terminal_growth","value":0.03,"basis":"user"}}. '
+                    "Pass an indexed pandas Series as "
                     '{"__series__": {"index": [...], "values": [...]}} and a '
                     'DataFrame as {"__dataframe__": {"index": [...], '
                     '"columns": [...], "data": [[...]]}}; a plain list stays a list. '

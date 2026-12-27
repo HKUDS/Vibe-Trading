@@ -415,7 +415,11 @@ export function NotePanel({ noteId, projectId, onClose, onChanged }: { noteId: s
           {note.evidence_missing && <p className="flex items-center gap-1 text-xs text-warning"><AlertTriangle className="h-3.5 w-3.5" aria-hidden />{t("projects.evidenceMissing")}</p>}
           {note.schema ? <NoteResearch idea={note.idea_id} schema={note.schema} text={note.content} /> :
             <div dir="auto" className="prose prose-sm max-w-none overflow-x-auto break-words rounded-md bg-muted/40 p-4 dark:prose-invert">
-              <DeskMarkdown>{note.content}</DeskMarkdown>
+              <DeskMarkdown link={({href, children}) =>
+                href && /^note_[a-f0-9]{12}_r[1-9][0-9]*$/.test(href)
+                  ? <Link to={"?note=" + encodeURIComponent(href)}>{children}</Link>
+                  : <a href={href} rel="noreferrer">{children}</a>
+              }>{note.content}</DeskMarkdown>
             </div>}
           {note.evidence.length > 0 && (
             <details className="text-sm">

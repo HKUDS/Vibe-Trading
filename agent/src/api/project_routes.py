@@ -241,8 +241,10 @@ def register_project_routes(app: FastAPI, require_auth: Any, require_write_auth:
         return {"projects": _linked_projects(root)}
 
     @app.get("/api/projects/ideas/{idea_id}/research", dependencies=read)
-    def research(idea_id: str) -> dict[str, Any]:
-        return _reply(_read_tool().execute(action="research", id=idea_id))
+    def research(idea_id: str, query: str = "", offset: int = Query(0, ge=0),
+                 limit: int = Query(20, ge=1, le=200)) -> dict[str, Any]:
+        paging = dict(offset=offset, limit=limit) if query.startswith("rows:") else {}
+        return _reply(_read_tool().execute(action="research", id=idea_id, query=query, **paging))
 
     @app.post("/api/projects/ideas/{idea_id}/research", dependencies=write)
     def file_research(idea_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
