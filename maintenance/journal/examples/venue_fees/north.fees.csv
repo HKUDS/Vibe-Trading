@@ -1,0 +1,3 @@
+venue,account,month_utc,statement_id,execution_id,fee_asset,total_fee,status,fill_count
+north,demo,2026-01,N-JAN,T2,USD,0.080,final,2
+north,demo,2026-01,N-JAN,T1,USD,0.120,final,2

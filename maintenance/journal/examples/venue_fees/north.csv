@@ -1,0 +1,3 @@
+Account,Fill ID,Time UTC,Ticker,Action,Shares,Fill Price,Gross,Total Fees,CCY
+demo,T1,2026-01-05 15:00:00,AAA,B,2,100,200,0.12,USD
+demo,T2,2026-01-06 15:00:00,AAA,S,2,110,220,0.08,USD

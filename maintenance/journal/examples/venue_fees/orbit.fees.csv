@@ -1,0 +1,4 @@
+venue,account,month_utc,statement_id,execution_id,fee_asset,total_fee,status,fill_count
+orbit,demo,2026-01,O-JAN,T2,USD,-0.0030,final,3
+orbit,demo,2026-01,O-JAN,T1,XCO,0.000250,final,3
+orbit,demo,2026-01,O-JAN,T3,USD,0,final,3
