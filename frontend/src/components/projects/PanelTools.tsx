@@ -572,6 +572,74 @@ export function PanelResult({
                     {label("rulebook")} · {s.title} ↗
                   </a>
                 ))}
+            <button
+              className={button}
+              onClick={() =>
+                begin("theme", {
+                  panel: ref,
+                  source: input.source,
+                  tests: [{ metric: "surprise", op: "gt", value: 0 }],
+                  cutoffs: [String(result.end) + "T23:59Z"],
+                })
+              }
+            >
+              {label("theme")}
+            </button>
+            {idea.kind === "factor" && (
+              <button type="button" className={button} onClick={() => {
+                const prior = history.find((row) => {
+                  const fields = obj(row.document.input);
+                  return row.idea_id === idea.idea_id && is("factorSearch")(row) &&
+                    fields.panel === ref && !fields.resume && !fields.ancestor;
+                });
+                begin("factorSearch", prior ? structuredClone(obj(prior.document.input)) : {
+                  panel: ref, source: input.source,
+                  base: ["local:formula0"], candidates: ["alpha101_101"],
+                  formulas: [{ field: "close", operator: "rank", window: 1, scale: 1 }],
+                  budget: 1, train_bars: 5, holdout_bars: 2, cost_bps: 5,
+                });
+              }}>{label("factorSearch")}</button>
+            )}
+            {idea.kind === "strategy" && (
+              <>
+                <button
+                  className={button}
+                  onClick={() =>
+                    begin("factorSearch", {
+                      panel: ref,
+                      source: input.source,
+                      base: ["local:fundamental"],
+                      candidates: ["local:surprise"],
+                      budget: 2,
+                      train_bars: 6,
+                      holdout_bars: 3,
+                      cost_bps: 3,
+                    })
+                  }
+                >
+                  {label("factorSearch")}
+                </button>
+                <button
+                  className={button}
+                  onClick={() =>
+                    begin("trainedModel", {
+                      panel: ref,
+                      symbol,
+                      name: "Ridge",
+                      features: ["fundamental", "estimate"],
+                      label: "return",
+                      source: input.source,
+                      through: String(result.end) + "T23:59Z",
+                      start: "",
+                      end: "",
+                      penalty: 1,
+                    })
+                  }
+                >
+                  {label("trainedModel")}
+                </button>
+              </>
+            )}
             <button className={button} onClick={() => begin("panel", { ...input, previous: ref })}>
               {label("resume")}
             </button>
@@ -581,7 +649,7 @@ export function PanelResult({
       )}
       {mode === "rulebook" && (
         <>
-          {buttonFor("panelTrial", { revision: ref, symbol })}
+          {buttonFor("panelTrial", { revision: ref, symbol })} {buttonFor("batch", { revision: ref })}
           <button
             className={button}
             onClick={() => begin("rulebook", { ...obj(result.rule), panel: result.panel, previous: ref })}
@@ -613,6 +681,22 @@ export function PanelResult({
         <>
           <Ledger rows={[result]} columns="symbol start end version warmup first_execution_day total_return drawdown fees slippage_bps fixed_slippage fills examples" />
           <Compatibility run={String(result.run)} report={String(result.report)} />
+          {buttonFor("panelPaper", { trial: ref, through: result.last })}
+          <Link
+            className={button}
+            to={
+              "/paper-trading?" +
+              new URLSearchParams({
+                project: idea.project_id,
+                idea: idea.idea_id,
+                panelTrial: ref,
+                run: String(result.run),
+                report_sha256: String(result.report),
+              })
+            }
+          >
+            Paper ↗
+          </Link>
         </>
       )}
       {mode === "panelPaper" && (

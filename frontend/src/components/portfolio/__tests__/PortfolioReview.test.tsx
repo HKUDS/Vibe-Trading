@@ -51,6 +51,24 @@ async function demo() {
   click("Try sample data");
   await screen.findByText("7%");
 }
+it("takes the pinned order to depth replay and returns to the original", async () => {
+  await demo();
+  click("Execution gaps");
+  click(/Depth replay · leg1/);
+  review.mockResolvedValueOnce({
+    ...response,
+    tape: { engine: "nautilus_trader", identical: true },
+  });
+  click("Calculate");
+  await screen.findByText("nautilus_trader");
+  expect(review).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      tape: expect.objectContaining({ order: "leg1" }),
+    }),
+  );
+  click(/← Execution gaps/);
+  await screen.findByText(/Depth replay · leg1/);
+});
 it("labels selected equity and drawdown hits in the chart scope", async () => {
   await i18n.changeLanguage("zh-CN");
   await vi.waitFor(() => expect(i18n.hasResourceBundle("zh-CN", "translation")).toBe(true));
@@ -106,12 +124,77 @@ it("keeps Form 4 quantities and rolling targets out of currency and order column
     expect(screen.getByText(text)).toBeVisible();
 });
 
+it("keeps lot selection ordered, including when names are entered in Chinese", async () => {
+  await i18n.changeLanguage("zh-CN");
+  await vi.waitFor(() => expect(i18n.hasResourceBundle("zh-CN", "translation")).toBe(true));
+  const update = vi.fn();
+  render(<Inputs name="lot_priority" value={[]} change={update} />);
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "L2， L1" } });
+  expect(update).toHaveBeenCalledWith(["L2", "L1"]);
+});
+
 it("uses session and abnormal return labels only for event studies", async () => {
   await i18n.changeLanguage("zh-CN");
   await vi.waitFor(() => expect(i18n.hasResourceBundle("zh-CN", "translation")).toBe(true));
   render(<Ledger scope="reaction" columns="partial car" rows={[{partial:true,car:-0.02758}]} />);
   expect(screen.getByText("盘中披露或收到")).toBeVisible();
   expect(screen.getByText(/-2.758?%/)).toBeVisible();
+});
+
+it("labels execution stages and field differences independently of disclosures and rebalances", async () => {
+  await i18n.changeLanguage("zh-CN");
+  await vi.waitFor(() => expect(i18n.hasResourceBundle("zh-CN", "translation")).toBe(true));
+  render(<Ledger scope="execution" columns="key stage status differences"
+    rows={[{ key: "v1", stage: "fill", status: "filled", differences: ["quantity"] }]} />);
+  for (const label of ["事件标识", "阶段", "成交", "全部成交", "差异字段", "数量"])
+    expect(screen.getByText(label)).toBeVisible();
+  await i18n.changeLanguage("en");
+});
+
+it("describes the first changed ledger field in a model comparison", async () => {
+  await i18n.changeLanguage("zh-CN");
+  await vi.waitFor(() => expect(i18n.hasResourceBundle("zh-CN", "translation")).toBe(true));
+  render(<Ledger scope="divergence" columns="stage changes actual" rows={[
+    { stage:"fee", changes:["fee","cash","nav"],
+      actual:{ fills:[["AAPL.US",106,235.42]], gross:-24954.52, inputs:"abc123", limits:"decision" } },
+  ]} />);
+  expect(screen.getByText("阶段")).toBeVisible();
+  expect(screen.getByText(/成交记录 AAPL.US/)).toHaveTextContent("输入指纹 abc123");
+  expect(screen.getByText(/扣费前交易现金流/)).toHaveTextContent("风控状态 已形成决策");
+  await i18n.changeLanguage("en");
+});
+
+it("walks saved basket fills to the journal without borrowing a broker snapshot", async () => {
+  const basket = { idea: "idea_1", revision: "note_a_r1" };
+  const basket_evidence = { basket, project: "prj_1", traded_symbols: ["MSFT.US"], panel: "note_b_r1",
+    rules: ["note_c_r1", "note_d_r1"], original_orders: 2, original_fills: 2 };
+  review.mockReset().mockResolvedValueOnce({ execution: { basket_evidence } }).mockResolvedValueOnce({ journal: { basket_evidence } });
+  const old = window.location.href;
+  try {
+    history.replaceState({}, "", "/portfolio?idea=idea_1&execution=basket&revision=note_a_r1");
+    render(<MemoryRouter><PortfolioReview snapshot={{ snapshot_id: "broker", accounts: [] } as never} /></MemoryRouter>);
+    click("Calculate");
+    fireEvent.click(await screen.findByRole("button", { name: /· MSFT.US/ }));
+    expect(review.mock.calls[0][0]).toEqual({ execution: { basket } });
+    click("Calculate");
+    await waitFor(() => expect(review).toHaveBeenCalledTimes(2));
+    expect(review.mock.calls[1][0]).toEqual({ journal: { basket, currency: "USD", symbol: "MSFT.US", source: "project_basket" } });
+    for (const pin of ["note_a_r1","note_b_r1","note_c_r1","note_d_r1"])
+      expect((await screen.findByRole("link", { name: new RegExp(pin) })).getAttribute("href")).toBe("/projects/prj_1?idea=idea_1&revision=" + pin);
+  } finally {
+    history.replaceState({}, "", old);
+  }
+});
+
+it.each(["quote_source", "quote_at", "nav_at"])("allows an unknown fund %s to be entered and cleared as text", (name) => {
+  const change = vi.fn();
+  const view = render(<Inputs parent="funds" name={name} value={null} change={change} />);
+  const text = name === "quote_source" ? "Official close" : "2026-12-24T13:00:00-05:00";
+  fireEvent.change(screen.getByRole("textbox"), {target:{value:text}});
+  expect(change).toHaveBeenCalledWith(text);
+  view.rerender(<Inputs parent="funds" name={name} value={text} change={change} />);
+  fireEvent.change(screen.getByRole("textbox"), {target:{value:""}});
+  expect(change).toHaveBeenLastCalledWith(null);
 });
 
 it("links only the official historical notice, leaving uncertainty outside the URL", () => {

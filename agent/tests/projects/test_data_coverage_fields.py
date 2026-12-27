@@ -48,6 +48,29 @@ def test_closure_and_middle_gap_remain_distinct():
     assert gap["gaps"] == [dict(day="2025-01-08", reason="unknown", source=None)]
 
 
+def test_agent_theme_write_does_not_echo_all_raw_observations(store, project, home):
+    from src.config.accessor import get_env_config
+    from src.tools.path_utils import FileRoots
+    from src.tools.project_tool import ProjectWriteTool
+
+    idea = store.create_idea(project.project_id, kind="strategy", universe="US", title="Theme", source="user")
+    rows = [dict(symbol=symbol, day=f"2025-01-{day:02d}", available_at=f"2025-01-{day:02d}T22:00:00Z",
+                 values={"close": 110 + day}) for day in range(1, 26) for symbol in
+            ("AAPL.US", "MSFT.US", "NVDA.US", "GOOGL.US")]
+    config = dict(schema="theme/v1", input=dict(source="licensed local fixture", rows=rows,
+                  tests=[dict(metric="close", op="gt", value=100)], cutoffs=["2025-01-31T23:00:00Z"]))
+    tool = ProjectWriteTool(store=store, roots=FileRoots.from_config(get_env_config().api))
+    result = json.loads(tool.execute(action="research", id=idea.idea_id, config=config,
+                                    run_dir=str(home / "runs" / "active")))
+    assert result["status"] == "ok" and result["summary_only"] is True
+    assert result["document"]["input"]["rows_count"] == 100
+    assert "rows" not in result["document"]["input"]
+    assert result["document"]["result"]["periods"] == 1
+    assert len(json.dumps(result)) < 6800
+    complete = json.loads(tool.execute(action="research", id=idea.idea_id, config=config))
+    assert complete["document"]["input"]["rows"] == rows
+
+
 def test_dated_halts_are_still_gaps_and_cannot_override_exchange_calendar():
     import pytest
     row = dict(day="2024-09-06", reason="halt", source="601211 issuer notice")

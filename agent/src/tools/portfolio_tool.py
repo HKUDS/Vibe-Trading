@@ -197,8 +197,8 @@ class PortfolioSummaryTool(FileBoundTool, BaseTool):
         super().__init__(roots=roots)
 
     name = "portfolio_summary"
-    description = "Read broker/import/Paper. Paper snapshot and company research evidence. Use review alone, discover via review={fields:list}."
-    catalog_summary = "Paper snapshot and company research evidence."
+    description = "Read broker/import/Paper. Paper snapshot and company research evidence, execution, imports, journal, history, simulation and transfers. Use review alone, discover via review={fields:list}."
+    catalog_summary = "Paper snapshot and company research evidence, execution, imports, journal, history, simulation and transfers."
     parameters = {
         "type": "object",
         "properties": {
@@ -320,6 +320,11 @@ class PortfolioSummaryTool(FileBoundTool, BaseTool):
                     attachment = None
                     if isinstance(review, dict) and "input_file" in review:
                         review, attachment = _uploaded_review(review, self.roots)
+                    simulation = review.get("simulation") if isinstance(review, dict) else None
+                    if isinstance(simulation, dict) and "market_result" in simulation:
+                        from src.portfolio.review_paper import from_market
+
+                        review = dict(review, simulation=from_market(simulation, run_dir, self.roots))
                     report = PortfolioService().review(review)
                     if attachment:
                         report["input_sha256"] = attachment

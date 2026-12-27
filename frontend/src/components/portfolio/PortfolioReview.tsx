@@ -37,7 +37,7 @@ const tabs = [
   "journal",
   "relative",
   "research",
-].filter(name => ["book","research"].includes(name));
+].filter(name => ["book","research","imports","execution","simulation","tape","history","journal","transfers"].includes(name));
 export function SelectIdea({
   change,
   strategyOnly = false,

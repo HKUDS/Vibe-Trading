@@ -6,6 +6,8 @@ import pytest
 from pathlib import Path
 from src.projects.store import now_iso
 from src.projects.thesis_case import write
+from src.portfolio.review import example
+from src.portfolio.service import PortfolioService
 
 
 def save(s, i, schema, **data):
@@ -110,6 +112,53 @@ def test_weekend_reaction(store, project):
              bars=bars, clock="published", as_of=now_iso(), revisions=[ref], model="market")
 
 
+def test_explanation_and_diff(store, project):
+    st = create(store, project, kind="strategy")
+    refs = [save(store, st, "trained-model", **fixture(name))["revision"] for name in ("model-a", "model-b")]
+    pair = fixture("pair")
+    pair["models"] = refs
+    a = save(store, st, "model-pair", **pair)
+    first, second = [dict(at=b["cutoff"], values=b["values"]) for b in pair["days"][:2]]
+    result = save(store, st, "prediction-change", left=refs[0], right=refs[1], first=first, second=second)["document"][
+        "result"
+    ]
+    assert result["delta"] == pytest.approx(result["input_change"] + result["version_change"])
+    for r in result["rows"]:
+        assert r["baseline"] + sum(p["contribution"] for p in r["contributions"]) == pytest.approx(r["value"])
+    pair["days"][1]["close"] += 3
+    b = save(store, st, "model-pair", **pair)
+
+    def pin(rec):
+        return dict(stage="model", revision=rec["revision"], model=refs[0])
+
+    r = save(
+        store, st, "stage-diff", left=pin(a), right=pin(b), start=pair["days"][0]["day"], end=pair["days"][-1]["day"]
+    )["document"]["result"]
+    assert r["first"]["stage"] == "inputs"
+    pair["days"][1]["close"] -= 3
+    c = save(store, st, "model-pair", fee_per_unit=0.001, **pair)
+    costs = save(
+        store, st, "stage-diff", left=pin(a), right=pin(c), start=pair["days"][0]["day"], end=pair["days"][-1]["day"]
+    )["document"]["result"]
+    assert costs["first"]["stage"] == "fee"
+    from src.projects.divergence import differences
+
+    old = {"day": dict(fee=0, cash=99, nav=100)}
+    new = {"day": dict(fee=1, cash=98, nav=99)}
+    assert differences(old, new, "day", "day", "v")["first"]["stage"] == "fee"
+
+
+def test_lineage(store, project):
+    st = create(store, project, kind="strategy")
+    a = save(store, st, "factor-search", **fixture("search"))
+    dest = create(store, store.create_project("Derivative"), kind="strategy")
+    parent = dict(project=project.project_id, idea=st.idea_id, revision=a["revision"], round=1)
+    b = save(store, dest, "factor-search", ancestor=parent, **fixture("search"))
+    assert b["document"]["result"]["attempts"][0]["reused"]
+    with pytest.raises(ValueError, match="independent"):
+        save(store, dest, "factor-search", resume=b["revision"], finalize=True)
+
+
 def candidate(d, weight=0.15):
     d["plan"].update(
         targets={
@@ -209,6 +258,74 @@ def test_alert_restart(store, project):
     save(store, h, name, action="pause", previous=enabled["revision"])
     tick()
     assert len([n for n in store.list_notes() if n.schema == name + "/v1"]) == 3
+
+
+def test_rolling(store, project):
+    st = create(store, project, kind="strategy")
+    m = fixture("model-a")
+    m["end"] = "2026-01-05T00:00Z"
+    m["predict"] = []
+    ref = save(store, st, "trained-model", **m)["revision"]
+
+    def stamp(n, h):
+        return f"2026-01-{n:02d}T{h:02d}:00Z"
+
+    rule = dict(
+        revision=ref,
+        window_size=2,
+        drift=2.0,
+        cooldown=1,
+        windows=[
+            dict(through=stamp(n, 1), start=stamp(n, 3), end=stamp(n + 2, 3), finished=stamp(n, 15 if n == 7 else 2))
+            for n in (5, 6, 7)
+        ],
+        samples=[
+            dict(at=stamp(n, 13), label_at=stamp(n, 21), values=[2, 4] if n < 6 else [1, 2], label=1.0)
+            for n in (4, 5, 6)
+        ],
+        points=[dict(at=stamp(n, 12), nav=100.0, values=[1, 1], current=0.0) for n in (5, 6, 7, 8)],
+    )
+    preview = save(store, st, "rolling-model", rule=rule)
+    result = preview["document"]["result"]
+    assert [r["status"] for r in result["runs"]] == ["trained", "failed", "late"]
+    assert result["rows"][2]["status"] == "expired"
+    assert result["rows"][1]["status"] == "failed" and not result["rows"][1]["version"]
+    expired = save(store, st, "rolling-model", rule=dict(rule, restore=ref))["document"]["result"]
+    assert expired["rows"][1]["status"] == "expired"
+    previous = save(store, st, "trained-model", **dict(m, end=stamp(7, 0)))["revision"]
+    replay = save(store, st, "rolling-model", rule=dict(rule, restore=previous, drift=100.0))["document"]["result"]
+    assert replay["rows"][1]["rechecked"] == previous and replay["rows"][1]["status"] == "paper"
+    enabled = save(store, st, "rolling-model", action="enable", previous=preview["revision"])
+    assert all(r["backfill"] and r["status"] == "expired" for r in enabled["document"]["result"]["rows"])
+
+
+def test_intrabar_detail():
+    from datetime import datetime
+
+    d = example()
+    sim = d["simulation"]
+    last = sim["bars"][-1]
+    last["low"] = 80
+    run = PortfolioService().review
+    assert run(d)["simulation"]["twap"]["reason"] == "ambiguous_bar"
+    end = datetime.fromisoformat(last["at"])
+    bars = [
+        dict(
+            at=(end - timedelta(minutes=(6 - i) * 30)).isoformat(),
+            high=112 if i in (0, 6) else 103,
+            low=80 if i == 1 else 95,
+            close=111 if i == 6 else 100,
+            volume=80 if i == 6 else 70,
+        )
+        for i in range(7)
+    ]
+    sim["detail"] = dict(parent="Sample", source="local", symbol="DEMO.US", end=last["at"], minutes=30, bars=bars)
+    assert run(d)["simulation"]["twap"]["trigger"] == "take"
+    bars[0].update(high=103, low=80)
+    bars[1].update(high=112, low=95)
+    assert run(d)["simulation"]["twap"]["trigger"] == "stop"
+    bars.pop()
+    assert run(d)["simulation"]["twap"]["reason"] == "ambiguous_bar"
 
 
 def test_workflow_refresh(store, project, monkeypatch):
