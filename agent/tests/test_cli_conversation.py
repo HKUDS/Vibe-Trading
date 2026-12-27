@@ -899,13 +899,13 @@ def test_web_downloads_current_edited_copy_and_preserves_original(cli, monkeypat
     assert client.get(url, headers=headers).status_code == 404
 
 
-def test_portfolio_agent_review_and_documented_cash_calendar(cli, monkeypatch):
-    """Exercise the runtime argument binder, real calendar and persisted tool status."""
+def test_portfolio_agent_review_of_disclosed_holdings(cli, monkeypatch):
+    """Exercise the runtime argument binder, read-only holdings and persisted tool status."""
     from src.tools.portfolio_tool import PortfolioSummaryTool
 
+    from src.portfolio.review import example
+
     build = importlib.import_module("src.tools").build_registry
-    skill = Path(__file__).parents[1] / "src/skills/risk-analysis/SKILL.md"
-    calendar = json.loads(skill.read_text().split("## Cash calendar and stress arithmetic", 1)[1].split("```json\n", 1)[1].split("```", 1)[0])
 
     def registry(**kwargs):
         tools = build(**kwargs)
@@ -916,19 +916,23 @@ def test_portfolio_agent_review_and_documented_cash_calendar(cli, monkeypatch):
         if len(llm.requests) == 1:
             return _response(calls=(_call("format", "portfolio_summary", review={"example": True}),))
         if len(llm.requests) == 2:
-            return _response(calls=(_call("calendar", "portfolio_summary", **calendar),))
-        return _response(content="Checked the calendar.")
+            return _response(calls=(_call("holdings", "portfolio_summary", review=example()),))
+        return _response(content="Checked fund disclosures.")
 
     monkeypatch.setattr("src.tools.build_registry", registry)
     cli.llm.policy = policy
     sid = cli.new_session()
-    cli.run("Preview a dividend cash calendar.", sid)
+    cli.run("Check direct and indirect holdings in the sample.", sid)
     results = [item for item in cli.thread(sid) if item.type == "tool_result"]
     assert [item.get("status") for item in results] == ["ok", "ok"]
     assert "input" in json.loads(results[0].get("content"))
-    income = json.loads(results[1].get("content"))["income"]
-    assert income["events"][0]["receivable"] == 40
-    assert income["rows"][-1]["shortfall"] == 20
+    result = json.loads(results[1].get("content"))
+    assert result["sample"] and result["mode"] == "read_only"
+    demo = next(row for row in result["book"]["lookthrough"] if row["id"] == "US:DEMO")
+    assert demo["usd"] == 700
+    assert {leg["source"]: leg["usd"] for leg in demo["contributions"]} == {
+        "direct": 500, "AAA sample": 160, "BBB sample": 40,
+    }
 
 
 def test_agent_shell_scopes_both_tools_to_host_run(cli, monkeypatch, tmp_path):
