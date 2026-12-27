@@ -103,6 +103,11 @@ def shell_environment(settings: SandboxSettings) -> dict[str, str] | None:
         return None
     keys = {"PATH", "LANG", "LC_ALL", "TZ", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT"}
     env = {key: value for key, value in os.environ.items() if key.upper() in keys}
+    # The sandbox grants the running Python environment. A desktop launch may
+    # otherwise pick an unrelated interpreter from the user's shell PATH.
+    if sys.executable and sys.platform in {"darwin", "linux"}:
+        bindir = str(Path(sys.executable).parent)
+        env["PATH"] = os.pathsep.join(filter(None, (bindir, env.get("PATH"))))
     root = str(settings.workspace)
     env.update(
         HOME=root,

@@ -189,6 +189,21 @@ def test_windows_description_keeps_the_cmd_exe_heredoc_rule() -> None:
     assert BashTool.description.startswith(bash_tool._shell_description(bash_tool.os.name))
 
 
+def test_research_shell_prefers_the_sandboxed_interpreter(tmp_path, monkeypatch):
+    import os
+    import sys
+    from src.tools.research_shell import shell_environment
+    from src.tools.sandbox import SandboxSettings
+
+    settings = SandboxSettings(runtime_root=tmp_path, workspace=tmp_path, research=True)
+    monkeypatch.setenv("PATH", str(tmp_path / "other-python"))
+    env = shell_environment(settings)
+    if sys.platform in {"darwin", "linux"}:
+        assert env["PATH"].split(os.pathsep)[0] == str(Path(sys.executable).parent)
+    assert env["PATH"].endswith(str(tmp_path / "other-python"))
+    assert shell_environment(SandboxSettings(runtime_root=tmp_path)) is None
+
+
 def test_run_scope_constrains_native_scripts_and_background(tmp_path, monkeypatch):
     """Use local fixtures only, including a sibling a script tries to read."""
     import sys
