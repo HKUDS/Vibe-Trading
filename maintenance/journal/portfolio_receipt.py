@@ -83,7 +83,7 @@ def _calculation(row, data):
     return formula
 
 
-def _row(row, data, index):
+def _row(row, data, index, *, prefix="", comparison=None):
     sources = data["sources"]
     pct = row["unit"] == "pct"
     cap = f"{row['limit']}%" if pct else _money(row["limit"])
@@ -101,16 +101,17 @@ def _row(row, data, index):
     subject = _subject(row)
     amount = "" if not pct or row["exposure_cents"] is None else f"<small>{_money(row['exposure_cents'])} USD</small>"
     anchor = check_id(row)
+    compare = f'<a href="{escape(comparison)}#{anchor}">调整前后</a>' if comparison else ""
     return f"""<div class="line {row["state"]}" id="{anchor}">
     <div><b>{subject}</b><small>{KINDS[row["kind"]]}</small></div>
     <div class="num">{actual}{amount}</div>
     <div>≤ {cap}<small>{margin}</small></div>
     <div><strong>{STATES[row["state"]]}</strong>{reason}</div>
-    <div class="refs"><a href="#{_rule_id(row["rule"])}" title="{row["rule"]}">{KINDS[row["kind"]]}规则</a> {_links(row["refs"])}</div>
-    <small class="formula"><a href="#{anchor}">/checks/{index}</a>　{_calculation(row, data)}</small></div>"""
+    <div class="refs"><a href="#{_rule_id(row["rule"])}" title="{row["rule"]}">{KINDS[row["kind"]]}规则</a> {_links(row["refs"])}{compare}</div>
+    <small class="formula"><a href="#{anchor}">{prefix}/checks/{index}</a>　{_calculation(row, data)}</small></div>"""
 
 
-def _source(key, item, checks, as_of):
+def _source(key, item, checks, as_of, *, prefix=""):
     value = item.get("value")
     text = "请补充截止时点可用的同源记录"
 
@@ -130,7 +131,16 @@ def _source(key, item, checks, as_of):
         f'<a href="#{check_id(r)}">{_subject(r)} · {KINDS[r["kind"]]}</a>' for r in checks if key in r["refs"]
     )
     return f"""<article id="{key}"><b>{LABELS[key]} · {REASONS[item["state"]]}</b>
-    <small>/sources/{key}</small><p>{text}</p><div class="refs">{related}</div></article>"""
+    <small>{prefix}/sources/{key}</small><p>{text}</p><div class="refs">{related}</div></article>"""
+
+
+def _rule_terms(policy):
+    rules = "".join(f'<div id="{_rule_id(k)}">{k}　{v}%</div>' for k, v in policy.items() if k.endswith("_pct"))
+    budgets = "".join(
+        f'<div id="{_rule_id("budget_cents/" + k)}">budget_cents/{k}　{_money(v)} USD</div>'
+        for k, v in policy["budget_cents"].items()
+    )
+    return budgets + rules
 
 
 def render(data, key, cases, *, projected=False, comparison=False):
@@ -152,11 +162,6 @@ def render(data, key, cases, *, projected=False, comparison=False):
     rows = "".join(_row(item, data, i) for i, item in enumerate(data["checks"]))
     evidence = "".join(_source(k, item, data["checks"], data["as_of"]) for k, item in data["sources"].items())
     policy = data["policy"]
-    rules = "".join(f'<div id="{_rule_id(k)}">{k}　{v}%</div>' for k, v in policy.items() if k.endswith("_pct"))
-    budgets = "".join(
-        f'<div id="{_rule_id("budget_cents/" + k)}">budget_cents/{k}　{_money(v)} USD</div>'
-        for k, v in policy["budget_cents"].items()
-    )
     status = "存在超限" if data["breaches"] else "证据不足" if data["unknown"] else "全部通过"
     if data["breaches"] and data["unknown"]:
         status = "超限且缺证"
@@ -179,7 +184,7 @@ def render(data, key, cases, *, projected=False, comparison=False):
     <h2>逐项检查</h2><section><div class="line head"><div>检查项</div><div>实际</div><div>上限与余量</div>
     <div>结论</div><div>规则与原始证据 ↘</div></div>{rows}</section>
     <h2>证据明细</h2><div class="grid">{evidence}
-    <article id="policy"><b>规则 · {policy["version"]}</b><div>{budgets}{rules}
+    <article id="policy"><b>规则 · {policy["version"]}</b><div>{_rule_terms(policy)}
     <div id="rule-max_age_seconds">最长有效期 {policy["max_age_seconds"]} 秒，含边界。只使用截止时已可见的记录。</div></div>
     <small>规则 SHA256　{data["policy_sha256"]}</small></article>
     <article><b>输入与复算</b><p><a href="{escape(key)}.input.json">原始快照</a>
