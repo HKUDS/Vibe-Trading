@@ -131,11 +131,16 @@ def _parse_pages(pages_str: str, total: int) -> list[int]:
             # Mirror alpha_bench_tool._parse_period: reject inverted ranges.
             if start_1 > end_1:
                 raise ValueError(f"inverted page range: {part!r}")
-            s = max(start_1 - 1, 0)
-            e = min(end_1, total)
-            out.extend(range(s, e))
+            if start_1 < 1 or end_1 > total:
+                raise ValueError(f"page range out of bounds: {part!r} (document has {total} pages)")
+            out.extend(range(start_1 - 1, end_1))
         elif part.isdigit():
-            out.append(int(part) - 1)
+            page_1 = int(part)
+            if page_1 < 1 or page_1 > total:
+                raise ValueError(f"page out of bounds: {part!r} (document has {total} pages)")
+            out.append(page_1 - 1)
+        else:
+            raise ValueError(f"invalid page selection: {part!r}")
     return sorted(set(out))
 
 
