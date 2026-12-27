@@ -1205,7 +1205,10 @@ class ProjectStore:
         source: str = "agent",
         review_links: list[ReviewLink] | None = None,
         prior_filing: str | None = None,
+        _panel_proof: object = None,
+        _schedule_proof: object = None,
         _watch_proof: object = None,
+        _sheet_proof: object = None,
         _strategy_proof: object = None,
     ) -> tuple[NoteRevision, bool]:
         """Create a note or append a revision; an identical save is idempotent.
@@ -1320,7 +1323,7 @@ class ProjectStore:
                 raise ValueError("evidence must contain JSON objects")
             from .research_schemas import SCHEMAS
             from .thesis_strategy import RECHECK, TEST, _PROOF
-            if latest and latest.schema in (*SCHEMAS,TEST,RECHECK,"research-watch/v1","watch-day/v1"):
+            if latest and latest.schema in (*SCHEMAS,TEST,RECHECK,"research-watch/v1","watch-day/v1","operating-sheet/v1"):
                 raise ValueError("immutable observation")
             submitted_content = content
             research_schemas = ("thesis-case/v1", "thesis-review/v1")
@@ -1382,10 +1385,52 @@ class ProjectStore:
                 if latest or not idea or idea.project_id != project_id:
                     raise ValueError("observation needs original idea")
                 request = json.loads(content)["input"]
-                content = canonical_json(validate(self, idea, schema, request))
-                if schema in ("desk-comparison/v1","factor-increment/v1","factor-bars/v1") and find_sensitive(submitted_content)=="card number":
+                from . import cadence
+
+                if schema == "chart-note/v1" and source != "user" and request.get("action", "suggest") != "suggest":
+                    raise ValueError("only the owner can save a view")
+                if schema == "factor-search/v1" and request.get("ancestor") and source != "user":
+                    raise ValueError("project owner must select ancestor")
+                from . import panel_trial
+
+                if schema in (panel_trial.TRIAL, panel_trial.PAPER, panel_trial.BATCH, 'basket-replay/v1'):
+                    if _panel_proof is not panel_trial._OWNER or json.loads(content)["result"][
+                        "definition"
+                    ] != idea_definition_sha256(idea):
+                        raise ValueError("use the current project strategy execution")
+                    # The proof binds host-computed ledger decimals and report hashes. Scan all submitted fields.
+                    submitted_content = canonical_json(dict(input=request))
+                elif schema in cadence.KINDS:
+                    if _schedule_proof is not cadence._OWNER:
+                        raise ValueError("use the project preview and confirmation flow")
+                    _check_note_secrets(submitted_content, evidence)
+                    result = cadence.evaluate(self, idea, schema, request)
+                    if request.get("action") == "tick":
+                        prior = self.get_revision(request["previous"])
+                        if result == json.loads(prior.content)["result"]:
+                            return prior, False
+                    content = canonical_json(dict(input=request, result=result))
+                else:
+                    content = canonical_json(validate(self, idea, schema, request))
+                if schema == "evidence-grid/v1" and request.get("edits"):
+                    # materials.grid has verified each key against the recomputed
+                    # cells. Scan all submitted values, including every edit.
+                    submitted_content = canonical_json(dict(request, edits=list(request["edits"].values())))
+                if schema in ("desk-comparison/v1", "factor-increment/v1", "factor-bars/v1", "panel-part/v1",
+                              "trained-model/v1", "factor-search/v1", "theme/v1", "event-reaction/v1") and (
+                    find_sensitive(submitted_content) == "card number"
+                ):
                     from .observations import scan_input
                     submitted_content = canonical_json(scan_input(schema, request))
+                _clip_check("the note", content, "note_chars")
+            elif schema == "operating-sheet/v1":
+                from .workbook import _SHEET_PROOF
+                if _sheet_proof is not _SHEET_PROOF or latest or not idea_id:
+                    raise ValueError("use the workbook preview flow")
+                if find_sensitive(submitted_content) == "card number":
+                    from .observations import scan_input
+
+                    submitted_content = canonical_json(scan_input(schema, json.loads(content)))
                 _clip_check("the note", content, "note_chars")
             elif schema in ("research-watch/v1","watch-day/v1"):
                 from .watch import _OWNER
@@ -1401,6 +1446,20 @@ class ProjectStore:
             elif schema is not None:
                 raise ValueError(f"unknown note schema: {schema!r}")
             _check_note_secrets(f"{subject}\n{universe}\n{submitted_content}", evidence)
+            if schema in ("quarter-material/v1", "ownership/v1"):
+                current = json.loads(content)
+                for rec in self.list_notes(project_id):
+                    if rec.schema != schema or rec.idea_id != idea_id:
+                        continue
+                    old = json.loads(rec.content)
+                    if old == current:
+                        return rec, False
+                    if schema == "quarter-material/v1":
+                        keys = ("instrument", "period_end", "due", "required", "cik")
+                        if (request.get("previous") == rec.revision_id and not current["result"]["added"]
+                                and all(old["input"].get(k) == request.get(k) for k in keys)
+                                and old["input"].get("issue") == request.get("issue")):
+                            return rec, False
             provenance = {
                 "subject": subject,
                 "universe": universe,

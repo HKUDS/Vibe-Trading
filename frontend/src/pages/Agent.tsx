@@ -1,3 +1,4 @@
+import { selectionReturn } from "@/lib/presentation/selectionReturn";
 import { ResearchWorkspace } from "@/components/chat/ResearchWorkspace";
 import { downloadBlob } from "@/lib/download";
 import { useTranslation } from 'react-i18next';
@@ -299,6 +300,18 @@ export function Agent() {
   const reasoningTail = useAgentStore(s => s.reasoningTail);
   const deskRuns = useAgentStore(s => s.deskRuns);
   const sessionLoading = useAgentStore(s => s.sessionLoading);
+  const evidenceReturn = useMemo(() => {
+    if (sessionLoading) return;
+    if (!sessionId && typeof draftLocation.state?.evidenceReturn === "string") {
+      return draftLocation.state.evidenceReturn;
+    }
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const msg = messages[i];
+      if (msg.type !== "user") continue;
+      const link = selectionReturn(msg.meta?.requestText || msg.content);
+      if (link) return link;
+    }
+  }, [draftLocation.state, sessionLoading, messages, sessionId]);
   const queuedInputs = useAgentStore(s => s.thread.queued);
   const previousStatusRef = useRef(status);
 
@@ -1297,7 +1310,7 @@ export function Agent() {
     sid = session.session_id;
     pendingGoalSessionRef.current = sid;
     adoptNewSession(sid);
-    setSearchParams({ session: sid }, { replace: true });
+    setSearchParams({ session: sid }, { replace: true, state:{evidenceReturn:draftLocation.state?.evidenceReturn} });
     setupSSE(sid);
     return sid;
   }, [adoptNewSession, createChat, setSearchParams, setupSSE]);
@@ -1440,7 +1453,7 @@ export function Agent() {
         useSessionsStore.getState().upsert(session);
         sid = session.session_id;
         adoptNewSession(sid);
-        setSearchParams({ session: sid }, { replace: true });
+        setSearchParams({ session: sid }, { replace: true, state:{evidenceReturn:draftLocation.state?.evidenceReturn} });
       }
       await sendTurn(sid, finalPrompt);
     } catch (error) {
@@ -1984,6 +1997,7 @@ export function Agent() {
             // Project lines are research context, not live-trading activity.
             hasLiveItems={liveItems.some((item) => item.kind !== "project_attached")}
           >
+            {evidenceReturn && /^\/(?:projects|runs|run|portfolio)(?:[/?]|$)/.test(evidenceReturn) && <Link className="text-xs underline" to={evidenceReturn}>↩ {t("casebook.askSelection")}</Link>}
             {projectDraft && !sessionId && <Link to={"/projects/" + encodeURIComponent(projectDraft.id)}
               className="mb-2 inline-block text-sm text-primary underline underline-offset-2">
               {t("projects.attach.label")} · {projectDraft.name}

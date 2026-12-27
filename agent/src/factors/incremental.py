@@ -1,6 +1,6 @@
 """Paired point-in-time factor comparison over local close-to-next-session panels."""
 
-from datetime import date
+from datetime import date, datetime
 import math
 import re
 
@@ -9,12 +9,50 @@ import pandas as pd
 from .universe_history import Roster
 from .registry import get_default_registry, RegistryError, SkipAlpha
 from src.quantlib.combination import combine_factors
-from pydantic import Field
+from pydantic import Field, model_validator
 
 
 class _IndexRoster(Roster):
     # An index of 500 companies can have multiple listed share classes.
     members: list[str] = Field(max_length=600)
+    known_at: str | None = None
+    unknown: list[str] = Field(default_factory=list, max_length=600)
+
+    @model_validator(mode="after")
+    def _clock(self):
+        if self.known_at is not None and datetime.fromisoformat(self.known_at).tzinfo is None:
+            raise ValueError("Membership known_at must include a timezone")
+        if len(set(self.unknown)) != len(self.unknown) or set(self.unknown).intersection(self.members):
+            raise ValueError("Resolve duplicate or conflicting unknown member states")
+        return self
+
+
+def roster_at_signal(rosters, day, signal_day, symbols):
+    """Select one effective roster without advancing the signal's data clock."""
+    if not rosters:
+        return list(symbols), [], None
+    effective = [row for row in rosters if row.day <= day]
+    cutoffs = []
+    if any(row.known_at is not None for row in effective):
+        from src.paper.calendar import session
+        from src.paper.prices import normalize
+
+        cutoffs = [session(market, signal_day) for market in {normalize(code)[1] for code in symbols}]
+
+    def visible(row):
+        return row.known_on <= signal_day.isoformat() and (
+            row.known_at is None or all(
+                cutoff and cutoff.scheduled and datetime.fromisoformat(row.known_at) <= cutoff.closes
+                for cutoff in cutoffs
+            )
+        )
+
+    eligible = [row for row in effective if visible(row)]
+    # Missing/expired membership cannot resurrect an earlier constituent set.
+    # A newly generated close-based screen leaves the prior visible version.
+    unknown = effective[-1].unknown if effective and effective[-1].unknown else []
+    selected = eligible[-1] if eligible and not unknown else None
+    return selected.members if selected else [], unknown, selected
 
 
 def _paper(spec, candidate, registry):
@@ -121,10 +159,7 @@ def compare_increment(data):
         day = today.date().isoformat()
         if day < data["test_start"] or day > data.get("test_end", day):
             continue
-        eligible = [r for r in rosters if r.day <= day]
-        if eligible and eligible[-1].known_on > prior.date().isoformat():
-            eligible = []
-        members = (eligible[-1].members if eligible else []) if rosters else list(panel["close"].columns)
+        members, unknown, selected = roster_at_signal(rosters, day, prior.date(), panel["close"].columns)
 
         def valid(code):
             return code in panel["close"] and all(
@@ -156,10 +191,14 @@ def compare_increment(data):
                 members=members,
                 missing=missing,
                 unavailable=unavailable,
+                unknown_membership=unknown,
+                roster_day=selected.day if selected else None,
+                known_on=selected.known_on if selected else None,
+                known_at=selected.known_at if selected else None,
                 coverage=(len(members) - len(missing)) / len(members) if members else None,
             )
         )
-        if missing or unavailable or len(members) < 2:
+        if missing or unavailable or unknown or len(members) < 2:
             result["status"] = "insufficient"
             continue
         duplicates.intersection_update(k for k in base if scores[k].loc[prior].equals(scores[candidate].loc[prior]))

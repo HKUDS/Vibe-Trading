@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-from src.tools.path_utils import FileRoots
-
+import hashlib
 import json
 import logging
 import re
 import shutil
 from pathlib import Path
 
-from src.tools.path_utils import safe_run_dir
+from src.tools.path_utils import FileRoots, safe_run_dir
 
 # Track archive ownership so replacement removes only the prior archive’s files.
 ARCHIVE_MANIFEST = ".archived_backtest.json"
@@ -108,11 +107,25 @@ _TARGET_ACTION_RE = re.compile(
 )
 
 
+_INPUT_LABEL = re.compile(
+    r"(?:附件|输入文件|参考文件|原始回执|\b(?:attachment|attached file|input file|source file))"
+    r"[\s:：=\x22\x27`]*$", re.IGNORECASE,
+)
+
+
 def _named_target_paths(text: str) -> list[Path]:
     """Return unique .md paths, including Windows absolute paths with spaces."""
     seen: set[str] = set()
     paths: list[Path] = []
     for match in _TARGET_PATH_RE.finditer(text or ""):
+        # An attachment reference cannot become a mandatory overwrite merely
+        # because another sentence asks for a report (or says "do not write code").
+        prefix = text[max(0, match.start() - 80):match.start()]
+        label = _INPUT_LABEL.search(prefix)
+        if label and not re.search(
+            r"(?:update|edit|overwrite|append to|修改|覆盖|更新|追加到)\s*$", prefix[:label.start()], re.IGNORECASE
+        ):
+            continue
         raw = match.group(0).strip().strip("\x22\x27")
         try:
             p = Path(raw)
@@ -129,13 +142,9 @@ def _named_target_paths(text: str) -> list[Path]:
 
 
 
-def _previously_archived(target: Path) -> set[str]:
-    """Read the previous archive manifest, limiting deletion candidates to the resolved target."""
-    try:
-        payload = json.loads((target / ARCHIVE_MANIFEST).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return set()
-    files = payload.get("files") if isinstance(payload, dict) else None
+def _previously_archived(target: Path, payload: dict) -> set[str]:
+    """Limit the previous manifest's deletion candidates to the resolved target."""
+    files = payload.get("files")
     if not isinstance(files, list):
         return set()
     root = target.resolve()
@@ -174,7 +183,27 @@ def _archive_backtest_result(
         return False
 
     target.mkdir(parents=True, exist_ok=True)
-    previously_archived = _previously_archived(target)
+    # A run that produced its own backtest is already a report, not a mirror.
+    # Keep the detached run independently discoverable by its own ID/variant.
+    metrics = target / "artifacts" / "metrics.csv"
+    card = target / "run_card.json"
+    manifest = target / ARCHIVE_MANIFEST
+    if any(path.is_symlink() for path in (manifest, metrics, card, metrics.parent)):
+        return False
+    try:
+        previous = json.loads(manifest.read_text(encoding="utf-8")) if manifest.exists() else {}
+    except (OSError, ValueError):
+        return False
+    if not isinstance(previous, dict):
+        return False
+    previously_archived = _previously_archived(target, previous)
+    if metrics.exists() or card.exists():
+        if "artifacts/metrics.csv" not in previously_archived:
+            return False
+        # A native rerun can replace an earlier mirror without clearing its marker.
+        for path, field in ((metrics, "metrics_sha256"), (card, "card_sha256")):
+            if field in previous and previous[field] != _archive_digest(path):
+                return False
     archived: list[str] = []
     for directory in ("artifacts", "code", "logs"):
         source_dir = source / directory
@@ -187,15 +216,6 @@ def _archive_backtest_result(
             ]
     for stale in previously_archived - set(archived):
         (target / stale).unlink(missing_ok=True)
-    (target / ARCHIVE_MANIFEST).write_text(
-        json.dumps({
-            "source_run": source.name,
-            "source_run_dir": str(source.resolve()),
-            "source_call_id": source_call_id,
-            "files": sorted(archived),
-        }, indent=2),
-        encoding="utf-8",
-    )
     for filename in (
         "config.json",
         "design_spec.json",
@@ -209,4 +229,22 @@ def _archive_backtest_result(
         source_file = source / filename
         if source_file.is_file():
             shutil.copy2(source_file, target / filename)
-    return (target / "artifacts" / "metrics.csv").is_file()
+    manifest.write_text(
+        json.dumps({
+            "source_run": source.name,
+            "source_run_dir": str(source.resolve()),
+            "source_call_id": source_call_id,
+            "files": sorted(archived),
+            "metrics_sha256": _archive_digest(metrics),
+            "card_sha256": _archive_digest(card),
+        }, indent=2),
+        encoding="utf-8",
+    )
+    return metrics.is_file()
+
+
+def _archive_digest(path: Path) -> str | None:
+    if not path.is_file() or path.is_symlink():
+        return None
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()

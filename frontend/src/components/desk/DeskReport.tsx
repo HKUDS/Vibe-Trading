@@ -189,6 +189,10 @@ export function DeskReport({ runId, version, markdown, partial, debates, debateE
       ?? records.find(item => leadEvidence?.includes(item.evidence_id));
 
   const prices = marketPrices(selectedRecord);
+  // Show only the captured text. Never open a path supplied by a tool result.
+  const web = selectedRecord?.source === "read_url" && selectedRecord.value && typeof selectedRecord.value === "object"
+    ? selectedRecord.value as Record<string, unknown> : undefined;
+  const excerpt = web?.status === "ok" && typeof web.content === "string" ? web.content : "";
 
   useEffect(() => {
     if (!selection) return;
@@ -299,7 +303,12 @@ export function DeskReport({ runId, version, markdown, partial, debates, debateE
             <div className="prose prose-sm max-h-96 overflow-auto dark:prose-invert">
               <DeskMarkdown>{selectedRecord.value}</DeskMarkdown>
             </div>}
-          <details key={selectedRecord.evidence_id} open={!prices && selectedRecord.source !== "delegate_reply"}>
+          {excerpt && <article key={selectedRecord.evidence_id} className="space-y-2 [overflow-wrap:anywhere]">
+            <h3 className="font-medium">{String(web?.title || selectedRecord.subject)}</h3>
+            {typeof web?.url === "string" && <p className="text-xs text-muted-foreground">{web.url}</p>}
+            <div tabIndex={0} className="max-h-80 overflow-auto whitespace-pre-wrap rounded border p-2 text-sm">{excerpt}</div>
+          </article>}
+          <details key={selectedRecord.evidence_id} open={!prices && !excerpt && selectedRecord.source !== "delegate_reply"}>
           <summary className="cursor-pointer text-sm">{t("projects.col_detail")}</summary>
           <p className="break-words text-sm font-medium"><bdi>{selectedRecord.subject} · {selectedRecord.field ?? selectedRecord.evidence_id}</bdi></p>
           <dl className="space-y-2 text-sm">

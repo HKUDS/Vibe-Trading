@@ -1,0 +1,31 @@
+{
+  "snapshot_id": "sample",
+  "disclosures": [
+    {
+      "fund": "US:AAA",
+      "kind": "equity_etf",
+      "as_of": "2026-09-30",
+      "available_at": "2026-11-12T16:00:00Z",
+      "source": "AAA sample",
+      "holdings": [
+        {
+          "symbol": "DEMO.US",
+          "pct_of_net_assets": 8
+        }
+      ]
+    },
+    {
+      "fund": "US:BBB",
+      "kind": "equity_etf",
+      "as_of": "2026-06-30",
+      "available_at": "2026-11-12T16:00:00Z",
+      "source": "BBB sample",
+      "holdings": [
+        {
+          "symbol": "DEMO.US",
+          "pct_of_net_assets": 4
+        }
+      ]
+    }
+  ]
+}

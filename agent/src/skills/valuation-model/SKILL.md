@@ -2,9 +2,22 @@
 name: valuation-model
 description: "Valuation: DCF, DDM, SOTP, PE bands, PB-ROE, EV/EBITDA, sensitivity and value-trap checks. Use to value a listed company."
 category: analysis
+tools: [project, project_write, quantlib_call, get_financial_statements, get_sec_filings]
 ---
 
 # Valuation Methodology
+
+For an investment hypothesis that must reopen in a project, start with project(action=research,query="thesis-case/v1"). Use the selected hypothesis and project_write(action=research,id=idea_id,config={schema:"thesis-case/v1",input:...}). For a US 10-K with constant scenarios use annual_revision, the saved financial-facts revision. It binds the cited metrics, fills verified opening values and diluted shares in millions, and runs the existing linked statements and DCF. Specify only explicit opening assumptions. Read back valuation.gaps, per_share and delta on the saved revision. Separate quantlib calls and ordinary notes do not save a working project valuation.
+
+When the user wants a valuation that can reopen in the research page, use Projects. Read the selected idea and revision first. Call `project(action="research",query="thesis-case/v1")` for current fields, and `query="financial-facts/v1"` for source facts. File through `project_write(action="research",id=IDEA,config={"schema":"thesis-case/v1","input":INPUT})`. This calls the existing valuation implementation and saves its computed result. Confirm the returned schema, revision and gaps before reporting completion.
+
+Save verified filing facts before calculating a valuation. Create or select the hypothesis, file financial-facts/v1 with outer config.as_of and the source envelope, then read the returned exact revision. Use that revision in the case. When the disclosed facts or user assumptions cannot supply the model opening and forecast inputs, keep the source facts saved, identify each missing input and use an unsized direction case if appropriate. A supplied WACC alone does not identify all capital-structure assumptions required by the original three-statement model. Do not substitute a free-text note or a manually calculated DCF for a requested structured model. Keep the original financial fact, scale and currency separate from user forecasts. If a necessary opening value is unavailable, save the verified source facts and explain the missing model input.
+
+For a new disclosure file thesis-review/v1 against the original case, then inspect the valuation bridge with the same share and currency basis. Revenue growth, gross margin and capital expenditure divided by revenue are existing drivers. An inverse calculation must designate one unknown driver, a price and a search range, then inspect roots and the forward check. Missing inputs, no root and several roots require different explanations.
+
+For one-at-a-time sensitivity after an assessment use research-inquiry/v1 action scenario, assessment, kind (fact, assumption or scope), field, value and rationale. A fact changes one opening value. An assumption changes the first forecast year of the selected driver. Scope changes rerun the evidence comparison. Read the returned per-share bridge and retain unknown scope or valuation results. The original filing and case remain separate from the local scenario.
+
+Compare the same share basis and currency. Label the baseline A and updated B. Use `valuation.artifact.diff_artifacts` on the saved pair in Projects and verify the per-share bridge. Signed change is B − A. Percentage change is (B − A) / A for positive A. A move from 133.34 to 116.88 is a fall of 16.46 or 12.34%. The reverse move is a rise of 14.08%. For a zero or negative base give the absolute change and explain the sign. Do not infer a yield from a price decline.
 
 ## Overview
 
@@ -17,7 +30,7 @@ Systematic corporate valuation framework covering absolute valuation (`DCF / DDM
 **Core formulas**:
 
 ```
-Enterprise value = Σ FCF_t / (1+WACC)^t + TV / (1+WACC)^n
+Enterprise value = Σ FCFF_t / (1+WACC)^t + TV / (1+WACC)^n
 Equity value = enterprise value - net debt
 Per-share value = equity value / total shares outstanding
 ```
@@ -29,9 +42,10 @@ Per-share value = equity value / total shares outstanding
 ```
 FCFF = EBIT × (1-tax rate) + depreciation & amortization - capex - increase in working capital
 
-Simplified version:
-FCFF ≈ operating cash flow - capex
+FCFE = net income + noncash charges - capex - increase in working capital + net borrowing
 ```
+
+OCF less capex is a reported cash-flow proxy. Reconcile interest classification, tax and net borrowing before calling it FCFF or FCFE. For enterprise value use the existing FCFF bridge and WACC. Discount FCFE at the cost of equity without subtracting net debt again.
 
 | Year | Revenue (100m RMB) | EBIT (100m RMB) | FCFF (100m RMB) | Growth |
 |------|---------|---------|---------|------|
@@ -258,3 +272,5 @@ Target price ¥30.8, current price ¥25.0, upside 23%
 4. **Valuation is not a target price**: markets can remain irrational for a long time, and valuation is an anchor, not a trading signal
 5. **Special handling for cyclicals**: use normalized earnings (mid-cycle earnings), not current earnings
 6. **Not suitable for cryptocurrencies**: traditional valuation frameworks do not apply to BTC / ETH; use on-chain metrics instead (see `onchain-analysis`)
+
+For a reverse DCF on a saved original valuation, use the same hypothesis and thesis-case/v1 with just inverse_of (its exact revision), driver (revenue_growth, capex_pct_revenue or gross_margin) and inverse:{price,low,high,currency,scale,diluted_shares}. Copy units and share count from that revision. Report all bracketed roots, repriced values, residuals and gaps from valuation.inverse. No root within a tested interval says nothing about untested values.

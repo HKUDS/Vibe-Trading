@@ -2,9 +2,13 @@
 // Larger delays overflow the signed 32-bit timer range and can fire immediately.
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
 const configuredTimeout = Number(import.meta.env.VITE_API_TIMEOUT_MS);
-export const REQUEST_TIMEOUT_MS = Number.isFinite(configuredTimeout)
+const validTimeout = Number.isFinite(configuredTimeout)
   && configuredTimeout > 0 && configuredTimeout <= MAX_TIMER_DELAY_MS
-  ? configuredTimeout : 120_000;
+  ? configuredTimeout : undefined;
+export const REQUEST_TIMEOUT_MS = validTimeout ?? 120_000;
+// Historical Paper settlement runs the original strategy separately for each session.
+// Keep a finite wait and honor the operator's explicit timeout. Never retry a POST.
+export const REPLAY_TIMEOUT_MS = validTimeout ?? 30 * 60_000;
 
 export class RequestTimeoutError extends Error {}
 

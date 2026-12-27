@@ -28,6 +28,26 @@ def preview(store, idea, config):
     if not isinstance(rule, str) or not rule.strip():
         raise ValueError("provide a research rule")
     members = sorted(set(idea.instruments))
+    theme = config.get("theme")
+    paper = config.get("paper")
+    details = {}
+    if paper:
+        from .thesis_case import _ref
+
+        record = store.get_revision(paper)
+        if account or theme or not record or record.schema not in ("panel-paper/v1", "basket-replay/v1"):
+            raise ValueError("choose one archived project simulation")
+        saved = json.loads(_ref(store, idea, paper, record.schema).content)["result"]
+        if "members" not in saved or not saved["rows"] or saved["rows"][-1]["day"] != saved["through"]:
+            raise ValueError("replay through a complete session before preview")
+        members = saved["members"]
+        details = dict(paper=paper, scope=saved["scope"], through=saved["through"])
+    if theme:
+        from .thesis_case import _ref
+
+        if account:
+            raise ValueError("choose theme or account")
+        members = json.loads(_ref(store, idea, theme, "theme/v1").content)["result"]["members"]
     if account:
         path = get_runtime_root() / "paper" / "paper.db"
         try:
@@ -47,12 +67,18 @@ def preview(store, idea, config):
         (
             r
             for r in store.list_notes(idea.project_id)
-            if r.idea_id == idea.idea_id and r.schema == WATCH and json.loads(r.content)["account"] == account
+            if r.idea_id == idea.idea_id
+            and r.schema == WATCH
+            and (json.loads(r.content)["account"] or None) == (account or None)
+            and bool(json.loads(r.content).get("theme")) == bool(theme)
+            and json.loads(r.content).get("paper") == paper
         ),
         None,
     )
     old = set(json.loads(prior.content)["members"] if prior else [])
     return dict(
+        **details,
+        **({"theme": theme} if theme else {}),
         account=account,
         rule=rule,
         members=members,
@@ -86,7 +112,11 @@ def confirm(store, idea, config, source):
         content=json.dumps(config, sort_keys=True),
         data_as_of=datetime.now(timezone.utc).isoformat(),
     )
-    return dict(revision=revision.revision_id, created=created, prompt="watch:" + revision.revision_id)
+    return dict(
+        revision=revision.revision_id,
+        created=created,
+        prompt=None if config.get("paper") else "watch:" + revision.revision_id,
+    )
 
 
 def watch_prompt(job):
@@ -114,6 +144,8 @@ def watch_prompt(job):
     ):
         raise ValueError("watch requires original confirmed project")
     config = json.loads(rev.content)
+    if config.get("paper"):
+        raise ValueError("archived Paper lists are read-only")
     idea = store.get_idea(rev.idea_id)
     current = preview(store, idea, config)
     if current["previous"] != pin[1]:

@@ -2,6 +2,8 @@
 
 import json
 import math
+from hashlib import sha256
+from io import BytesIO
 import pandas as pd
 import numpy as np
 
@@ -26,11 +28,11 @@ def compare_targets(full, other):
         raise ValueError("missing target")
     delta = (baseline - other).abs()
 
-    def first(mask):
+    def observation(mask, last=False):
         spots = np.argwhere(mask.values)
         if not len(spots):
             return None
-        i, j = spots[0]
+        i, j = spots[-1] if last else spots[0]
         return dict(
             day=str(other.index[i]),
             symbol=str(other.columns[j]),
@@ -38,13 +40,18 @@ def compare_targets(full, other):
             changed=float(other.iloc[i, j]),
         )
 
+    distinct = delta > 1e-10
+    flips = distinct & (np.sign(baseline) != np.sign(other))
     return dict(
         start=str(other.index[0]),
         end=str(other.index[-1]),
         samples=len(other),
         max_delta=float(delta.max().max()),
-        first_change=first(delta > 1e-10),
-        first_flip=first((delta > 1e-10) & (np.sign(baseline) != np.sign(other))),
+        different_samples=int(distinct.any(axis=1).sum()),
+        tolerance=1e-10,
+        first_change=observation(distinct),
+        last_change=observation(distinct, last=True),
+        first_flip=observation(flips),
     )
 
 
@@ -90,6 +97,10 @@ def audit(root, config, manifest, calendar, input_hash, pins, progress):
                 if "artifacts/" + k in paths
             }
         )
+    return _comparisons(frames)
+
+
+def _comparisons(frames):
     if not all("target_positions.csv" in f for f in frames):
         raise ValueError("history audit requires manifested target positions")
     comparisons = {}
@@ -116,6 +127,44 @@ def audit(root, config, manifest, calendar, input_hash, pins, progress):
                     result["after_five_bars"] = compare_targets(base, values.iloc[5:])
             comparisons[key][name] = result
     return comparisons
+
+
+def history_observations(root, report):
+    """Read bounded comparisons from the three authenticated historical tapes.
+
+    Args:
+        root: The completed study directory.
+        report: Original report already verified by the Lab review service.
+
+    Returns:
+        Current comparison fields without changing the report or replaying it.
+
+    Raises:
+        ValueError: A required tape is missing, changed or too large.
+    """
+    from .provenance import _file, evidence_json
+
+    frames = []
+    for name in ("history-0", "history-1", "history-2"):
+        pins = report["trial_evidence"][name]
+        trial_root = root / "trials" / name
+        raw = _file(root, "trials/" + name + "/run_card.json").read_bytes()
+        if sha256(raw).hexdigest() != pins["card_sha256"]:
+            raise ValueError("history card changed")
+        entries = {entry["path"]: entry for entry in evidence_json(raw)["artifacts"]}
+        frame = {}
+        for file in ("target_positions.csv", "scores.csv", "raw_signals.csv"):
+            entry = entries.get("artifacts/" + file)
+            if entry is None:
+                continue
+            path = _file(trial_root, "artifacts/" + file)
+            with path.open("rb") as stream:
+                data = stream.read(10_000_001)
+            if len(data) > 10_000_000 or sha256(data).hexdigest() != entry["sha256"]:
+                raise ValueError("history tape changed or too large")
+            frame[file] = pd.read_csv(BytesIO(data), index_col=0)
+        frames.append(frame)
+    return _comparisons(frames)
 
 
 def capacity(folder, pin):

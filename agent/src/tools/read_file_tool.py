@@ -45,9 +45,9 @@ _READABLE = (
 )
 
 
-def _line_window(original: str, offset: int, limit: int | None, char_offset: int) -> dict:
+def _line_window(original: str, offset: int, limit: int | None, char_offset: int, *, page_size: int = _OUTPUT_LIMIT) -> dict:
     """Build a bounded window of complete lines or a fragment of an oversized line."""
-    if not (offset or char_offset or limit) and len(original) <= _OUTPUT_LIMIT:
+    if not (offset or char_offset or limit) and len(original) <= page_size:
         return {"content": original}
 
     lines = original.splitlines(keepends=True)
@@ -61,7 +61,7 @@ def _line_window(original: str, offset: int, limit: int | None, char_offset: int
             "error": "offset and char_offset must identify a character inside the selected text.",
         }
     end = min(total_lines, offset + limit) if limit and limit > 0 else total_lines
-    remaining = _OUTPUT_LIMIT
+    remaining = page_size
     complete_lines = []
     for index in range(offset, end):
         line = lines[index]
@@ -78,7 +78,7 @@ def _line_window(original: str, offset: int, limit: int | None, char_offset: int
     text = "".join(complete_lines)
     if capped and not complete_lines:
         # The next page must resume this line before advancing to a new one.
-        text = lines[offset][char_offset:char_offset + _OUTPUT_LIMIT]
+        text = lines[offset][char_offset:char_offset + page_size]
     page = {"content": text + "\n... (truncated)" if capped else text}
     if offset or char_offset or following < total_lines:
         page.update(
@@ -332,6 +332,11 @@ class ReadFileTool(FileBoundTool, BaseTool):
             else:
                 error_code = "outside_readable_roots"
                 reason = f"{file_path} is outside what read_file may open."
+            if (file_path.startswith("uploads/") and file_path.count("/") == 1
+                    and file_path.lower().endswith(".json")):
+                reason += (" For an uploaded portfolio attribution or TWAP review JSON, "
+                           "use portfolio_summary(review={input_file: the original uploads/ path}) directly. "
+                           "It checks the attachment and resolves the project ledger. No manual copying.")
             return json.dumps(
                 {
                     "status": "error",
@@ -381,7 +386,9 @@ class ReadFileTool(FileBoundTool, BaseTool):
                 except json.JSONDecodeError:
                     return json.dumps({
                         "status": "error", "error_code": "invalid_json",
-                        "error": "A JSON pointer needs a JSON file. Omit pointer to read this file as text.",
+                        "error": ("A JSON pointer needs a JSON file. Omit pointer to read this file as text. "
+                                  "For paged tool results use the original _result_file.path to result.json "
+                                  "with pointer. The parts/*.txt files are text fragments."),
                     }, ensure_ascii=False)
                 try:
                     value, sampled = resolve_json_pointer(document, pointer)
@@ -396,6 +403,13 @@ class ReadFileTool(FileBoundTool, BaseTool):
             page = _line_window(original, offset, limit, char_offset)
             if page.get("status") == "error":
                 return json.dumps(page, ensure_ascii=False)
+            if pointer is not None and isinstance(value, str):
+                # Paging a nested export must make progress even after JSON escaping.
+                # Retain pointer semantics: fragments join into the selected JSON string.
+                size = min(len(original), TOOL_RESULT_LIMIT)
+                while len(json.dumps({**body, **page}, ensure_ascii=False)) > TOOL_RESULT_LIMIT - 256 and size > 1:
+                    size //= 2
+                    page = _line_window(original, offset, limit, char_offset, page_size=size)
             body.update(page)
             encoded = json.dumps(body, ensure_ascii=False)
             if len(encoded) <= TOOL_RESULT_LIMIT:

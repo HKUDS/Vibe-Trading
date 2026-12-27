@@ -386,6 +386,7 @@ class Worker:
         self.mode = mode
         self.owner = f"{os.getpid()}-{uuid4().hex}"
         self.active = {}
+        self.next_review = 0.0
         self.delay = HEARTBEAT
         self.kernel = SchedulerKernel(
             on_tick=self._tick, sleep_hint_fn=lambda _: int(self.delay * 1000), task_name="automation"
@@ -412,6 +413,14 @@ class Worker:
 
     async def _tick(self, _):
         self.delay = HEARTBEAT
+        if self.next_review <= _now() and enabled():
+            self.next_review = _now() + 60
+            from src.projects.cadence import tick
+
+            try:
+                await asyncio.to_thread(tick)
+            except Exception:
+                log.exception("Unable to check confirmed research schedules")
         for kind, due in (await asyncio.to_thread(self._plan)).items():
             if due is None or kind in self.active or (kind == "paper" and not _paper_allowed()):
                 continue

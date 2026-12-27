@@ -207,6 +207,7 @@ def track(
     portfolio=None,
     broker_pin=None,
     anchor_version=None,
+    automatic=None,
 ):
     """Copy the last reconciled balance once and start an independent simulation.
 
@@ -219,6 +220,7 @@ def track(
         now: Server time.
         metadata: Market metadata resolver.
         anchor_version: Latest snapshot observed by the caller.
+        automatic: Opt into automatic settlement for a new account. Omitted on legacy retries.
         broker_pin: Private broker overlap key from the authorized snapshot.
         portfolio: Optional persisted snapshot and selected source for reconciliation.
         deadline: Optional market budget.
@@ -243,6 +245,10 @@ def track(
     ).fetchone()
     if previous:
         identity = _creation_identity(previous["request_hash"])
+        if automatic is not None and identity:
+            requested = evidence_json(previous["request_hash"])[-1] != "manual"
+            if automatic != requested:
+                raise ValueError("request_id_conflict")
         if (not identity or previous["label"] != label or previous["source_id"] != source_id
                 or identity[:2] != [source_id, version]):
             raise ValueError("request_id_conflict")
@@ -316,7 +322,8 @@ def track(
     binding = Binding(strategy, row["run_id"], instruments, "builtin", first.day, {})
     opening = _Mirror(row, binding, marks, inherited, current, reconciliation,
                       portfolio[0]["created_at"] if portfolio else None, account_pin, broker_pin)
-    return ledger.create(label, ccy, marks["cash"], now, request_id=request_id, opening=opening)
+    return ledger.create(label, ccy, marks["cash"], now, request_id=request_id,
+                         opening=opening, automatic=automatic is True)
 
 
 def sync(ledger, aid, now):
@@ -966,6 +973,7 @@ def compare(ledger, aid, *, sources=None, marks=None, gap_history=None, split_ma
             break
         if (cutoff and day >= cutoff) or flow != applied_flow or (real.get("transfers") and day not in flows):
             reason = "cashflow_break"
+            evidence_break = {"date": day, "check": "transfer"}
             break
         if broken and day >= broken:
             reason = "ledger_evidence_break"

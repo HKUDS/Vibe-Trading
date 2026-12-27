@@ -276,6 +276,11 @@ def test_forward_shadow_is_independent_and_cashflows_are_applied_once(study, tmp
             start,
             metadata=lambda c, *_: instruments[c],
         )
+        assert ledger.connection.execute(
+            "SELECT enabled FROM tracking_defaults WHERE account_id=?", (aid,)
+        ).fetchone()[0] == 0
+        with pytest.raises(ValueError, match="request_id_conflict"):
+            track(ledger, summary["source_id"], summary["version"], "Forward", "one", start, automatic=True)
         assert not compare(ledger, aid)["curve"]
         updated = {s: f.copy() for s, f in study.frames.items()}
         for f in updated.values():

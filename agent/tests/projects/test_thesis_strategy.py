@@ -157,6 +157,11 @@ def test_daily_engine_paper_feedback_and_tamper(store, project, monkeypatch):
     assert "drawdown" in check["flags"]
     assert check["accounts"][0]["total_return"] is None
     assert check["accounts"][0]["paper_version"] == account["versions"][0]["sha256"]
+    from src.portfolio.service import PortfolioService
+
+    review_input = dict(research=dict(idea=idea.idea_id, revision=result["revision"], version=b["version"]))
+    targets = PortfolioService().review(review_input)["research"]["targets"]
+    assert targets[0]["run"] == b["run"] and not targets[0]["eligible"]
     assert check["periods"]["replay"]["fills"] == b["fills"]
     assert research(store, idea)["trials"][0]["revision"] == feedback["revision"]
     with pytest.raises(ValueError, match="check_instrument"):
@@ -165,6 +170,8 @@ def test_daily_engine_paper_feedback_and_tamper(store, project, monkeypatch):
     with pytest.raises(ValueError, match="invalid_evidence"):
         execute(store, idea, RECHECK, review, "user", roots)
     assert research(store, idea)["trials"][1]["check"]["error"] == "invalid_evidence"
+    with pytest.raises(ValueError, match="version_mismatch"):
+        PortfolioService().review(review_input)
 
 
 def test_no_entries_are_evidence_but_not_decay_observations(store, project, monkeypatch):

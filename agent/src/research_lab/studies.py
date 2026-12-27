@@ -43,7 +43,13 @@ def cost_sensitivity(request: CostRequest, root: Path, progress: Progress) -> di
     if not config.get("cash_execution") and (
         request.reporting or any(s.initial_cash is not None for s in request.scenarios)
     ):
-        raise ValueError("Capacity scenarios require a daily cash portfolio with volume constraints")
+        raise ValueError(
+            "Capacity scenarios require a daily cash portfolio with volume constraints. "
+            "This saved report has no cash_execution policy; keep it unchanged. "
+            "Choose an existing native daily cash report, or prepare a separate report "
+            "with verified raw daily bars, volume units and the original market's fee and lot rules. "
+            "Do not rename the instrument or substitute a different market's minute execution model."
+        )
     baseline = {}
     if config.get("cash_execution"):
         card_bytes = (source / "run_card.json").read_bytes()
@@ -128,6 +134,18 @@ def cost_sensitivity(request: CostRequest, root: Path, progress: Progress) -> di
     }
 
 
+def fold_boundaries(size, train, test, holdout):
+    """Keep the final holdout outside every selection window."""
+    limit = size - holdout
+    if limit < train + test:
+        raise ValueError("snapshot has too few bars for training, testing and the reserved holdout: "
+                         f"available evaluation dates={size}; requested {train}+{test}+{holdout}="
+                         f"{train+test+holdout}. Keep all three windows inside the evaluation calendar; "
+                         "acquisition warm-up does not add evaluated dates. history_audit checks the full "
+                         "non-holdout calendar independently of the chosen fold's test length.")
+    return limit, list(range(train, limit - test + 1, test))
+
+
 def walk_forward(request: WalkForwardRequest, root: Path, progress: Progress) -> dict:
     """Select parameters on training data only, then execute frozen OOS folds.
 
@@ -153,10 +171,7 @@ def walk_forward(request: WalkForwardRequest, root: Path, progress: Progress) ->
     input_hash = file_sha256(manifest)
     if config.get("engine", "daily") != "daily":
         raise ValueError("walk-forward parameter selection currently requires a daily/bar execution engine")
-    limit = len(calendar) - request.holdout_bars
-    if limit < request.train_bars + request.test_bars:
-        raise ValueError("snapshot has too few bars for training, testing and the reserved holdout")
-    boundaries = list(range(request.train_bars, limit - request.test_bars + 1, request.test_bars))
+    limit, boundaries = fold_boundaries(len(calendar), request.train_bars, request.test_bars, request.holdout_bars)
     boundaries = boundaries[: request.max_folds]
     sealed = {
         "request": request.model_dump(),

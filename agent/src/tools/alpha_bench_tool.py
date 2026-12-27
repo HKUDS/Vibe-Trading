@@ -851,6 +851,7 @@ class AlphaBenchTool(FileBoundTool, BaseTool):
                 "description": "Optional daily in-sample cost replay of the IR leader. Give capital and annual borrow_rate as decimal.",
                 "properties": {
                     "capital": {"type": "number", "description": "Initial local currency capital."},
+                    "locates": {"type": "array", "items": {"type": "object"}, "description": "Dated short availability and annual rates. See alpha-zoo."},
                     "borrow_rate": {"type": "number", "description": "Annual short borrow rate, e.g. 0.03."},
                     "slippage_bps": {"type": "number", "description": "Spread and fees per traded unit (bps)."},
                     "max_participation": {"type": "number", "description": "ADV participation ceiling as a fraction."},

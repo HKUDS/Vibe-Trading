@@ -74,6 +74,13 @@
 </p>
 
 ## 📰 Berita
+
+- **2026-12-27** 🔍 **23 pembaruan untuk analisis fundamental.** Agen Anda kini dapat mengikuti perkembangan perusahaan dari kuartal ke kuartal, menguji tesis investasi Anda, dan menunjukkan perubahan yang memengaruhi valuasi.
+  - **Bandingkan beberapa dokumen.** Ajukan pertanyaan yang sama pada laporan kuartalan dan transkrip paparan kinerja dari beberapa periode. Bandingkan proyeksi manajemen, perkiraan analis, dan hasil aktual. Telusuri kutipan asli yang mendasari setiap jawaban.
+  - **Uji tesis investasi Anda.** Mulailah dari ide investasi atau kejanggalan pada indikator keuangan. Bandingkan beberapa penjelasan dan pilih pengujian berikutnya yang dapat membedakannya. Saat ada bukti baru, tinjau kembali hanya kesimpulan yang terdampak.
+  - **Pahami ekspektasi pasar.** Hitung asumsi pertumbuhan pendapatan, margin laba kotor, atau belanja modal yang tersirat dalam harga saham saat ini. Masukkan hasil terbaru ke model keuangan Excel Anda dan perbarui proyeksi untuk empat kuartal mendatang.
+  - **Pantau perkembangan terbaru.** Ikuti revisi keterbukaan informasi, transaksi orang dalam, serta hubungan dengan pelanggan dan pemasok. Pilih rentang waktu pada grafik atau sel tabel untuk bertanya kepada agen. Gabungkan beberapa kondisi untuk menerima pengingat saat tesis perlu ditinjau kembali. [Lihat seluruh 23 pembaruan](guides/portfolio-2026-12-27.md).
+
 - **2026-12-26** 📊 **24 pembaruan untuk analisis perusahaan dan pengujian strategi.** Bandingkan perusahaan sejenis, telusuri perubahan proyeksi laba dan laporan tahunan, periksa kutipan, lalu tinjau kembali tesis berdasarkan dampak laporan baru dan perubahan asumsi terhadap valuasi. Dalam uji historis, bobot posisi dapat disesuaikan dengan diskon terhadap estimasi nilai. Gunakan konstituen indeks dan data makro yang tersedia saat itu untuk mereplikasi strategi dari publikasi ilmiah dan menguji faktor baru. Bandingkan versi strategi dalam uji historis, uji di luar sampel dan simulasi perdagangan. Periksa kekosongan data harga, penggunaan data masa depan, pengaruh tanggal mulai dan modal, waktu keputusan, eksekusi order dan laporan ekspor. Bandingkan satu analis AI dengan tim, nilai akurasi prediksi, atur peringatan harga, jadwalkan riset dan pantau portofolio. [Lihat 10 pembaruan analisis perusahaan dan 14 pembaruan riset kuantitatif](guides/research-2026-12-26.md).
 
 - **2026-12-25** 🔎 **Tanyakan harga langsung dari grafik.** Buka **Ruang riset** dari percakapan, pilih aset dalam portofolio, lalu tandai harga penutupan harian atau rentang tanggal untuk menyusun pertanyaan. Seret panel agar berdampingan dan sesuaikan lebar ruang riset. Saat kembali ke percakapan sebelum halaman dimuat ulang, pilihan grafik dan bukti riset akan muncul kembali.
@@ -82,13 +89,13 @@
   - **Riset dan opsi.** Bandingkan ETF sektoral pada tanggal yang sama, ubah asumsi laba per saham dan rasio P/E, lalu kumpulkan bukti yang mendukung atau menyanggah tesis. Bandingkan opsi call dan put per harga eksekusi, putar permukaan volatilitas tersirat, dan amati perubahan laba rugi menurut harga dan waktu.
   - **Hasil dan jadwal.** Lihat hasil backtest terakhir yang ditautkan ke setiap proyek dan rincian imbal hasil per akun. Anda dapat menjeda riset terjadwal baru tanpa menghentikan pengiriman hasil atau tugas sistem.
 
+<details>
+<summary>Berita sebelumnya</summary>
+
 - **2026-12-24** 📊 **Bandingkan strategi dan harga penutupan pada tanggal yang sama.** Pilih periode di bawah kurva ekuitas untuk melihat imbal hasil tiap strategi dan selisihnya dalam poin persentase. Di obrolan, geser tanggal akhir untuk membandingkan harga penutupan harian terverifikasi dalam mata uang asal. Hanya tanggal dengan data untuk semua seri yang digunakan.
   - **Riset dan opsi.** Telusuri pasangan dengan korelasi positif atau negatif terkuat. Desk menampilkan progres langkah wajib, jumlah percobaan, dan langkah yang belum selesai. Di lab opsi, pilih harga aset acuan dan volatilitas tersirat untuk melihat laba rugi sebelum jatuh tempo dan selisihnya dari strategi acuan.
   - **Transaksi dan akun.** Filter transaksi uji balik menurut alasan, kode aset, dan arah jual atau beli, lalu ekspor hasilnya. Putar ulang riwayat nilai akun simulasi dan penurunan dari puncak pada kecepatan 1×, 2×, atau 4×. Cari posisi menurut akun atau mata uang dan buka detail jurnal untuk memeriksa ID sumber dan versi lengkap.
   - **Pengaturan dan berkas.** Cari nama pengaturan untuk langsung membukanya. Pesan dalam antrean menampilkan nama lampiran. Nama berkas laporan menyertakan kode aset dan versi.
-
-<details>
-<summary>Berita sebelumnya</summary>
 
 - **2026-12-23** 🔎 **Temukan analisis lama meski Anda lupa judul percakapan.** Cari isi pesan lewat bilah sisi atau Ctrl+K (⌘K di Mac). Dalam percakapan panjang, buka **Lompat ke pertanyaan** di samping pemilih model, ketik kata kunci, lalu tekan Enter untuk membuka pertanyaan terbaru yang cocok.
   - **Harga penutupan harian di obrolan.** Jika data harian lengkap dan terverifikasi, grafik menampilkan sumber, tanggal, serta harga penutupan pertama dan terakhir. Data persiapan indikator dan data setelah tanggal akhir tidak disertakan.

@@ -2,15 +2,21 @@
 name: doc-reader
 description: "Read documents and data files (PDF, Word, Excel, PowerPoint, images with OCR, CSV, JSON, HTML) with read_document. Use when the user supplies a file."
 category: tool
-tools: [read_document]
+tools: [read_document, project, project_write]
 ---
 # Universal Document Reader
+
+For a financial workbook that must be previewed, updated and reopened in company research, load research-projects. The existing path is project(action="research",query="operating-sheet/v1") for its input fields, then project_write(action="research",id=the selected hypothesis,config={schema:"operating-sheet/v1",input:{workbook_path:the authorized xlsx path,...}}). Start with read_document to inspect sheets and cells. For a requested saved preview, set config.save_preview=true. Use roll.facts with an actual financial-facts revision. Copy metric, scope, currency, definition and dates literally. For USD millions worksheets use unit=millions with currency=USD. Supply four subsequent cell names and four decimal growth rates. The owner reopens the preview in Projects, selects the same original workbook, checks the differences and confirms. The product preserves formulas and writes a copy after a reviewed mapping. An extracted worksheet preview does not evaluate formulas. Keep unverified formula results unknown. Search the project tools rather than a separate spreadsheet execution engine.
+
+For an official US filing selected from get_sec_filings, save a whole SEC item without copying its text through the conversation. Use project_write(action="research",id=the selected hypothesis,config={schema:"filing-section/v1",input:{subject:"AAPL.US",sec_accession:the issuer's exact indexed accession,item:"1A"}}). These are the only three input fields for the indexed import. The service resolves the primary HTML, original acceptance and actual receipt, keeps the full selected item under the existing note budget and returns the same source revision on an identical retry. Read back its revision in the research page before comparing, building an evidence-grid/v1 or linking a later correction. A missing item or source identity conflict must remain a gap. Do not fetch SEC XML through the general HTML path or guess publication times. For structured financial figures use the separate financial-facts/v1 subject+sec_accession import.
 
 ## Purpose
 
 Return extracted text from any supported file in a single unified JSON
 envelope. The tool dispatches by file extension — you always call the same
 tool regardless of format.
+
+Successful reads include `collected_at`, the host's timezone-aware local read completion time. It is not the document's publication time. Preserve a date-only publication label as a date with unknown intraday precision, and cite a short relevant passage and page while keeping the original file. Do not copy a full annual report into a project-write argument or infer uncomputed spreadsheet formula values from nearby numbers.
 
 ### Supported formats
 

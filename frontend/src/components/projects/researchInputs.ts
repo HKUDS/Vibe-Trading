@@ -3,7 +3,57 @@ import type { Entry } from "../research/Evidence";
 
 export type Field = string | number | boolean | null | Field[] | { [key: string]: Field };
 export type Data = Record<string, Field>;
+import guidance from "./examples/guidance.json";
+import consensus from "./examples/consensus.json";
+import modelA from "./examples/model-a.json";
+import modelB from "./examples/model-b.json";
+import pair from "./examples/pair.json";
+import search from "./examples/search.json";
+import newsSample from "./examples/news.json";
+import ownershipSample from "./examples/ownership.json";
+import themeSample from "./examples/theme.json";
+import borrowSample from "./examples/borrow.json";
+import pauseSample from "./examples/pause.json";
+import recallSample from "./examples/recall.json";
+import impactSample from "./examples/impact.json";
+import recommendSample from "./examples/recommend.json";
 export const schemas = {
+  panel: "history-panel/v1",
+  feed: "panel-feed/v1",
+  basket: "basket-replay/v1",
+  stream: "call-stream/v1",
+  annotation: "chart-note/v1",
+  attributionReview: "decision-review/v1",
+  recoverTrial: "recover-trial/v1",
+  rulebook: "panel-rule/v1",
+  panelTrial: "panel-trial/v1",
+  panelPaper: "panel-paper/v1",
+  batch: "panel-batch/v1",
+  wrapup: "panel-review/v1",
+  workflow: "evidence-workflow/v1",
+  relations: "supply-links/v1",
+  rolling: "rolling-model/v1",
+  sequence: "sequence-alert/v1",
+  quarter: "quarter-material/v1",
+  grid: "evidence-grid/v1",
+  reaction: "event-reaction/v1",
+  explain: "prediction-change/v1",
+  divergence: "stage-diff/v1",
+  news: "news-editions/v1",
+  ownership: "ownership/v1",
+  inquiry: "research-inquiry/v1",
+  theme: "theme/v1",
+  borrow: "short-cost/v1",
+  pause: "cooldown/v1",
+  recall: "claim-recall/v1",
+  impact: "evidence-impact/v1",
+  recommend: "target-review/v1",
+  sheetImport: "operating-sheet/v1",
+  guidance: "call-guidance/v1",
+  consensus: "consensus-history/v1",
+  trainedModel: "trained-model/v1",
+  modelPair: "model-pair/v1",
+  factorSearch: "factor-search/v1",
   facts: "financial-facts/v1",
   compare: "disclosure-comparison/v1",
   filing: "filing-section/v1",
@@ -42,7 +92,261 @@ export function draft(mode: Mode, idea: ProjectIdea, history: DocumentRow[], ent
   const revision = facts[0]?.revision || "";
   const source = list(facts[0]?.document.sources)[0];
   const yr = new Date().getFullYear();
+  const trained = own.filter(is("trainedModel")).filter((d) => obj(d.document.result).model);
   switch (mode) {
+    case "inquiry":
+      return {action:"plan", case_ref:"", expectations:[], dependencies:[]};
+    case "feed":
+      return {
+        rule: {
+          panel: history.find(is("panel"))?.revision || "",
+          directory: false,
+          history: "",
+          parts: [],
+          sources: {},
+          missing: "hold",
+          event_mode: "pulse",
+          event_sessions: 1,
+          freshness: {},
+          metrics: {},
+          through: "",
+        },
+      };
+    case "basket":
+      return {
+        panel: history.find(is("panel"))?.revision || "",
+        cash: 100000,
+        reserve: 0,
+        margin: 0,
+        conversions: [],
+        lag: 1,
+        participation: 0.1,
+        through: "",
+        rules: [
+          {
+            revision: own.find(is("rulebook"))?.revision || "",
+            rank_by: "surprise",
+            top_n: 5,
+            share: 1,
+            descending: true,
+            pause: "",
+          },
+        ],
+        flows: [],
+        dividends: [],
+      };
+    case "stream":
+      return {
+        instrument,
+        event: "",
+        previous: "",
+        as_of: instant(),
+        passages: [
+          {
+            event: "",
+            revision: "1",
+            status: "partial",
+            replaces: "",
+            speaker: "",
+            role: "management",
+            source: "",
+            locator: "",
+            occurred: "",
+            published: "",
+            retrieved: instant(),
+            excerpt: "",
+            quote: "",
+          },
+        ],
+      };
+    case "annotation":
+      return {
+        trial: "",
+        start: "",
+        end: "",
+        day: "",
+        text: "",
+        threshold: null,
+        evidence: "",
+        zone: "America/New_York",
+        adjustment: "raw",
+        action: "suggest",
+      };
+    case "attributionReview":
+      return { review: "", panel: "", through: "", outcome: "unknown", source: "" };
+    case "recoverTrial":
+      return { trial: "", license: "", action: "export" };
+    case "panel":
+      return {
+        parts: [],
+        revisions: [],
+        source: "",
+        metric: "revenue",
+        clock: "received",
+        membership: "historical",
+        units: { fundamental: "USD", event: "flag", estimate: "USD" },
+      };
+    case "rulebook":
+      return { panel: "", text: "surprise > 0 and event >= 1", cadence: "daily", weight: 0.3, tests: [] };
+    case "panelTrial":
+      return { revision: "", symbol: instrument, cash: 10000, slippage_bps: 5, start: "", end: "" };
+    case "panelPaper":
+      return { trial: "", through: "", mode: "replay", panel: "" };
+    case "batch":
+      return {
+        revision: "",
+        symbols: [instrument],
+        periods: [{ start: "", end: "" }],
+        costs: [1, 2],
+        cash: 10000,
+        holdout_start: "",
+      };
+    case "wrapup":
+      return { paper: "", decision: "", review: {} };
+    case "workflow":
+      return {
+        action: "preview",
+        rule: { grid: "", desk: "builtin/earnings_research_desk", snapshot_id: "", notify: false },
+      };
+    case "relations":
+      return {
+        instrument,
+        as_of: instant(),
+        snapshot_id: "",
+        links: [
+          {
+            revision: "",
+            supplier: instrument,
+            customer: "",
+            name: "",
+            quote: "",
+            locator: "",
+            start: "",
+            end: "",
+            percent: null,
+          },
+        ],
+      };
+    case "rolling":
+      return {
+        action: "preview",
+        rule: {
+          revision: trained[0]?.revision || "",
+          windows: [{ through: "", start: "", end: "", finished: "" }],
+          window_size: 4,
+          drift: 2,
+          cooldown: 1,
+          points: [{ at: "", values: [null, null], nav: 10000, current: 0, label: null, label_at: "" }],
+        },
+      };
+    case "sequence":
+      return {
+        action: "preview",
+        rule: {
+          revision: "",
+          within: 5,
+          consecutive: 1,
+          below: null,
+          freshness: 24,
+          require_held: true,
+          source: "",
+          closes: [{ day: "", received: "", close: null, snapshot_id: "" }],
+        },
+      };
+    case "quarter":
+      return { instrument, period_end: "", due: instant(), cik: "", required: ["filing", "call"], local: [] };
+    case "grid":
+      return { revisions: [], questions: [{ question: "", terms: [""], metric: "" }], as_of: instant() };
+    case "reaction":
+      return {
+        instrument,
+        revisions: [],
+        as_of: instant(),
+        clock: "published",
+        frequency: "daily",
+        source: "",
+        benchmark: "",
+        estimation: 40,
+        horizon: 1,
+        bars: [{ day: "", asset: null, benchmark: null, suspended: false, at: "" }],
+      };
+    case "explain":
+      return {
+        left: trained[1]?.revision || "",
+        right: trained[0]?.revision || "",
+        first: { at: "", values: [null] },
+        second: { at: "", values: [null] },
+      };
+    case "divergence":
+      return {
+        left: { stage: "model", revision: "", model: "" },
+        right: { stage: "model", revision: "", model: "" },
+        start: "",
+        end: "",
+      };
+    case "news":
+      return structuredClone(newsSample.input);
+    case "ownership":
+      return structuredClone(ownershipSample.input) as Data;
+    case "theme":
+      return structuredClone(themeSample.input);
+    case "borrow":
+      return structuredClone(borrowSample.input);
+    case "pause":
+      return structuredClone(pauseSample.input);
+    case "impact":
+      return { ...impactSample.input, instrument, as_of: instant(), revisions: [own[0]?.revision ?? ""] };
+    case "recall":
+      return { ...recallSample.input, instrument, as_of: instant() };
+    case "recommend":
+      return {
+        ...recommendSample.input,
+        valid_until: "",
+        replaces: "",
+        revoke: false,
+        symbol: instrument,
+        day: instant().slice(0, 10),
+        revision: own[0]?.revision ?? "",
+      };
+    case "sheetImport":
+      return {
+        workbook: "",
+        instrument,
+        sheet: "",
+        url: "",
+        available_at: "",
+        retrieved_at: instant(),
+        mappings: [
+          {
+            cell: "A1",
+            metric: "",
+            scope: "",
+            definition: "",
+            currency: "USD",
+            unit: "units",
+            period_start: "",
+            period_end: "",
+          },
+        ],
+        ...(revision ? { previous: revision } : {}),
+      };
+    case "guidance":
+    case "consensus":
+      return {
+        ...structuredClone(mode === "guidance" ? guidance : consensus).input,
+        ...(instrument ? { instrument } : {}),
+        ...(facts.length && instrument === "DEMO" ? { facts: [revision] } : {}),
+      };
+    case "trainedModel":
+      return structuredClone(trained.length ? modelB : modelA).input;
+    case "modelPair":
+      return {
+        ...structuredClone(pair).input,
+        fee_per_unit: 0,
+        models: [trained[1]?.revision ?? "", trained[0]?.revision ?? ""],
+      };
+    case "factorSearch":
+      return structuredClone(search).input;
     case "filing":
       return {
         subject: instrument,
@@ -56,6 +360,7 @@ export function draft(mode: Mode, idea: ProjectIdea, history: DocumentRow[], ent
       };
     case "compare":
       return {
+        terms: [],
         as_of: instant(),
         reconstruction: false,
         revisions: own

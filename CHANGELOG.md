@@ -5,6 +5,8 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- [Review company evidence and valuation changes](guides/portfolio-2026-12-27.md). See the [community checks](guides/community-verification-2026-12-27.zh.md) for outstanding evidence.
+
 - [Test a company valuation](guides/research-2026-12-26.md#from-a-company-thesis-to-paper-trades-and-back) using a saved DCF scenario or annual earnings and an assumed multiple. The discount determines the next target weight. Compare backtest fills with a separate historical replay, open an optional paper account and record a decision against the original thesis before retesting.
 
 - [December 26 research workflows](guides/research-2026-12-26.md) connect cited filing revisions to margin scenarios and operating reviews. Projects can compare versioned backtests, reserved periods and eligible Paper sessions, inspect missed decisions, replay dated macro observations and check report exports.

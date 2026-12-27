@@ -39,3 +39,18 @@ def test_moved_surface_is_complete():
     ]
     # The new module must not silently grow an unmoved consumer surface.
     assert set(MOVED_CONSTANTS + MOVED_FUNCTIONS) <= set(public_helpers)
+
+
+def test_source_attachment_does_not_become_the_missing_report(tmp_path):
+    import time
+    from src.product.write_targets import pending_write_directive
+
+    def reminder(prompt):
+        return pending_write_directive(prompt, time.time(), written_files=set(), run_dir=str(tmp_path))
+
+    path = tmp_path / "uploads" / "selected_cash_plan_cells.md"
+    assert reminder(f"请读原始回执（附件 {path}）。保存更正报告，不写代码。") == ""
+    for prompt in (f"读附件 {path}，另写 corrected.md", f"Read input file: {path}. Write corrected.md"):
+        missing = reminder(prompt)
+        assert "corrected.md" in missing and "selected_cash_plan_cells" not in missing
+    assert "selected_cash_plan_cells" in reminder(f"请更新附件 {path}")

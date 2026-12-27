@@ -97,6 +97,7 @@ export function Valuation({ value }: { value: Data }) {
                     <p className="text-muted-foreground">
                       {t("casebook.impactLabel")} {Number(p.delta) > 0 ? "+" : ""}
                       {Number(p.delta).toFixed(2)}
+                      {p.change_ratio != null && ` (${fmt(p.change_ratio, true)})`}
                     </p>
                   )}
                 </div>
@@ -112,11 +113,11 @@ export function Valuation({ value }: { value: Data }) {
             <Table
               head={[
                 t("researchLab.scenario"),
-                t("casebook.explicit"),
-                t("casebook.terminal"),
-                t("casebook.equity"),
+                "Δ " + t("casebook.explicit"),
+                "Δ " + t("casebook.terminal"),
+                "Δ " + t("casebook.equity"),
               ]}
-              rows={paths.map((p) => [fmt(p.id), fmt(p.explicit), fmt(p.terminal), fmt(p.equity)])}
+              rows={paths.map((p) => [p.id === "base" ? t("casebook.baseline") : fmt(p.id), fmt(p.explicit), fmt(p.terminal), fmt(p.equity)])}
             />
             <Table
               head={[t("researchLab.scenario"), "EBIT", "FCFF"]}
@@ -131,6 +132,7 @@ export function Valuation({ value }: { value: Data }) {
       {impact.delta != null && bridge.A == null && (
         <p className="text-sm">
           {t("casebook.factsChange")} <b>{fmt(impact.delta)}</b>
+          {impact.change_ratio != null && ` (${fmt(impact.change_ratio, true)})`}
         </p>
       )}
       {bridge.A != null && (
@@ -171,16 +173,21 @@ const units: Record<string, number> = {
   millions: 1e6,
   billion: 1e9,
   billions: 1e9,
+  thousands_yuan: 1e3,
+  ten_thousands_yuan: 1e4,
+  千元: 1e3,
   万元: 1e4,
   亿元: 1e8,
 };
 
 function amount(f: Data, label: ReturnType<typeof useResearchLabel>) {
   const unit = String(f.unit ?? "");
+  const shownUnit = f.currency === "CNY" && unit === "thousands_yuan" ? "千元"
+    : f.currency === "CNY" && unit === "ten_thousands_yuan" ? "万元" : unit;
   const values = Array.isArray(f.range) ? f.range : [f.value];
   if (values.every((v) => v == null)) return "—";
   const ratio = unit === "ratio";
-  return [values.map((v) => fmt(v, ratio)).join(" ~ "), ratio ? "" : label(unit), f.currency]
+  return [values.map((v) => fmt(v, ratio)).join(" ~ "), ratio || unit.toUpperCase() === String(f.currency).toUpperCase() ? "" : label(shownUnit), f.currency]
     .filter(Boolean)
     .join(" ");
 }
@@ -205,7 +212,7 @@ function source(f: Data) {
 
 function difference(row: Data, label: ReturnType<typeof useResearchLabel>, pp: string) {
   const fact = obj(row.new);
-  if (row.issue) return label(row.issue);
+  if (row.issue) return label(row.issue === "duration" ? "differentDuration" : row.issue);
   if (typeof row.delta !== "number") return "—";
   const sign = row.delta > 0 ? "+" : "";
   if (fact.dimension === "ratio") return sign + fmt(row.delta * 100) + " " + pp;
@@ -240,7 +247,10 @@ export function ReviewResults({ value, rule }: { value: Data; rule?: Data }) {
       )}
       {test.outcome != null && (
         <p className="text-sm font-medium">
-          {t("casebook.review")} · {t("casebook." + test.outcome, { defaultValue: String(test.outcome) })}
+          {t("casebook.review")} ·{" "}
+          {t("casebook." + test.outcome, {
+            defaultValue: String(test.outcome),
+          })}
         </p>
       )}
       {rule && rule.metric != null && (
@@ -313,7 +323,7 @@ export function ReviewResults({ value, rule }: { value: Data; rule?: Data }) {
           <summary className="cursor-pointer">
             {String(s.section)} · {String(s.issuer)} · {list(s.changes).length}
             <span className="mt-1 flex flex-wrap gap-2">
-              {["modified", "added", "removed", "moved", "incomplete"].map((k) => {
+              {["modified", "added", "removed", "moved", "unchanged", "incomplete"].map((k) => {
                 const count = list(s.changes).filter((r) => r.kind === k).length;
                 return count ? (
                   <span key={k} className="rounded bg-muted px-2 py-1">
@@ -350,7 +360,8 @@ export function ReviewResults({ value, rule }: { value: Data; rule?: Data }) {
         <p key={i} className="border-s-2 ps-2">
           <strong>{label(c.status)}</strong> · {fmt(obj(c.claim).issuer)} · {label(obj(c.claim).metric)}{" "}
           {label("option_" + obj(c.claim).op)} {fmt(obj(c.claim).value)} {String(obj(c.claim).currency ?? "")}
-          <br />“{fmt(obj(c.claim).quote)}” · {source(obj(c.evidence))}
+          <br />{c.xbrl ? <>XBRL · {fmt(obj(c.xbrl).locator)} · {fmt(obj(c.xbrl).value)}</> :
+            obj(c.claim).quote ? <>“{fmt(obj(c.claim).quote)}”</> : "—"} · {source(obj(c.evidence))}
         </p>
       ))}
       {!!list(comparison.announcements).length && (
@@ -362,15 +373,27 @@ export function ReviewResults({ value, rule }: { value: Data; rule?: Data }) {
             <div key={i}>
               <b>
                 {(a.identity as string[])
-                  .map((v, i) => (i === 1 ? label(v) : v))
+                  .map((v, i) => (i < 2 ? label(v) : v))
                   .filter((v, i) => v && [0, 1, 3, 4, 6].includes(i))
                   .join(" · ")}
               </b>
               {list(a.history).map((f, j) => (
                 <p key={j}>
-                  {displayDate(fmt(obj(f.source).available_at))} ·{" "}
-                  {t("casebook.option_" + (f.stage ?? "final"), { defaultValue: String(f.stage ?? "final") })}{" "}
+                  {f.precision === "date"
+                    ? t("casebook.releaseDayOnly") + " " + fmt(obj(f.source).available_date)
+                    : displayDate(fmt(obj(f.source).available_at))} ·{" "}
+                  {t("casebook.option_" + (f.stage ?? "final"), {
+                    defaultValue: String(f.stage ?? "final"),
+                  })}{" "}
                   {source(f)}
+                  {!!f.comparison_range && (
+                    <span className="block text-xs tabular-nums">
+                      {t("casebook.rangeResult")} · {t(obj(f.comparison_range).inside ? "casebook.option_yes" : "casebook.option_no")}
+                      {" · "}{t("casebook.diffFromMin")} {fmt(obj(f.comparison_range).minus_low)} {fmt(f.currency)}
+                      {" · "}{t("casebook.diffFromMax")} {fmt(obj(f.comparison_range).minus_high)} {fmt(f.currency)}
+                    </span>
+                  )}
+                  {!!f.range_issue && <span> · {label(f.range_issue)}</span>}
                 </p>
               ))}
             </div>
@@ -495,7 +518,8 @@ export function Stages({ data, onVerify }: { data: Data; onVerify?: (bundle: Dat
             .map((r, i) => (
               <div className="break-all border-b py-2" key={i}>
                 {t("casebook." + r.stage, { defaultValue: String(r.stage) })} ·{" "}
-                {t("casebook." + r.reason, { defaultValue: String(r.reason) })}
+                {r.reason === "missing_closes" ? t("casebook.no_verified_close") :
+                  t("casebook." + r.reason, { defaultValue: String(r.reason) })}
                 {typeof r.source === "string" && !/^[a-f0-9]{16,}$/i.test(r.source) ? " · " + r.source : ""}
                 <Trail row={r} />
               </div>
@@ -504,44 +528,7 @@ export function Stages({ data, onVerify }: { data: Data; onVerify?: (bundle: Dat
       )}
       {rows.map((r, i) => (
         <div key={i}>
-          {r.history_audit != null && (
-            <details open>
-              <summary className="cursor-pointer font-medium">{t("casebook.auditResults")}</summary>
-              {Object.entries(obj(r.history_audit)).map(([k, files]) => (
-                <div key={k} className="rounded bg-muted/60 p-2 my-2">
-                  <b>{k === "cutoff" ? t("casebook.cutoffCheck") : t("casebook.startCheck")}</b>
-                  {Object.entries(obj(files)).map(([file, v]) => {
-                    const m = obj(v),
-                      change = obj(m.first_change),
-                      flip = obj(m.first_flip);
-                    const target = file === "target_positions.csv";
-                    return (
-                      <div key={file} className="my-1">
-                        <p>
-                          {target ? t("casebook.targetWeight") : t("projects.col_signal")} ·{" "}
-                          {change.day ? (
-                            <strong>
-                              {fmt(change.day)} {fmt(change.symbol)} · {fmt(change.full, target)} →{" "}
-                              {fmt(change.changed, target)}
-                            </strong>
-                          ) : m.samples ? (
-                            t("casebook.unchanged")
-                          ) : (
-                            t("casebook.missing")
-                          )}
-                        </p>
-                        <p className="text-muted-foreground">
-                          {fmt(m.start)} – {fmt(m.end)} · {t("casebook.maxDiff")} {fmt(m.max_delta, target)}
-                          {flip.day != null && " · " + t("casebook.firstFlip") + " " + fmt(flip.day)}
-                        </p>
-                      </div>
-                    );
-                  })}
-                </div>
-              ))}
-              <Raw value={r.history_audit} title={t("projects.col_detail")} />
-            </details>
-          )}
+          {r.history_audit != null && <HistoryAudit value={r.history_audit} />}
           {r.capacity != null && (
             <details open>
               <summary className="cursor-pointer font-medium">{t("casebook.capacity")}</summary>
@@ -698,7 +685,10 @@ export function Observed({ value }: { value: Data }) {
   const label = useResearchLabel();
   const { t } = useTranslation();
   if (value.summary && value.paired && typeof value.paired === "object") {
-    const rows = Object.entries(obj(value.summary)).map(([name, row]) => ({ name, row: obj(row) })),
+    const rows = Object.entries(obj(value.summary)).map(([name, row]) => ({
+        name,
+        row: obj(row),
+      })),
       paired = Object.entries(obj(value.paired));
     const { team, single } = obj(value.summary);
     const allCorrect =
@@ -717,12 +707,19 @@ export function Observed({ value }: { value: Data }) {
               <div key={name}>
                 <div className="flex flex-wrap justify-between gap-1 text-sm">
                   <span>{t("casebook." + name, { defaultValue: name })}</span>
-                  <b>{t("casebook.scoreLine", { ok: Number(row.correct), n: paired.length })}</b>
+                  <b>
+                    {t("casebook.scoreLine", {
+                      ok: Number(row.correct),
+                      n: paired.length,
+                    })}
+                  </b>
                 </div>
                 <div className="my-1.5 h-1.5 rounded-full bg-muted">
                   <div
                     className="h-full rounded-full bg-teal-600 dark:bg-teal-400"
-                    style={{ width: (100 * Number(row.correct)) / paired.length + "%" }}
+                    style={{
+                      width: (100 * Number(row.correct)) / paired.length + "%",
+                    }}
                   />
                 </div>
                 <p className="text-muted-foreground">
@@ -819,7 +816,9 @@ export function Observed({ value }: { value: Data }) {
             [t("casebook.base"), "+ " + t("casebook.candidate"), t("casebook.changeValue")][i],
             ...["total_return", "drawdown"].map((field) =>
               i === 2 && typeof row[field] === "number"
-                ? (row[field] * 100).toLocaleString(undefined, { maximumFractionDigits: 2 }) +
+                ? (row[field] * 100).toLocaleString(undefined, {
+                    maximumFractionDigits: 2,
+                  }) +
                   " " +
                   t("casebook.pp")
                 : fmt(row[field], true),
@@ -951,7 +950,11 @@ export function NoteResearch({ schema, text, idea }: { schema: string; text: str
         list(doc.facts).map((f, i) => (
           <p key={i}>
             {label(f.metric)} · {fmt(f.period_end ?? f.as_of_date)} ·{" "}
-            {source({ ...f, source: list(doc.sources).find((s) => s.id === f.source_id) ?? null })}
+            {typeof f.scope === "string" && f.scope && <span>{f.scope === "consolidated" ? label(f.scope) : f.scope} · </span>}
+            {source({
+              ...f,
+              source: list(doc.sources).find((s) => s.id === f.source_id) ?? null,
+            })}
           </p>
         ))}
       {(schema === "thesis-review/v1" || schema === "disclosure-comparison/v1") && (
@@ -961,5 +964,50 @@ export function NoteResearch({ schema, text, idea }: { schema: string; text: str
       {doc.result != null && <Observed value={obj(doc.result)} />}
       <Raw title={t("projects.col_detail")} value={doc} />
     </div>
+  );
+}
+
+export function HistoryAudit({ value }: { value: unknown }) {
+  const { t } = useTranslation();
+  return (
+    <details open>
+      <summary className="cursor-pointer font-medium">{t("casebook.auditResults")}</summary>
+      {Object.entries(obj(value as Field)).map(([k, files]) => (
+        <div key={k} className="rounded bg-muted/60 p-2 my-2">
+          <b>{k === "cutoff" ? t("casebook.cutoffCheck") : t("casebook.startCheck")}</b>
+          {Object.entries(obj(files)).map(([file, v]) => {
+            const m = obj(v),
+              change = obj(m.first_change),
+              flip = obj(m.first_flip);
+            const target = file === "target_positions.csv";
+            return (
+              <div key={file} className="my-1">
+                <p>
+                  {target ? t("casebook.targetWeight") : t("projects.col_signal")} ·{" "}
+                  {change.day ? (
+                    <strong>
+                      {fmt(change.day)} {fmt(change.symbol)} · {fmt(change.full, target)} →{" "}
+                      {fmt(change.changed, target)}
+                    </strong>
+                  ) : m.samples ? (
+                    t("casebook.unchanged")
+                  ) : (
+                    t("casebook.missing")
+                  )}
+                </p>
+                <p className="text-muted-foreground">
+                  n = {fmt(m.samples)} · {fmt(m.start)} – {fmt(m.end)} · {t("casebook.maxDiff")} {fmt(m.max_delta, target)}
+                  {m.different_samples != null && <> · {t("casebook.differentSamples")} {fmt(m.different_samples)}
+                    {obj(m.last_change).day != null && <> · {t("casebook.lastDifference")} {fmt(obj(m.last_change).day)}</>}
+                  </>}
+                  {flip.day != null && " · " + t("casebook.firstFlip") + " " + fmt(flip.day)}
+                </p>
+              </div>
+            );
+          })}
+        </div>
+      ))}
+      <Raw value={value} title={t("projects.col_detail")} />
+    </details>
   );
 }
