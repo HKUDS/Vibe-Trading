@@ -1,0 +1,2 @@
+venue,symbol,asset_class,base_id,quote,valid_from,valid_to,obtained_at
+north,AAA,equity,EQ-101,USD,2025-01-01T00:00:00Z,2027-01-01T00:00:00Z,2025-12-01T00:00:00Z

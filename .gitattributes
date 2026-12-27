@@ -6,6 +6,7 @@ maintenance/journal/examples/synthetic_trade_cycles.csv text eol=lf
 maintenance/journal/examples/strategy_fills.csv text eol=lf
 maintenance/journal/examples/strategy_allocations.json text eol=lf
 maintenance/journal/examples/venue_fees/*.csv text eol=lf
+maintenance/journal/examples/venue_scope/*.csv text eol=lf
 # Journal evaluation fingerprints include exact Python source bytes.
 maintenance/journal/*.py text eol=lf
 maintenance/journal/examples/analysis_sdk.py text eol=lf

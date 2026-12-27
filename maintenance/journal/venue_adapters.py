@@ -183,7 +183,7 @@ def parse(raw, columns):
     return result
 
 
-def fill(fields, profile, month):
+def fill(fields, profile, month, *, spot_quotes=("USD",)):
     try:
         stamp = datetime.strptime(fields["datetime"], profile["time_format"])
         if stamp.strftime(profile["time_format"]) != fields["datetime"]:
@@ -200,7 +200,8 @@ def fill(fields, profile, month):
     if qty <= 0 or price <= 0 or qty * price != gross:
         raise ValueError("invalid_gross")
     symbol = fields["symbol"]
-    if fields["currency"] != "USD":
+    currency = fields["currency"]
+    if currency not in (spot_quotes if profile["asset_class"] == "spot" else ("USD",)):
         raise ValueError("invalid_currency")
     asset = fields.get("fee_asset", "USD")
     if profile["asset_class"] == "equity":
@@ -208,7 +209,7 @@ def fill(fields, profile, month):
             raise ValueError("invalid_symbol")
     else:
         base, _, quote = symbol.partition("/")
-        if not ASSET.fullmatch(base) or quote != "USD" or base == quote:
+        if not ASSET.fullmatch(base) or quote != currency or base == quote:
             raise ValueError("invalid_symbol")
         if asset not in (base, quote):
             raise ValueError("invalid_currency")
@@ -227,6 +228,6 @@ def fill(fields, profile, month):
         price=exact(price),
         amount=exact(gross),
         fee=exact(fee),
-        currency="USD",
+        currency=currency,
         fee_asset=asset,
     )

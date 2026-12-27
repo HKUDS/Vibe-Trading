@@ -1,0 +1,7 @@
+account,execution_id,kind,event_at,obtained_at
+demo,T1,trade,2026-01-05T16:00:00Z,2026-01-05T16:00:00Z
+demo,T1,settlement,2026-01-05T16:00:01Z,2026-01-05T16:00:02Z
+demo,T2,trade,2026-01-06T16:05:00Z,2026-01-06T16:05:01Z
+demo,T2,settlement,2026-01-06T16:05:02Z,2026-01-06T16:05:05Z
+demo,T3,trade,2026-01-07T16:05:00Z,2026-01-07T16:05:01Z
+demo,T3,settlement,2026-01-07T16:05:02Z,2026-01-07T16:05:03Z
