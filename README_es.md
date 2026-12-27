@@ -74,6 +74,13 @@
 </p>
 
 ## 📰 Noticias
+
+- **2026-12-27** 🔍 **23 novedades en análisis fundamental.** Tu agente puede seguir a una empresa trimestre a trimestre, poner a prueba tu tesis de inversión y mostrarte qué cambios afectarían a tu valoración.
+  - **Compara documentos.** Haz las mismas preguntas sobre informes trimestrales y transcripciones de presentaciones de resultados de distintos periodos. Contrasta las previsiones de la dirección y de los analistas con los resultados reales y consulta el pasaje original de cada respuesta.
+  - **Pon a prueba tu tesis.** Parte de una idea de inversión o de una anomalía financiera. Compara posibles explicaciones y elige la siguiente prueba que permita distinguirlas. Cuando surjan nuevos datos, revisa solo las conclusiones afectadas.
+  - **Descubre qué espera el mercado.** Calcula qué supuestos de crecimiento de ingresos, margen bruto o inversión en activos fijos refleja la cotización actual. Incorpora los últimos resultados a tu modelo financiero de Excel y actualiza las previsiones para los próximos cuatro trimestres.
+  - **Mantén tu análisis al día.** Sigue las correcciones de comunicados, las operaciones de directivos y los vínculos con clientes y proveedores. Selecciona un intervalo del gráfico o una celda para preguntar al agente y combina condiciones para recibir alertas cuando convenga revisar tu tesis. [Ver las 23 novedades](guides/portfolio-2026-12-27.md).
+
 - **2026-12-26** 📊 **24 novedades en análisis de empresas y pruebas de estrategias.** Compara empresas del mismo sector, sigue los cambios en previsiones e informes anuales, verifica citas y revisa tu tesis al ver cómo afectan los resultados y los supuestos a la valoración. Las pruebas históricas permiten ajustar el peso de cada posición según el descuento sobre el valor estimado. Reproduce estrategias publicadas y evalúa nuevos factores con los componentes de los índices y los datos macroeconómicos disponibles en cada fecha. Compara versiones en pruebas históricas, fuera de muestra y en operaciones simuladas. Revisa lagunas de precios, uso de datos futuros, efectos de la fecha inicial y del capital, decisiones y ejecuciones, e informes exportados. También puedes comparar un analista de IA con un equipo, evaluar pronósticos, configurar alertas, programar análisis y seguir posiciones. [Ver 10 novedades de análisis empresarial y 14 de investigación cuantitativa](guides/research-2026-12-26.md).
 
 - **2026-12-25** 🔎 **Pregunta por un precio desde el gráfico.** Abre el **Espacio de análisis** desde el chat, elige una posición y marca un cierre diario o un intervalo para preparar una pregunta. Arrastra los paneles para verlos en paralelo y ajusta el ancho del espacio. Si vuelves al chat antes de recargar la página, recuperarás la selección y las evidencias.
@@ -82,13 +89,13 @@
   - **Análisis y opciones.** Compara ETF sectoriales en fechas comunes, prueba distintos beneficios por acción y múltiplos PER, y reúne argumentos a favor y en contra de una tesis. Compara calls y puts por precio de ejercicio, gira la superficie de volatilidad implícita y observa cómo varía el resultado con el precio y el tiempo.
   - **Resultados y tareas.** Consulta el último backtest vinculado a cada proyecto y el desglose de la rentabilidad por cuenta. Puedes pausar los nuevos análisis programados sin interrumpir las entregas ni las tareas del sistema.
 
+<details>
+<summary>Noticias anteriores</summary>
+
 - **2026-12-24** 📊 **Compara estrategias y precios de cierre en fechas comunes.** Elige el período bajo la curva de capital para ver la rentabilidad de cada estrategia y la diferencia en puntos porcentuales. En el chat, cambia la fecha final para comparar cierres diarios verificados en su moneda original. Solo se usan fechas con datos de todas las series.
   - **Investigación y opciones.** Explora los pares con mayor correlación positiva o negativa. Desk muestra el progreso de los pasos obligatorios, los intentos y los pasos pendientes. En el laboratorio de opciones, selecciona el precio del subyacente y la volatilidad implícita para ver las ganancias o pérdidas antes del vencimiento y la diferencia frente a la estrategia base.
   - **Operaciones y cuentas.** Filtra las ejecuciones por motivo, símbolo y sentido y exporta todas las coincidencias. Reproduce el valor de la cuenta simulada y sus caídas a 1×, 2× o 4×. Busca posiciones por cuenta o divisa y despliega el diario para comprobar los identificadores completos de origen y versión.
   - **Ajustes y archivos.** Busca un ajuste por nombre, consulta los adjuntos en cola e identifica los informes exportados por símbolo y versión.
-
-<details>
-<summary>Noticias anteriores</summary>
 
 - **2026-12-23** 🔎 **Recupera un análisis aunque hayas olvidado el título del chat.** Busca en los mensajes desde la barra lateral o con Ctrl+K (⌘K en Mac). En una conversación larga, abre **Ir a una pregunta** junto al selector de modelo, escribe una palabra clave y pulsa Intro para saltar a la coincidencia más reciente.
   - **Cierres diarios en el chat.** Cuando la serie diaria está completa y verificada, el gráfico indica la fuente, las fechas y los precios de cierre inicial y final. Excluye el periodo de preparación de los indicadores y los datos posteriores a la fecha final.
