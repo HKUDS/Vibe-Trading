@@ -6,7 +6,7 @@ Zero API key required for HK/US/crypto research markets (yfinance, OKX,
 AKShare are free). Trading connector tools are profile-scoped and require the
 selected connector's own local app or OAuth setup.
 
-Surfaces 81 tools: skills, research goals, strategy discovery,
+Surfaces 77 tools for skills, research goals, strategy discovery,
 backtest/factor/options/pattern
 analysis, deterministic paper matching, market data, fundamentals & capital-flow & news & discovery
 (get_fund_flow / get_dragon_tiger / get_northbound_flow / get_southbound_flow /
@@ -20,11 +20,10 @@ etf_holdings / prediction_market / research_papers), read-only finance math and
 market analytics (quantlib_call / cashflow_performance / orderbook_depth /
 sentiment / technical_indicators / get_fundamentals), read-only
 trading-connector reads, Desk orchestration, trade-journal and shadow-account
-analysis, and research projects (project / project_write). Every exposed tool
-is read-only or research-only except project_write, which writes only the
-research-project store and its disposable regime-evidence cache (adapt and
-refresh_evidence); no order-placing or order-cancelling tool is ever surfaced
-via MCP.
+analysis, portfolio reviews (portfolio_summary), and research projects
+(project / project_write). Project writes include research revisions.
+Paper trades use the local simulation ledger. MCP cannot place or cancel
+live orders.
 
 Usage:
     python mcp_server.py                    # stdio transport (default)
@@ -1329,18 +1328,20 @@ def pattern_recognition(run_dir: str) -> str:
 
 
 @mcp.tool
-def read_url(url: str) -> str:
+def read_url(url: str, offset: int = 0, snapshot: str | None = None) -> str:
     """Fetch a web page and convert it to clean Markdown text.
 
     Strips ads, navigation, and styling. Useful for reading API docs,
     financial articles, research reports, and GitHub READMEs.
 
     Args:
-        url: Target URL to read.
+        url: Original public URL, also required on later pages.
+        offset: Character index from next_offset on the previous page.
+        snapshot: Original capture fingerprint required for a continuation.
     """
     from src.tools.web_reader_tool import read_url as _read_url
 
-    return _read_url(url)
+    return _read_url(url, offset=offset, snapshot=snapshot)
 
 
 @mcp.tool
@@ -2473,6 +2474,7 @@ def get_sec_filings(
     offset: int = 0,
     accession_number: str | None = None,
     item: str | None = None,
+    find: str | None = None,
 ) -> str:
     """Fetch U.S. SEC EDGAR filings or reported XBRL financials for a company.
 
@@ -2488,8 +2490,9 @@ def get_sec_filings(
         limit: Maximum filings or metric points, or up to four passages per document page.
         offset: Zero-based index in the filing list or in the selected document's
             passages. Follow paging.next_offset with the same accession and item.
-        accession_number: Select one recent filing and read citable HTML excerpts.
-        item: Within the selected filing, read a specific SEC item such as "1A".
+        accession_number: Select one filing for HTML excerpts or Form 4 transactions.
+        item: Within the selected HTML filing, read a specific SEC item such as "1A".
+        find: Literal text to locate in the selected HTML filing (1–120 characters).
     """
     params: dict[str, Any] = {"ticker": ticker, "limit": limit, "offset": offset}
     if form:
@@ -2500,6 +2503,8 @@ def get_sec_filings(
         params["accession_number"] = accession_number
     if item is not None:
         params["item"] = item
+    if find is not None:
+        params["find"] = find
     registry = _get_registry()
     return registry.execute("get_sec_filings", params)
 
