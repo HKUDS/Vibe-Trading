@@ -45,6 +45,7 @@ _LISTINGS: dict[str, tuple[str, str]] = {
     "SXR8.DE": ("EUR", "xetra"),
     "MC.PA": ("EUR", "euronext_paris"),
     "ASML.AS": ("EUR", "euronext_amsterdam"),
+    "PROX.BR": ("EUR", "euronext_brussels"),
     "ENI.MI": ("EUR", "borsa_italiana"),
     "NESN.SW": ("CHF", "six"),
     "PKO.WA": ("PLN", "gpw"),

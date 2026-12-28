@@ -64,7 +64,7 @@ _SINGLE_CURRENCY_VENUES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"^[A-Z0-9&.\-]+\.(?:TO|V)$", re.I), "CAD"),
     # Euronext, Xetra, SIX and Borsa Italiana also list ETF lines in USD/GBP
     # beside the home-currency line; only the home line enters the pool.
-    (re.compile(r"^[A-Z0-9&.\-]+\.(?:DE|PA|AS|MI)$", re.I), "EUR"),
+    (re.compile(r"^[A-Z0-9&.\-]+\.(?:DE|PA|AS|BR|MI)$", re.I), "EUR"),
     (re.compile(r"^[A-Z0-9&.\-]+\.SW$", re.I), "CHF"),
     (re.compile(r"^[A-Z0-9&.\-]+\.WA$", re.I), "PLN"),
     # TWSE also lists foreign-currency ETF lines (Yahoo: 00625K.TW CNY,

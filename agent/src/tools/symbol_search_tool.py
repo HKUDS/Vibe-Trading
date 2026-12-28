@@ -174,6 +174,7 @@ _MARKET_BY_SUFFIX: Dict[str, str] = {
     "DE": "europe",
     "PA": "europe",
     "AS": "europe",
+    "BR": "europe",
     "MI": "europe",
     "SW": "europe",
     "WA": "europe",

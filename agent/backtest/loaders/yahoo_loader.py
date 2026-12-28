@@ -70,7 +70,7 @@ def _is_supported(code: str) -> bool:
     return upper.endswith(
         (
             ".US", ".HK", ".NS", ".BO", ".KS", ".KQ", ".TO", ".V", ".VN", ".BA",
-            ".SA", ".L", ".T", ".TW", ".TWO", ".DE", ".PA", ".AS", ".MI",
+            ".SA", ".L", ".T", ".TW", ".TWO", ".DE", ".PA", ".AS", ".BR", ".MI",
             ".SW", ".WA", "=F", "=X",
         )
     )

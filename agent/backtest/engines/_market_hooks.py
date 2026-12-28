@@ -163,7 +163,7 @@ _MARKET_PATTERNS = [
     # Paris (MC.PA) and Amsterdam (ASML.AS), Borsa Italiana (ENI.MI), SIX
     # (NESN.SW) and Warsaw (PKO.WA). One market, three currencies: the venue
     # table below decides each line's currency.
-    (re.compile(r"^[A-Z0-9&.\-]+\.(DE|PA|AS|MI|SW|WA)$", re.I), "europe_equity"),
+    (re.compile(r"^[A-Z0-9&.\-]+\.(DE|PA|AS|BR|MI|SW|WA)$", re.I), "europe_equity"),
     (re.compile(r"^(?=[A-Z0-9]*[A-Z])[A-Z0-9]+-USDT$", re.I), "crypto"),
     (re.compile(r"^(?=[A-Z0-9]*[A-Z])[A-Z0-9]+/USDT$", re.I), "crypto"),
     # USD-M perpetuals in their documented BASE-USDT-PERP spelling
@@ -343,6 +343,7 @@ _EUROPE_VENUE_CURRENCY: dict[str, str] = {
     "DE": "EUR",
     "PA": "EUR",
     "AS": "EUR",
+    "BR": "EUR",
     "MI": "EUR",
     "SW": "CHF",
     "WA": "PLN",
