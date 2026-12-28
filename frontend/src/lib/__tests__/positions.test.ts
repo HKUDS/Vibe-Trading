@@ -124,6 +124,8 @@ describe("classifyAssetClass parity with backend rules", () => {
     ["ENI.MI", "europe_equity"],
     ["NESN.SW", "europe_equity"],
     ["PKO.WA", "europe_equity"],
+    ["VSURE.ST", "europe_equity"],
+    ["VOLV-B.ST", "europe_equity"],
     ["005930.KS", "kr_equity"],
     ["035720.KQ", "kr_equity"],
     ["RELIANCE.NS", "india_equity"],

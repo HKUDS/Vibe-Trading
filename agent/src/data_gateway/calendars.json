@@ -43,7 +43,8 @@
       "AS": "Europe/Amsterdam",
       "MI": "Europe/Rome",
       "SW": "Europe/Zurich",
-      "WA": "Europe/Warsaw"
+      "WA": "Europe/Warsaw",
+      "ST": "Europe/Stockholm"
     },
     "china_futures": "Asia/Shanghai",
     "futures_venues": {

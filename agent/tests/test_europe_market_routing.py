@@ -15,7 +15,11 @@ from unittest.mock import patch
 import pandas as pd
 import pytest
 
-from backtest.engines._market_hooks import code_currency, matched_market
+from backtest.engines._market_hooks import (
+    code_currency,
+    europe_venue_currency,
+    matched_market,
+)
 from backtest.engines.composite import _reject_mixed_currency
 from backtest.loaders import yahoo_loader, yfinance_loader
 from backtest.loaders.base import normalize_declared_quote_currency
@@ -30,8 +34,10 @@ from backtest.runner import (
 )
 from src.product.identity.normalize import _infer_currency, _infer_venue, _scan_symbols
 from src.config.env_schema import DataConfig
+from src.data_gateway.calendars import exchange_timezone
 from src.data_gateway.history_router import market_for
 from src.market_data import data_market, detect_source, fetch_market_data
+from src.tools.market_data_tool import MarketDataTool
 from src.tools.symbol_search_tool import _from_yahoo_symbol
 from src.tools.technical_indicator_tool import TechnicalIndicatorTool
 
@@ -48,6 +54,18 @@ _LISTINGS: dict[str, tuple[str, str]] = {
     "ENI.MI": ("EUR", "borsa_italiana"),
     "NESN.SW": ("CHF", "six"),
     "PKO.WA": ("PLN", "gpw"),
+    "VSURE.ST": ("SEK", "nasdaq_stockholm"),
+    "VOLV-B.ST": ("SEK", "nasdaq_stockholm"),
+}
+
+_VENUE_TIMEZONES: dict[str, str] = {
+    "DE": "Europe/Berlin",
+    "PA": "Europe/Paris",
+    "AS": "Europe/Amsterdam",
+    "MI": "Europe/Rome",
+    "SW": "Europe/Zurich",
+    "WA": "Europe/Warsaw",
+    "ST": "Europe/Stockholm",
 }
 
 
@@ -79,9 +97,17 @@ def test_european_listing_has_a_public_data_identity(symbol: str) -> None:
 @pytest.mark.parametrize("symbol", sorted(_LISTINGS))
 def test_quote_currency_follows_the_venue(symbol: str) -> None:
     currency, venue = _LISTINGS[symbol]
+    assert europe_venue_currency(symbol) == currency
+    assert europe_venue_currency(f"local:{symbol}") == currency
     assert code_currency(symbol) == currency
     assert _infer_currency(symbol) == currency
     assert _infer_venue(symbol) == venue
+
+
+@pytest.mark.parametrize("symbol", sorted(_LISTINGS))
+def test_exchange_timezone_follows_the_venue(symbol: str) -> None:
+    suffix = symbol.rpartition(".")[2]
+    assert exchange_timezone(symbol) == _VENUE_TIMEZONES[suffix]
 
 
 @pytest.mark.parametrize("symbol", sorted(_LISTINGS))
@@ -91,11 +117,11 @@ def test_identity_and_search_agree_with_the_data_layer(symbol: str) -> None:
 
 
 def test_lowercase_hosts_in_source_urls_are_not_read_as_symbols() -> None:
-    text = "per https://www.boerse-frankfurt.de/etf and finanzen.de, 1COV.DE rose"
-    assert _scan_symbols(text) == {"1COV.DE"}
+    text = "per https://www.boerse-frankfurt.de/etf, finanzen.de and https://fa.st/q, 1COV.DE and VOLV-B.ST rose"
+    assert _scan_symbols(text) == {"1COV.DE", "VOLV-B.ST"}
 
 
-@pytest.mark.parametrize("symbol", ["VOLV-B.ST", "BHP.AX", "SAP.XETRA"])
+@pytest.mark.parametrize("symbol", ["EQNR.OL", "BHP.AX", "SAP.XETRA"])
 def test_venues_without_a_route_are_still_refused(symbol: str) -> None:
     with pytest.raises(ValueError, match="Unsupported market identity"):
         data_market(symbol)
@@ -123,7 +149,14 @@ def test_both_yahoo_loaders_take_the_symbol_verbatim(symbol: str) -> None:
 
 @pytest.mark.parametrize(
     ("symbol", "wrong"),
-    [("SXR8.DE", "USD"), ("MC.PA", None), ("NESN.SW", "EUR"), ("PKO.WA", "EUR")],
+    [
+        ("SXR8.DE", "USD"),
+        ("MC.PA", None),
+        ("NESN.SW", "EUR"),
+        ("PKO.WA", "EUR"),
+        ("VSURE.ST", "EUR"),
+        ("VOLV-B.ST", None),
+    ],
 )
 def test_a_line_outside_the_venue_currency_is_refused(
     symbol: str, wrong: str | None
@@ -136,7 +169,9 @@ def test_a_line_outside_the_venue_currency_is_refused(
         normalize_declared_quote_currency(frame.copy(), symbol, wrong)
 
 
-@pytest.mark.parametrize("symbol", ["SAP.DE", "NESN.SW", "PKO.WA"])
+@pytest.mark.parametrize(
+    "symbol", ["SAP.DE", "NESN.SW", "PKO.WA", "VSURE.ST", "VOLV-B.ST"]
+)
 def test_get_market_data_serves_european_bars_with_their_currency(symbol: str) -> None:
     currency = _LISTINGS[symbol][0]
     with patch(
@@ -157,6 +192,70 @@ def test_get_market_data_serves_european_bars_with_their_currency(symbol: str) -
     provenance = payload["_provenance"][symbol]
     assert provenance["source"] == "yahoo"
     assert provenance["quote_currency"] == currency
+    assert provenance["quote_currency_basis"] == "source_metadata"
+
+
+def test_get_market_data_tool_serves_stockholm_listings_in_sek() -> None:
+    with patch(
+        "backtest.loaders.yahoo_loader.yahoo_client.get_chart",
+        return_value=(_rows(), "SEK"),
+    ) as mock_chart:
+        result = json.loads(
+            MarketDataTool(roots=()).execute(
+                codes=["VSURE.ST", "VOLV-B.ST"],
+                start_date="2024-01-01",
+                end_date="2024-01-31",
+                max_rows=0,
+            )
+        )
+
+    assert [call.args[0] for call in mock_chart.call_args_list] == [
+        "VSURE.ST",
+        "VOLV-B.ST",
+    ]
+    assert not result.get("_unresolved")
+    assert "_diagnostics" not in result
+    for symbol in ("VSURE.ST", "VOLV-B.ST"):
+        assert [row["close"] for row in result[symbol]] == [100.5, 101.5]
+        provenance = result["_provenance"][symbol]
+        assert provenance["source"] == "yahoo"
+        assert provenance["quote_currency"] == "SEK"
+        assert provenance["quote_currency_basis"] == "source_metadata"
+
+
+def test_stockholm_chain_falls_back_from_yahoo_to_yfinance() -> None:
+    yf_frame = pd.DataFrame(
+        {
+            "Open": [100.0, 101.0],
+            "High": [101.0, 102.0],
+            "Low": [99.0, 100.0],
+            "Close": [100.5, 101.5],
+            "Volume": [1000.0, 1001.0],
+        },
+        index=pd.to_datetime(["2024-01-02", "2024-01-03"]),
+    )
+    with (
+        patch(
+            "backtest.loaders.yahoo_loader.yahoo_client.get_chart",
+            side_effect=OSError("yahoo unavailable"),
+        ),
+        patch.object(yfinance_loader, "_download_history", return_value=yf_frame),
+        patch.object(yfinance_loader, "_declared_currency", return_value="SEK"),
+    ):
+        payload = fetch_market_data(
+            codes=["VOLV-B.ST"],
+            start_date="2024-01-01",
+            end_date="2024-01-31",
+            max_rows=0,
+            include_provenance=True,
+        )
+
+    assert not payload.get("_unresolved")
+    assert [row["close"] for row in payload["VOLV-B.ST"]] == [100.5, 101.5]
+    provenance = payload["_provenance"]["VOLV-B.ST"]
+    assert provenance["source"] == "yfinance"
+    assert provenance["fallback_used"] is True
+    assert provenance["quote_currency"] == "SEK"
     assert provenance["quote_currency_basis"] == "source_metadata"
 
 
@@ -188,5 +287,8 @@ def test_data_support_never_enables_unimplemented_execution_rules(
 
 def test_one_pool_never_mixes_european_currencies() -> None:
     _reject_mixed_currency(["SAP.DE", "MC.PA", "ASML.AS", "ENI.MI"])
+    _reject_mixed_currency(["VSURE.ST", "VOLV-B.ST"])
     with pytest.raises(ValueError, match="one settlement currency"):
         _reject_mixed_currency(["SAP.DE", "NESN.SW"])
+    with pytest.raises(ValueError, match="one settlement currency"):
+        _reject_mixed_currency(["SAP.DE", "VOLV-B.ST"])

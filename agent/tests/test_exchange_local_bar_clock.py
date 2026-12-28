@@ -113,7 +113,8 @@ def test_daily_bars_are_left_as_session_dates():
     [
         ("600519.SH", SHANGHAI), ("0700.HK", "Asia/Hong_Kong"), ("AAPL.US", NEW_YORK),
         ("RELIANCE.NS", "Asia/Kolkata"), ("005930.KS", "Asia/Seoul"), ("VOD.L", "Europe/London"),
-        ("SAP.DE", "Europe/Berlin"), ("BTC-USDT", "UTC"), ("BTCIRT", "UTC"), ("local:AAPL.US", NEW_YORK),
+        ("SAP.DE", "Europe/Berlin"), ("VOLV-B.ST", "Europe/Stockholm"),
+        ("BTC-USDT", "UTC"), ("BTCIRT", "UTC"), ("local:AAPL.US", NEW_YORK),
     ],
 )
 def test_exchange_zone_table(code, zone):

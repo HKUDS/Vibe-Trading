@@ -229,7 +229,8 @@ FALLBACK_CHAINS: dict[str, list[str]] = {
     # verbatim; direct Yahoo first, SDK fallback second.
     "taiwan_equity": ["yahoo", "yfinance", "local"],
     # Europe: Xetra (.DE), Euronext Paris/Amsterdam (.PA/.AS), Borsa Italiana
-    # (.MI), SIX (.SW) and Warsaw (.WA). Yahoo carries each suffix verbatim.
+    # (.MI), SIX (.SW), Warsaw (.WA) and Nasdaq Stockholm (.ST). Yahoo carries
+    # each suffix verbatim.
     "europe_equity": ["yahoo", "yfinance", "local"],
     # OKX first (native), then dedicated Binance, then generic CCXT / Yahoo.
     "crypto": ["okx", "binance", "ccxt", "yfinance", "local"],

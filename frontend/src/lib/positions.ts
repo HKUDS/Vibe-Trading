@@ -61,6 +61,7 @@ const EQUITY_SUFFIX_MAP: Record<string, AssetClass> = {
   MI: "europe_equity",
   SW: "europe_equity",
   WA: "europe_equity",
+  ST: "europe_equity",
   T: "jp_equity",
   KS: "kr_equity",
   KQ: "kr_equity",
