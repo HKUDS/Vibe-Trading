@@ -47,6 +47,31 @@ def local(store, idea):
                 yield Record.model_validate({k: v for k, v in row.items() if v}, strict=False)
 
 
+def _provenance_for_day(entries, day):
+    """Resolve one bar to its chunk provenance by date range.
+
+    A page may contain several chunks for one ticker (e.g. from different
+    providers); using the first entry for every row silently mislabels the
+    rest. Overlapping chunks that agree on the validated metadata are
+    interchangeable, but a missing or conflicting match must fail closed
+    instead of falling back to the first provider.
+    """
+    matches = [
+        entry
+        for entry in entries
+        if entry.get("start_date")
+        and entry.get("end_date")
+        and str(entry["start_date"])[:10] <= day <= str(entry["end_date"])[:10]
+    ]
+    if not matches:
+        raise ValueError("history row has no matching chunk provenance")
+    keys = ("source", "quote_currency", "volume_unit", "adjustment")
+    first = matches[0]
+    if any(tuple(entry.get(key) for key in keys) != tuple(first.get(key) for key in keys) for entry in matches[1:]):
+        raise ValueError("history row matches conflicting chunk provenance")
+    return first
+
+
 def history(job, ids, clock, at):
     from src.data_gateway.history_store import get_history_store
 
@@ -58,7 +83,8 @@ def history(job, ids, clock, at):
             raise ValueError("gateway backfills require daily published reconstruction")
         for v in page["rows"]:
             ticker = v["symbol"]
-            info = page["provenance"][ticker][0]
+            day = v["time"][:10]
+            info = _provenance_for_day(page["provenance"].get(ticker) or [], day)
             if (
                 info.get("quote_currency") != "USD"
                 or info.get("volume_unit") != "shares"
@@ -68,7 +94,6 @@ def history(job, ids, clock, at):
                 or info.get("adjustment") not in ("none", "raw", "unadjusted")
             ):
                 raise ValueError("use raw US history with pinned identity")
-            day = v["time"][:10]
             stamp = session("us", date.fromisoformat(day)).closes.isoformat()
             yield Record(
                 kind="bar",
