@@ -190,6 +190,120 @@ def candidate(d, weight=0.15):
     return d
 
 
+def test_candidate_lot_and_etf():
+    run = PortfolioService().review
+    d = candidate(example())
+    row = run(d)["lots"]["rows"][0]
+    assert (row["ideal"], row["quantity"], row["weight"], row["shortfall"]) == (37.5, 30, 0.12, 300)
+    d = candidate(d, 0.07)
+    for r, w in zip(d["disclosures"], (18, 4)):
+        r["holdings"] = [dict(symbol="NEW.US", pct_of_net_assets=w), dict(symbol="OTHER.US", pct_of_net_assets=100 - w)]
+    d["candidates"][0].update(cap=0.1, lot=1, price=10)
+    plans = run(d)["allocation"]["plans"]
+    for row in [r for r in plans if r["plan"] in ("target", "rounded")]:
+        assert row["checks"][0]["weight"] == pytest.approx(0.11) and "US:NEW cap_exceeded" in row["violations"]
+    d["candidates"][0].update(price=None)
+    assert run(d)["allocation"]["blocked"] == ["US:NEW"]
+
+
+def test_tree_and_cash():
+    run = PortfolioService().review
+    d = candidate(example())
+    d["tree"] = [
+        dict(id="Equity", share=0.6),
+        dict(id="Abroad", parent="Equity", listing="US:NEW", share=0.4, accounts=["account_1"]),
+        dict(id="Domestic", parent="Equity", listing="US:TEST", share=0.6),
+        dict(id="Cash", share=0.4, listing="CASH"),
+    ]
+    d["candidates"][0]["settled_usd"] = 0
+    d["plan"].update(max_weight=1)
+    r = run(d)
+    assert r["tree"]["rows"][1]["shortfall"] == 0.24
+    assert not r["allocation"]["plans"][-1]["feasible"]
+    d["tree"][2]["listing"] = "US:NEW"
+    with pytest.raises(ValueError, match="one leaf"):
+        run(d)
+    d = example()
+    d["plan"].update(new_cash=None)
+    d["flows"] = [
+        dict(
+            account="account_1",
+            listing="US:TEST",
+            lot=1,
+            sessions=1,
+            settled_usd=0,
+            reserve_usd=0,
+            source="sample",
+            periods=[
+                dict(id="1", day="2026-12-28", amount_usd=-100),
+                dict(
+                    id="2",
+                    day="2026-12-29",
+                    amount_usd=300,
+                    actual_day="2026-12-29",
+                    actual_usd=200,
+                    receipt="receipt1",
+                ),
+                dict(id="3", day="2026-12-30", amount_usd=-150),
+            ],
+        )
+    ]
+    rows = run(d)["flows"]["rows"]
+    assert (
+        len(rows) == 6
+        and rows[0]["shortfall"] == 100
+        and rows[1]["release"] > 0
+        and rows[1]["flow"] == 200
+        and rows[1]["quantity"] == 0
+    )
+    assert rows[4]["quantity"] < 0
+
+
+def test_joint():
+    d = example()
+    d["joint"] = dict(
+        account="account_1",
+        days=5,
+        vol_change=0.05,
+        fx_changes={},
+        legs=[dict(d["options"][0], spot=100, expiry="2027-01-15", volatility=0.25)],
+    )
+    d["plan"]["shocks"] = {"US:DEMO": 0.2, "US:AAA": 0, "US:BBB": 0, "US:TEST": -0.1}
+    r = PortfolioService().review(d)["joint"]["rows"][0]
+    assert r["margin"] > 0 and not r["deliveries"] and r["equity"] == pytest.approx(-100)
+    from copy import deepcopy
+
+    draft = deepcopy(d)
+    draft["plan"].update(
+        targets={"US:DEMO": 0.2, "US:AAA": 0.2, "US:BBB": 0.1, "US:TEST": 0.2, "CASH": 0.3},
+        fee_bps=100,
+        turnover_limit=1,
+        new_cash=None,
+        max_weight=1,
+        find_alternative=True,
+    )
+    draft["plan"]["shocks"]["US:TEST"] = 0
+    result = PortfolioService().review(draft)
+    alternative = result["joint"]["rows"][-1]
+    assert alternative["plan"] == "alternative" and alternative["shares_after"]["US:DEMO"] == pytest.approx(20)
+    assert alternative["equity"] == pytest.approx(400) == result["allocation"]["plans"][-1]["stress"]
+    draft["plan"]["fee_bps"] = 0
+    assert PortfolioService().review(draft)["joint"]["rows"][-1]["cash_usd"] - alternative["cash_usd"] == pytest.approx(
+        15
+    )
+    d["joint"]["days"] = 22
+    d["plan"]["band"] = 0.2  # Isolate delivery from the allocation deviation check.
+    r = PortfolioService().review(d)["joint"]["rows"][0]
+    assert r["margin"] == 0 and r["shares_after"]["US:DEMO"] == -95 and r["deliveries"][0]["cash_delta"] == 10000
+    assert not r["feasible"] and "US:DEMO short_stock" in r["gaps"] and r["nav"] is not None
+    d["joint"]["legs"][0]["multiplier"] = 5
+    covered = PortfolioService().review(d)["joint"]["rows"][0]
+    assert covered["feasible"] and not covered["gaps"] and not covered["shortfall"]
+    d["joint"]["legs"][0]["source"] = None
+    incomplete = PortfolioService().review(d)["joint"]["rows"][0]
+    assert not incomplete["feasible"] and incomplete["gaps"] and incomplete["nav"] is None
+
+
 def test_network(store, project):
     h = create(store, project)
     quote = "Client One accounted for 23% of net sales."
@@ -299,6 +413,36 @@ def test_rolling(store, project):
     assert all(r["backfill"] and r["status"] == "expired" for r in enabled["document"]["result"]["rows"])
 
 
+def test_nearest_alternative():
+    d = example()
+    d["plan"].update(
+        targets={"US:DEMO": 0.35, "US:TEST": 0.2, "US:AAA": 0.2, "US:BBB": 0.1, "CASH": 0.15},
+        turnover_limit=1,
+        new_cash=None,
+        fee_bps=0,
+        find_alternative=True,
+    )
+    run = PortfolioService().review
+    assert run(d)["alternative"]["weights"]["US:DEMO"] == pytest.approx(0.25)
+    for r, w in zip(d["disclosures"], (18, 4)):
+        r["holdings"] = [
+            dict(symbol="DEMO.US", pct_of_net_assets=w),
+            dict(symbol="OTHER.US", pct_of_net_assets=100 - w),
+        ]
+    d["plan"]["exposure_caps"] = {"US:DEMO": 0.25}
+    assert run(d)["alternative"]["weights"]["US:DEMO"] == pytest.approx(0.21)
+    d["plan"].update(no_sell=True, exposure_caps={"US:DEMO": 0.03})
+    assert run(d)["alternative"]["status"] == "infeasible"
+    d = candidate(d, 0.06)
+    for r in d["disclosures"]:
+        r["holdings"][0]["symbol"] = "NEW.US"
+    d["plan"]["exposure_caps"] = {}
+    d["candidates"][0].update(lot=1, price=10, cap=0.1)
+    assert run(d)["alternative"]["rows"][0]["quantity"] == 60
+    d["candidates"][0]["minimum_fee_usd"] = 10
+    assert run(d)["alternative"]["rows"][0]["quantity"] == 59
+
+
 def test_intrabar_detail():
     from datetime import datetime
 
@@ -326,6 +470,50 @@ def test_intrabar_detail():
     assert run(d)["simulation"]["twap"]["trigger"] == "stop"
     bars.pop()
     assert run(d)["simulation"]["twap"]["reason"] == "ambiguous_bar"
+
+
+def test_chain_roll():
+    def mark(day, *terms):
+        at = f"2026-12-{day}T21:00Z"
+        return dict(
+            at=at,
+            spot=100.0,
+            quotes=[
+                dict(
+                    kind="call",
+                    strike=100,
+                    delivery="cash",
+                    expiry=expiry,
+                    contract=expiry,
+                    multiplier=100,
+                    listed="2026-12-01T15:00Z",
+                    received=at,
+                    bid=1.0,
+                    ask=1.1,
+                    iv=0.25,
+                )
+                for expiry in terms
+            ],
+        )
+
+    a, b = "2026-12-24", "2027-01-15"
+    request = dict(
+        symbol="DEMO.US",
+        source="Synthetic",
+        kind="call",
+        minimum_days=3,
+        roll_days=1,
+        quantity=1,
+        cash=10000,
+        rate=0.04,
+        fee=1,
+        freshness_minutes=15,
+        marks=[mark(21, a), mark(22), mark(23, a, b)],
+    )
+    r = PortfolioService().review({"chain": request})["chain"]
+    assert [s["action"] for s in r["rows"]] == ["buy", "unknown", "sell", "buy"]
+    assert r["cash"] == pytest.approx(9877)
+    assert r["rows"][0]["price"] != r["rows"][0]["theoretical"]
 
 
 def test_workflow_refresh(store, project, monkeypatch):
@@ -373,3 +561,64 @@ def test_workflow_refresh(store, project, monkeypatch):
     tick()
     assert seen == [updated["revision"]]
     assert len([r for r in store.list_notes() if r.schema == "evidence-workflow/v1"]) == 3
+
+
+def test_cooldown_target_window(store, project):
+    from src.portfolio.review import sample_snapshot
+    from src.portfolio.review_market import coverage
+    from src.portfolio.review_research import linked, Selection
+    from src.portfolio.review_budget import Budget, blend
+
+    st = create(store, project, kind="strategy")
+    day = date.fromisoformat(now_iso()[:10])
+    stop = save(
+        store,
+        st,
+        "cooldown",
+        losses=2,
+        drawdown=0.1,
+        cooldown=2,
+        days=[
+            dict(day=str(day - timedelta(days=2 - i)), nav=100 - 2 * i, valid=True, current=0.05, target=0.2)
+            for i in range(3)
+        ],
+    )
+    pins = []
+    for w in [0.2, 0.02]:
+        fields = dict(
+            symbol="DEMO.US",
+            weight=w,
+            mode="absolute",
+            source="Study",
+            day=str(day),
+            revision=stop["revision"],
+            valid_until=str(day),
+        )
+        revision = save(store, st, "target-review", **fields)["revision"]
+        pins.append(
+            dict(
+                pin=dict(idea=st.idea_id, revision=revision, day=str(day)),
+                day=str(day),
+                mode="absolute",
+                weight=w,
+                label=str(w),
+                share=0.5,
+                symbol="DEMO.US",
+            )
+        )
+    snapshot = sample_snapshot()
+    snapshot.update(created_at=now_iso(), snapshot_id="pinned")
+    book = coverage(snapshot, PortfolioService._risk_xray_args(snapshot["positions"]))
+
+    def row(pin):
+        return linked(Selection.model_validate(pin["pin"]), snapshot, book)["targets"][0]
+
+    assert row(pins[0])["reason"] == "cooldown" and row(pins[1])["eligible"]
+    b = Budget(sleeves=pins, caps={"US:DEMO": 0.25})
+    with pytest.raises(ValueError, match="cooldown"):
+        blend(b, snapshot, book)
+    b.inactive = "cash"
+    assert blend(b, snapshot, book)["targets"]["US:DEMO"] == pytest.approx(0.01)
+    save(store, st, "target-review", **fields, revoke=True, replaces=revision)
+    snapshot.update(created_at=now_iso())
+    assert row(pins[1])["reason"] == "revoked"

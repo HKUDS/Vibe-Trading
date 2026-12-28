@@ -124,12 +124,14 @@ def validate(store, idea, schema, data):
         from . import divergence
 
         from . import panel
-        from . import panel_trial, chart_notes, inquiry
+        from . import panel_trial, chart_notes, decisions, inquiry
 
         handler = {
             inquiry.SCHEMA: inquiry.run,
+            "decision-review/v1": decisions.explain,
             "chart-note/v1": chart_notes.annotate,
             "call-stream/v1": outlook.transcript,
+            "panel-review/v1": panel_trial.wrapup,
             "panel-rule/v1": panel_trial.compile_rule,
             "panel-part/v1": panel.part,
             "history-panel/v1": panel.freeze,

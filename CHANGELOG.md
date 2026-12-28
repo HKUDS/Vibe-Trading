@@ -5,8 +5,9 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- **2026-12-29** [Portfolio management and trade review](guides/portfolio-2026-12-27.md#start-with-one-decision) adds 26 updates. Combine research and strategy targets, check ETF overlap, compare constrained rebalancing plans and test cash needs under stress. Trace decisions to recorded fills or [replay one rule in a Shadow Account](guides/portfolio-2026-12-27.md#trace-shadow-decisions-and-test-competing-explanations).
 - **2026-12-28** [Quantamental research and paper trading](guides/portfolio-2026-12-27.md#quantamental-research) adds 26 ways to test dated evidence, compare rules and models, and reconcile simulated execution across strategies sharing capital.
-- [Review company evidence and valuation changes](guides/portfolio-2026-12-27.md). See the [community checks](guides/community-verification-2026-12-27.zh.md) for outstanding evidence.
+- **2026-12-27** [Review company evidence and valuation changes](guides/portfolio-2026-12-27.md). See the [community checks](guides/community-verification-2026-12-27.zh.md) for outstanding evidence.
 
 - [Test a company valuation](guides/research-2026-12-26.md#from-a-company-thesis-to-paper-trades-and-back) using a saved DCF scenario or annual earnings and an assumed multiple. The discount determines the next target weight. Compare backtest fills with a separate historical replay, open an optional paper account and record a decision against the original thesis before retesting.
 

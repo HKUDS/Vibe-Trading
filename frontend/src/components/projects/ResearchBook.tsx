@@ -233,6 +233,8 @@ export function ResearchBook({
                 "feed",
                 "basket",
                 "annotation",
+                "attributionReview",
+                "recoverTrial",
                 "rulebook",
                 "panelTrial",
                 "panelPaper",

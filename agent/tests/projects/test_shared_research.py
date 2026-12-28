@@ -211,6 +211,30 @@ def test_month_end_guards_next_open(store, project):
         assert b["holdings"] and not b["paused"]
         assert a["paused"] == (end != "2026-12-01") and bool(a["holdings"]) != a["paused"]
 
+    from src.portfolio.review import example
+
+    case = example()
+    case["plan"].update(find_alternative=True)
+    review = {k: case[k] for k in ("snapshot_id", "plan", "disclosures")}
+    proof = put(store, st, "panel-review", paper=previous, symbol="DEMO.US", review=review, decision="keep reserve")
+    assert saved(store, proof)["original"] == pytest.approx(0.5)
+    assert len(saved(store, proof)["rule"]) == 2
+    future = freeze(store, st, sample(n=90))
+    result = saved(
+        store,
+        put(
+            store,
+            st,
+            "decision-review",
+            review=proof,
+            panel=future,
+            through=sample(n=90)[-1]["day"],
+            outcome="unfilled",
+            source="paper",
+        ),
+    )
+    assert result["actual"]["residual"] == pytest.approx(0)
+
 
 def test_two_sleeves_match_fractional_cent_paper_booking(store, project):
     st = strategy(store, project)

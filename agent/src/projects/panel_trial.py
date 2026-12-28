@@ -5,7 +5,7 @@ import re
 from datetime import date, datetime, UTC
 from typing import Literal
 from pydantic import Field
-from .panel import resolve, BAR_FIELDS, FIELDS, PANEL, _extension, ordered_fields, field_checksum
+from .panel import resolve, read, BAR_FIELDS, FIELDS, PANEL, _extension, ordered_fields, field_checksum
 from .thesis_case import Text, _Model, _ref
 from .trained import digest
 from .updates import Test, passed
@@ -548,4 +548,70 @@ def batch(store, idea, data, roots):
         coverage=len(valid) / len(rows),
         worst=min(valid, key=lambda r: r["total_return"], default=None),
         failures=len(rows) - len(valid),
+    )
+
+
+def wrapup(store, idea, data):
+    """Recompute a selected local allocation and retain the entire chain of evidence."""
+    from src.portfolio.service import PortfolioService
+
+    if set(data) - {"symbol"} != {"paper", "review", "decision"} or not str(data["decision"]).strip():
+        raise ValueError("supply review and decision")
+    if "symbol" in data:
+        basket = json.loads(_ref(store, idea, data["paper"], "basket-replay/v1").content)
+        paper = basket["result"]
+        symbol = data["symbol"]
+        weight = paper.get("proposals", {}).get(symbol)
+        if weight is None:
+            raise ValueError("select a supported basket target")
+        paper = dict(paper, symbol=symbol, trial=None, rows=[dict(target={symbol: weight})])
+        trial = dict(rule=[s["revision"] for s in basket["input"]["rules"]])
+        rule = paper
+    else:
+        paper = json.loads(_ref(store, idea, data["paper"], PAPER).content)["result"]
+        trial = json.loads(_ref(store, idea, paper["trial"], TRIAL).content)["result"]
+        rule = json.loads(_ref(store, idea, trial["rule"], RULE).content)["result"]
+    if rule["definition"] != idea_definition_sha256(idea):
+        raise ValueError("review changed idea")
+    panel = read(store, idea, paper["panel"], PANEL)
+    review = data["review"]
+    if (
+        set(review) - {"paper_account", "paper_marks", "plan", "snapshot_id", "disclosures", "candidates", "tree", "joint", "flows", "budget"}
+        or "plan" not in review
+    ):
+        raise ValueError("choose an allocation review")
+    service = PortfolioService()
+    result = service.review(review)
+    if review.get("snapshot_id") != "sample":
+        live = result if review.get("paper_account") else service.latest()
+        if not live or live["snapshot_id"] != review.get("snapshot_id"):
+            raise ValueError("refresh the current snapshot")
+        for c in review.get("candidates", []):
+            if not c.get("at") or (datetime.now(UTC) - datetime.fromisoformat(c["at"])).total_seconds() > 3600 * c.get(
+                "max_age_hours", 24
+            ):
+                raise ValueError("refresh candidate prices")
+    from src.portfolio.review_market import identity
+
+    if identity(paper["symbol"]) not in review["plan"]["targets"] or result["as_of"][:10] < paper["through"]:
+        raise ValueError("use the same symbol and a later book")
+    return dict(
+        paper=data["paper"],
+        trial=paper["trial"],
+        rule=trial["rule"],
+        panel=paper["panel"],
+        sources=panel["input"]["revisions"] if "revisions" in panel["input"] else [],
+        version=paper["version"],
+        scope=paper["scope"],
+        as_of=result["as_of"],
+        nav_usd=result["book"]["nav_usd"],
+        current=next((v["weight"] for v in result["book"]["rows"] if v["id"] == identity(paper["symbol"])), 0.0),
+        snapshot_id=result["snapshot_id"],
+        symbol=paper["symbol"],
+        original=(paper["rows"][-1].get("target") or {}).get(paper["symbol"]) if paper["rows"] else None,
+        target=review["plan"]["targets"][identity(paper["symbol"])],
+        decision=data["decision"],
+        rows=result["allocation"].get("plans", []),
+        alternative=result.get("alternative"),
+        blocked=result["allocation"].get("blocked"),
     )

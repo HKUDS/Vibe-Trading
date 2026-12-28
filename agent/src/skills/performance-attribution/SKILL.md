@@ -2,7 +2,14 @@
 name: performance-attribution
 description: "Performance attribution: Brinson allocation and selection, factor alpha and beta, market timing, benchmark comparison. Use to explain where a portfolio's return came from."
 category: analysis
+tools: [portfolio_summary, quantlib_call]
 ---
+
+组合归因、保护单和 TWAP 请先用 portfolio_summary 的只读组合复核。收到用户上传的组合归因或保护单 JSON 时直接用 portfolio_summary(review={"input_file":"uploads/name.json"})，不必分页抄数组、开账户或用普通 Paper 查项目账本。peer_view 是所选等权证券的行业分解，benchmark_gap 另列参照到实际基准的差额，realized_view 是历史主动收益回归，不能和行业贡献相加或当预测。For a saved Projects research basket, the project revision pins the isolated ledger. A paper_account list does not include it. For benchmark attribution use review={fields:"relative"} first. Pass relative.basket={idea,revision} with the full daily benchmark market_result and read the returned active return and ledger residual. Never substitute the last 30 rows for the full window. For a protected-order replay read review={fields:"simulation"}, then use the daily and finer receipts. Only use aggregate_detail=true when the user asks to derive a bar from intraday data.
+
+For a saved research basket, read review={fields:"execution"} or review={fields:"journal"}. Supply its owning idea and basket revision to resolve orders and fills from the original ledger. Leave decision stages without independent evidence unknown. FIFO price paths exclude dividend cash. Only compare an exit rule if it was recorded in advance.
+
+For two ETFs on one benchmark, inspect review={fields:"funds"}. Use matching non-overlapping cumulative total returns from both issuers. Choose one matching year if a monthly, YTD and trailing-year figure overlap. Keep annualized figures separate and leave tracking error unknown with only one observation. A date alone cannot establish when NAV was struck. Never add a market closing time to a date-only NAV, including on shortened sessions.
 
 # Performance Attribution Analysis
 

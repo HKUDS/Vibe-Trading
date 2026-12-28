@@ -35,6 +35,21 @@ it("shows the exact rule and basket that produced a pause", () => {
   expect(screen.getByRole("button",{name:basket.revision})).toBeInTheDocument();
 });
 
+it("passes a combined percentage and an actual signal date without invented fills", () => {
+  const begin = vi.fn(), change = vi.fn();
+  const doc = {...basket, document:{input:{},result:{rows:[{day:"2025-01-31", target:[{"AAPL.US":.06},{"AAPL.US":.08}]}]}}};
+  const {unmount} = render(<MemoryRouter><ExtensionResult current={doc} history={[doc]} idea={idea}
+    begin={begin} select={vi.fn()}/></MemoryRouter>);
+  fireEvent.click(screen.getByText(i18n.t("casebook.attributionReview")));
+  const [mode, form] = begin.mock.calls[0];
+  expect(form).toEqual({basket:basket.revision,target:null,source:""});
+  unmount();
+  render(<ExtensionEditor mode={mode} history={[doc]} idea={idea} form={{...form,symbol:"AAPL.US"}} change={change} fail={vi.fn()}/>);
+  expect(screen.getByText("2025-01-31")).toBeInTheDocument();
+  fireEvent.change(screen.getByRole("spinbutton"),{target:{value:"5"}});
+  expect(change).toHaveBeenCalledWith({...form,symbol:"AAPL.US",target:.05});
+});
+
 it("separates the basket dividend receivable from its later cash payment", async () => {
   const api = await import("@/lib/api");
   const spy = vi.spyOn(api, "request").mockResolvedValueOnce({ audit: {

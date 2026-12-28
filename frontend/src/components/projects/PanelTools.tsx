@@ -725,6 +725,21 @@ export function PanelResult({
               revision: ref,
               weight: obj(rows[rows.length - 1]?.target)[String(result.symbol)],
             })}
+          <Link
+            className={button}
+            to={
+              "/portfolio?" +
+              new URLSearchParams({
+                project: idea.project_id,
+                idea: idea.idea_id,
+                revision: ref,
+                paper: ref,
+              }) +
+              "#review"
+            }
+          >
+            {label("find_alternative")} ↗
+          </Link>
         </>
       )}
       {mode === "wrapup" && (
