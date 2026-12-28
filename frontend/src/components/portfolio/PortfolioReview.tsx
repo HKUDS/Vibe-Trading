@@ -37,7 +37,7 @@ const tabs = [
   "journal",
   "relative",
   "research",
-].filter(name => ["book","research","imports","execution","simulation","tape","history","journal","transfers"].includes(name));
+];
 export function SelectIdea({
   change,
   strategyOnly = false,
@@ -145,16 +145,16 @@ export function PortfolioReview({
   const [decision, decide] = useState("");
   const [savedReview, reviewed] = useState("");
   const [verified, capture] = useState<Data>();
-  const execution = tabs.includes("execution") && query.get("execution") === "basket" && idea && revision;
-  const attribution = tabs.includes("relative") && query.get("relative") === "basket" && idea && revision;
+  const execution = query.get("execution") === "basket" && idea && revision;
+  const attribution = query.get("relative") === "basket" && idea && revision;
   const initial = idea ? { idea, ...(revision ? { revision } : {}) } : undefined;
   const label = useLabels(),
     { t } = useTranslation();
-  const [open, setOpen] = useState(!!idea || (tabs.includes("plan") && query.has("overlay")) || query.has("paper_account"));
+  const [open, setOpen] = useState(!!idea || query.has("overlay") || query.has("paper_account"));
   const [accounts, listAccounts] = useState<PaperSummary[]>([]);
   const [paperInput, selectPaper] = useState<Data>({});
   const picking = useRef(0);
-  const [tab, setTab] = useState(execution ? "execution" : attribution ? "relative" : idea ? "research" : (tabs.includes("plan") && query.has("overlay")) ? "plan" : "book");
+  const [tab, setTab] = useState(execution ? "execution" : attribution ? "relative" : idea ? "research" : query.has("overlay") ? "plan" : "book");
   const [input, setInput] = useState<Data>(execution ? { execution: {
     basket: { idea: idea!, revision: revision! },
     ...(query.get("reference") ? {reference: {idea: idea!, revision: query.get("reference")!}} : {}),
@@ -174,7 +174,7 @@ export function PortfolioReview({
   const [destination, setDestination] = useState<Data>({});
   const section = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (tabs.includes("plan") && proposal) {
+    if (proposal) {
       setOpen(true);
       setInput({ plan: { ...fresh(), targets: proposal } });
       setTab("plan");
@@ -414,7 +414,6 @@ export function PortfolioReview({
     function onRelative(e: Event) {
       relative((e as CustomEvent<Data>).detail);
     }
-    if (!tabs.includes("relative")) return;
     window.addEventListener("portfolio-relative", onRelative);
     return () => window.removeEventListener("portfolio-relative", onRelative);
   }, [input]);
@@ -606,7 +605,6 @@ export function PortfolioReview({
         !parsed ||
         typeof parsed !== "object" ||
         Array.isArray(parsed) ||
-        Object.keys(parsed).some(k => ![...tabs, "mode", "disclosures", "snapshot_id", "paper_account", "paper_marks"].includes(k)) ||
         ("mode" in parsed && parsed.mode !== "read_only") ||
         (parsed.paper_account && paperId && parsed.paper_account !== paperId) ||
         (parsed.paper_marks && !parsed.paper_account) ||
@@ -774,7 +772,7 @@ export function PortfolioReview({
       }
       replace(next);
       setEdit(true);
-      if (sample && !(tabs.includes("plan") && query.has("overlay"))) void run(next);
+      if (sample && !query.has("overlay")) void run(next);
     } catch (e) {
       setError(String(e));
     }
@@ -1022,7 +1020,7 @@ export function PortfolioReview({
               )}
             </div>
           )}
-          {tabs.includes("plan") && query.has("paper") && (
+          {query.has("paper") && (
             <div className="flex flex-wrap items-center gap-2 text-sm">
               <a
                 className="underline"
@@ -1129,7 +1127,7 @@ export function PortfolioReview({
                   />
                 </label>
               )}
-              {tabs.includes("plan") && tab === "research" && !!report.research && !!snapshot && (
+              {tab === "research" && !!report.research && !!snapshot && (
                 <div className="flex flex-wrap gap-2">
                   {[
                     ...list(obj(report.research).targets).filter((r) => r.candidate && r.revision),

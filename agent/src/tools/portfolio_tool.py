@@ -197,14 +197,18 @@ class PortfolioSummaryTool(FileBoundTool, BaseTool):
         super().__init__(roots=roots)
 
     name = "portfolio_summary"
-    description = "Read broker/import/Paper. Paper snapshot and company research evidence, execution, imports, journal, history, simulation and transfers. Use review alone, discover via review={fields:list}."
-    catalog_summary = "Paper snapshot and company research evidence, execution, imports, journal, history, simulation and transfers."
+    description = (
+        "Read broker/import/Paper. Failed sources excluded; null unknown. Portfolio execution reconciliation: review.execution. Multi-leg: review.package. "
+        "Paper uses review.paper_account; keep snapshot_id inside review. holdings.spot_times lists price/FX dates. "
+        "Fills: review.journal. Assignment: review.options. Uploaded attribution or TWAP JSON: review={input_file:uploads/name.json}. No credentials or account numbers."
+    )
+    catalog_summary = "Basket attribution/TWAP JSON via review.input_file, Paper, ETF risk, rebalance, options, FIFO, income calendar."
     parameters = {
         "type": "object",
         "properties": {
             "review": {
                 "type": "object",
-                "description": "Review alone. Discover {fields:list}. Keep snapshot_id inside review.",
+                "description": "Review alone. Discover {fields:list}. Uploaded TWAP or basket attribution: review={input_file:uploads/name.json}. Execution, journal, options, income, transfers need no account. Targets: budget+plan,tree,flows. Paper: paper_account; keep paper-* inside review.",
             },
             "history_limit": {
                 "type": "integer",
@@ -325,6 +329,18 @@ class PortfolioSummaryTool(FileBoundTool, BaseTool):
                         from src.portfolio.review_paper import from_market
 
                         review = dict(review, simulation=from_market(simulation, run_dir, self.roots))
+                    plan = review.get("plan") if isinstance(review, dict) else None
+                    active = plan.get("active_risk") if isinstance(plan, dict) else None
+                    if isinstance(active, dict) and "market_result" in active:
+                        from src.portfolio.review_active import from_market
+
+                        review = dict(review, plan=dict(plan, active_risk=from_market(
+                            active, plan.get("targets", {}), run_dir, self.roots)))
+                    relative = review.get("relative") if isinstance(review, dict) else None
+                    if isinstance(relative, dict) and "market_result" in relative:
+                        from src.portfolio.review_basket_relative import from_market
+
+                        review = dict(review, relative=from_market(relative, run_dir, self.roots))
                     report = PortfolioService().review(review)
                     if attachment:
                         report["input_sha256"] = attachment

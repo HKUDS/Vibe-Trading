@@ -312,6 +312,53 @@ def test_project_write_research_tool(store, idea):
     assert store.get_revision(response["revision"]).idea_id == idea.idea_id
 
 
+def test_real_revision_sleeves_and_changed_weight(store, project, strategy):
+    from src.portfolio.review import sample_snapshot
+    from src.portfolio.review_market import coverage
+    from src.portfolio.review_budget import blend, Budget
+
+    hypothesis = store.create_idea(
+        project.project_id, kind="hypothesis", title="Qualified", instruments=["DEMO.US"], source="user"
+    )
+    sleeves = []
+    for owner, revision, weight in [
+        (hypothesis, save(store, hypothesis, "guidance", instrument="DEMO.US")["revision"], 0.08),
+        (strategy, save(store, strategy, "model-a")["revision"], 0.06),
+    ]:
+        day = now_iso()[:10]
+        from datetime import date, timedelta
+
+        expiry = str(date.fromisoformat(day) + timedelta(days=90 if not sleeves else 7))
+        target = save(store, owner, "recommend", day=day, valid_until=expiry, weight=weight, revision=revision)
+        sleeves.append(
+            dict(
+                label=owner.kind,
+                symbol="DEMO.US",
+                share=0.5,
+                mode="absolute",
+                day=day,
+                weight=weight,
+                pin=dict(idea=owner.idea_id, revision=target["revision"]),
+            )
+        )
+    snapshot = sample_snapshot()
+    snapshot.update(created_at=now_iso(), snapshot_id="pinned")
+    book = coverage(snapshot, PortfolioService._risk_xray_args(snapshot["positions"]))
+    budget = Budget.model_validate(dict(sleeves=sleeves, caps={"US:DEMO": 0.1}))
+    assert blend(budget, snapshot, book)["targets"]["US:DEMO"] == pytest.approx(0.07)
+    assert not blend(budget, snapshot, book)["expiry_preview"]
+    budget.inactive = "cash"
+    forecast = blend(budget, snapshot, book)
+    current, week, quarter = forecast["expiry_preview"]
+    assert current["conflicts"] and current["weight"] == pytest.approx(0.07)
+    assert not week["conflicts"] and week["weight"] == 0.04 and week["unused"] == 0.5
+    assert quarter["weight"] == 0 and quarter["unused"] == 1
+    assert forecast["targets"]["US:DEMO"] == pytest.approx(0.07)
+    budget.sleeves[1].weight = 0.08
+    with pytest.raises(ValueError, match="target_mismatch"):
+        blend(budget, snapshot, book)
+
+
 def test_consensus_model_and_recall_cutoff(store, idea, strategy):
     d = save(store, idea, "consensus")
     src = sample("model-a")["input"]
@@ -454,6 +501,24 @@ def test_discover_research_fields_and_read_selected_revision(store, idea, projec
     assert read("note_nonexistent_r1", id=idea.idea_id)["status"] == "error"
 
 
+def test_review_discovery_only_exposes_selected_section():
+    from src.tools.portfolio_tool import PortfolioSummaryTool
+
+    def discover(**payload):
+        return json.loads(PortfolioSummaryTool().execute(review=payload, run_dir="/tmp/current"))
+
+    assert "plan" in discover(fields="list")["schema"]["fields"]
+    fields = discover(fields="transfers")
+    assert fields["read_only"] and "Transfer" in fields["schema"]["$defs"]
+    assert "Calendar" not in fields["schema"]["$defs"]
+    assert discover(fields="plan", example=True)["status"] == "error"
+    assert discover(fields=["income"]) == discover(fields="income")
+    assert discover(fields=["income", "transfers"])["status"] == "error"
+    assert discover(fields=[["income"]])["status"] == "error"
+    assert discover(fields=[])["status"] == "error"
+
+
+
 def test_history_index_pins_input_parts_and_preserves_web_history(store, strategy, idea):
     from src.tools.project_tool import ProjectTool
 
@@ -474,6 +539,7 @@ def test_history_index_pins_input_parts_and_preserves_web_history(store, strateg
     assert json.loads(tool.execute(action="get", id=pin))["note"]["revision_id"] == pin
 
 
+
 def test_digest_display_keeps_all_digits_without_card_collision():
     from src.memory.store import find_sensitive
     from src.projects.market_input import _receipt_label
@@ -483,6 +549,22 @@ def test_digest_display_keeps_all_digits_without_card_collision():
     label = _receipt_label(digest)
     assert not find_sensitive(label) and label.replace(":", "") == digest
     assert find_sensitive(label + " 4111 1111 1111 1111") == "card number"
+
+
+def test_agent_review_receipts_discoverable_without_changing_api_contract():
+    from src.portfolio.review import Review
+    from src.tools.research_fields import portfolio_fields
+
+    for section in ("relative", "simulation"):
+        name = section.title()
+        advertised = portfolio_fields(section)["$defs"][name]
+        fields = advertised["properties"]
+        assert fields["market_result"]["pattern"] == "^[a-f0-9]{64}$"
+        if section == "simulation":
+            assert "detail_day" in fields and "detail_result" in fields
+            assert "bars" not in advertised["required"]
+            assert {"required": ["source", "bars"]} in advertised["oneOf"]
+        assert "market_result" not in Review.model_json_schema()["$defs"][name]["properties"]
 
 
 def test_sheet_secret_scanner_preserves_user_fields_and_storage_precision():

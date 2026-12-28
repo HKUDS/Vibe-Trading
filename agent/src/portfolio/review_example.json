@@ -28,6 +28,184 @@
       ]
     }
   ],
+  "quotes": [
+    {
+      "symbol": "DEMO.US",
+      "currency": "USD",
+      "timezone": "America/New_York",
+      "at": "2026-12-24T21:00:00Z",
+      "session": "regular",
+      "unit": "share",
+      "adjustment": "raw",
+      "price": 100,
+      "source": "Feed A"
+    },
+    {
+      "symbol": "DEMO.US",
+      "currency": "USD",
+      "timezone": "America/New_York",
+      "at": "2026-12-24T21:00:00Z",
+      "session": "regular",
+      "unit": "share",
+      "adjustment": "raw",
+      "price": 100.1,
+      "source": "Feed B"
+    }
+  ],
+  "funds": [
+    {
+      "benchmark": "Sample TR",
+      "currency": "USD",
+      "as_of": "2026-12-24",
+      "fee": 0.0003,
+      "quote_source": "Sample exchange",
+      "quote_at": "2026-12-24T21:00:00Z",
+      "nav_at": "2026-12-24T21:00:00Z",
+      "official_nav": 100,
+      "bid": 100,
+      "ask": 100.1,
+      "price": 100.05,
+      "symbol": "AAA.US",
+      "source": "Sample AAA",
+      "periods": [
+        {
+          "start": "2023-12-31",
+          "end": "2024-12-31",
+          "benchmark_return": 0.1,
+          "nav_return": 0.098,
+          "market_return": 0.099
+        },
+        {
+          "start": "2024-12-31",
+          "end": "2025-12-31",
+          "benchmark_return": 0.1,
+          "nav_return": 0.099,
+          "market_return": 0.099
+        }
+      ]
+    },
+    {
+      "benchmark": "Sample TR",
+      "currency": "USD",
+      "as_of": "2026-12-24",
+      "fee": 0.0007,
+      "quote_source": "Sample exchange",
+      "quote_at": "2026-12-24T21:00:00Z",
+      "nav_at": "2026-12-24T21:00:00Z",
+      "official_nav": 100,
+      "bid": 100,
+      "ask": 100.2,
+      "price": 100.05,
+      "symbol": "BBB.US",
+      "source": "Sample BBB",
+      "periods": [
+        {
+          "start": "2023-12-31",
+          "end": "2024-12-31",
+          "benchmark_return": 0.1,
+          "nav_return": 0.097,
+          "market_return": 0.099
+        },
+        {
+          "start": "2024-12-31",
+          "end": "2025-12-31",
+          "benchmark_return": 0.1,
+          "nav_return": 0.097,
+          "market_return": 0.099
+        }
+      ]
+    }
+  ],
+  "plan": {
+    "targets": {
+      "US:DEMO": 0.05,
+      "US:AAA": 0.2,
+      "US:BBB": 0.1,
+      "US:TEST": 0.1,
+      "CASH": 0.55
+    },
+    "shocks": {
+      "US:TEST": -0.1,
+      "US:DEMO": 0
+    },
+    "turnover_limit": 0.04,
+    "fee_bps": 10,
+    "min_cash": 0.1,
+    "max_weight": 0.25,
+    "band": 0.05,
+    "no_sell": false,
+    "new_cash": 1000
+  },
+  "options": [
+    {
+      "symbol": "DEMO.US",
+      "currency": "USD",
+      "expiry": "2026-12-24",
+      "source": "Sample terms",
+      "verified_at": "2026-12-01T15:00:00Z",
+      "contracts": -1,
+      "multiplier": 100,
+      "strike": 100,
+      "spot": 110,
+      "delivery": "physical",
+      "kind": "call",
+      "cash": 0,
+      "shares": 100,
+      "stock_margin": 0.25,
+      "contract": "Sample 1"
+    },
+    {
+      "symbol": "DEMO.US",
+      "currency": "USD",
+      "expiry": "2026-12-24",
+      "source": "Sample terms",
+      "verified_at": "2026-12-01T15:00:00Z",
+      "contracts": -1,
+      "multiplier": 100,
+      "strike": 100,
+      "spot": 90,
+      "delivery": "physical",
+      "kind": "put",
+      "cash": 10000,
+      "shares": 0,
+      "stock_margin": 0.25,
+      "contract": "Sample 2"
+    },
+    {
+      "symbol": "DEMO.US",
+      "currency": "USD",
+      "expiry": "2026-12-24",
+      "source": "Sample terms",
+      "verified_at": "2026-12-01T15:00:00Z",
+      "contracts": -1,
+      "multiplier": 100,
+      "strike": 100,
+      "spot": 90,
+      "delivery": "physical",
+      "kind": "call",
+      "cash": 0,
+      "shares": 100,
+      "stock_margin": 0.25,
+      "contract": "Sample 3"
+    },
+    {
+      "symbol": "DEMO.US",
+      "currency": "USD",
+      "expiry": "2026-12-24",
+      "source": "Sample terms",
+      "verified_at": "2026-12-01T15:00:00Z",
+      "contracts": -1,
+      "multiplier": 100,
+      "strike": 100,
+      "spot": 110,
+      "delivery": "cash",
+      "kind": "call",
+      "cash": 0,
+      "shares": 100,
+      "stock_margin": 0.25,
+      "contract": "Sample 4"
+    }
+  ],
   "execution": {
     "expected": {
       "source": "backtest",
@@ -266,6 +444,55 @@
         "cancel": "none"
       }
     ]
+  },
+  "relative": {
+    "currency": "USD",
+    "benchmark": "Synthetic TR",
+    "source": "Synthetic",
+    "periods": [
+      {
+        "start": "2026-12-01",
+        "end": "2026-12-24",
+        "weights": {
+          "A": 0.7,
+          "B": 0.3
+        },
+        "benchmark_weights": {
+          "A": 0.5,
+          "B": 0.5
+        },
+        "returns": {
+          "A": 0.075,
+          "B": 0.025
+        },
+        "benchmark_returns": {
+          "A": 0.06,
+          "B": 0.02
+        }
+      }
+    ],
+    "factors": {
+      "exposures": {
+        "A": {
+          "style": 1
+        },
+        "B": {
+          "style": 0.5
+        }
+      },
+      "returns": {
+        "style": 0.02
+      },
+      "covariance": {
+        "style": {
+          "style": 0.01
+        }
+      },
+      "specific": {
+        "A": 0.001,
+        "B": 0.002
+      }
+    }
   },
   "history": {
     "security": "issuer-A",

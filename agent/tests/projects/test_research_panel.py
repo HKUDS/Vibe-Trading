@@ -153,6 +153,75 @@ def test_trial(store, project):
     assert repeated["document"]["result"]["examples"] == free["document"]["result"]["examples"]
     assert free["document"]["result"]["warmup"] < free["document"]["result"]["first_execution_day"]
     trial = result["revision"]
+    recovery = dict(schema="recover-trial/v1", input=dict(trial=trial, license="synthetic"))
+    package = write(store, st, recovery, "user")
+    recovery["input"].update(**package, action="inspect")
+    assert write(store, st, recovery, "user")["status"] == "ready"
+    from fastapi.testclient import TestClient
+    import api_server
+
+    client = TestClient(api_server.app, client=("127.0.0.1", 50000))
+    endpoint = "/api/projects/ideas/" + st.idea_id + "/research"
+    reply = client.post(endpoint, json=recovery)
+    assert reply.is_success and reply.json()["recovery"]["status"] == "ready", reply.text
+    from src.projects.trained import digest
+
+    wrong = dict(package["manifest"], runtime={})
+    incompatible = dict(
+        schema=recovery["schema"], input=dict(recovery["input"], manifest=wrong, checksum=digest(wrong))
+    )
+    assert client.post(endpoint, json=incompatible).json()["recovery"]["gaps"] == ["runtime"]
+    broken = dict(schema=recovery["schema"], input=dict(recovery["input"], checksum="bad"))
+    assert client.post(endpoint, json=broken).status_code == 422
+    missing = dict(schema=recovery["schema"], input=dict(recovery["input"], panel="note_000000000000_r1"))
+    assert client.post(endpoint, json=missing).json()["recovery"]["gaps"]
+    recovery["input"]["action"] = "rerun"
+    import pytest
+
+    with pytest.raises(ValueError):
+        write(store, st, recovery, "agent")
+    restored = client.post(endpoint, json=recovery).json()["recovery"]
+    assert restored["status"] == "matched", restored
+    assert restored["run"] != result["document"]["result"]["run"]
+    from src.projects import ProjectStore
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as root, pytest.MonkeyPatch.context() as env:
+        env.setenv("VIBE_TRADING_HOME", root)
+        fresh_store = ProjectStore()
+        new_project = fresh_store.create_project("Restore")
+        new_strategy = strategy(fresh_store, new_project)
+        new_h = fresh_store.create_idea(
+            new_project.project_id, kind="hypothesis", title="Evidence", source="user", instruments=["DEMO.US"]
+        )
+        for change in (dict(excerpt="Sales decreased."), dict(received="2026-09-05T18:01Z"), {}):
+            original = json.loads(store.get_revision(q).content)["input"]
+            for key in ("issue", "imported"):
+                original.pop(key, None)
+            original["local"][0].update(change)
+            new_q = put(fresh_store, new_h, "quarter-material", **original)
+            new_grid = put(
+                fresh_store,
+                new_h,
+                "evidence-grid",
+                **dict(json.loads(store.get_revision(grid).content)["input"], revisions=[new_q]),
+            )
+            new_panel = freeze(
+                fresh_store,
+                new_h,
+                records + [dict(v, symbol="SPY.US", security="SPY") for v in records],
+                revisions=[new_grid],
+            )
+            new_rule = put(
+                fresh_store, new_strategy, "panel-rule", panel=new_panel, text="surprise > 0 and event >= 1", weight=0.3
+            )
+            payload = dict(recovery, input=dict(recovery["input"], revision=new_rule, panel=new_panel))
+            checked = write(fresh_store, new_strategy, payload, "user")
+            if change:
+                assert checked["gaps"] == ["data"]
+            else:
+                assert checked["status"] == "matched" and len(checked["rows"]) == 4, checked
+        fresh_store.close()
     tr = result["document"]["result"]
     import csv
     from src.projects.strategy_stages import local_run
@@ -221,6 +290,33 @@ def test_trial(store, project):
     )
     assert view["members"] == ["DEMO.US"] and view["scope"] == "historical_replay"
     assert confirm(store, st, view, "user")["prompt"] is None
+    from src.portfolio.review import example
+
+    d = example()
+    d["plan"].update(find_alternative=True)
+    proof = put(
+        store,
+        st,
+        "panel-review",
+        paper=next(v.revision_id for v in store.list_notes() if v.schema == PAPER),
+        review={k: d[k] for k in ("snapshot_id", "plan", "disclosures")},
+        decision="review lots",
+    )
+    assert json.loads(store.get_revision(proof).content)["result"]["sources"] == [grid]
+    future = sample(n=90)
+    panel = freeze(store, st, future)
+    decision = put(
+        store,
+        st,
+        "decision-review",
+        review=proof,
+        panel=panel,
+        through=future[-1]["day"],
+        outcome="rejected",
+        source="simulation",
+    )
+    decision = json.loads(store.get_revision(decision).content)["result"]
+    assert decision["actual"]["residual"] == pytest.approx(0) and decision["rows"][1]["weight"] == 0.3
     longer = [v for v in sample(n=13) if v["kind"] != "event"]
     fresh = freeze(
         store, st, longer + [dict(v, symbol="SPY.US", security="SPY") for v in longer], previous=ref, revisions=[grid]

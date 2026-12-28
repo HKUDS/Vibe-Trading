@@ -704,9 +704,9 @@ export function Ledger({ rows, columns, scope = "", panelSources = false }: {
 export function Results({
   tab,
   report,
-  apply: _apply,
-  stageBudget: _stageBudget,
-  relative: _relative,
+  apply,
+  stageBudget,
+  relative,
 }: {
   tab: string;
   report: Data;
@@ -1150,12 +1150,40 @@ export function Results({
             {list(data.targets).map((r, i) => (
               <div key={i} className="flex flex-wrap items-center justify-between gap-3 border-y py-3">
                 {items("symbol origin issued as_of valid_until weight reason", r)}
+                <button
+                  disabled={!r.eligible}
+                  className="rounded-md border px-3 py-2 text-sm disabled:opacity-50"
+                  onClick={() => apply(r)}
+                >
+                  {label("apply")}
+                </button>
+                <button
+                  className="rounded border px-2 py-2 text-sm disabled:opacity-50"
+                  disabled={!r.eligible}
+                  onClick={() => stageBudget(r)}
+                >
+                  {label("reviewTarget")}
+                </button>
               </div>
             ))}
             <Ledger
               rows={rows}
               columns="stage schema first symbol price currency scenarios latest actual outcome reason flags members matched start end total_return drawdown origin source revision version visible checks affected holdings receipt decay"
             />
+            {rows
+              .filter(
+                (r) =>
+                  ["shadow", "backtest"].includes(String(r.stage)) &&
+                  !r.reason &&
+                  r.currency &&
+                  r.start &&
+                  r.end,
+              )
+              .map((r, i) => (
+                <button key={i} className="rounded border px-3 py-2 text-sm" onClick={() => relative(r)}>
+                  {label("relative")} · {label(String(r.stage))} · {String(r.source)}
+                </button>
+              ))}
             <Ledger
               rows={list(data.decisions)}
               columns="day action conditions weights limits orders nav decided binding reason"

@@ -494,6 +494,10 @@ def write(store, idea, config, source):
                 existing = json.loads(rec.content)
                 if existing == dict(input=data, result=result):
                     return dict(revision=rec.revision_id, created=False, document=existing)
+    if schema == "recover-trial/v1" and isinstance(data, dict):
+        from .recovery import recover
+
+        return recover(store, idea, data, source)
     if schema == "basket-replay/v1" and isinstance(data, dict):
         from .panel_trial import execute
 

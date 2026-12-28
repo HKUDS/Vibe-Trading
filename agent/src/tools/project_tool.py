@@ -366,8 +366,8 @@ class ProjectTool(_ProjectStoreAccess, BaseTool):
                     "For complete accounting checks read project(action=research,id=idea_id,"
                     "query='audit:note_..._r1') with the selected basket revision. "
                     "Use project_write action=research on this strategy with cooldown/v1 "
-                    "{basket,rule,losses,drawdown,cooldown} "
-                    "Use revision IDs. Never copy daily records."
+                    "{basket,rule,losses,drawdown,cooldown} or decision-review/v1 "
+                    "{basket,target,source,symbol?,day?}. Use revision IDs. Never copy daily records."
                 )
             if any(row["schema"] == "history-panel/v1" for row in rows):
                 result["panel_rows"] = (

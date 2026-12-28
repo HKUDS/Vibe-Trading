@@ -161,6 +161,7 @@ function useSourceLabel() {
 
 export function Portfolio() {
   const { t } = useTranslation();
+  const [draft, setDraft] = useState<{ id: string; targets: Record<string, number> }>();
   const [snapshot, setSnapshot] = useState<PortfolioSnapshot | null>(null);
   const [history, setHistory] = useState<PortfolioHistoryPoint[]>([]);
   const [loading, setLoading] = useState(true);
@@ -500,7 +501,7 @@ export function Portfolio() {
         {refreshing && refreshState ? <RefreshProgress state={refreshState} settings={portfolioSettings} /> : null}
         {loading ? <div className="flex h-56 items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div> : null}
 
-        {!loading && !missingSettings && <PortfolioReview key={snapshot?.snapshot_id + displayCurrency} snapshot={snapshot} />}
+        {!loading && !missingSettings && <PortfolioReview key={snapshot?.snapshot_id + displayCurrency} snapshot={snapshot} proposal={draft?.id === snapshot?.snapshot_id ? draft?.targets : undefined} />}
         {!loading && !missingSettings && !snapshot && <><AccountComparison /><JournalAttribution currencies={displayCurrencies} /></>}
         {!loading && !missingSettings && !snapshot ? (
           <section className="rounded-xl border border-dashed p-12 text-center">
@@ -605,7 +606,7 @@ export function Portfolio() {
               </div>}
             </section>
 
-            <RebalanceProposal key={snapshot.snapshot_id + displayCurrency} snapshot={snapshot} />
+            <RebalanceProposal onReview={targets => setDraft({ id: snapshot.snapshot_id, targets })} key={snapshot.snapshot_id + displayCurrency} snapshot={snapshot} />
             <HistoryChart history={history} currency={displayCurrency} />
 
             <section className="rounded-xl border bg-card p-5">

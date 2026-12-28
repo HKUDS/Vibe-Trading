@@ -368,6 +368,7 @@ function Period({ version }: { version: string }) {
       <div className="grid items-start gap-6 lg:grid-cols-2">
         <div>
           <p className="text-xs text-muted-foreground">{t("portfolio.attribution.net")} · {report.currency} · {report.start} → {report.end}</p>
+          {report.opening_close&&report.twr!=null&&<button type="button" className="text-primary underline" onClick={()=>window.dispatchEvent(new CustomEvent("portfolio-relative",{detail:{versions:[report.version],currency:report.currency,start:report.opening_close,end:report.end,total_return:report.twr}}))}>{t("portfolioReview.relative")}</button>}
           <div className="my-2 text-2xl font-semibold">{format.format(report.net)}</div>
           <p className="mb-3 text-xs">{t("portfolio.attribution.twr")} {report.twr == null ? "—" : percent.format(report.twr)} · {t("runDetail.maxDrawdown")} {report.max_drawdown == null ? "—" : percent.format(report.max_drawdown)}</p>
           {report.twr != null && <MiniEquityChart data={[{ time: report.opening_close ?? report.start, equity: 0 },

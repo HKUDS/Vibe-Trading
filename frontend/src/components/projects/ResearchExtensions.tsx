@@ -600,9 +600,38 @@ export function ExtensionResult({
           </Link>
         </>}
         <BasketAudit key={ref} idea={idea.idea_id} revision={ref} />
+        <Link className={btn} to={"/portfolio?" + new URLSearchParams({
+          idea: idea.idea_id, project: idea.project_id, revision: ref, relative: "basket"
+        }) + "#review"}>{label("relative")} ↗</Link>
         <CompareReplays key={ref} idea={idea} revision={ref} history={history} />
         {pin(r.panel)}
+        {Object.entries(obj(r.proposals)).map(
+          ([symbol, w]) =>
+            typeof w === "number" && (
+              <Link
+                key={symbol}
+                className={btn}
+                to={
+                  "/portfolio?" +
+                  new URLSearchParams({
+                    idea: idea.idea_id,
+                    project: idea.project_id,
+                    paper: ref,
+                    revision: ref,
+                    basketSymbol: symbol,
+                  }) +
+                  "#review"
+                }
+              >
+                {symbol} · {(100 * w).toFixed(2)}% → {label("bookLink")}
+              </Link>
+            ),
+        )}
         {action("watch", { paper: ref, rule: "Paper · " + r.through })}
+        <button className={btn} type="button"
+          onClick={() => begin("attributionReview", { basket: ref, target: null, source: "" })}>
+          {label("attributionReview")}
+        </button>
         {list(input.rules).map(({ revision, rank_by }) => (
           <button type="button" className={btn} key={String(revision)}
             onClick={() => begin("pause", { basket: ref, rule: revision, losses: 2, drawdown: .05, cooldown: 2, decay: false })}>
@@ -708,6 +737,7 @@ export function ExtensionResult({
   if (m === "panelTrial")
     return (
       <>
+        {action("recoverTrial", { trial: ref })}
         {action("annotation", { trial: ref, start: r.last, end: r.last, day: r.last })}
       </>
     );

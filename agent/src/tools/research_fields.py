@@ -9,6 +9,7 @@ _MODELS = {
     "thesis-strategy": "thesis_strategy.Trial",
     "strategy-feedback": "thesis_strategy.Feedback",
     "research-inquiry": "inquiry.Plan inquiry.Assess inquiry.Scenario",
+    "decision-review": "decisions.Decision",
     "call-stream": "outlook.Transcript",
     "chart-note": "chart_notes.Annotation",
     "panel-feed": "panel_feed.Feed",
@@ -42,6 +43,7 @@ _MODELS = {
     "trained-model": "trained.Model trained.Reload",
     "model-pair": "model_pair.Comparison",
     "factor-search": "factor_search.Search",
+    "recover-trial": "recovery.Recovery",
     "operating-sheet": "workbook.Sheet",
     "event-forecast": "observations.Forecast",
     "event-outcome": "observations.Outcome",
@@ -78,7 +80,10 @@ _HINTS = {
                 "drawdown,cooldown}. Uses the full ledger. Do not copy days, attach a separate Paper account or resume.",
     "target-review": "Save on the same idea as the supporting revision, day >= creation UTC date. For replacement "
                      "or revocation, replaces is the prior target revision, revision is the supporting source. "
-                     "Keep the target revision and its supporting evidence together.",
+                     "Use the target revision in portfolio_summary review.budget.sleeves[].pin. Revalue after saving.",
+    "decision-review": "For a historical basket use {basket:revision,target:0.05,source:hypothetical reason,"
+                       "symbol?:AAPL.US,day?:YYYY-MM-DD,through?:basket cutoff}. Omit day for first joint signal. "
+                       "The project ledger is separate from ordinary paper accounts. Do not mix review, panel or outcome.",
     "claim-recall": "Save the recall with project_write research on a hypothesis even for zero matches. "
                     "Use only {revision:original guidance, thesis or review revision ID, as_of:'now', query:phrase} "
                     "for exact matching on a saved idea. Otherwise supply instrument,currency,metric,scope,definition, "
@@ -146,6 +151,7 @@ _HINTS = {
              "daily get_market_data receipt (_result_file.sha256). Use ISO cutoffs at exchange close or later. "
              "Price-only inputs do not establish historical index membership.",
     "research-watch": "Preview idea instruments with {rule:string}. Optional account OR paper revision OR theme.",
+    "panel-review": "Use {paper:revision,review:portfolio review object,decision:string,symbol?:basket symbol}.",
     "filing-section": "For a US 10-Q or 10-K use only {subject,sec_accession,item} on a hypothesis. "
                       "For a manual excerpt use subject,section,method,excerpt,url,complete:boolean,available_at,retrieved_at.",
     "disclosure-comparison": "A股预告和年报的scope、definition、metric须逐字相同。公告名称、审计状态、时间和单位写入来源和原单位栏，不能混入口径。"
@@ -227,6 +233,7 @@ _HINTS = {
                      "verbatim and append to both parts and revisions. Previous alone does not import any rows.",
     "panel-part": "For 1..240 raw US daily bars pass only market_result (JSON SHA256, not CSV). Optional securities "
                   "maps symbol to historical ID, default qualified symbol. Membership needs separate sourced records.",
+    "recover-trial": "Export or inspect only. The user can rerun from Projects.",
 }
 
 
@@ -246,7 +253,11 @@ def portfolio_fields(section):
         section = section[0]
     if section == "list":
         return dict(fields=list(Review.model_fields),
-                    usage="Select one of these review fields for its input schema.")
+                    usage='Use funds for ETF comparison (periods=[] on both if no matching returns). '
+                          'For account capabilities read accounts returned by review with paper_account + paper_marks '
+                          'or a broker snapshot. No separate accounts input. '
+                          'Review={"fields":"budget"} for weighted suggestions, tree for hierarchical targets, '
+                          'candidates for unheld names, flows for funding. Pass one section without account data.')
     if not isinstance(section, str) or section not in Review.model_fields:
         raise ValueError('Choose one section from review={"fields":"list"}.')
     schema = Review.model_json_schema()
@@ -293,6 +304,29 @@ def portfolio_fields(section):
             "Omit replacement streams, fills, bars and exit rules. Only external fills have a journal. "
             "For execution add reference={idea,revision} for an independent replay and restart_from={idea,revision} for the same-account prefix. Unknown is not a match."
         )
+    if section == "funds":
+        shape["usage"] = ("Pass both fund records together, exchange-qualified symbols and decimal fees. "
+                          "Use an explicit empty periods list on both sides if matching total returns are unavailable. "
+                          "Do not infer NAV, spreads or benchmark returns from the market close.")
+    if section == "relative":
+        shape["usage"] = ("For relative attribution pass contiguous close-to-close periods with matching "
+                          "group keys, weights summing to 1 on each side, and decimal returns. Use explicit "
+                          "zeros for absent positions. Without a verified journal or stage reference this is "
+                          "local data only. For a saved basket instead use basket={idea,revision}, benchmark=SPY.US, currency=USD, source and market_result (same-run full benchmark daily JSON receipt SHA), or benchmark_source and benchmark_closes=[{day,close}]. Omit periods and other pins. For daily equal-weight peers use dated sector_tags. For retrospective active risk use market_model=true with optional matching spreads. Keep these decompositions separate.")
+    if section == "tree":
+        shape = dict(usage="For two recommendations with capital shares use fields=budget. Tree is for "
+                     "parent/child limits and account constraints.", **shape)
+    if section == "budget":
+        shape["usage"] = ("Use with plan={turnover_limit,fee_bps} (targets derived from budget). Sleeve symbol=MSFT.US, caps use book IDs such as US:MSFT. "
+                          "For research targets use pin={idea,revision,day} referencing target-review, same date on "
+                          "all sleeves. Use inactive=cash only if requested. Read budget.expiry_preview, never send future sleeve dates. Omit study and report unless linked to a shared-cash Lab job. Mark the Paper book after recording targets.")
+    if section == "plan":
+        shape = dict(related_sections="Use review.tree for parent / child and account targets, review.flows for "
+                     "dated cash, review.budget for weighted research sleeves. Read fields=tree, flows or budget "
+                     "separately. These sections sit beside plan.", **shape)
+        shape["market_receipts"] = ("For active_risk replace window with market_result, the JSON _result_file.sha256 "
+                                    "of one same-basis daily US result for the full universe. Return data must "
+                                    "already be available at valuation. Use sector_weights for dated ETF sectors.")
     if section == "simulation":
         shape["market_receipts"] = (
             "Instead of source/bars/detail use market_result=SHA256 of current get_market_data daily receipt, "
@@ -334,6 +368,7 @@ def research_fields(query):
             "panel-rule/v1": "面板上可编辑的策略条件",
             "panel-trial/v1": "从已保存面板规则做单标的回测",
             "panel-paper/v1": "继续该回测的模拟账户",
+            "decision-review/v1": "已有共用资金篮子改一次目标，与不操作和原决定复盘，核对首次分歧",
             "basket-replay/v1": "多规则前 N 名共用资金，按收盘价 close 或成交量 volume 等排名",
         }, usage="project(action=research,query=one schema) for input fields. "
                     "Then project_write(action=research,id=idea ID,config={schema,input}).")
@@ -407,7 +442,10 @@ INQUIRY_ROUTE = (
 
 
 BASKET_REVIEW = (
-    "Audit the original basket via project(action=research,id=idea_id,query='audit:<revision>')."
+    "For manual weight, no-action or first divergence: project_write(action=research,id=idea_id,"
+    "config={schema:decision-review/v1,input:{basket:this revision,target:fraction,source:user rationale}}). "
+    "Omit symbol and day for the first joint selection. No panel reads needed. Audit via project(action=research,"
+    "id=idea_id,query='audit:<revision>')."
 )
 
 
@@ -478,6 +516,7 @@ def research_pin(note):
                               "First actual fill in examples, price includes fixed slippage. Only the user can "
                               "confirm Paper in Projects. Do not read the enclosing session directory. "
                               "project_write action=research using this idea_id as id and revision_id as trial. "
+                              "recover-trial/v1 input={trial,license,action:export} for a recovery manifest. "
                               "chart-note/v1 for chart annotations. No manual artifact reads needed.")
         if note.schema == "history-panel/v1":
             from src.projects.panel import EDITION_CLOCK
@@ -785,7 +824,7 @@ def revision_summary(row):
                 )
         if row["schema"] == "basket-replay/v1":
             result["ledger_check"] = dict(action="research", id=row.get("idea_id"), query="audit:" + pin)
-            result["audit"] = BASKET_REVIEW
+            result["decision_review"] = BASKET_REVIEW
             result["continue_replay"] = "Keep input and set previous to this revision and through to a later session."
     if row["schema"] == "panel-rule/v1":
         result["historical_test"] = dict(schema="panel-trial/v1", input=dict(revision=pin),

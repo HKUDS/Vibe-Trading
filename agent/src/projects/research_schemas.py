@@ -7,10 +7,12 @@ SECTION = "filing-section/v1"
 COMPARE = "disclosure-comparison/v1"
 EXTENSIONS = (
     "research-inquiry/v1",
+    "decision-review/v1",
     "call-stream/v1",
     "chart-note/v1",
     "panel-feed/v1",
     "basket-replay/v1",
+    "panel-review/v1",
     "evidence-workflow/v1",
     "panel-batch/v1",
     "panel-trial/v1",

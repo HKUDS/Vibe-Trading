@@ -55,6 +55,41 @@ def test_explicit_aggregation_preserves_reported_bar_and_rejects_gaps(tmp_path, 
     assert call()["simulation"]["twap"]["reason"] == "ambiguous_bar"
 
 
+def test_benchmark_receipt_keeps_currency_calendar_and_checksum(tmp_path, monkeypatch):
+    from src.config.accessor import get_env_config
+    from src.tools.path_utils import FileRoots
+    from src.product.result_artifacts import persist_calculation_result
+    from src.portfolio.review_basket_relative import from_market
+    import pytest
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    roots = FileRoots.from_config(get_env_config().api)
+    root = tmp_path / "runs" / "benchmark"
+
+    def pin(rows, currency="USD"):
+        payload = {"SPY.US": rows, "_provenance": {"SPY.US": dict(source="test", quote_currency=currency,
+                   adjustment="raw", timestamp_basis="session_date")}}
+        return json.loads(persist_calculation_result(json.dumps(payload), root, roots=roots))["_result_file"]["sha256"]
+
+    rows = [dict(trade_date="2026-01-02T00:00:00", close=100.0),
+            dict(trade_date="2026-01-05T00:00:00", close=101.0)]
+    ref = pin(rows)
+    args = dict(basket=dict(idea="idea_test", revision="note_test_r1"), benchmark="SPY.US", currency="USD",
+                source="test", market_result=ref)
+    result = from_market(args, root, roots)
+    assert result["benchmark_closes"] == [dict(day="2026-01-02", close=100.0), dict(day="2026-01-05", close=101.0)]
+    assert result["benchmark_source"] == "test:raw:" + ref
+    assert from_market(dict(args, benchmark_closes=[], benchmark_source="unverified label"), root, roots) == result
+    for bad in [pin(rows, "HKD"), pin(rows[::-1]), pin([dict(rows[0], trade_date="2026-01-02T12:00:00")])]:
+        with pytest.raises(ValueError):
+            from_market(dict(args, market_result=bad), root, roots)
+    with pytest.raises(ValueError):
+        from_market(dict(args, benchmark_closes=result["benchmark_closes"]), root, roots)
+    (root / "tool-results" / ref / "result.json").write_text("{}")
+    with pytest.raises(ValueError):
+        from_market(args, root, roots)
+
+
 def test_split_sessions_and_uploaded_review_guards(tmp_path, monkeypatch):
     from hashlib import sha256
 

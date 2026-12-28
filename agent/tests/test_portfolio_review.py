@@ -4,9 +4,15 @@ import json
 from copy import deepcopy
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
+from src.api.portfolio_routes import register_portfolio_routes
 from src.portfolio.service import PortfolioService
-from src.portfolio.review import example
+from src.portfolio.review import example, sample_snapshot
+from src.portfolio.rebalance import propose_rebalance
+from src.portfolio.review_scenarios import Plan, scenarios
+from src.tools._arguments import normalize_tool_run_dir
 from src.tools.portfolio_tool import PortfolioSummaryTool
 
 
@@ -14,6 +20,171 @@ from src.tools.portfolio_tool import PortfolioSummaryTool
 def run(tmp_path, monkeypatch):
     monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
     return PortfolioService().review
+
+
+def test_review_through_router_and_agent(run):
+    app = FastAPI()
+    register_portfolio_routes(app)
+    client = TestClient(app)
+    endpoint = "/api/portfolio/review"
+    payload = client.post(endpoint, json={"example": True}).json()["input"]
+    response = client.post(endpoint, json=payload)
+    assert response.headers["cache-control"] == "private, no-store"
+    result = response.json()
+    assert result == run(payload)
+    assert result["mode"] == "read_only"
+    tool = PortfolioSummaryTool()
+
+    def invoke(directory, **kwargs):
+        return json.loads(tool.execute(**normalize_tool_run_dir({"review": payload, **kwargs}, directory)))
+
+    assert invoke("/tmp/first", snapshot_id="sample")["status"] == "error"
+    assert invoke("/tmp/first", history_limit=1)["status"] == "error"
+    mixed = invoke("/tmp/first", history_limit=2000, review={"fields": "history"})
+    assert mixed["status"] == "error" and "Remove history_limit" in mixed["message"]
+    mixed = invoke("/tmp/first", review={"fields": "history", "history": {}})
+    assert mixed["status"] == "error" and "remove fields" in mixed["message"]
+    assert invoke("/tmp/first", review={"fields": "history"})["status"] == "ok"
+    assert invoke("/tmp/first", review={"fields": ["list"]})["schema"]["fields"]
+    assert invoke("/tmp/first", review={"fields": ["plan", "tree"]})["status"] == "error"
+    assert "budget" in invoke("/tmp/first", review={"fields": "tree"})["schema"]["usage"]
+    agent = invoke("/tmp/first")
+    plans = agent["allocation"]["plans"]
+    rows = agent["allocation"]["rows"]
+    while agent.get("next_page_cursor"):
+        cursor = agent["next_page_cursor"]
+        agent = invoke("/tmp/next", page_cursor=cursor)
+        rows.extend(agent["allocation"]["rows"])
+        plans.extend(agent["allocation"]["plans"])
+        assert json.loads(tool.execute(review={"snapshot_id": "sample"}, page_cursor=cursor))["status"] == "error"
+    assert rows == result["allocation"]["rows"]
+    assert plans == result["allocation"]["plans"]
+    assert not result["accounts"][0]["write_verified"]
+    assert result["accounts"][0]["environment"] == "paper"
+    assert client.post(endpoint, json={"snapshot_id": "missing"}).status_code == 400
+    assert client.post(endpoint, json={"action": "send"}).status_code == 400
+
+
+def test_coverage_and_asof(run):
+    data = example()
+    r = run(data)["book"]
+    assert (r["coverage"], r["cash_weight"]) == (0.25, 0.45)
+    assert sum(x["basket"] or 0 for x in r["rows"]) == 1
+    x = next(r for r in r["lookthrough"] if r["id"] == "US:DEMO")
+    assert x["weight"] == 0.07 and len(x["contributions"]) == 3
+    assert sum(p["usd"] for p in r["residual"]) == 2800
+    data["disclosures"][1]["available_at"] = "2027-01-01T10:00Z"
+    assert run(data)["book"]["residual"][1]["reason"] == "unsupported_or_unavailable"
+    data["disclosures"][0]["holdings"] *= 2
+    with pytest.raises(ValueError, match="duplicate_constituent"):
+        run(data)
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("source", "Feed A"),
+        ("currency", "HKD"),
+        ("symbol", "DEMO.HK"),
+        ("at", "2026-12-25T10:00Z"),
+        ("session", "after"),
+        ("adjustment", "split"),
+        ("unit", "lot"),
+    ],
+)
+def test_quote_comparison(run, field, value):
+    data = example()["quotes"]
+    assert run(dict(quotes=data))["quotes"]["difference"] == pytest.approx(0.1)
+    data[1][field] = value
+    assert run(dict(quotes=data))["quotes"]["difference"] is None
+    assert run(dict(quotes=[data[0], None]))["quotes"]["conflicts"]
+
+
+def test_same_us_close_at_display_precision_keeps_the_original_marks(run):
+    pair = example()["quotes"]
+    for q, price in zip(pair, (740.22998046875, 740.23)):
+        q.update(symbol="SPY.US", currency="USD", session="close", price=price)
+    result = run(dict(quotes=pair))["quotes"]
+    assert [r["display_price"] for r in result["rows"]] == [740.23, 740.23]
+    assert result["rows"][0]["price"] == 740.22998046875
+    assert result["difference"] == 0 and result["raw_difference"] > 0
+    pair[1]["price"] = 740.235
+    assert run(dict(quotes=pair))["quotes"]["difference"] == 0.01
+
+
+def test_tracking_error_not_difference(run):
+    data = example()["funds"]
+    row = run(dict(funds=data))["funds"]["rows"][0]
+    assert row["tracking_error"] is not None and row["spread"] and row["premium"]
+    data[1]["quote_at"] = None
+    for d in data:
+        d["periods"] = d["periods"][:1]
+    row = run(dict(funds=data))["funds"]["rows"][0]
+    assert row["tracking_error"] is row["spread"] is row["premium"] is None
+    data[1]["benchmark"] = "price index"
+    with pytest.raises(ValueError):
+        run(dict(funds=data))
+
+
+def test_no_sale_plan_does_not_inherit_ideal_stress():
+    snapshot = sample_snapshot()
+    rows = [snapshot["positions"][0], snapshot["positions"][-1]]
+    for row, qty in zip(rows, (0.6, 0.4)):
+        row.update(quantity=qty, market_value_usd=100 * qty, market_value=100 * qty)
+    snapshot.update(
+        positions=rows,
+        combined_holdings=PortfolioService._combine_holdings(rows),
+        valuation={"cash_usd": 10},
+        totals={"usd": 110, "display": 110},
+    )
+    snapshot["accounts"][0].update(total_usd=110, cash_usd=10)
+    plan = Plan(
+        targets={"US:DEMO": 0.5, "US:TEST": 0.5},
+        shocks={"US:DEMO": -0.1, "US:TEST": 0},
+        new_cash=10,
+        no_sell=True,
+        fee_bps=0,
+        turnover_limit=1,
+    )
+    proposal = propose_rebalance(snapshot, plan.targets)
+
+    def result():
+        return {p["plan"]: p for p in scenarios(proposal, plan, set(plan.targets))["plans"]}
+
+    p = result()
+    assert p["hold"]["stress"] == pytest.approx(-6)
+    assert p["target"]["stress"] == pytest.approx(-5.5)
+    assert p["target"]["sells"] == 5 and p["target"]["buys"] == 15
+    assert p["target"]["violations"] == ["no_sell", "new_cash"]
+    cash = p["cash_only"]
+    assert cash["feasible"] and cash["buys"] == 10 and cash["sells"] == 0
+    assert cash["stress"] == pytest.approx(-6) and cash["delta"] == pytest.approx(0)
+    assert cash["deviation"] == pytest.approx(5 / 110)
+    plan.band = 15 / 110
+    assert result()["band"]["traded"] == 0
+    plan.fee_bps = 10
+    plan.band = 0.01
+    plan.turnover_limit = 0.02
+    p = result()
+    assert p["limited"]["turnover"] == pytest.approx(0.02)
+    assert "outside_band" in p["cash_only"]["violations"]
+    assert p["cash_only"]["buys"] + p["cash_only"]["fees"] == pytest.approx(10)
+
+
+def test_stale_fx_and_options(run, monkeypatch):
+    sample = sample_snapshot()
+    sample["fx"]["stale"] = True
+    monkeypatch.setattr("src.portfolio.review.sample_snapshot", lambda: sample)
+    data = example()
+    data["options"].append(dict(data["options"][0], delivery="unknown"))
+    result = run(data)
+    assert result["allocation"]["blocked"]
+    a, b, c, d, e = result["options"]
+    assert (a["shares_after"], a["cash_after"]) == (0, 10000)
+    assert (b["shares_after"], b["cash_after"]) == (100, 0)
+    assert c["outcome"] == "worthless"
+    assert (d["shares_delta"], d["cash_delta"]) == (0, -1000)
+    assert e["reason"] == "unverified_contract"
 
 
 def test_recovery_never_resends(run):
@@ -96,6 +267,44 @@ def test_protected_slices(run):
     assert PortfolioService().review(dict(simulation=before))["simulation"]["twap"] == r
 
 
+def test_budget_overlaps_and_relative(run):
+    d = example()
+    d["disclosures"][0]["holdings"][0]["pct_of_net_assets"] = 18
+    d["budget"] = dict(
+        caps={"US:DEMO": 0.1},
+        sleeves=[
+            dict(label=f"p{i}", share=0.5, symbol="DEMO.US", day="2026-12-23", mode="absolute", weight=w)
+            for i, w in enumerate([0.08, 0.06])
+        ],
+    )
+    result = run(d)
+    assert result["budget"]["targets"]["US:DEMO"] == pytest.approx(0.07)
+    target = result["allocation"]["plans"][1]
+    assert target["checks"][0]["weight"] == pytest.approx(0.11)
+    assert target["checks"][0]["reason"] == "cap_exceeded" and not target["feasible"]
+    assert target["checks"][0]["unknown"] > 0
+    derived = deepcopy(d)
+    del derived["plan"]["targets"]
+    assert run(derived)["budget"]["targets"] == result["budget"]["targets"]
+    del derived["budget"]
+    with pytest.raises(ValueError, match="targets"):
+        run(derived)
+    invalid = deepcopy(d)
+    invalid["budget"]["sleeves"][0]["symbol"] = "US:DEMO"
+    with pytest.raises(ValueError, match="TICKER.US"):
+        run(invalid)
+    parts = result["relative"]
+    assert [
+        parts[k] for k in ("portfolio_return", "benchmark_return", "allocation", "selection", "interaction")
+    ] == pytest.approx([0.06, 0.04, 0.008, 0.01, 0.002])
+    assert parts["factors"]["style"] + parts["factors"]["specific"] == pytest.approx(0.06) and parts["volatility"] > 0
+    d["budget"]["sleeves"][1].update(mode="increment", weight=0.01)
+    assert run(d)["budget"]["targets"]["US:DEMO"] == pytest.approx(0.07)
+    d["budget"]["sleeves"][1]["day"] = "2026-12-22"
+    with pytest.raises(ValueError, match="align dates"):
+        run(d)
+
+
 def test_actions_reuse_and_recovery(run):
     d = example()
     h = d["history"]
@@ -162,6 +371,103 @@ def test_execution_import_requires_exact_scope(run):
         run(d)
 
 
+def test_account_switch_and_missing_counters(monkeypatch):
+    from datetime import datetime, UTC
+    from types import SimpleNamespace as NS
+    from src.portfolio.review_execution import _quota
+    from src.portfolio.store import _login_key
+    from src.live.mandate import model, store
+    from src.live import daily_count, halt
+
+    now = datetime(2026, 12, 26, tzinfo=UTC)
+    mandate = NS(
+        schema_version=model.MANDATE_SCHEMA_VERSION,
+        consent=NS(broker="alpaca", account_ref="a"),
+        hard_caps=NS(max_trades_per_day=5),
+    )
+    monkeypatch.setattr(store, "load_mandate", lambda broker: mandate)
+    monkeypatch.setattr(model, "consent_current", lambda *args: True)
+    monkeypatch.setattr(halt, "halt_flag_set", lambda broker: False)
+    monkeypatch.setattr(daily_count, "_read_counter", lambda b, day: (day, 3, []))
+    a = dict(broker="alpaca", environment="live", binding_key="conn", observed_account_key=_login_key("conn", "a"))
+    assert _quota(a, now)["remaining"] == 2
+    assert _quota(dict(a, environment="paper"), now) == dict(reason="scope_unverified")
+    assert _quota(dict(a, binding_key="new"), now) == dict(reason="account_mismatch")
+    monkeypatch.setattr(daily_count, "_read_counter", lambda b, day: (None, 0, []))
+    assert _quota(a, now) == dict(limit=5, reason="usage_unknown")
+
+
+def test_income_calendar_pages_survive_workspace_change(run):
+    event = dict(event="d", kind="dividend", source="issuer", symbol="DEMO.US", ex="2026-12-24",
+                 pay="2026-12-28", currency="USD", status="receivable", eligible=100, unit_amount=1)
+    plan = dict(account="account_1", as_of="2026-12-28", settled_usd=0, horizon=30,
+                periods=[dict(id="withdraw", day="2026-12-29", amount_usd=-80)],
+                events=[dict(event, event=str(i)) for i in range(32)])
+    review = {"income": plan}
+    tool = PortfolioSummaryTool()
+    args = {"review": review}
+    events = []
+    for i in range(32):
+        data = json.loads(tool.execute(**normalize_tool_run_dir(args, f"/tmp/run-{i}")))
+        assert data["status"] == "ok", data
+        events.extend(data["income"]["events"])
+        if "next_page_cursor" not in data:
+            break
+        args["page_cursor"] = data["next_page_cursor"]
+    assert i > 0 and events == run(review)["income"]["events"]
+    plan["horizon"] = 90
+    assert json.loads(tool.execute(**normalize_tool_run_dir(args, "/tmp/next")))["status"] == "error"
+
+
+def test_loss_reduction_uses_signed_gain_and_absolute_baseline():
+    from src.portfolio.review_scenarios import stress_change
+
+    change = stress_change(-17.66, -16.25)
+    assert change["loss_reduction"] == pytest.approx(1.41)
+    assert change["loss_reduction_ratio"] == pytest.approx(1.41 / 17.66)
+    assert stress_change(-16.25, -17.66)["loss_reduction"] == pytest.approx(-1.41)
+    for args in ((0, -1), (None, -1), (-1, None), (-1, 1)):
+        assert stress_change(*args)["loss_reduction_ratio"] is None
+
+
+def test_local_paper_account_book(run, tmp_path):
+    from datetime import UTC, datetime
+    from src.paper.ledger import Ledger
+    from src.paper.fees import decimal
+
+    path = tmp_path / "paper" / "paper.db"
+    path.parent.mkdir(exist_ok=True)
+    with Ledger.open(path) as ledger:
+        aid = ledger.create("Local", "USD", 500, datetime(2026, 1, 2, tzinfo=UTC), request_id="paper", automatic=False)
+        with ledger.transaction() as db:
+            db.execute("INSERT INTO symbols VALUES ('AAPL.US','us','USD',NULL,0)")
+            db.execute("INSERT INTO positions(account_id,symbol,market,currency,qty,available_qty,avg_cost)"
+                       " VALUES(?,'AAPL.US','us','USD',5,5,'10')", (aid,))
+        with pytest.raises(ValueError, match="paper_marks"):
+            run(dict(paper_account=aid))
+        payload = dict(paper_account=aid, paper_marks=dict(at="2026-09-04T20:00Z", source="file",
+                                                           prices={"AAPL.US": 100}))
+        preview = run(payload)
+        assert preview["book"]["nav_usd"] == 1000
+        assert preview["accounts"][0]["environment"] == "paper" and not preview["book"]["issues"]
+        payload.update(snapshot_id=preview["snapshot_id"],
+                       plan=dict(targets={"US:AAPL":.3, "CASH":.7}, turnover_limit=1, fee_bps=0,
+                                 shocks={"US:AAPL":-.1}, find_alternative=True),
+                       flows=[dict(account="account_1", listing="US:AAPL", settled_usd=500, reserve_usd=0, lot=1,
+                                   sessions=1, source="local", periods=[dict(id="a", day="2026-09-08", amount_usd=50)])])
+        app = FastAPI()
+        register_portfolio_routes(app)
+        result = TestClient(app).post("/api/portfolio/review", json=payload).json()
+        assert result["allocation"]["before"] == -50 and result["flows"]["rows"]
+        assert json.loads(PortfolioSummaryTool().execute(review=payload))["allocation"]["before"] == -50
+        with ledger.transaction():
+            ledger.set_cash(aid, "USD", decimal("499"))
+        with pytest.raises(ValueError, match="changed"):
+            run(payload)
+        with pytest.raises(ValueError):
+            run(dict(payload, snapshot_id="sample"))
+
+
 def test_protection_from_workspace_receipts(tmp_path, monkeypatch):
     from datetime import datetime, timedelta
     from src.config.accessor import get_env_config
@@ -201,3 +507,45 @@ def test_protection_from_workspace_receipts(tmp_path, monkeypatch):
     assert json.loads(tool.execute(review=dict(simulation=args), run_dir=str(root.parent/"other")))["status"] == "error"
     (root/"tool-results"/args["market_result"]/"result.json").write_text("{}")
     assert call()["status"] == "error"
+
+
+def test_fee_only_comparison_does_not_invent_total_returns_or_quotes(run):
+    data = [dict(symbol=symbol, currency="USD", source="issuer", benchmark="S&P 500 TR",
+                 as_of="2026-12-24", periods=[], fee=fee)
+            for symbol, fee in (("SPY.US", 0.000945), ("VOO.US", 0.0003))]
+    result = run(dict(funds=data))["funds"]
+    assert result["matched_return_periods"] == 0 and result["quote_times_aligned"] is False
+    a, b = result["rows"]
+    assert a["fee"] == 0.000945 and b["fee"] == 0.0003
+    for row in (a, b):
+        assert row["periods"] == []
+        assert row["tracking_error"] is row["spread"] is row["premium"] is None
+    data[0]["periods"] = [dict(start="2026-01-01", end="2026-01-31", benchmark_return=0.1)]
+    with pytest.raises(ValueError, match="period_mismatch"):
+        run(dict(funds=data))
+    data[1]["periods"] = data[0]["periods"]
+    comparison = run(dict(funds=data))["funds"]
+    assert comparison["matched_return_periods"] == 1
+    assert comparison["aligned"] is comparison["quote_times_aligned"] is False
+    for row in data:
+        row.update(periods=[], fee=None)
+    with pytest.raises(ValueError, match="Supply dated"):
+        run(dict(funds=data))
+
+
+def test_contract_symbol_must_identify_underlying_and_report_recovery(run):
+    options = example()["options"][:1]
+    options[0].update(symbol="AAPL", currency="USD")
+    with pytest.raises(ValueError, match="exchange-qualified underlying"):
+        run(dict(options=options))
+    options[0]["symbol"] = "AAPL.US"
+    assert run(dict(options=options))["options"][0]["symbol"] == "AAPL.US"
+
+
+def test_model_delivery_labels_cannot_override_calculations(run):
+    raw = example()["options"][0]
+    expected = run(dict(options=[raw]))["options"][0]
+    labeled = run(dict(options=[dict(raw, case="price shock")]))["options"][0]
+    assert labeled == dict(expected, case="price shock")
+    with pytest.raises(ValueError):
+        run(dict(options=[dict(raw, case="price shock", cash_after=999)]))
