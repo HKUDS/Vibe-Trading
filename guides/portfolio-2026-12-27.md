@@ -1,6 +1,6 @@
 # Portfolio management and trade review · December 29, 2026
 
-[Community verification for the 22 open cases (中文)](community-verification-2026-12-27.zh.md) · [Three-day update plan (中文)](update-plan-2026-12-27.zh.md)
+[22 community checks](community-verification-2026-12-27.md) · [中文验证指南](community-verification-2026-12-27.zh.md) · [Three-day update plan (中文)](update-plan-2026-12-27.zh.md)
 
 Open **Portfolio → Try sample data**. The sample is synthetic. **My data** returns to the current book. Review reads the selected snapshot and submitted evidence. The optional price check can request market data. No review places an order, previews a broker order, retries a submission, updates a mandate or modifies an account. Saving a Project revision is a separate, explicit action.
 
