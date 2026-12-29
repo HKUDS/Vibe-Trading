@@ -72,7 +72,7 @@ export interface TurnMeta {
   /** Run directory name of the turn. */
   runId?: string;
   /** Run card fields once the turn produced metrics or a shadow report. */
-  card?: Pick<StoredAgentMessage, "metrics" | "equityCurve"> | null;
+  card?: Pick<StoredAgentMessage, "metrics" | "equityCurve" | "pineExists"> | null;
   /** Reply text the server projected for the turn (`summary` / the stored reply row). */
   content?: string;
   /** Failure reason of a failed turn. */
@@ -771,6 +771,7 @@ export function buildTranscript(
         runId: turnMeta?.runId,
         metrics: card?.metrics,
         equityCurve: card?.equityCurve,
+        pineExists: card?.pineExists,
         shadowId,
         paperAccountId,
         meta: { turnId: turn.turnId },

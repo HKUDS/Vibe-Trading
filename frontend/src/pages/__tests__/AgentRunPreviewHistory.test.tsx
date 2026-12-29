@@ -11,6 +11,7 @@ const apiMock = vi.hoisted(() => ({
   getGoal: vi.fn(),
   getLLMSettings: vi.fn(),
   getRunPreview: vi.fn(),
+  getRunSummaries: vi.fn(),
   getRunPine: vi.fn().mockResolvedValue({}),
   getSessionThread: vi.fn(),
   sseUrl: vi.fn((sid: string) => `/sessions/${sid}/events`),
@@ -65,6 +66,7 @@ describe("Agent history run previews", () => {
     apiMock.getGoal.mockResolvedValue(null);
     apiMock.getLLMSettings.mockResolvedValue({ sse_timeout_seconds: 90, providers: [] });
     apiMock.getRunPreview.mockReset();
+    apiMock.getRunSummaries.mockReset();
     Object.defineProperty(HTMLElement.prototype, "scrollTo", { configurable: true, value: vi.fn() });
   });
 
@@ -91,6 +93,34 @@ describe("Agent history run previews", () => {
     } finally {
       HTMLElement.prototype.scrollIntoView = prior;
     }
+  });
+
+  it("opens twenty reports without preloading Pine scripts", async () => {
+    apiMock.getSessionThread.mockResolvedValue(Array.from({ length: 20 }, (_, i) =>
+      assistant("m" + i, "run-" + i, i)));
+    apiMock.getRunPreview.mockResolvedValue({ metrics: null, equity_curve: [], report_worthy: true });
+    apiMock.getRunSummaries.mockImplementation(async (ids: string[]) => Object.fromEntries(ids.map(id =>
+      [id, { metrics: null, report_worthy: true, equity_curve: [], pine_exists: true }])));
+    apiMock.getRunPine.mockClear();
+    renderAgentAt("session-twenty");
+    await waitFor(() => expect(runCards()).toHaveLength(20));
+    expect(apiMock.getRunSummaries).toHaveBeenCalledTimes(1);
+    expect(apiMock.getRunPreview).not.toHaveBeenCalled();
+    expect(apiMock.getRunPine).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByText("Pine Script")[0]);
+    expect(apiMock.getRunPine).toHaveBeenCalledExactlyOnceWith("run-0");
+  });
+
+  it("pages 33 unique runs and retains the last report when the first page is plain chat", async () => {
+    const ids = Array.from({ length: 33 }, (_, i) => "run-" + i);
+    apiMock.getSessionThread.mockResolvedValue(ids.map((id, i) => assistant("m" + i, id, i)));
+    apiMock.getRunSummaries.mockImplementation(async (page: string[]) => Object.fromEntries(
+      page.map(id => [id, { metrics: null, report_worthy: id === "run-32", equity_curve: [] }]),
+    ));
+    renderAgentAt("session-paged");
+    await waitFor(() => expect(runCards().map(m => m.runId)).toEqual(["run-32"]));
+    expect(apiMock.getRunSummaries.mock.calls).toEqual([[ids.slice(0, 32)], [ids.slice(32)]]);
+    expect(apiMock.getRunPreview).not.toHaveBeenCalled();
   });
 
   it("cards only report-worthy or unknown runs and asks once per run", async () => {

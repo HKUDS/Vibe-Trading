@@ -17,7 +17,7 @@ import { useSessionsStore } from "@/stores/sessions";
 import { BackgroundTasks } from "@/components/chat/BackgroundTasks";
 import { useSSE } from "@/hooks/useSSE";
 import { useLlmUsageCounter } from "@/hooks/useLlmUsageCounter";
-import { ApiError, AUTH_REQUIRED_MESSAGE, api, isAuthRequiredError, isQueuedMessage, type GoalSnapshot, type MandateProposal, type MandateCommitted, type ScheduledResearchProposal, type LiveAction, type LiveHalted, type ModelChoice, type LLMSettings, type LLMReadiness, type SessionModelSelection } from "@/lib/api";
+import { ApiError, AUTH_REQUIRED_MESSAGE, api, type RunPreview, isAuthRequiredError, isQueuedMessage, type GoalSnapshot, type MandateProposal, type MandateCommitted, type ScheduledResearchProposal, type LiveAction, type LiveHalted, type ModelChoice, type LLMSettings, type LLMReadiness, type SessionModelSelection } from "@/lib/api";
 import {
   addQueuedInput,
   applyThreadEvent,
@@ -586,10 +586,19 @@ export function Agent() {
         const runId = item.display?.run_id || runIdFromDir(item.run_dir);
         if (runId) previewIds.add(runId);
       }
-      const previewEntries = await Promise.all(
-        [...previewIds].map(async (runId) => [runId, await api.getRunPreview(runId).catch(() => null)] as const),
-      );
-      const previews = new Map(previewEntries);
+      const previews = new Map<string, RunPreview | null>();
+      const ids = [...previewIds];
+      if (ids.length <= 3) {
+        await Promise.all(ids.map(async id => previews.set(id, await api.getRunPreview(id).catch(() => null))));
+      } else {
+        // Limit history fan-out and leave chart data to visible cards.
+        for (let i = 0; i < ids.length; i += 32) {
+          if (genRef.current !== gen) return false;
+          const page = ids.slice(i, i + 32);
+          const results = await api.getRunSummaries(page).catch(() => null);
+          for (const id of page) previews.set(id, results?.[id] ?? null);
+        }
+      }
       const projectLines = projectChangesFromThread(thread.items);
       let latestRuntimeIdentity: RuntimeIdentity | null = null;
       for (const item of thread.items) {
@@ -613,9 +622,12 @@ export function Agent() {
         const turnMeta: TurnMeta = historyReply(item);
         if (runId) {
           turnMeta.runId = runId;
+          const preview = previews.get(runId);
+          const card = runCardFields(preview ?? null);
           turnMeta.card = hasStoredMetrics(item.display?.metrics)
-            ? { metrics: item.display!.metrics } : runCardFields(previews.get(runId) ?? null);
-          if (turnMeta.card && !turnMeta.card.equityCurve) turnMeta.card.equityCurve = [];
+            ? { ...card, metrics: item.display!.metrics }
+            : card;
+          if (turnMeta.card && !turnMeta.card.equityCurve && !preview?.curve_deferred) turnMeta.card.equityCurve = [];
         }
         const start = starts.get(item.turn_id);
         if (start?.ts) turnMeta.startedAt = start.ts * 1000;

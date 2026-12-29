@@ -286,6 +286,8 @@ def test_personal_report_cannot_bypass_ledger_checks_without_a_pin(tmp_path, mon
     assert detail["run_context"]["codes"] == ["SPY.US"]
     assert detail["metrics"] is None
     assert client.get(path + "/preview").json()["metrics"] is None
+    summary = client.get("/runs/cards/summary", params={"ids": run}).json()[run]
+    assert summary == dict(metrics=None, equity_curve=[], report_worthy=True, curve_deferred=True, pine_exists=False)
     assert client.get("/runs").json()[0]["total_return"] == 0.08
     assert client.get("/runs").json()[0]["codes"] == ["SPY.US"]
     found = client.get("/api/reports", params={"source": "backtest", "search": "SPY.US"}).json()
@@ -297,6 +299,7 @@ def test_personal_report_cannot_bypass_ledger_checks_without_a_pin(tmp_path, mon
     changed = _reseal_card(root, report)
     for suffix in ("", "/code", "/preview"):
         assert client.get(path + suffix).status_code == 409
+    assert client.get("/runs/cards/summary", params={"ids": run}).json() == {run: None}
     for digest in (pin, changed):
         assert client.get(path, params={"report_sha256": digest}).status_code == 409
     listed = client.get("/runs").json()[0]
@@ -392,3 +395,26 @@ def test_resealed_personal_evidence_before_project_link(tmp_path, monkeypatch, c
         assert personal_card(root) == ({}, "")
         with pytest.raises(ValueError, match="artifacts"):
             ProjectWriteTool._run_attrs(root, {}, [])
+
+
+def test_summary_batch_defers_curves_and_pine(client, runs_root, monkeypatch):
+    def fail(path, **kwargs):
+        raise AssertionError("summary read the equity series")
+
+    script = runs_root / BACKTEST_RUN / "artifacts/strategy.pine"
+    script.write_text("example body")
+    try:
+        preview = client.get(f"/runs/{BACKTEST_RUN}/preview", params={"include_pine": True})
+        assert preview.json()["pine_exists"] and "example body" not in preview.text
+        monkeypatch.setattr(run_artifacts, "preview_rows", fail)
+        ids = [BACKTEST_RUN, CHAT_RUN, "missing", "bad.id", CHAT_RUN]
+        result = client.get("/runs/cards/summary", params={"ids": ids})
+        assert result.status_code == 200
+        data = result.json()
+        assert data[BACKTEST_RUN]["pine_exists"] and data[BACKTEST_RUN]["curve_deferred"]
+        assert data[BACKTEST_RUN]["equity_curve"] == [] and "example body" not in result.text
+        assert not data[CHAT_RUN]["report_worthy"] and data["missing"] is None
+        assert data["bad.id"] is None and len(data) == 4
+        assert client.get("/runs/cards/summary", params={"ids": [CHAT_RUN] * 33}).status_code == 422
+    finally:
+        script.unlink()

@@ -142,11 +142,13 @@ def is_report_worthy(run_dir: Path, names: Optional[Set[str]] = None) -> bool:
     )
 
 
-def build_run_preview(run_dir: Path) -> Dict[str, Any]:
+def build_run_preview(run_dir: Path, *, include_curve: bool = True, include_pine: bool = False) -> Dict[str, Any]:
     """Summarize a run for its chat card without loading chart payloads.
 
     Args:
         run_dir: Existing run directory.
+        include_curve: Read the equity series now instead of deferring it.
+        include_pine: Report script availability without reading the script.
 
     Returns:
         ``metrics``, up to ``EQUITY_CURVE_MAX_POINTS`` equity points with
@@ -159,13 +161,18 @@ def build_run_preview(run_dir: Path) -> Dict[str, Any]:
     metrics = load_backtest_metrics(run_dir) if "metrics.csv" in names else None
     equity_rows = (
         preview_rows(run_dir / "artifacts" / "equity.csv")
-        if "equity.csv" in names
+        if include_curve and "equity.csv" in names
         else []
     )
-    return {
+    preview = {
         # Through the JSON encoder so a non-finite metric becomes null, as in
         # the run detail response, instead of failing the JSON response.
         "metrics": json.loads(metrics.model_dump_json()) if metrics else None,
         "equity_curve": equity_curve_from_rows(equity_rows),
         "report_worthy": is_report_worthy(run_dir, names),
     }
+    if not include_curve:
+        preview["curve_deferred"] = "equity.csv" in names
+    if include_pine:
+        preview["pine_exists"] = "strategy.pine" in names
+    return preview
