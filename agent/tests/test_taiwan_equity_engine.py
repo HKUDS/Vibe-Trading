@@ -19,6 +19,7 @@ from backtest.engines.taiwan_equity import (
     TaiwanEquityEngine,
     _DEFAULT_PRICE_LIMIT,
     tw_can_execute,
+    tw_is_bond_etf,
     tw_is_etf,
     tw_price_limits,
     _tick_for,
@@ -131,6 +132,30 @@ class TestEtfDetection:
     @pytest.mark.parametrize("symbol", ["2330.TW", "2330", "6488.TWO", "9105.TW", "1101.tw", ""])
     def test_other_codes_are_stocks(self, symbol: str) -> None:
         assert tw_is_etf(symbol) is False
+
+    @pytest.mark.parametrize(
+        "symbol", ["00679B.TWO", "00679B", "00720B.TWO", "00679b.two", " 00687B.TWO ", "00999C.TWO"]
+    )
+    def test_bond_etf_codes(self, symbol: str) -> None:
+        assert tw_is_bond_etf(symbol) is True
+
+    @pytest.mark.parametrize(
+        "symbol",
+        [
+            "0050.TW",  # equity ETF
+            "00878.TW",
+            "00680L.TWO",  # leveraged bond ETF: not exempt
+            "00681R.TWO",  # inverse bond ETF: not exempt
+            "00400A.TW",  # active ETF
+            "02001B.TW",  # ETN tracking a bond index
+            "03001B.TW",  # callable bear contract
+            "03001C.TW",  # callable bull contract
+            "2330.TW",
+            "",
+        ],
+    )
+    def test_codes_that_are_not_bond_etfs(self, symbol: str) -> None:
+        assert tw_is_bond_etf(symbol) is False
 
 
 class TestPriceLimits:
@@ -254,6 +279,27 @@ class TestCosts:
         cost = engine.calc_commission(1000, 100.0, direction=1, is_open=False)
         assert cost == pytest.approx(100_000 * (0.001425 + tax))
 
+    @pytest.mark.parametrize("symbol", ["00679B.TWO", "00720B.TWO"])
+    def test_sell_of_a_bond_etf_pays_no_tax(self, symbol: str) -> None:
+        # Securities Transaction Tax Act Art. 2-1: brokerage only.
+        engine = _engine()
+        engine._active_symbol = symbol
+        cost = engine.calc_commission(100_000, 30.0, direction=1, is_open=False)
+        assert cost == pytest.approx(3_000_000 * 0.001425)
+
+    @pytest.mark.parametrize("symbol", ["00680L.TWO", "00681R.TWO"])
+    def test_leveraged_and_inverse_bond_etfs_keep_the_etf_rate(self, symbol: str) -> None:
+        engine = _engine()
+        engine._active_symbol = symbol
+        cost = engine.calc_commission(1000, 100.0, direction=1, is_open=False)
+        assert cost == pytest.approx(100_000 * (0.001425 + 0.001))
+
+    def test_bond_etf_rate_is_configurable(self) -> None:
+        engine = _engine(tw_tax_bond_etf=0.001)
+        engine._active_symbol = "00679B.TWO"
+        cost = engine.calc_commission(1000, 100.0, direction=1, is_open=False)
+        assert cost == pytest.approx(100_000 * (0.001425 + 0.001))
+
     def test_buying_an_etf_pays_no_tax(self) -> None:
         engine = _engine()
         engine._active_symbol = ETF
@@ -301,6 +347,7 @@ class TestCosts:
         assert engine.tw_fee_min == 20.0
         assert engine.tw_tax_stock == 0.003
         assert engine.tw_tax_etf == 0.001
+        assert engine.tw_tax_bond_etf == 0.0
 
 
 class TestSlippage:

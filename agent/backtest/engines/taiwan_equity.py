@@ -57,6 +57,11 @@ Cost stack (all config-driven; verify against your broker's schedule):
     Securities Transaction Tax Act Art. 2 (amended 2025-01-02):
     https://law.moj.gov.tw/LawClass/LawAll.aspx?pcode=G0340078
     The ETF rate is also stated on the TWSE ETF rules page above.
+  - Bond ETFs pay no transaction tax (``tw_tax_bond_etf``, default 0). Art. 2-1
+    of the same Act exempts ETFs that mainly invest in bonds, except leveraged
+    and inverse ones, which keep the 0.1% ETF rate. Bond ETFs are recognised by
+    code (see :func:`tw_is_bond_etf`). The exemption has an end date in the Act;
+    set ``tw_tax_bond_etf`` to ``0.001`` for a period it does not cover.
 
 Slippage is a plain percentage (``slippage``, default 0.1%), not snapped to the
 tick grid: Yahoo-derived prices are dividend-adjusted and therefore do not lie
@@ -64,8 +69,8 @@ on the grid, and the stock and ETF tick tables differ.
 
 Not modelled: the settlement cash cycle (T+2), the day-trade tax of 0.15%
 (Securities Transaction Tax Act Art. 2-2; a daily-bar engine cannot represent a
-same-day round trip), the bond-ETF tax exemption (Art. 2-1, currently running to
-2026-12-31; bond ETFs are charged 0.1% here, which is conservative), the absence
+same-day round trip), the start and end dates of the bond-ETF tax exemption
+(Art. 2-1; the configured rate applies to every bar of a run), the absence
 of a limit in the first 5 listing days (Operating Rules Art. 63 paragraph 2),
 disposition and full-delivery stocks, the Emerging board, margin and short
 selling, and the different limits of ETFs with foreign underlyings and of
@@ -83,6 +88,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 
 import pandas as pd
@@ -142,6 +148,18 @@ _DEFAULT_TAX_STOCK = 0.003
 # Securities Transaction Tax Act Art. 2; TWSE ETF rules page.
 _DEFAULT_TAX_ETF = 0.001
 
+# Securities transaction tax on the sell leg, bond ETFs: exempt.
+# Securities Transaction Tax Act Art. 2-1 (leveraged and inverse ones excluded).
+_DEFAULT_TAX_BOND_ETF = 0.0
+
+# A bond ETF code: two digits, three more digits, then "B" (or "C" for a line
+# quoted in a foreign currency). Leveraged and inverse bond ETFs end in "L" / "R"
+# (or "M" / "S") instead. TWSE securities coding principles, item 14. Listed
+# ETFs use "00" as the two digits (``00679B``); requiring it keeps out callable
+# bull / bear contracts (item 13) and bond ETNs (item 18), which share the form:
+# https://www.twse.com.tw/staticFiles/announcement/announcement/1090007509-2.pdf
+_BOND_ETF_CODE = re.compile(r"00\d{3}[BC]")
+
 # Comparisons only need to survive float representation error: quoted prices sit
 # on a 0.01 grid, so 1e-9 is far below one tick.
 _PRICE_EPS = 1e-9
@@ -199,6 +217,24 @@ def tw_is_etf(symbol: str) -> bool:
         True when the code starts with ``0``.
     """
     return symbol.strip().startswith("0")
+
+
+def tw_is_bond_etf(symbol: str) -> bool:
+    """Return whether *symbol* is a bond ETF that is exempt from transaction tax.
+
+    Heuristic, by code. It matches the whole code, not just its last letter:
+    bond ETNs and callable bull / bear contracts also end in ``B`` or ``C``, and
+    leveraged or inverse bond ETFs (``00680L``, ``00681R``) are taxed like any
+    other ETF.
+
+    Args:
+        symbol: Yahoo-style symbol such as ``00679B.TWO``, or a bare code.
+
+    Returns:
+        True when the code is ``00`` + three digits + ``B`` or ``C``.
+    """
+    code = symbol.strip().upper().split(".", 1)[0]
+    return _BOND_ETF_CODE.fullmatch(code) is not None
 
 
 def tw_price_limits(ref: float, band: float = _DEFAULT_PRICE_LIMIT, *, etf: bool = False) -> tuple[float, float]:
@@ -363,6 +399,7 @@ class TaiwanEquityEngine(BaseEngine):
         self.tw_fee_min: float = float(config.get("tw_fee_min", _DEFAULT_FEE_MIN))
         self.tw_tax_stock: float = float(config.get("tw_tax_stock", _DEFAULT_TAX_STOCK))
         self.tw_tax_etf: float = float(config.get("tw_tax_etf", _DEFAULT_TAX_ETF))
+        self.tw_tax_bond_etf: float = float(config.get("tw_tax_bond_etf", _DEFAULT_TAX_BOND_ETF))
         # One warning per engine when no reference price is derivable.
         self._limit_base_warned = False
 
@@ -407,7 +444,7 @@ class TaiwanEquityEngine(BaseEngine):
         trade on a long book is a sell (taxable). The rate depends on the symbol,
         which this hook does not receive; :class:`BaseEngine` sets
         ``self._active_symbol`` before calling it (and ``CompositeEngine``
-        forwards it), so the ETF or stock rate is picked from that.
+        forwards it), so the bond-ETF, ETF or stock rate is picked from that.
 
         Args:
             size: Share count.
@@ -424,7 +461,12 @@ class TaiwanEquityEngine(BaseEngine):
         cost = max(notional * self.tw_fee_rate * self.tw_fee_discount, self.tw_fee_min)
         is_sell = (direction < 0) if is_open else (direction > 0)
         if is_sell:
-            rate = self.tw_tax_etf if tw_is_etf(self._active_symbol) else self.tw_tax_stock
+            if tw_is_bond_etf(self._active_symbol):
+                rate = self.tw_tax_bond_etf
+            elif tw_is_etf(self._active_symbol):
+                rate = self.tw_tax_etf
+            else:
+                rate = self.tw_tax_stock
             cost += notional * rate
         return cost
 
