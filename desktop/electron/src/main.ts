@@ -21,6 +21,7 @@ import {
   getRendererLocale,
   resolveDesktopLocale,
 } from "./locales";
+import { desktopParentDeathSmokeFile, desktopTestUserData } from "./runtime-env";
 import { SecureCredentialStore } from "./secure-credentials";
 import { assertDataOutsideInstallation, checkDesktopUpdate, stageDesktopUpdate, DesktopRelease, DesktopUpdatePolicy } from "./update";
 import { UpdateRecoveryJournal, UpdateRecoveryResult } from "./update-recovery";
@@ -39,7 +40,7 @@ let desktopLocale: DesktopLocale = "en";
 let desktopMessages = getDesktopMessages(desktopLocale);
 const apiAuthKey = randomBytes(32).toString("base64url");
 const productName = "Vibe-Trading Desktop (Unofficial Community Build)";
-const testUserData = process.env.VIBE_TRADING_DESKTOP_TEST_USER_DATA;
+const testUserData = desktopTestUserData(process.env, app.isPackaged);
 let keepRunning = false;
 let credentialStore: SecureCredentialStore | undefined;
 
@@ -79,7 +80,7 @@ async function ready(): Promise<void> {
 }
 
 function createWindow(): void {
-  const parentDeathSmoke = Boolean(process.env.VIBE_TRADING_DESKTOP_PARENT_DEATH_SMOKE_FILE);
+  const parentDeathSmoke = Boolean(desktopParentDeathSmokeFile(process.env, app.isPackaged));
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -246,7 +247,7 @@ async function bootInternal(): Promise<void> {
 }
 
 function writeParentDeathSmokeRecord(url: string): void {
-  const target = process.env.VIBE_TRADING_DESKTOP_PARENT_DEATH_SMOKE_FILE;
+  const target = desktopParentDeathSmokeFile(process.env, app.isPackaged);
   if (!target) return;
   const backendPid = backend?.processId;
   if (!backendPid) throw new Error("Parent-death smoke test could not resolve the backend PID");
