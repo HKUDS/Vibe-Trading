@@ -40,6 +40,15 @@ from src.live.runtime.decision_budget import DecisionBudget, DecisionSettings
 logger = logging.getLogger(__name__)
 
 
+def __getattr__(name: str) -> Any:
+    """Expose the live status vocabulary without loading broker profiles at startup."""
+    if name not in {"_CONNECTION_STATES", "_ERROR_CODES"}:
+        raise AttributeError(name)
+    from src.trading import verification
+
+    return getattr(verification, name)
+
+
 # ============================================================================
 # Pydantic Models (live-exclusive; defined locally, monkeypatch-safe via re-export)
 # ============================================================================
