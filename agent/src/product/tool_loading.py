@@ -10,6 +10,7 @@ from pathlib import Path
 from threading import RLock
 from typing import Any
 
+from src.config.limits import TOOL_RESULT_LIMIT
 from src.agent.tools import BaseTool, ToolRegistry
 
 
@@ -21,6 +22,88 @@ def loading_policy() -> dict[str, Any]:
         The decoded settings from the JSON file beside this module.
     """
     return json.loads(Path(__file__).with_suffix(".json").read_text(encoding="utf-8"))
+
+
+def _continuation_call(params: dict[str, Any], payload: dict[str, Any]) -> str:
+    """Name the exact ``load_skill`` call that reads the rest of a shortened page.
+
+    Args:
+        params: Arguments of the ``load_skill`` call being answered.
+        payload: Envelope carrying the adjusted ``next_offset``.
+
+    Returns:
+        A one-sentence instruction naming the continuation call with the
+        same skill name, the same section when one was requested, and the
+        offset at which the remaining text starts.
+    """
+    parts = [f"load_skill(name={(params or {}).get('name', '')!r})"]
+    section = (params or {}).get("section")
+    if section is not None:
+        parts.append(f"section={section!r}")
+    target_offset = payload.get("next_offset")
+    if target_offset is not None:
+        parts.append(f"offset={target_offset}")
+    return (
+        "The skill's tool list above took part of this result's delivery "
+        f"budget, so the page ends early. Read the rest with {', '.join(parts)}."
+    )
+
+
+def _fit_skill_envelope(payload: dict[str, Any], params: dict[str, Any]) -> str:
+    """Serialize a ``load_skill`` result within the delivery cap.
+
+    A skill page sized to fit :data:`TOOL_RESULT_LIMIT` on its own can tip over
+    it once the deferred ``loaded_tools`` metadata is appended. The oversized
+    envelope would then be routed through the generic oversized-result file
+    mechanism instead of arriving as a normal skill page, and the embedded
+    continuation offset is easily mistaken for a file offset. The page is
+    shortened instead: the characters cut from its end become the head of the
+    next ``load_skill`` page, so the document still reconstructs exactly
+    across continuation calls.
+
+    Args:
+        payload: Decoded successful ``load_skill`` result, already carrying
+            the deferred-tool metadata.
+        params: Arguments of the ``load_skill`` call, used to name the
+            continuation call in the envelope.
+
+    Returns:
+        The serialized envelope, at most :data:`TOOL_RESULT_LIMIT` characters
+        when the payload carries a paged ``content``; otherwise the tool's own
+        result without the deferred metadata.
+    """
+    encoded = json.dumps(payload, ensure_ascii=False)
+    if len(encoded) <= TOOL_RESULT_LIMIT:
+        return encoded
+
+    content = payload.get("content")
+    offset = payload.get("offset")
+    if not isinstance(content, str) or not isinstance(offset, int) or not content:
+        # Nothing paged to shrink: deliver the tool's own result without the
+        # exposure metadata rather than an envelope the delivery cap rejects.
+        # The schemas stay exposed for the next request via ``expose``.
+        payload.pop("loaded_tools", None)
+        payload.pop("unavailable_tools", None)
+        return json.dumps(payload, ensure_ascii=False)
+
+    while len(encoded) > TOOL_RESULT_LIMIT:
+        overflow = len(encoded) - TOOL_RESULT_LIMIT
+        # A cut character shrinks the encoded envelope by one character, or by
+        # two when it was JSON-escaped; overshoot the overflow and re-measure
+        # so the loop converges in a couple of rounds.
+        cut = min(len(content) - 1, overflow + 64)
+        if cut <= 0:
+            # The page cannot shrink further; the metadata is what overflows.
+            payload.pop("loaded_tools", None)
+            payload.pop("unavailable_tools", None)
+            return json.dumps(payload, ensure_ascii=False)
+        content = content[: len(content) - cut]
+        payload["content"] = content
+        payload["next_offset"] = offset + len(content)
+        payload["complete"] = False
+        payload["message"] = _continuation_call(params, payload)
+        encoded = json.dumps(payload, ensure_ascii=False)
+    return encoded
 
 
 class DeferredToolRegistry(ToolRegistry):
@@ -173,7 +256,7 @@ class DeferredToolRegistry(ToolRegistry):
             payload["loaded_tools"] = available
         if unavailable:
             payload["unavailable_tools"] = unavailable
-        return json.dumps(payload, ensure_ascii=False)
+        return _fit_skill_envelope(payload, params)
 
     def _skill_tools(self, skill_name: str) -> list[str]:
         """Read the ``tools`` a skill declares in its frontmatter."""
