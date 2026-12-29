@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from typing import Any
 
@@ -20,7 +21,10 @@ class WriteFileTool(FileBoundTool, BaseTool):
         "A .pdf path renders Markdown/text to a real PDF; other paths write UTF-8 text. "
         "Creates parent directories automatically. Use the returned success/error as the authoritative outcome."
     )
-    description = _workspace_description + " Include the returned download URL for PDF reports."
+    description = _workspace_description + (
+        " Include the returned download URL for PDF reports. Save user-facing .md and .csv "
+        "under the current run for Web downloads. Cite filenames, never local absolute paths or credentials in the content."
+    )
     catalog_summary = (
         "Write a text file in the workspace, or a PDF when the path ends in .pdf; edit_file "
         "changes part of an existing file."
@@ -94,11 +98,15 @@ class WriteFileTool(FileBoundTool, BaseTool):
                     from src.tools.report_artifacts import publish_pdf
                     try:
                         artifact = publish_pdf(resolved)
+                        with resolved.open("rb") as generated:
+                            artifact["output_sha256"] = hashlib.file_digest(generated, "sha256").hexdigest()
                     except OSError as exc:
                         # The requested file exists even if staging fails.
                         artifact["download_error"] = redact_internal_paths(str(exc))
             else:
                 resolved.write_text(content, encoding="utf-8")
+                if self._publish_reports and resolved.suffix.lower() in {".md", ".csv"}:
+                    artifact["output_sha256"] = hashlib.sha256(content.encode("utf-8")).hexdigest()
             return json.dumps(
                 {
                     "status": "ok",

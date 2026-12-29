@@ -2,10 +2,20 @@
 name: backtest-diagnose
 description: "Diagnose a failed or underperforming backtest, find the root cause and fix it. Use when a backtest errors or its results look wrong."
 category: tool
-tools: [backtest, project_write]
+tools: [backtest, project_write, research_lab]
 ---
 
 # Backtest Diagnosis
+
+For an existing report's startup-date sensitivity, short-history or future-data question, use the saved run's Research Lab `walk_forward` with `history_audit=true`. Use only the unchanged strategy constructor parameter candidate when the user requests a diagnostic rather than parameter selection. The `strategy-generate` section **Inspect an existing strategy before continuing** documents the request fields. This produces saved boundary, prefix and history checks; chart inspection alone cannot answer the question. For capital scaling use the existing `cost_sensitivity` scenarios and `initial_cash` rather than editing the original run.
+
+Keep any separately rerun cases in direct child directories of the current run, such as `full_warmup` and `short_warmup`, so the report catalog can open both pinned variants. Keep the original report and source files unchanged.
+
+For a report verification package use `read_run_artifact(run_dir=selected_run, artifact="verification")`. It verifies the card and declared files, then returns the same allowlisted report-only package shown in strategy stages. Save or pass the returned `json` unchanged to `verify-report/v1` when requested. Its digest verifies report integrity; it contains no licensed prices or strategy text and cannot rerun an experiment. Research Lab `replay` is for registered replay cases, not an exporter for an arbitrary report.
+
+For a correction to report wording alone, inspect the selected document and the exact original receipt fields needed for that claim. A study's `input_hashes.source_card_sha256` identifies its source card; source metadata establishes whether a volume unit was recorded. Preserve an unknown historical unit rather than infer it from a different or newer quote receipt. Save a corrected copy and read it back. Do not rerun the strategy or audit every other ledger when the user only asked to fix the source pin or a unit statement; the broader diagnostic steps below apply to an actual backtest error or disputed calculation.
+
+For a small correction in a large text report, `edit_file(path=original,old_text=exact_unique_text,new_text=correction,output_path=new_same_suffix_path)` creates an unused copy under the existing write policy and preserves the original. Then edit that copy for any additional targeted changes. Keep edits small instead of regenerating an unchanged long document. Copies refuse symbolic links, existing targets and credential-bearing text; authenticated Web downloads still require a current-run safe report with no private paths. Remove private machine paths explicitly in a shareable copy, retaining source report links and digests.
 
 ## Overview
 

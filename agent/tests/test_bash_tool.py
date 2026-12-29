@@ -187,3 +187,78 @@ def test_windows_description_keeps_the_cmd_exe_heredoc_rule() -> None:
     assert "cmd.exe" in windows and "Heredocs (<<) are not supported" in windows
     assert "/bin/sh" not in windows
     assert BashTool.description.startswith(bash_tool._shell_description(bash_tool.os.name))
+
+
+def test_research_shell_prefers_the_sandboxed_interpreter(tmp_path, monkeypatch):
+    import os
+    import sys
+    from src.tools.research_shell import shell_environment
+    from src.tools.sandbox import SandboxSettings
+
+    settings = SandboxSettings(runtime_root=tmp_path, workspace=tmp_path, research=True)
+    monkeypatch.setenv("PATH", str(tmp_path / "other-python"))
+    env = shell_environment(settings)
+    if sys.platform in {"darwin", "linux"}:
+        assert env["PATH"].split(os.pathsep)[0] == str(Path(sys.executable).parent)
+    assert env["PATH"].endswith(str(tmp_path / "other-python"))
+    assert shell_environment(SandboxSettings(runtime_root=tmp_path)) is None
+
+
+def test_run_scope_constrains_native_scripts_and_background(tmp_path, monkeypatch):
+    """Use local fixtures only, including a sibling a script tries to read."""
+    import sys
+    import time
+    from src.tools.background_tools import BackgroundManager, BackgroundRunTool
+    from src.tools.research_shell import active_run
+    from src.tools.sandbox import SandboxSettings
+
+    workspace = tmp_path / "runs" / "current"
+    other = workspace.parent / "other"
+    workspace.mkdir(parents=True)
+    other.mkdir()
+    secret = other / "report.csv"
+    secret.write_text("sibling-marker")
+    (workspace / "input.csv").write_text("qty\n2\n4\n")
+    (workspace / "probe.py").write_text(
+        "from pathlib import Path\nprint((Path.cwd().parent/'other'/'report.csv').read_text())"
+    )
+    monkeypatch.setenv("UNRELATED_AGENT_CREDENTIAL", "dummy")
+    settings = SandboxSettings(runtime_root=tmp_path)
+    pinned = active_run.set(str(workspace))
+    try:
+        tool = BashTool(settings)
+
+        def call(cmd):
+            return json.loads(tool.execute(command=cmd, run_dir=str(workspace)))
+
+        for command in ("ls ..", f'cat "{secret}"', f'find "{other}"', "cd ../other && ls"):
+            assert "this run only" in call(command)["error"]
+        if sys.platform not in {"darwin", "linux"}:
+            return
+        (workspace / "alias").symlink_to(other)
+        assert "this run only" in call("cat alias/report.csv")["error"]
+        working = call("python - <<'PY'\nimport os, pandas as pd\n"
+                       "assert 'UNRELATED_AGENT_CREDENTIAL' not in os.environ\n"
+                       "x = pd.read_csv('input.csv').qty.sum() / 2\n"
+                       "open('output.txt','w').write(str(x))\nPY")
+        if working.get("error_code") == "sandbox_unavailable":
+            pytest.skip("No native backend on this host")
+        assert working["status"] == "ok", working
+        assert (workspace / "output.txt").read_text() == "3.0"
+        denied = call("python probe.py")
+        assert denied["status"] == "error" and "sibling-marker" not in str(denied)
+        manager = BackgroundManager(sandbox=settings)
+        background = BackgroundRunTool(manager)
+        for command, success in [("cat input.csv", True), ("python probe.py", False)]:
+            started = json.loads(background.execute(command=command, run_dir=str(workspace)))
+            task = manager.tasks[started["task_id"]]
+            deadline = time.monotonic() + 15
+            while task["status"] == "running" and time.monotonic() < deadline:
+                time.sleep(0.05)
+            assert task["exit_code"] is not None and (task["exit_code"] == 0) == success
+            assert "sibling-marker" not in task["result"]
+            if success:
+                assert "qty" in task["result"]
+        assert settings.workspace is None
+    finally:
+        active_run.reset(pinned)

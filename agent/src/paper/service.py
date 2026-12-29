@@ -289,9 +289,41 @@ def binding_performance(db, account, binding) -> dict[str, str | list[dict]]:
             "paper_drawdown": str(report["max_drawdown"])}
 
 
+def _binding_terms(db, account):
+    """Read the first bound decision without running strategy code or advancing settlement."""
+    from .fees import effective_terms
+    from .strategy import read_binding
+
+    try:
+        binding = read_binding(db, account)
+        if not binding.receipt.get("execution_sha256"):
+            return {"status": "unverified"}
+        row = db.execute(
+            """SELECT session_date,fee_params FROM strategy_targets
+               WHERE account_id=? AND binding_id=? ORDER BY session_date LIMIT 1""",
+            (account["id"], account["binding_id"]),
+        ).fetchone()
+        if not row:
+            return {"status": "pending"}
+        differences = binding.strategy.differences
+        day = date.fromisoformat(row[0])
+        market = differences["market"]
+        params = json.loads(row[1])
+        rates = effective_terms(params, market, day)
+        return dict(status="verified", first_session=row[0], market=market, schedule=params["schedule"],
+                    price_basis=differences["paper_source"], slippage_bps=10000 * differences["paper_slippage"],
+                    rates={key: str(value) for key, value in rates.items()},
+                    report_sha256=binding.receipt.get("report_sha256"),
+                    execution_sha256=binding.receipt["execution_sha256"])
+    except (TypeError, KeyError, ValueError, OSError, RuntimeError):
+        return {"status": "unverified"}
+
+
 def _detail(ledger, aid):
     account = dict(ledger.account(aid))
     db = ledger.connection
+    if account["mode"] == "strategy" and account["binding_id"]:
+        account["binding_terms"] = _binding_terms(db, account)
     account["interval"] = json.loads(account["initial_state"]).get("interval", "1D")
     for key in ("strategy_config", "initial_state", "strategy_path", "fee_overrides"):
         account.pop(key)

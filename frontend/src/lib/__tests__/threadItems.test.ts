@@ -92,6 +92,8 @@ describe("saved paper receipts", () => {
     ["paper_trade", { account_id: id }, id],
     ["paper_account", { id, base_currency: "USD" }, id],
     ["paper_trade", { error: "invalid", account_id: id }, undefined],
+    ["paper_trade", { status: "rejected", account_id: id }, undefined],
+    ["paper_trade", { status: "settled", account_id: id }, id],
     ["paper_trade", { account_id: "../outside" }, undefined],
     ["another_tool", { account_id: id }, undefined],
   ] as const)("resolves the account on replay for %s", (name, receipt, expected) => {
@@ -105,9 +107,33 @@ describe("saved paper receipts", () => {
       displayUser: (content) => ({ content }), interruptedLabel: "Interrupted", failedLabel: "Failed",
     });
     expect(rows.find((row) => row.type === "run_complete")?.paperAccountId).toBe(expected);
+    const failed = "error" in receipt || ("status" in receipt && receipt.status === "rejected");
+    expect(rows.find(row => row.type === "thinking")?.meta?.activity?.steps[0].status).toBe(failed ? "error" : "ok");
   });
 });
 
 function emptyThreadView(): ThreadView {
   return { loaded: false, cursor: 0, entries: [], liveAssistant: null, queued: [] };
 }
+
+it.each(["completed", "failed", "interrupted"] as const)("keeps only verified writes in a %s turn", (endStatus) => {
+  const view = interruptedView();
+  const name = endStatus === "failed" ? "write_file" : "edit_file";
+  view.entries[1].item.status = endStatus;
+  for (const [i, status] of ["ok", "error"].entries()) {
+    const seq = i + 2;
+    view.entries.splice(1, 0, {
+      key: String(seq), seq, turnId: "turn-1", type: "tool_result", state: "recorded",
+      item: item({ seq, type: "tool_result", name, status,
+        written_output: { session_id: "demo", seq, filename: status + ".md", sha256: "a".repeat(64) } }),
+      receivedAt: 100_500,
+    });
+  }
+  const rows = buildTranscript(view, {}, {
+    displayUser: content => ({ content }), interruptedLabel: "Interrupted", failedLabel: "Failed",
+  });
+  const answer = rows.find(row => row.type === "answer");
+  expect(answer?.meta?.outputs?.map(f => f.filename)).toEqual(["ok.md"]);
+  expect(!!answer?.meta?.partial).toBe(endStatus !== "completed");
+  expect(rows.some(row => row.type === "error")).toBe(endStatus === "failed");
+});

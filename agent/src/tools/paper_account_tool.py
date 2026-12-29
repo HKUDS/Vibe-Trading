@@ -7,6 +7,7 @@ from src.agent.tools import BaseTool, FileBoundTool
 from src.config.limits import TOOL_RESULT_LIMIT
 from src.personal.service import PersonalAction, execute, strategies
 from src.paper.service import PaperAction, read, write
+from src.tools.tool_errors import status_error
 
 
 def _describe_rules(report):
@@ -27,9 +28,16 @@ def _result(fn, *args, **kwargs):
     try:
         result = fn(*args, **kwargs)
     except (ValueError, KeyError) as exc:
-        return json.dumps({"error": str(exc)})
+        if isinstance(exc, KeyError) and kwargs.get("account_id") and exc.args == (kwargs["account_id"],):
+            return status_error("Unknown simulated account. Use paper_account list and reselect by label. "
+                                "Do not reuse redacted IDs or create a replacement.")
+        return status_error(str(exc))
     except (OSError, SubprocessError):
-        return json.dumps({"error": "Strategy or market data unavailable. Check the run and retry."})
+        return status_error("Strategy or market data unavailable. Check the run and retry.")
+    if isinstance(result, dict) and result.get("error") and not result.get("status"):
+        result["status"] = "error"
+    if isinstance(result, dict) and result.get("status") == "rejected":
+        result["ok"] = False
     if isinstance(result, dict) and "nav" in result:
         for key in ("events", "fills", "orders", "nav"):
             rows = result[key]
@@ -95,20 +103,35 @@ def _comparison_page(account_id, offset, limit):
             raise ValueError("Comparison exceeds tool output size. Use paper compare in the CLI.")
 
 
+def _preview_strategy(strategy_ref, report_sha256=None):
+    """Use the same immutable run loader as the existing read-only HTTP preview."""
+    from src.paper.strategy import _load_run_with_report
+
+    strategy, pin = _load_run_with_report(strategy_ref, report_sha256=report_sha256)
+    return dict(version=strategy.digest, report_sha256=pin, symbols=list(strategy.symbols.values()),
+                differences=strategy.differences, preview_only=True)
+
+
 class PaperAccountTool(BaseTool):
     """Read local simulated balances without advancing the account."""
 
     name = "paper_account"
     description = (
-        "Read paper accounts. Use show for balances, fills, performance and daily settlement diagnostics. Compare Shadow with the journal using execution_coverage for matched turnover on each side. Buy and sell effects are included in price_effect. Newest first. For automatic updates use scheduled_research status with job_id paper:<id>."
+        "Projects baskets are separate. TWAP, protected orders, basket attribution: portfolio_summary. Before create, preview strategy_ref "
+        "(run ID) and optional report_sha256; validates code/contracts and returns execution differences, not future prices. "
+        "Use show for balances, fills and settlement diagnostics. Compare Shadow with the journal using "
+        "execution_coverage; price_effect includes buys and sells. Newest first. For automatic updates use "
+        "scheduled_research status with job_id paper:<id>."
     )
-    catalog_summary = "Read paper accounts, personal strategy versions, shadow comparisons, holdings, fills and NAV history."
+    catalog_summary = "Preview strategy; Paper balances, Shadow and NAV. Projects baskets use portfolio_summary."
     is_readonly = True
     deterministic = False
     parameters = {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["list", "show", "history", "strategies", "compare"]},
+            "action": {"type": "string", "enum": ["list", "show", "history", "strategies", "compare", "preview"]},
+            "strategy_ref": {"type": "string", "description": "Saved run ID or authorized run directory, required only for preview."},
+            "report_sha256": {"type": "string", "description": "Exact saved run-card digest for preview. Never reconstruct from a prefix."},
             "account_id": {"type": "string", "description": "One local ID required for show, history or shadow compare."},
             "include_hidden": {"type": "boolean", "description": "Include hidden accounts in list."},
             "offset": {"type": "integer", "description": "Rows to skip from newest. Follow next_offset for compare or oversized history pages."},
@@ -128,16 +151,24 @@ class PaperAccountTool(BaseTool):
             JSON account data or a diagnostic.
         """
         kwargs.pop("run_dir", None)  # Agent workspace metadata, never a ledger path.
+        if kwargs.get("action") == "preview":
+            if set(kwargs) - {"action", "strategy_ref", "report_sha256"}:
+                return status_error("preview takes only strategy_ref and optional report_sha256; remove account and pagination fields.")
+            if not isinstance(kwargs.get("strategy_ref"), str) or not kwargs["strategy_ref"].strip():
+                return status_error("preview requires strategy_ref from the selected saved report. No account is needed.")
+            return _result(_preview_strategy, kwargs["strategy_ref"], kwargs.get("report_sha256"))
+        if set(kwargs) & {"strategy_ref", "report_sha256"}:
+            return status_error("strategy_ref and report_sha256 are accepted only for action=preview.")
         if kwargs.get("action") == "strategies":
             return _result(lambda: [
                 _describe_rules(row) for row in strategies()[kwargs.get("offset", 0) :][: kwargs.get("limit", 5)]
             ])
         if kwargs.get("action") == "compare":
             if not kwargs.get("account_id"):
-                return json.dumps({"error": "compare requires one shadow account_id from list"})
+                return status_error("compare requires one shadow account_id from list")
             offset, limit = kwargs.get("offset", 0), kwargs.get("limit", 10)
             if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 500:
-                return json.dumps({"error": "Use a nonnegative offset and a limit from 1 to 500."})
+                return status_error("Use a nonnegative offset and a limit from 1 to 500.")
 
             return _result(_comparison_page, kwargs["account_id"], offset, limit)
         kwargs.setdefault("limit", 20)
@@ -157,11 +188,12 @@ class PaperTradeTool(FileBoundTool, BaseTool):
         "Learn personal strategies, backtest, review, track a shadow or manage simulated accounts and orders."
     )
     description = (
-        "Simulation only. Preview or reconcile account_state. "
-        "Create with label, base_currency, cash or snapshot. 5m mainland CNY only. "
-        "Reuse request_id on retries. Import full journal with opening cash and through. "
-        "Backtest/review/track by source_id and version. Track latest with label and request_id. "
-        "Switch by account_id and version."
+        "Local. Required (* needs request_id, reuse on retry, omit otherwise): "
+        "create* label base_currency cash|snapshot; track* source_id version label; "
+        "with account_id: order* symbol side qty, fx* cash from_ccy to_ccy, attach* strategy_ref, "
+        "detach*, cancel order_id, hide hidden, switch version, stop, settle (settled is not filled). "
+        "simulate simulation; reconcile account_state result (portfolio deviations: portfolio_summary review.execution); import trains rules only (journal_path cash through). Use trade_journal for short records; "
+        "backtest/review source_id version; combine account_ids base_currency."
     )
     is_readonly = False
     repeatable = True
@@ -175,83 +207,93 @@ class PaperTradeTool(FileBoundTool, BaseTool):
                     *PersonalAction.model_fields["action"].annotation.__args__,
                 ],
             },
-            "account_id": {"type": "string", "description": "Local account ID."},
-            "request_id": {"type": "string", "description": "Unique stable request ID."},
-            "automatic": {"type": "boolean", "description": "Create only. Daily catch-up while hosted (default true)."},
-            "label": {"type": "string", "description": "New account label."},
+            "account_id": {"type": "string", "description": "Account."},
+            "request_id": {"type": "string", "description": "Required for starred actions only. Retry unchanged. Never for settle."},
+            "automatic": {"type": "boolean", "description": "Hosted catch-up. Default on for create, off for track."},
+            "label": {"type": "string", "description": "Name."},
             "base_currency": {"type": "string", "enum": ["CNY", "HKD", "USD"]},
             "from_ccy": {"type": "string", "enum": ["CNY", "HKD", "USD"]},
             "to_ccy": {"type": "string", "enum": ["CNY", "HKD", "USD"]},
-            "cash": {"type": "number", "description": "Initial cash or source amount for fx."},
+            "cash": {"type": "number", "description": "Opening or FX debit."},
             "interval": {"type": "string", "enum": ["1D", "5m"]},
-            "positions": {"type": "array", "description": "Opening holdings with symbol, qty and avg_cost.",
-                          "items": {"type": "object", "description": "One cash equity position."}},
-            "snapshot": {"type": "object", "description": "Create from {cash, positions: [{symbol, qty, avg_cost}]}."},
-            "simulation": {"type": "object", "description": "market (cn_a, hk, us), account_state {cash, positions}, from_date, to_date, orders [{symbol,side,qty,limit?,order_id?}] or strategy_path. Optional interval 5m, fill_model volume_share, order_volume_ratio and cancel_schedule for cn_a."},
-            "account_state": {"type": "object", "description": "Opening cash and positions for reconciliation."},
-            "result": {"type": "object", "description": "Complete simulation receipt to audit."},
+            "positions": {"type": "array", "description": "Opening symbol, qty, avg_cost.",
+                          "items": {"type": "object", "description": "Holding."}},
+            "snapshot": {"type": "object", "description": "{cash, positions} instead of both."},
+            "simulation": {
+                "type": "object",
+                "description": (
+                    "Multi-leg options: portfolio_summary review.package. simulate: only simulation, no account. market (cn_a,hk,us), "
+                    "account_state {cash:number,positions:[]}, from_date, to_date. "
+                    "Single-day orders [{symbol,side,qty,limit?}], daily close. No date or timing fields. "
+                    "cn_a 5m only: order_id, cancel_schedule, fill_model volume_share, order_volume_ratio. "
+                    "Multi-day: daily strategy_path or carry end_state EVERY session including holding days "
+                    "and corporate actions. Trade dates alone are discontinuous. Next-open: daily backtest."
+                ),
+            },
+            "account_state": {"type": "object", "description": "{cash, positions}."},
+            "result": {"type": "object", "description": "Full receipt."},
             "start": {"type": "string", "enum": ["today", "next_session"]},
-            "report_sha256": {"type": "string", "description": "Exact report SHA-256 for strategy_ref."},
-            "strategy_ref": {"type": "string", "description": "Daily backtest run ID to bind."},
-            "symbol": {"type": "string", "description": "Exchange-qualified security code."},
+            "report_sha256": {"type": "string", "description": "Pin strategy_ref."},
+            "strategy_ref": {"type": "string", "description": "Daily run ID."},
+            "symbol": {"type": "string", "description": "Qualified code."},
             "side": {"type": "string", "enum": ["buy", "sell"]},
             "qty": {"type": "integer", "description": "Whole shares."},
-            "lot_size": {"type": "integer", "description": "Hong Kong board lot."},
-            "limit_price": {"type": "number", "description": "Optional limit price."},
-            "order_id": {"type": "string", "description": "Simulated order to cancel."},
+            "lot_size": {"type": "integer", "description": "HK lot."},
+            "limit_price": {"type": "number", "description": "Limit."},
+            "order_id": {"type": "string", "description": "Cancel ID."},
             "snapshot_id": {
                 "type": "string",
-                "description": "Portfolio snapshot ID.",
+                "description": "Snapshot.",
             },
             "portfolio_source": {
                 "type": "string",
-                "description": "Live connector source with settled cash. Keep the snapshot and source unchanged on retry.",
+                "description": "Settled source with snapshot_id.",
             },
             "anchor_version": {
                 "type": "string",
-                "description": "Latest source digest reviewed before tracking.",
+                "description": "Reviewed digest.",
             },
-            "source_id": {"type": "string", "description": "Returned ID only. Omit on first import."},
-            "version": {"type": "string", "description": "Accepted personal strategy digest."},
+            "source_id": {"type": "string", "description": "Omit on first import."},
+            "version": {"type": "string", "description": "Strategy digest."},
             "journal_path": {
                 "type": "string",
-                "description": "User uploads/... only. Never search. Fees, dividends and row fx_CODE must be supplied.",
+                "description": "User uploads/... only. Fees, dividends, fx_CODE required.",
             },
             "include_review": {
                 "type": "boolean",
-                "description": "Import with historical review.",
+                "description": "Review import.",
             },
-            "through": {"type": "string", "description": "Last covered session YYYY-MM-DD."},
+            "through": {"type": "string", "description": "Through YYYY-MM-DD."},
             "initial": {
                 "type": "array",
-                "description": "Pre-journal holdings.",
-                "items": {"type": "object", "description": "One holding with symbol, qty and avg_cost."},
+                "description": "Opening lots.",
+                "items": {"type": "object", "description": "symbol, qty, avg_cost."},
             },
             "transfers": {
                 "type": "object",
-                "description": "Pre-open {date: {symbol: signed qty}}.",
+                "description": "{day:{symbol:signed qty}}.",
             },
             "reconcile_from": {
                 "type": "string",
-                "description": "Latest digest. Fork only on request.",
+                "description": "Explicit fork digest.",
             },
             "account_ids": {
                 "type": "array",
-                "description": "Distinct Shadow IDs. Check accounts[].reason.",
+                "description": "Distinct Shadow IDs.",
                 "items": {"type": "string", "description": "Shadow ID."},
             },
-            "flows": {"type": "object", "description": "Signed opening flows by ISO date, max two decimals."},
+            "flows": {"type": "object", "description": "ISO day to signed cash."},
             "hk_lot_sizes": {
                 "type": "object",
-                "description": "HK symbol to board lot.",
+                "description": "HK lots.",
             },
             "target": {
                 "type": "array",
-                "description": "Universe with cash in target currency.",
-                "items": {"type": "string", "description": "Qualified symbol."},
+                "description": "Universe, requires cash.",
+                "items": {"type": "string", "description": "Ticker."},
             },
-            "robustness": {"type": "boolean", "description": "Sensitivity and subperiod tests."},
-            "hidden": {"type": "boolean", "description": "Hide or restore in the account list."},
+            "robustness": {"type": "boolean", "description": "Sensitivity."},
+            "hidden": {"type": "boolean", "description": "Visibility flag."},
         },
         "required": ["action"],
         "additionalProperties": False,
@@ -278,6 +320,12 @@ class PaperTradeTool(FileBoundTool, BaseTool):
         request = PersonalAction.model_validate(kwargs)
         try:
             result = execute(request, roots=self.roots)
+        except ValueError as exc:
+            if str(exc) == "insufficient_history" and request.action == "import":
+                return {"error": "insufficient_history", "hint": "Import trains a personal strategy. For a short "
+                        "journal use trade_journal or portfolio_summary review.journal for read-only reconciliation. "
+                        "Do not retry training with the same file."}
+            raise
         except KeyError as exc:
             if exc.args != ("personal_source_not_found",):
                 raise

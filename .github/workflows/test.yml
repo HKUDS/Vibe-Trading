@@ -106,13 +106,17 @@ jobs:
           python -m pip install --dry-run --ignore-installed --require-hashes -r requirements-lock.txt
           python -m pip install --dry-run --ignore-installed --require-hashes -r requirements-channels-lock.txt
 
-  test:
-    name: test / Python ${{ matrix.python-version }}
+  python-shard:
+    name: Python ${{ matrix.python-version }} / shard ${{ matrix.shard }}
     needs: change-scope
+    if: needs.change-scope.outputs.scope == 'full'
     runs-on: ubuntu-latest
-    # The 28K-test suite took 18m03s on 3.14 in run 50029307104, leaving
-    # only seconds of the 20-minute job budget after setup. Reserve room
-    # for dependency installation and runner variance around the full suite.
+    # Distinct output names keep parallel jobs from overwriting one another.
+    outputs:
+      py311_0: ${{ steps.report.outputs.py311_0 }}
+      py311_1: ${{ steps.report.outputs.py311_1 }}
+      py314_0: ${{ steps.report.outputs.py314_0 }}
+      py314_1: ${{ steps.report.outputs.py314_1 }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -123,29 +127,22 @@ jobs:
         # the first place. The cap is <3.15 since #2472 (a segfault at startup
         # on 3.15.2): raise it together with this leg once 3.15 runs green.
         python-version: ["3.11", "3.14"]
+        shard: [0, 1]
 
     steps:
-      - name: Report README-only scope
-        if: needs.change-scope.outputs.scope == 'readme'
-        run: echo "README-only diff. Python tests are skipped."
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.change-scope.outputs.scope == 'full'
 
       # Desk A/B tests use git archive on the original D1 implementation.
       # Keep the checkout shallow and fetch just that extra snapshot.
       - name: Fetch the pinned Desk comparison revision
-        if: needs.change-scope.outputs.scope == 'full'
         run: git fetch --no-tags --depth=1 origin 46d1e0808e0b2580e2c77c1a57a08b90e4b61d19
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        if: needs.change-scope.outputs.scope == 'full'
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
 
       - name: Install dependencies
-        if: needs.change-scope.outputs.scope == 'full'
         # `openbb` is included so agent/tests/test_openbb_bridge actually runs:
         # those tests importorskip on openbb_ai, so without the extra the whole
         # OpenBB Workspace bridge would report green while never being exercised.
@@ -167,7 +164,6 @@ jobs:
           python -m pip install -e ".[$extras]" "${sdks[@]}"
 
       - name: Verify optional extras under test are importable
-        if: needs.change-scope.outputs.scope == 'full'
         # Fails loudly if an extra stops resolving, instead of letting its
         # suite silently degrade to skips.
         run: |
@@ -180,19 +176,16 @@ jobs:
           python -c "import langchain_anthropic; print('langchain-anthropic', langchain_anthropic.__version__)"
 
       - name: Verify Nautilus Trader
-        if: needs.change-scope.outputs.scope == 'full' && matrix.python-version == '3.14'
+        if: matrix.python-version == '3.14'
         run: python -c "import nautilus_trader; print(nautilus_trader.__version__)"
 
       - name: Repository safety gates
-        if: needs.change-scope.outputs.scope == 'full'
         run: bash tools/ci_grep_gates.sh
 
       - name: Test repository safety gates
-        if: needs.change-scope.outputs.scope == 'full'
-        run: pytest tools/test_ci_datetime_gate.py tools/test_ci_env_var_gate.py tools/test_ci_private_files_gate.py tools/test_ci_readme.py -q
+        run: pytest tools/test_ci_datetime_gate.py tools/test_ci_env_var_gate.py tools/test_ci_private_files_gate.py tools/test_ci_readme.py tools/test_ci_python_shard.py -q
 
       - name: Syntax check
-        if: needs.change-scope.outputs.scope == 'full'
         run: |
           cd agent
           python -m compileall -q cli
@@ -203,22 +196,32 @@ jobs:
           python -m py_compile backtest/runner.py
 
       - name: Run tests
-        if: needs.change-scope.outputs.scope == 'full'
         # test_e2e_harness_v2.py is gated by VIBE_TRADING_RUN_LIVE_E2E
         # (real-LLM only); list --ignore here so CI's intent is explicit and
         # the suite never silently switches state on env presence.
         # Coverage is not collected: nothing consumed it (fail_under = 0, no
         # upload), and on 3.11 its tracer was most of the job's runtime.
-        run: pytest -n auto --reruns 2 --reruns-delay 1 --ignore=agent/tests/e2e_backtest --ignore=agent/tests/test_e2e_harness_v2.py --tb=short -v --junitxml="$RUNNER_TEMP/pytest.xml"
+        run: |
+          python -m pytest -p tools.ci_python_shard --ci-shard=${{ matrix.shard }} \
+            --ci-plan="$RUNNER_TEMP/plan.json" -n auto --reruns 2 --reruns-delay 1 \
+            --ignore=agent/tests/e2e_backtest --ignore=agent/tests/test_e2e_harness_v2.py \
+            --tb=short -v --junitxml="$RUNNER_TEMP/pytest.xml"
 
       - name: Check broker SDK and Nautilus Trader test coverage
-        if: needs.change-scope.outputs.scope == 'full'
+        id: report
         # Require IBKR on both interpreters, other broker SDKs on 3.11
         # and Nautilus Trader on 3.14. A skipped case fails the job.
         run: |
-          python - "$RUNNER_TEMP/pytest.xml" <<'PY'
+          python - "$RUNNER_TEMP/pytest.xml" "$RUNNER_TEMP/plan.json" <<'PY'
+          import json
+          import os
+          from pathlib import Path
           import sys
           from xml.etree import ElementTree
+          from tools.ci_python_shard import shard_for
+
+          plan = json.loads(Path(sys.argv[2]).read_text())
+          shard = plan["shard"]
 
           suites = {
               (3, 11): {
@@ -245,6 +248,9 @@ jobs:
               "test_ibkr_scoped_reads": 24,
           }
           for suite, minimum in required.items():
+              # The whole module runs together. Its owner still enforces the full minimum.
+              if shard_for(f"agent/tests/{suite}.py") != shard:
+                  continue
               cases = report.findall(f".//testcase[@classname='agent.tests.{suite}']")
               # Reruns can add extra XML entries for one parametrized case.
               names = {case.attrib["name"] for case in cases}
@@ -252,7 +258,46 @@ jobs:
               if skipped or len(names) < minimum:
                   sys.exit(f"{suite}: expected at least {minimum} cases, got {len(names)}, skipped {skipped}")
               print(f"{suite}: {len(names)} passed")
+          version = f"{sys.version_info.major}{sys.version_info.minor}"
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"py{version}_{shard}={json.dumps(plan)}", file=output)
           PY
+
+  # Retain the existing required check names, including for README-only changes.
+  test:
+    name: test / Python ${{ matrix.python-version }}
+    needs: [change-scope, python-shard]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.14"]
+    steps:
+      - name: Check the CI scope and shard status
+        env:
+          SCOPE: ${{ needs.change-scope.outputs.scope }}
+          STATUS: ${{ needs.python-shard.result }}
+        run: |
+          case "$SCOPE:$STATUS" in
+            readme:skipped) echo "README-only diff. Python tests are skipped." ;;
+            full:success) ;;
+            *) echo "::error::Python checks incomplete ($SCOPE, $STATUS)"; exit 1 ;;
+          esac
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.change-scope.outputs.scope == 'full'
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/ci_python_shard.py
+          sparse-checkout-cone-mode: false
+
+      - name: Verify both shards used the same collection and completed it
+        if: needs.change-scope.outputs.scope == 'full'
+        env:
+          SHARD_RESULTS: ${{ toJSON(needs.python-shard.outputs) }}
+        run: python3 tools/ci_python_shard.py "${{ matrix.python-version }}"
 
   frontend:
     name: frontend

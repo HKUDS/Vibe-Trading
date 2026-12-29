@@ -14,6 +14,44 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_ROWS = 250
 
+# These are product identities, not evidence of listing dates or quotes.
+_CN_DELIVERIES = {
+    code: exchange
+    for exchange, group in {
+        "SHFE": "AU AG CU AL ZN PB NI SN SS RB HC FU BU",
+        "CFFEX": "IF IC IH IM T TF TS TL",
+        "INE": "SC LU NR",
+        "DCE": "I J JM C CS M Y A P JD LH RR PG PP L V EG EB",
+        "GFEX": "SI LC",
+        "ZCE": "AP CF CJ CY FG MA OI PF PK RM SA SR TA UR",
+    }.items()
+    for code in group.split()
+}
+
+
+def china_delivery(query):
+    """Bind exact delivery codes before providers can substitute a fuzzy equity hit."""
+    from backtest.engines._market_hooks import _EXCHANGE_ALIASES, _is_china_futures
+
+    key = re.sub(r"\s+", "", query.upper())
+    key = re.sub(r"^(?:上期所|上海期货交易所)?螺纹钢(?:期货)?(?:RB)?", "RB", key)
+    match = re.fullmatch(r"([A-Z]{1,2})([0-9]{3,4})(?:[.](\w+))?(?:合约)?", key)
+    if not match:
+        return None
+    product, month, suffix = match.groups()
+    venue = _CN_DELIVERIES.get(product)
+    if not venue or not _is_china_futures(product + month):
+        return None
+    if suffix and _EXCHANGE_ALIASES.get(suffix, suffix) != venue:
+        return [] if _is_china_futures(key) else None
+    if not 1 <= int(month[-2:]) <= 12 or len(month) != (3 if venue == "ZCE" else 4):
+        return []
+    code = product + month
+    return [dict(symbol=f"{code}.{venue}", name=code, type="future", market="futures",
+                 exchange=venue, currency="CNY", source="contract_code")]
+
+
+
 # Symbol -> preferred source. The matched source is a member of its market's
 # fallback chain (registry.FALLBACK_CHAINS), so an unavailable preferred source
 # still degrades gracefully to the rest of the chain. US equities route to the

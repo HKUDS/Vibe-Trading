@@ -48,6 +48,19 @@ export async function downloadGeneratedReport(reportId: string, filename: string
   downloadBlob(blob, filename, 1000);
 }
 
+export interface WrittenOutput {
+  session_id: string;
+  filename: string;
+  seq: number;
+  sha256: string;
+}
+
+export async function downloadWrittenOutput(file: WrittenOutput): Promise<void> {
+  const path = `/sessions/${encodeURIComponent(file.session_id)}/outputs/${file.seq}/${encodeURIComponent(file.sha256)}`;
+  const blob = await performRequest(path, { headers: authHeaders() }, (response) => response.blob());
+  downloadBlob(blob, file.filename, 1000);
+}
+
 export class ApiError extends Error {
   status: number;
   code?: string;
@@ -537,6 +550,7 @@ export interface ProjectIdeaSummary {
 }
 
 export interface ProjectNoteSummary {
+  model?: string;
   note_id: string;
   subject: string;
   revision: number;
@@ -699,6 +713,7 @@ export interface IdeaDetail {
 }
 
 export interface NoteRevision {
+  schema?: string | null;
   review_links?: Array<PaperPerformance & {
     idea_id?: string;
     idea_title?: string;
@@ -864,6 +879,8 @@ export interface NoteExport {
 }
 
 export interface CreateIdeaRequest {
+  instruments?: string[];
+  invalidation?: string;
   kind: IdeaKind;
   title: string;
   thesis?: string;
@@ -926,12 +943,14 @@ export type LabResult =
   | { kind: "execution"; feed: string; engine: string; version: string; identical: boolean; differences: string[]; simulation_identical?: boolean;
       broker_check?: { status: "matched" | "partial" | "mismatch"; checked: string[]; unchecked: string[]; differences: Record<string, unknown> };
       batch: TapeJournal; incremental: TapeJournal }
-  | { kind: "cost_sensitivity"; rows: Array<LabMetrics & { name: string; fee_multiplier: number; extra_slippage_bps: number; initial_cash?: number; execution?: AlphaPortfolio["execution"]; replay?: { identical: boolean; changed: string[] }; consolidated?: FundingBreakdown & { start: string; end: string; total_return: number; mode?: string; local_pnl?: number; fx_pnl?: number; settled_cash?: number; unsettled?: number; fx_cost?: number; fills?: number } }>; break_even_brackets: Array<{ fee_multiplier_interval: number[]; extra_slippage_bps: number; initial_cash?: number }> }
-  | { kind: "walk_forward"; position_policy?: string; folds: LabFold[]; oos_total_return: number; holdout: (LabFold & { total_return: number }) | null }
+  | { kind: "cost_sensitivity"; rows: Array<LabMetrics & { name: string; fee_multiplier: number; extra_slippage_bps: number; initial_cash?: number; final_value?: number; capacity?: {status:string;first?:unknown}; execution?: AlphaPortfolio["execution"]; replay?: { identical: boolean; changed: string[] }; consolidated?: FundingBreakdown & { start: string; end: string; total_return: number; mode?: string; local_pnl?: number; fx_pnl?: number; settled_cash?: number; unsettled?: number; fx_cost?: number; fills?: number } }>; break_even_brackets: Array<{ fee_multiplier_interval: number[]; extra_slippage_bps: number; initial_cash?: number }> }
+  | { kind: "walk_forward"; history_audit?: Record<string, unknown>; position_policy?: string; folds: LabFold[]; oos_total_return: number; holdout: (LabFold & { total_return: number }) | null }
   | { kind: "factor_audit"; count: number; finding_count: number; rows: Array<{ id: string; minimum_bars: number; policy: "full_window" | "recursive_seed" | "partial_window" | "conditional_sample"; valid: boolean; findings?: string[] }> }
   | { kind: "replay"; evaluation_status: "passed" | "failed" | "not_evaluable" | "invalid_artifact"; summary: { evaluation_coverage: number }; reports: Array<{ case_id: string; verdicts: Array<{ status: string; code: string; detail?: string }> }> };
 export interface LabJob {
-  source_check?: { status: "verified" | "unavailable"; checked_files: number };
+  history_observations?: Record<string, unknown>;
+  source_check?: { status: "verified" | "unavailable"; checked_files: number;
+    variant?: {run: string; name: string; sha256: string; version: string} };
   evidence_check?: { status: "verified" | "report_only" | "unavailable"; checked_files: number };
   input_hashes?: { source_card_sha256?: string; audit_sha256?: string; replay_sha256?: string };
   report_sha256?: string;
@@ -1084,6 +1103,8 @@ export const api = {
     ),
   importExtraEtf: (payload: { csv_text: string; label: string; source_mtime: string; expected_positions: number; max_age_days: number }) =>
     request<{ status: string; import: { id: string } }>("/api/portfolio/imports/extraetf", { method: "POST", body: JSON.stringify(payload) }),
+  reviewPortfolio: (payload: Record<string, unknown>) =>
+    request<Record<string, import("@/components/projects/researchInputs").Field>>("/api/portfolio/review", { method: "POST", body: JSON.stringify(payload) }),
   proposePortfolioRebalance: (snapshotId: string, targetWeights: Record<string, number>) =>
     request<{ status: string; proposal: RebalanceProposal }>("/api/portfolio/rebalance", { method: "POST", body: JSON.stringify({ snapshot_id: snapshotId, target_weights: targetWeights }) }),
   getPortfolioHistory: (limit = 180) =>
@@ -1097,21 +1118,24 @@ export const api = {
   listRuns: (limit?: number) => request<RunListItem[]>(`/runs${limit ? `?limit=${encodeURIComponent(String(limit))}` : ""}`),
   getRun: (id: string, params: RunDetailParams = {}) =>
     request<RunData>(`/runs/${encodeURIComponent(id)}${reportQuery(params)}`),
-  getRunPreview: (id: string) => request<RunPreview>(`/runs/${id}/preview`),
+  getRunPreview: (id: string) => request<RunPreview>(`/runs/${encodeURIComponent(id)}/preview?include_pine=true`),
+  getRunSummaries: (ids: string[]) => request<Record<string, RunPreview | null>>(
+    `/runs/cards/summary?${new URLSearchParams(ids.map(id => ["ids", id]))}`,
+  ),
   getRunCode: (id: string, pin?: string, result?: RunDetailParams) =>
     request<Record<string, string>>(`/runs/${encodeURIComponent(id)}/code${reportQuery({...result, report_sha256: pin})}`),
   getRunFactor: (id: string, scope?: RunDetailParams) =>
     reportPart<FactorReportPayload>(id, "factor", scope),
   getRunAttribution: (id: string, scope?: RunDetailParams) =>
     reportPart<AttributionResponse>(id, "attribution", scope),
-  getRunPine: (id: string) => request<PineScriptResult>(`/runs/${id}/pine`),
+  getRunPine: (id: string) => request<PineScriptResult>(`/runs/${encodeURIComponent(id)}/pine`),
   searchSessions: (q: string, signal?: AbortSignal) =>
     request<Pick<SessionItem, "session_id" | "title">[]>("/api/sessions/search", {
       method: "POST", body: JSON.stringify({ q }), signal,
     }, METADATA_TIMEOUT_MS),
   listSessions: () => request<SessionItem[]>("/sessions", undefined, METADATA_TIMEOUT_MS),
   // Web chat attaches to a research project on the first research save (#2518).
-  createSession: (title?: string, modelSelection?: ModelChoice) => request<SessionItem>("/sessions", { method: "POST", body: JSON.stringify({ title: title || "", config: { attach_policy: "auto", model_selection: modelSelection } }) }),
+  createSession: (title?: string, modelSelection?: ModelChoice, attachPolicy: "auto" | "explicit" = "auto") => request<SessionItem>("/sessions", { method: "POST", body: JSON.stringify({ title: title || "", config: { attach_policy: attachPolicy, model_selection: modelSelection } }) }),
   getSessionProject: (sid: string) =>
     request<{ project: SessionProject | null }>(`/sessions/${encodeURIComponent(sid)}/project`),
   /** Pin a project to an idle session, or detach it with null; 409 while a turn runs or input waits. */
@@ -1929,6 +1953,8 @@ export interface EquityPoint extends EquitySample {
 
 /** What a chat run card needs from `GET /runs/{id}/preview`. */
 export interface RunPreview {
+  pine_exists?: boolean;
+  curve_deferred?: boolean;
   metrics: BacktestMetrics | null;
   equity_curve: EquityPoint[];
   /** False for plain chat replies, which own a run directory but no report. */
@@ -2614,6 +2640,7 @@ export interface AlphaDataMeta {
     gross_return: number;
     net_return: number;
     capped_orders: number;
+    locates?: Array<Record<string,string | number | boolean | null>>;
   };
   fetched_instruments?: number;
   requested_instruments?: number;
@@ -2963,6 +2990,7 @@ export interface ThreadDisplayItem {
   status?: string | null;
   elapsed_ms?: number | null;
   artifact?: { filename?: string; download_url?: string } | null;
+  written_output?: WrittenOutput;
   images?: Array<{ path: string; mime_type?: string; alt?: string; download_url?: string }>;
   plan_id?: string;
   steps?: Array<{ step: string; status: string }>;
@@ -3038,11 +3066,15 @@ export interface PaperAccount extends PaperSummary {
   orders: {id: string; symbol: string; side: string; qty: number; status: string; reason_code?: string}[];
   fills: {id: string; currency?: string | null; fill_instant?: string; session_date: string; symbol: string; side: string; qty: number; price: string; fee: string}[];
   events: {id: number; instant: string; code: string; detail: Record<string,unknown>}[];
+  binding_terms?: {status:"pending" | "unverified"} | {
+    status:"verified"; first_session:string; market:string; schedule:string; price_basis:string;
+    slippage_bps:number; rates:Record<string,string>; report_sha256:string|null; execution_sha256:string;
+  };
   versions: {binding_id: string; sha256: string; stored_at_utc: string}[];
 }
 export interface PaperPreview {
   version: string; symbols: string[];
-  differences: {market: "us" | "hk" | "cn_a"; backtest_slippage: number; whole_shares: boolean};
+  differences: {market: "us" | "hk" | "cn_a"; backtest_slippage: number; paper_slippage?: number; whole_shares: boolean};
 }
 export const paperApi = {
   list: async (hidden = false) => {
@@ -3093,6 +3125,8 @@ export interface ShadowSessionGap {
   dividend_effect: number; fractional_cash: number; unexplained: number
 }
 export interface Comparison {
+  first_divergence?: {date?:string;stage:string;candidates?:string[];constraints?:string[];decision?:string;version_sha256?:string;reason?:string};
+  first_late_decision?: string;
   opening_basis?: "portfolio_snapshot" | "journal" | "unknown";
   activity_source?: "journal";
   journal_version?: string

@@ -127,7 +127,28 @@ def test_all_31_classic_presets_are_backed_up_and_only_matched_ones_are_publishe
     assert any("'publish'" in item and "'analyze'" in item and '"path": "metrics.json"' in item
                and '"copy_to": "metrics.json"' in item and '"execution": true' in item for item in research.review)
     assert any("preserved selected file" in item and '"compute.py"' in item for item in research.review)
-    assert any("retained task tools beyond the selected card" in item and "read_url" in item for item in research.review)
+    # read_url is now a declared reader capability. Migration must still keep
+    # the original explicit whitelist instead of granting the new local reader.
+    assert any("original tool whitelist retained" in item and "read_url" in item for item in research.review)
+    # The generic collector still lacks a positive role match. Reader support
+    # must not force it past the original migration confirmation threshold.
+    assert research.status == "needs review" and research.definition_id is None
+
+
+def test_reader_role_migration_preserves_original_explicit_tools(runtime):
+    card = load_role_card("builtin/company_fundamentals")
+    original_tools = sorted({need.tool_name for need in card.data_requirements if need.tool_name} - {"read_url"})
+    source = dict(agents=[dict(id="analyst", system_prompt="Return " + ", ".join(f.name for f in card.output_fields),
+                              skills=list(card.skills), tools=original_tools)],
+                  tasks=[dict(id="collect", agent_id="analyst", tools=original_tools, prompt_template="Review {market}.")],
+                  variables=["market"])
+    path = _write(runtime / "swarm" / "presets", "original_reader", source)
+    result, = migrate.ensure_user_presets_migrated().presets
+    assert result.status == "migrated" and result.matches[0].role_id == card.role_id
+    assert Path(result.backup).read_bytes() == path.read_bytes()
+    book = compile_playbook(load_definition_document(result.definition_id), {"market": "US"}, "en")
+    assert set(book.steps[0].tool_allowlist) == set(original_tools)
+    assert "read_url" not in book.steps[0].tool_allowlist
 
 
 @pytest.mark.parametrize(("content", "finding"), [

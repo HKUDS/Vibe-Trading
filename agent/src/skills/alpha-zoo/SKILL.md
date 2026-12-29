@@ -1,10 +1,16 @@
 ---
 name: alpha-zoo
-description: "Browse and bench the bundled alpha libraries (Alpha101, GTJA 191, Qlib 158, Fama-French). Use to list alphas, read an alpha's metadata or run IC/IR on a whole zoo."
+description: "Inspect a named formula or browse and bench Alpha101, GTJA 191, Qlib 158 and classical factors."
 category: research
 tools: [alpha_zoo, alpha_bench, factor_analysis, backtest]
 ---
 # Alpha Zoo
+
+For a named formula such as Alpha101 #101, call `alpha_zoo(action="get_alpha",alpha_id="alpha101_101")` for its implementation metadata, then load **factor-research** to save the requested bounded comparison in Projects. A comparison of one named factor against close-price ranking does not require listing all 101 formulas or rebuilding the long market CSV through quantlib. Keep the user's dates and holdout inside that window. The factor-research entry documents how a fixed rank(close) expression can be the baseline and #101 the added candidate.
+
+Alpha #101 is `(close-open)/(high-low+0.001)`, without an implicit negative sign or outer rank. The author's [paper](https://arxiv.org/pdf/1601.00991) gives the formula on PDF page 15 and calls it a delay-1 momentum alpha on page 4. A library theme tag does not change its operations or sign. The comparison engine's cross-sectional ranking is a portfolio-construction step; do not describe it as part of the paper's formula. Any deliberate inverse is a separate candidate and must be labelled as such.
+
+For historical short-cost replay, `alpha_bench` accepts `costs.locates` with one row per execution day and symbol. Example row `{"symbol":"AAPL.US","day":"2026-01-05","available":30,"rate":0.03,"recalled":false}`. Shares limit the short before participation and fees. Keep unknown availability or fee distinct from zero. A recall may remain pending. No broker locate is requested.
 
 ## Daily Alpha Zoo portfolios
 
@@ -39,6 +45,10 @@ When the user asks about prebuilt cross-sectional alphas — Kakushadze 101, GTJ
 - "is the registry healthy" → `alpha_zoo` with `action=health` — surfaces `loaded`, `failed`, and per-error reasons.
 - User uploads `my_factor.csv` → `factor_analysis` (zoo tools are for prebuilt alphas only).
 
+## Reproduce a named formula in a research project
+
+For Alpha101 #101 the expression is (close-open)/(high-low+0.001), with the constant in price units. Inspect alpha101_101 metadata and the available source before claiming equivalence. For a saved comparison against another factor use research-projects and factor-search/v1 with the named ID. Use a complete saved daily market_result, the original cost and a frozen holdout. Do not pass the long market CSV as a single-date-index matrix. Newly generated expressions use the bounded operator set described in factor-research. Preserve a source or implementation limitation when an operator is absent.
+
 ## Zoo Inventory
 
 | Zoo | Description | Approx. count |
@@ -53,7 +63,7 @@ Counts are nominal; check `alpha_zoo action=health` for the live count currently
 ## Constraints
 
 - **No per-stock per-date factor values are surfaced to the agent.** IC results are aggregate stats (mean / std / IR / positive-ratio); the HTML report shows top-N by IR plus formulas, never the underlying panel.
-- **Lookahead is banned in the operator set.** `delta(df, d)` requires `d >= 1`; the negative-shift `Ref(df, -n)` form does not exist. See `docs/alpha-zoo/spec.md` for the full operator catalogue.
+- **Lookahead is banned in the operator set.** `delta(df, d)` requires `d >= 1`; the negative-shift `Ref(df, -n)` form does not exist. The bundled operator checks enforce this before computation.
 - **Benchmark universes are `csi300`, `sp500`, and `nifty100`.** Unknown universe names are rejected. `btc-usdt` is recognized but cannot be benched: it is single-asset, and cross-sectional IC needs at least two instruments.
 - **Fundamental factors (`fund:*` columns) need `sp500`.** They use point-in-time SEC US filings. On other universes they are excluded and listed in `universe_excluded`; if every selected alpha needs them, the tool errors before loading data.
 - **S&P 500 and NIFTY 100 results are survivorship-biased** because both universes use current constituents. Cite `meta.requested_instruments`, `meta.fetched_instruments`, `meta.missing_instruments` and `meta.data_availability` with any S&P 500 or NIFTY 100 ranking.
@@ -68,6 +78,6 @@ Counts are nominal; check `alpha_zoo action=health` for the live count currently
 
 ## Reference
 
-- Operator catalogue: `docs/alpha-zoo/spec.md`
+- Operator and formula inspection: use `alpha_zoo(action="get_alpha",alpha_id=...)` for registered metadata. The repository document `docs/alpha-zoo/spec.md` is not a bundled reader resource.
 - Registry contract: `src/factors/registry.py` (frozen; do not modify)
 - IC / layered NAV math: `src/factors/factor_analysis_core.py`

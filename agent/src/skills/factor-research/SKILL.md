@@ -1,11 +1,28 @@
 ---
 name: factor-research
-description: "Single-factor evaluation with the factor_analysis tool: IC/IR, quantile backtests, factor combination. Use to test a cross-sectional factor; for prebuilt alphas use alpha-zoo."
+description: "Test cross-sectional factors, bounded candidate search and duplicate expressions. Use Projects for saved trials or factor_analysis for prepared wide CSVs."
 category: analysis
-tools: [factor_analysis, quantlib_call]
+tools: [factor_analysis, quantlib_call, project, project_write]
 ---
 
 # Factor Research Framework
+
+## Start with the requested research record
+
+For a new factor expression or a budgeted trial use Projects. Search for the user's project, create or select a kind=strategy or kind=factor idea, then load research-projects. That idea_id is research.id. A company hypothesis cannot hold a trained strategy.
+
+Request complete 1D market data with max_rows=0 and preserve _result_file.sha256 from this run. Call project_write(action="research",id=IDEA,config={"schema":"factor-search/v1","input":{...}}). Set market_result to that JSON digest, base to a registered factor such as ["alpha101_101"], formulas to the user's candidates, budget, train_bars, holdout_bars and cost_bps. Formula entries have field, operator, window and positive scale. Allowed operators are rank, delta, ts_mean, ts_std and ts_rank. A formula-only search may omit candidates. For example rank(close), twice that rank and a five-session mean are three formula entries with operator/scale/window chosen accordingly. The original daily panel retains symbol and session together.
+
+Keep the user's analysis dates. “Last four sessions held out” means the last four **inside that requested window**. Set a training length that leaves a validation interval before the holdout. Do not append next month's observations to satisfy an oversized training length; warm-up belongs in warmup_start_date and is excluded from the analysis window.
+
+Comparison direction matters: `delta` is the combined portfolio minus the `base` portfolio. To measure Alpha #101 **added to close-price ranking**, declare a fixed baseline with `formulas=[{"field":"close","operator":"rank","window":1,"scale":1}]`, `base=["local:formula0"]`, `candidates=["alpha101_101"]`. The zero-based formula reference is materialized with the existing allowlisted operators and removed from the candidate queue; it spends no candidate budget. Keep that baseline fixed on resume. Do not reverse base and candidate or negate a different comparison's result. The `theme` field is an existing theme/v1 revision, not a free-text category.
+
+The canonical #101 formula has no implicit `-1` or outer `rank`: `(close-open)/(high-low+0.001)`. See the [original paper](https://arxiv.org/pdf/1601.00991), PDF pages 4 and 15. Ranking factors inside the portfolio comparison does not alter that source formula. Do not infer a sign from a library theme tag, or report a signed variant as an exact reproduction.
+
+Inspect the revision and measured, duplicate or failed attempts. A proportional rank can be duplicate. Resume the exact saved head with input={"resume":REVISION,"budget":2}. Do not use the final holdout to generate candidates or finalize it unless the user requests that step. Preserve the source, cost, ordered features and failures.
+
+The factor_analysis route below is for an already prepared wide matrix with one row per date and one column per security. The long market CSV has repeated dates across symbols. Do not pass it directly as that matrix, drop other securities, or treat a duplicate date error as missing market data. Use the saved market result path above when the user requested new expressions without custom processing.
+
 
 ## Purpose
 

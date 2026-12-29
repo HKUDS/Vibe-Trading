@@ -1,3 +1,4 @@
+import { sessionTitle } from "@/lib/presentation/sessionTitle";
 import { useState } from "react";
 import { Link } from "react-router";
 import { Search } from "lucide-react";
@@ -27,7 +28,7 @@ export function SessionSearch({ onNavigate }: { onNavigate: () => void }) {
     {query.trim() && <div className="sidebar-scroll mt-2 max-h-[25vh] overflow-auto" role="region" aria-label={t("shell.searchSessions")}>
       <p role="status" className="text-xs text-muted-foreground">{loading ? t("shell.searching") : failed ? t("shell.searchFailed") : results.length === 0 ? t("shell.noResults") : null}</p>
       {results.map(result => <Link key={result.session_id} to={`/agent?session=${encodeURIComponent(result.session_id)}`} onClick={() => { setQuery(""); onNavigate(); }} className="block truncate [@media(hover:none)]:min-h-11 rounded-md px-2 py-2 text-sm hover:bg-muted">
-        <SessionRow session={result} streamingSessionId={streamingSessionId} title={result.title || t("shell.untitled")} />
+        <SessionRow session={result} streamingSessionId={streamingSessionId} title={sessionTitle(result.title, t("scheduled.listTitle")) || t("shell.untitled")} />
       </Link>)}
     </div>}
   </div>;

@@ -1,9 +1,10 @@
+import { selectionReturn } from "@/lib/presentation/selectionReturn";
 import { ResearchWorkspace } from "@/components/chat/ResearchWorkspace";
 import { downloadBlob } from "@/lib/download";
 import { useTranslation } from 'react-i18next';
 import i18n from "@/i18n";
 import { useEffect, useLayoutEffect, useRef, useState, useMemo, useCallback } from "react";
-import { useLocation, useSearchParams } from "react-router";
+import { Link, useLocation, useSearchParams } from "react-router";
 import { ArrowDown } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -16,7 +17,7 @@ import { useSessionsStore } from "@/stores/sessions";
 import { BackgroundTasks } from "@/components/chat/BackgroundTasks";
 import { useSSE } from "@/hooks/useSSE";
 import { useLlmUsageCounter } from "@/hooks/useLlmUsageCounter";
-import { ApiError, AUTH_REQUIRED_MESSAGE, api, isAuthRequiredError, isQueuedMessage, type GoalSnapshot, type MandateProposal, type MandateCommitted, type ScheduledResearchProposal, type LiveAction, type LiveHalted, type ModelChoice, type LLMSettings, type LLMReadiness, type SessionModelSelection } from "@/lib/api";
+import { ApiError, AUTH_REQUIRED_MESSAGE, api, type RunPreview, isAuthRequiredError, isQueuedMessage, type GoalSnapshot, type MandateProposal, type MandateCommitted, type ScheduledResearchProposal, type LiveAction, type LiveHalted, type ModelChoice, type LLMSettings, type LLMReadiness, type SessionModelSelection } from "@/lib/api";
 import {
   addQueuedInput,
   applyThreadEvent,
@@ -241,14 +242,12 @@ export function Agent() {
   const [searchParams, setSearchParams] = useSearchParams();
   const listRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<ComposerHandle>(null);
-  const paperLocation = useLocation();
-  const paperDraftKey = useRef<string | null>(null);
-  useEffect(() => {
-    const draft = paperLocation.state?.paperDraft;
-    if (typeof draft !== "string" || paperDraftKey.current === paperLocation.key) return;
-    paperDraftKey.current = paperLocation.key;
-    composerRef.current?.fill(draft);
-  }, [paperLocation]);
+  const draftLocation = useLocation();
+  const paperDraft = !searchParams.has("session") && typeof draftLocation.state?.paperDraft === "string"
+    ? draftLocation.state.paperDraft as string : undefined;
+  const projectDraft = !searchParams.has("session") ? draftLocation.state?.projectDraft as
+    { id: string; name: string; text: string } | undefined : undefined;
+  const initialDraft = projectDraft?.text ?? paperDraft;
   const liveRuntimeRef = useRef<LiveRuntimePanelHandle>(null);
   const goalOpenRequestRef = useRef(0);
   const sseSessionRef = useRef<string | null>(null);
@@ -301,6 +300,18 @@ export function Agent() {
   const reasoningTail = useAgentStore(s => s.reasoningTail);
   const deskRuns = useAgentStore(s => s.deskRuns);
   const sessionLoading = useAgentStore(s => s.sessionLoading);
+  const evidenceReturn = useMemo(() => {
+    if (sessionLoading) return;
+    if (!sessionId && typeof draftLocation.state?.evidenceReturn === "string") {
+      return draftLocation.state.evidenceReturn;
+    }
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const msg = messages[i];
+      if (msg.type !== "user") continue;
+      const link = selectionReturn(msg.meta?.requestText || msg.content);
+      if (link) return link;
+    }
+  }, [draftLocation.state, sessionLoading, messages, sessionId]);
   const queuedInputs = useAgentStore(s => s.thread.queued);
   const previousStatusRef = useRef(status);
 
@@ -575,10 +586,19 @@ export function Agent() {
         const runId = item.display?.run_id || runIdFromDir(item.run_dir);
         if (runId) previewIds.add(runId);
       }
-      const previewEntries = await Promise.all(
-        [...previewIds].map(async (runId) => [runId, await api.getRunPreview(runId).catch(() => null)] as const),
-      );
-      const previews = new Map(previewEntries);
+      const previews = new Map<string, RunPreview | null>();
+      const ids = [...previewIds];
+      if (ids.length <= 3) {
+        await Promise.all(ids.map(async id => previews.set(id, await api.getRunPreview(id).catch(() => null))));
+      } else {
+        // Limit history fan-out and leave chart data to visible cards.
+        for (let i = 0; i < ids.length; i += 32) {
+          if (genRef.current !== gen) return false;
+          const page = ids.slice(i, i + 32);
+          const results = await api.getRunSummaries(page).catch(() => null);
+          for (const id of page) previews.set(id, results?.[id] ?? null);
+        }
+      }
       const projectLines = projectChangesFromThread(thread.items);
       let latestRuntimeIdentity: RuntimeIdentity | null = null;
       for (const item of thread.items) {
@@ -602,9 +622,12 @@ export function Agent() {
         const turnMeta: TurnMeta = historyReply(item);
         if (runId) {
           turnMeta.runId = runId;
+          const preview = previews.get(runId);
+          const card = runCardFields(preview ?? null);
           turnMeta.card = hasStoredMetrics(item.display?.metrics)
-            ? { metrics: item.display!.metrics } : runCardFields(previews.get(runId) ?? null);
-          if (turnMeta.card && !turnMeta.card.equityCurve) turnMeta.card.equityCurve = [];
+            ? { ...card, metrics: item.display!.metrics }
+            : card;
+          if (turnMeta.card && !turnMeta.card.equityCurve && !preview?.curve_deferred) turnMeta.card.equityCurve = [];
         }
         const start = starts.get(item.turn_id);
         if (start?.ts) turnMeta.startedAt = start.ts * 1000;
@@ -1276,18 +1299,33 @@ export function Agent() {
     act().updateThread((view) => ({ ...view, loaded: true }));
   }, []);
 
+  const createChat = useCallback(async (title: string) => {
+    if (!projectDraft) return api.createSession(title.slice(0, 50), draftModel);
+    const session = await api.createSession(title.slice(0, 50), draftModel, "explicit");
+    try {
+      const { project } = await api.setSessionProject(session.session_id, projectDraft.id);
+      if (project?.project_id !== projectDraft.id || !project.pinned || project.status !== "active") {
+        throw new Error();
+      }
+      return session;
+    } catch {
+      // Never send the research request to an unrelated or unbound project.
+      throw new ApiError(t("projects.attach.error"), 409, "project_attach_failed");
+    }
+  }, [draftModel, projectDraft, t]);
+
   const ensureGoalSession = useCallback(async (title: string): Promise<string> => {
     let sid = act().sessionId;
     if (sid) return sid;
-    const session = await api.createSession(title.slice(0, 50), draftModel);
+    const session = await createChat(title);
     useSessionsStore.getState().upsert(session);
     sid = session.session_id;
     pendingGoalSessionRef.current = sid;
     adoptNewSession(sid);
-    setSearchParams({ session: sid }, { replace: true });
+    setSearchParams({ session: sid }, { replace: true, state:{evidenceReturn:draftLocation.state?.evidenceReturn} });
     setupSSE(sid);
     return sid;
-  }, [adoptNewSession, draftModel, setSearchParams, setupSSE]);
+  }, [adoptNewSession, createChat, setSearchParams, setupSSE]);
 
   /** Send a message that starts a turn. A session busy elsewhere queues it instead. */
   const sendTurn = useCallback(async (sid: string, requestText: string) => {
@@ -1423,18 +1461,18 @@ export function Agent() {
       if (!sid) {
         const sessionTitle = prompt.trim()
           || attachments.map(({ filename }) => filename).join(", ");
-        const session = await api.createSession(sessionTitle.slice(0, 50), draftModel);
+        const session = await createChat(sessionTitle);
         useSessionsStore.getState().upsert(session);
         sid = session.session_id;
         adoptNewSession(sid);
-        setSearchParams({ session: sid }, { replace: true });
+        setSearchParams({ session: sid }, { replace: true, state:{evidenceReturn:draftLocation.state?.evidenceReturn} });
       }
       await sendTurn(sid, finalPrompt);
     } catch (error) {
       useAgentStore.setState({ activity: null, toolCalls: [] });
       act().setStatus("error");
       const message = isAuthRequiredError(error) ? AUTH_REQUIRED_MESSAGE
-        : error instanceof ApiError && ['message_too_long', 'network_error', 'request_timeout'].includes(error.code || '') ? error.message : t('agent.failedToSend');
+        : error instanceof ApiError && ['message_too_long', 'network_error', 'request_timeout', 'project_attach_failed'].includes(error.code || '') ? error.message : t('agent.failedToSend');
       toast.error(message);
       act().addMessage({ id: "", type: "error", content: message, timestamp: Date.now() });
       return false as const;
@@ -1443,7 +1481,7 @@ export function Agent() {
     adoptNewSession,
     clearStreamingView,
     ensureGoalSession,
-    draftModel,
+    createChat,
     forceScrollToBottom,
     goalComposerActive,
     queuePrompt,
@@ -1971,9 +2009,16 @@ export function Agent() {
             // Project lines are research context, not live-trading activity.
             hasLiveItems={liveItems.some((item) => item.kind !== "project_attached")}
           >
+            {evidenceReturn && /^\/(?:projects|runs|run|portfolio)(?:[/?]|$)/.test(evidenceReturn) && <Link className="text-xs underline" to={evidenceReturn}>↩ {t("casebook.askSelection")}</Link>}
+            {projectDraft && !sessionId && <Link to={"/projects/" + encodeURIComponent(projectDraft.id)}
+              className="mb-2 inline-block text-sm text-primary underline underline-offset-2">
+              {t("projects.attach.label")} · {projectDraft.name}
+            </Link>}
             <Composer
               ref={composerRef}
-              sessionKey={sessionId ?? ""}
+              sessionKey={sessionId ?? (initialDraft ? "draft:" + draftLocation.key : "")}
+              initialDraft={sessionId ? undefined : initialDraft}
+              paperLabel={paperDraft ? draftLocation.state?.paperLabel || t("paper.title") : undefined}
               modelControl={showWelcome ? modelControl : undefined}
               streaming={status === "streaming"}
               canQueue={sessionId != null && !goalComposerActive}

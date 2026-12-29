@@ -88,6 +88,10 @@ vibe-trading --upload report.pdf
 Use `desk inspect PRESET` to see inputs, `desk runs` to list runs, and `desk show RUN_ID` or `desk cancel RUN_ID` to inspect or stop one.
 In chat, `/desk run` returns a run ID immediately. Use `vibe-trading desk compose "Compare two ETFs"` to save an editable workflow. MCP clients can use `run_desk` with action `roles`, `compose`, or `run` and `desk_runs` to list, inspect, read, or cancel runs.
 
+In the web app, enter a question in Desk, review the saved plan and start the run from that page. Open a recent report to browse its recorded sources. A matching price in a source does not establish that every claim in the report was verified. The source path toggle changes the display only. Downloads retain the original Markdown.
+
+To save research in a specific project, open the active project and choose **Ask the research assistant**. Edit the question before sending. The app pins the new session to that project before sending the request. Check the project's Notes list for the saved result.
+
 Use `vibe-trading desk retry <id> --resume` or `/desk retry <id> --resume` to keep completed Desk steps.
 Omit the resume flag for a fresh run. Agent and MCP clients can call
 `desk_runs` with `action="retry"` or `action="resume"`.
@@ -396,6 +400,20 @@ Start the worker on the same awake computer and with the same absolute `VIBE_TRA
 
 While online the worker also takes eligible duplex calls to stateless built-in research tools and backtests in session run directories. Closing the API leaves accepted jobs and their receipts intact. It can interrupt the conversation waiting for them. Check the inbox after reconnecting. The worker applies its own tool policy again. The worker can also take non-broker MCP tools explicitly listed in the operator's `readonlyTools` in `agent.json`. The worker resolves the server locally, checks the configuration fingerprint and rediscovers the matching tool schema without an interactive sign-in. Server hints alone do not qualify. Session-bound tools, broker calls, other writes and the recurring scheduler retain their original execution paths. A lost worker leaves interrupted work for inspection. It cannot resume an in-flight model call.
 
+### US daily close alerts
+
+Choose **Event rules → US daily close change**, enter a US ticker and a percentage, and choose the research to run. For a decline of at least 3%, select **Falls by at least** and type **3**. Approval is the default. With **auto**, the first check can immediately start the selected research, including potentially paid AI work. Results appear in the inbox. Configure external delivery separately in **Task notifications**.
+
+With the inbox worker online, a new rule compares the two most recent completed US sessions with a 30-minute allowance after the close. Subsequent checks follow US trading days, including early closes. The comparison uses yfinance closes adjusted for dividends and splits. Intraday movements do not trigger alerts. On reconnect the worker checks the latest eligible pair only, skips days already processed and retries missing prices after 15 minutes. The follow-up study ends on the later session date. Pausing a rule stops future checks. The owner can still reopen verified completed price studies and backtests in notification history. Paused rules cannot authorize outbound delivery.
+
+The equivalent CLI rule uses a signed percentage for `lte`. POST the same JSON to `/api/inbox/rules`. After the first check, `inbox status`, `GET /api/inbox` and the Agent inbox show the last check under `rules[].check`. This includes status, last successful trading date and percentage change, next check in Unix seconds and the matching task ID when available.
+
+```bash
+vibe-trading inbox subscribe '{"source":"local","topic":"close_return_pct","symbol":"MSFT.US","operator":"lte","threshold":-3,"mode":"review","kind":"research","days":365}'
+```
+
+### Alerts on completed research and portfolio changes
+
 For example, from another terminal run
 
 ```bash
@@ -404,7 +422,7 @@ vibe-trading inbox submit '{"kind":"research","symbol":"AAPL.US","start":"2025-0
 vibe-trading inbox status
 ```
 
-Local rules evaluate completed research (first-to-last close return in percentage points), single-symbol backtests (signed drawdown in percentage points, topic `drawdown_pct`) or [weight changes on Portfolio refresh](portfolio-and-brokers.md#research-a-change-in-portfolio-weight) (`portfolio_weight_pp`). They do not poll markets. Generated jobs cannot trigger another job. The standalone actions use yfinance US daily bars, with a fixed long/cash MA20/60 backtest, 150 calendar days of warm-up, USD 100,000 and 5 bps slippage. No order tools are available to an event.
+Other local rules evaluate completed research (first-to-last close return in percentage points, topic `return_pct`), single-symbol backtests (signed drawdown in percentage points, topic `drawdown_pct`) or [weight changes on Portfolio refresh](portfolio-and-brokers.md#research-a-change-in-portfolio-weight) (`portfolio_weight_pp`). They do not poll markets. Generated jobs cannot trigger another job. The standalone actions use yfinance US daily bars, with a fixed long/cash MA20/60 backtest, 150 calendar days of warm-up, USD 100,000 and 5 bps slippage. No order tools are available to an event.
 
 Inbox research keeps the original start and end dates even when a worker runs later. Daily prices and Agent indicators use the selected instrument and source. Before computing indicators or saving a CSV, the tools require ordered, unique dates within the inclusive window and positive, finite closes. A weekend cutoff uses the last available bar without filling missing days. A short window can leave longer indicators unavailable. These checks do not establish that every session is present or that historical data has never been revised. The separate strategy backtest still uses its warm-up period.
 

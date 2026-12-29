@@ -1,3 +1,5 @@
+import { Ledger } from "@/components/portfolio/ReviewLedger";
+import { WorkspaceBook } from "@/components/projects/ResearchBook";
 import { deskPage } from "@/components/desk/ui";
 import { AlphaStrategyBuilder } from "./AlphaStrategyBuilder";
 import i18n from '@/i18n';
@@ -609,6 +611,7 @@ interface BenchProgress {
 }
 
 function BenchView() {
+  const [locates, setLocates] = useState("");
   // Read prefill from query string (set by Detail "Run bench" button).
   const { search: locSearch } = useLocation();
   const initial = useMemo(() => {
@@ -636,8 +639,17 @@ function BenchView() {
     event.preventDefault();
     const blocked = universeSubmitError(readiness, universe);
     if (blocked) { job.setFormError(blocked); return; }
+    let dates;
+    if (draft.simulateCosts && locates.trim()) {
+      try {
+        dates = JSON.parse(locates);
+        if (!Array.isArray(dates) || !dates.length) throw Error();
+      } catch {
+        job.setFormError(i18n.t("casebook.inputGap")); return;
+      }
+    }
     const costs = draft.simulateCosts
-      ? { capital: Number(draft.capital), borrow_rate: Number(draft.borrow) / 100 }
+      ? { capital: Number(draft.capital), borrow_rate: Number(draft.borrow) / 100, ...(dates && {locates: dates}) }
       : undefined;
     await job.submit({ zoo, universe, period, ...(costs && { costs }), top: Number.isFinite(top) && top > 0 ? Math.min(5, top) : 5, ...(alphaId ? { alpha_id: alphaId } : {}) });
   };
@@ -758,6 +770,9 @@ function BenchView() {
                 <input type="number" required min="0" step="any" value={draft.borrow ?? ""}
                   className="w-24 rounded-lg border border-border bg-background px-2 py-1"
                   onChange={(e) => setDraft({ ...draft, borrow: e.target.value })} />
+              </label>
+              <label className="flex flex-wrap items-center gap-2">{i18n.t("portfolioReview.borrow")}
+                <input type="file" accept=".json" onChange={async e=>{const file=e.target.files?.[0];setLocates(file?await file.text():"")}} />
               </label>
             </>
           )}
@@ -906,6 +921,7 @@ function ResultPanel({ result }: { result: AlphaBenchResult }) {
                 <dd className="font-mono tabular-nums">{value}</dd></div>
             ))}
           </dl>
+          {replay.locates && <Ledger rows={replay.locates} columns="day symbol requested available recalled quantity rate fee reason"/>}
         </section>
       )}
       {/* Top tables */}
@@ -1078,6 +1094,7 @@ function CompareView() {
         </p>
       </div>
 
+      {universe === "sp500" && <WorkspaceBook entries={[]} factors={ids} />}
       <form onSubmit={startCompare} className="space-y-3 rounded-xl border border-border/60 bg-card p-4 shadow-sm">
         <div>
           <label htmlFor="compare-ids" className="text-xs text-muted-foreground block mb-1">

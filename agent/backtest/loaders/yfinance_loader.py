@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import datetime as dt
 from collections import defaultdict
 from collections.abc import Mapping
 from typing import Dict, List, Optional, Union
@@ -19,6 +20,7 @@ from backtest.loaders.base import (
     normalize_declared_quote_currency,
     validate_date_range,
     validate_ohlc,
+    wants_raw,
 )
 from backtest.loaders.registry import register
 
@@ -121,14 +123,18 @@ def _download_history(
     start_date: str,
     end_date: str,
     interval: str,
+    *, auto_adjust: bool = True, actions: bool = False,
 ) -> pd.DataFrame:
-    """Download raw historical data via yfinance.
+    """Download provider history while preserving the existing adjusted default.
 
     Args:
         tickers: One or more yfinance symbols.
         start_date: Inclusive start date string.
         end_date: End date string passed directly to yfinance.
         interval: yfinance interval string.
+        auto_adjust: Whether the SDK adjusts OHLC for dividends; False still
+            needs split-unit reconstruction before a history can be called raw.
+        actions: Whether to include the provider's corporate-action columns.
 
     Returns:
         Raw dataframe from ``yf.download``.
@@ -140,9 +146,49 @@ def _download_history(
         interval=interval,
         # Adjusted OHLC like every other loader on the chain (qfq caliber);
         # volume stays raw on both sides of the comparison.
-        auto_adjust=True,
+        auto_adjust=auto_adjust,
+        **({"actions": True} if actions else {}),
         progress=False,
     )
+
+
+def _restore_traded_units(frame: pd.DataFrame) -> pd.DataFrame:
+    """Undo Yahoo's remaining split adjustment using complete action rows.
+
+    auto_adjust=False omits dividend adjustment but historical OHLC and volume
+    still use today's split units. A split after a row multiplies its traded
+    OHLC and divides its share volume. The split-date row itself uses new units.
+    The caller acquires action rows through today even for an older price window.
+
+    Args:
+        frame: Provider daily OHLCV with an explicit Stock Splits column.
+
+    Returns:
+        Priced rows in original traded units. Unverified action rows are refused.
+    """
+    if "Stock Splits" not in frame.columns or "Close" not in frame.columns:
+        raise ValueError("raw daily prices require the provider's Stock Splits history")
+    if (not isinstance(frame.index, pd.DatetimeIndex) or not frame.index.is_monotonic_increasing
+            or frame.index.normalize().has_duplicates or not frame.index.equals(frame.index.normalize())):
+        raise ValueError("raw daily actions require ordered unique session dates")
+    all_splits = pd.to_numeric(frame["Stock Splits"], errors="raise")
+    priced = frame["Close"].notna()
+    # Bulk downloads legitimately pad a symbol with no price and no action.
+    # A real split on an unpriced row is not such padding: never discard it
+    # and accidentally restamp pre-split prices. Refuse the incomplete history.
+    if ((~priced) & all_splits.fillna(0).ne(0)).any():
+        raise ValueError("split action without its session price; raw history incomplete")
+    out = frame.loc[frame["Close"].notna()].copy()
+    splits = all_splits.loc[priced]
+    if splits.isna().any() or (~splits.map(lambda v: float(v) >= 0 and float(v) < float("inf"))).any():
+        raise ValueError("unverified split history")
+    factors = splits.replace(0, 1).iloc[::-1].cumprod().shift(1, fill_value=1).iloc[::-1]
+    if not factors.map(lambda v: 0 < float(v) < float("inf")).all():
+        raise ValueError("invalid cumulative split factor")
+    for column in ("Open", "High", "Low", "Close"):
+        out[column] = out[column] * factors
+    out["Volume"] = out["Volume"] / factors
+    return out
 
 
 def _flatten_columns(frame: pd.DataFrame, symbol: str) -> pd.DataFrame:
@@ -308,6 +354,7 @@ class DataLoader:
     # vs tencent/eastmoney). Crypto base-asset units stay undeclared.
     volume_units = {"us_equity": "shares", "hk_equity": "shares", "uk_equity": "shares"}
     requires_auth = False
+    raw_markets = {"us_equity"}
 
     def is_available(self) -> bool:
         """Always available (free public data, no auth)."""
@@ -328,6 +375,7 @@ class DataLoader:
         *,
         interval: str = "1D",
         fields: Optional[List[str]] = None,
+        adjustment: Optional[str] = None,
     ) -> Dict[str, pd.DataFrame]:
         """Fetch OHLCV history keyed by the original project symbols.
 
@@ -338,6 +386,8 @@ class DataLoader:
             end_date: End date in ``YYYY-MM-DD`` format.
             fields: Ignored for yfinance; included for interface compatibility.
             interval: Backtest interval such as ``1D`` or ``1H``.
+            adjustment: Only explicit raw US daily reads use unadjusted traded
+                units. Omitting this keeps the existing adjusted default.
 
         Returns:
             Mapping of input symbol to normalized OHLCV dataframe.
@@ -346,6 +396,8 @@ class DataLoader:
         if not codes:
             return {}
         validate_date_range(start_date, end_date)
+        if wants_raw(adjustment):
+            return self._raw_daily(codes, start_date, end_date, interval)
 
         requested_interval = str(interval or "1D").strip()
         yf_interval = _to_yfinance_interval(requested_interval)
@@ -441,3 +493,64 @@ class DataLoader:
                 continue
 
         return results
+
+    def _raw_daily(self, codes, start_date, end_date, interval):
+        """Read current split history and keep raw and adjusted caches separate.
+
+        Args:
+            codes: Qualified US equity symbols requested by the caller.
+            start_date: Inclusive price-window start.
+            end_date: Inclusive price-window end.
+            interval: Daily interval; raw intraday is unsupported.
+
+        Returns:
+            Verified raw frames clipped to the requested window, keyed by code.
+        """
+        self.fetch_errors = {}
+        if str(interval).strip().upper() not in ("1D", "D", "DAY", "DAILY"):
+            self.fetch_errors = {code: "adjustment_unsupported" for code in codes}
+            return {}
+        marker = ["raw_us_daily_traded_units_v1"]
+        result, grouped, pending = {}, defaultdict(list), []
+        for code in codes:
+            if not code.strip().upper().endswith(".US"):
+                self.fetch_errors[code] = "adjustment_unsupported"
+                continue
+            grouped[_to_yfinance_symbol(code)].append(code)
+        for symbol in grouped:
+            cached = loader_cache_get(source=self.name, symbol=symbol, timeframe="1D",
+                start_date=start_date, end_date=end_date, fields=marker)
+            if cached is not None and cached.attrs.get("adjustment") == "raw":
+                for code in grouped[symbol]:
+                    result[code] = cached.copy()
+            else:
+                pending.append(symbol)
+        if not pending:
+            return result
+        today = dt.datetime.now(dt.timezone.utc).date().isoformat()
+        through = max(today, end_date)
+        try:
+            data = _download_history(pending, start_date, _to_yfinance_exclusive_end(through), "1d",
+                                     auto_adjust=False, actions=True)
+        except Exception as exc:
+            logger.warning("yfinance raw daily download failed for %s: %s", pending, exc)
+            self.fetch_errors.update({code: "fetch_failed" for symbol in pending for code in grouped[symbol]})
+            return result
+        for symbol in pending:
+            try:
+                selected = _extract_symbol_frame(data, symbol, len(pending))
+                normalized = _normalize_frame(_restore_traded_units(selected), "1D", code=grouped[symbol][0],
+                                               start_date=start_date, end_date=end_date)
+                normalized = normalized.loc[start_date:end_date].copy()
+                if normalized.empty:
+                    self.fetch_errors.update({code: "no_data" for code in grouped[symbol]})
+                    continue
+                normalized.attrs.update(adjustment="raw", raw_split_history_through=today)
+                loader_cache_put(source=self.name, symbol=symbol, timeframe="1D", start_date=start_date,
+                                 end_date=end_date, fields=marker, frame=normalized)
+                for code in grouped[symbol]:
+                    result[code] = normalized.copy()
+            except Exception as exc:
+                logger.warning("yfinance raw daily read failed for %s: %s", symbol, exc)
+                self.fetch_errors.update({code: "fetch_failed" for code in grouped[symbol]})
+        return result

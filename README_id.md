@@ -74,6 +74,32 @@
 </p>
 
 ## 📰 Berita
+
+- **2026-12-29** 📊 **26 pembaruan untuk pengelolaan portofolio dan evaluasi transaksi.** Strategi Anda menyarankan alokasi 35% untuk suatu saham. Jika batasnya 25% dan eksposur lewat ETF sudah 4%, kepemilikan langsung maksimal 21%. Hitung jumlah saham yang dapat dibeli dan tinjau dampak setiap keputusan setelah transaksi terlaksana.
+  - **Kenali eksposur sebenarnya.** Gabungkan tesis investasi dengan target alokasi strategi kuantitatif. Periksa tumpang tindih berdasarkan komposisi ETF yang dipublikasikan, bandingkan ETF yang mengikuti indeks yang sama, dan lihat data yang masih kurang.
+  - **Bandingkan pilihan penyesuaian portofolio.** Pertahankan posisi, investasikan hanya dana baru, atau sesuaikan alokasi dalam batas yang ditetapkan. Bandingkan jumlah saham, biaya, tingkat perputaran, dan selisih dari target setelah memperhitungkan ukuran lot, batasan akun, dan tanggal penyelesaian.
+  - **Uji risiko dan kebutuhan kas.** Simulasikan dampak perubahan harga saham, kurs, volatilitas, dan waktu pada saham dan opsi. Periksa selisih bobot sektor dan perkiraan galat pelacakan. Gunakan kalender 30 atau 90 hari untuk melihat apakah dana yang sudah tersedia cukup untuk penarikan terjadwal.
+  - **Jelaskan selisih hasil investasi.** Uraikan kinerja relatif terhadap tolok ukur. Telusuri usulan awal, perubahan manual, rencana yang layak, dan catatan eksekusi untuk menilai dampak ukuran posisi, waktu, harga eksekusi, dan biaya.
+  - **Ulangi satu keputusan di akun bayangan.** Bandingkan riwayat transaksi dengan simulasi independen dan temukan perbedaan pertama yang dapat diamati. Ubah satu aturan dan ulangi simulasi dari kondisi awal yang sama. Bagian yang kekurangan bukti ditandai. [Coba tinjauan portofolio dalam mode baca saja](guides/portfolio-2026-12-27.md#start-with-one-decision).
+
+- **2026-12-28** 🧠 **Riset kuantamental (Quantamental Research) — Dari ide investasi menjadi strategi yang bisa diuji.** Ada 26 pembaruan untuk riset kuantitatif dan simulasi perdagangan. Padukan analisis kualitatif dengan bukti kuantitatif, ubah tesis investasi menjadi aturan transaksi, lalu gunakan hasil pengujian historis untuk meninjau kembali asumsi awal.
+  - **Hubungkan analisis fundamental dengan riset kuantitatif.** Ubah laporan keuangan, paparan kinerja, perkiraan analis, dan peristiwa perusahaan menjadi sinyal yang dapat diuji. Mulailah dari tesis investasi atau anomali data, bandingkan beberapa kemungkinan penjelasan, dan perbarui kesimpulan saat ada bukti baru.
+  - **Susun dan uji strategi dengan bahasa sehari-hari.** Jelaskan logika investasi Anda, sunting aturan yang dihasilkan, dan lihat alasan setiap saham terpilih. Susun kembali daftar saham yang memenuhi syarat pada tiap tanggal, urutkan berdasarkan beberapa faktor, lalu uji strategi hanya dengan informasi yang tersedia saat itu.
+  - **Temukan faktor dan latih model prediksi.** Buat dan evaluasi rumus faktor sesuai anggaran riset, kenali sinyal yang berulang, gunakan kembali eksperimen terdahulu, dan bandingkan versi model. Periksa kontribusi setiap fitur pada prediksi, pantau pergeseran model, dan jadwalkan pelatihan ulang secara berkala.
+  - **Lanjutkan dari pengujian historis ke simulasi perdagangan.** Gunakan versi strategi yang sama dalam simulasi yang didukung. Beberapa strategi dapat berbagi modal dan saling mengimbangi pesanan beli dan jual. Simulasikan kendala eksekusi, lalu cocokkan posisi, kas, biaya, dan hasil investasi.
+  - **Telusuri penyebab perbedaan.** Temukan kapan dan pada tahap mana hasil pengujian historis dan simulasi mulai berbeda. Putar ulang pesanan dan transaksi yang hanya terpenuhi sebagian, lalu tinjau kembali bukti yang mendasari keputusan awal. [Lihat seluruh 26 pembaruan](guides/portfolio-2026-12-27.md#quantamental-research).
+
+- **2026-12-27** 🔍 **23 pembaruan untuk analisis fundamental.** Agen Anda kini dapat mengikuti perkembangan perusahaan dari kuartal ke kuartal, menguji tesis investasi Anda, dan menunjukkan perubahan yang memengaruhi valuasi.
+  - **Bandingkan beberapa dokumen.** Ajukan pertanyaan yang sama pada laporan kuartalan dan transkrip paparan kinerja dari beberapa periode. Bandingkan proyeksi manajemen, perkiraan analis, dan hasil aktual. Telusuri kutipan asli yang mendasari setiap jawaban.
+  - **Uji tesis investasi Anda.** Mulailah dari ide investasi atau kejanggalan pada indikator keuangan. Bandingkan beberapa penjelasan dan pilih pengujian berikutnya yang dapat membedakannya. Saat ada bukti baru, tinjau kembali hanya kesimpulan yang terdampak.
+  - **Pahami ekspektasi pasar.** Hitung asumsi pertumbuhan pendapatan, margin laba kotor, atau belanja modal yang tersirat dalam harga saham saat ini. Masukkan hasil terbaru ke model keuangan Excel Anda dan perbarui proyeksi untuk empat kuartal mendatang.
+  - **Pantau perkembangan terbaru.** Ikuti revisi keterbukaan informasi, transaksi orang dalam, serta hubungan dengan pelanggan dan pemasok. Pilih rentang waktu pada grafik atau sel tabel untuk bertanya kepada agen. Gabungkan beberapa kondisi untuk menerima pengingat saat tesis perlu ditinjau kembali. [Lihat seluruh 23 pembaruan](guides/portfolio-2026-12-27.md).
+
+<details>
+<summary>Berita sebelumnya</summary>
+
+- **2026-12-26** 📊 **24 pembaruan untuk analisis perusahaan dan pengujian strategi.** Bandingkan perusahaan sejenis, telusuri perubahan proyeksi laba dan laporan tahunan, periksa kutipan, lalu tinjau kembali tesis berdasarkan dampak laporan baru dan perubahan asumsi terhadap valuasi. Dalam uji historis, bobot posisi dapat disesuaikan dengan diskon terhadap estimasi nilai. Gunakan konstituen indeks dan data makro yang tersedia saat itu untuk mereplikasi strategi dari publikasi ilmiah dan menguji faktor baru. Bandingkan versi strategi dalam uji historis, uji di luar sampel dan simulasi perdagangan. Periksa kekosongan data harga, penggunaan data masa depan, pengaruh tanggal mulai dan modal, waktu keputusan, eksekusi order dan laporan ekspor. Bandingkan satu analis AI dengan tim, nilai akurasi prediksi, atur peringatan harga, jadwalkan riset dan pantau portofolio. [Lihat 10 pembaruan analisis perusahaan dan 14 pembaruan riset kuantitatif](guides/research-2026-12-26.md).
+
 - **2026-12-25** 🔎 **Tanyakan harga langsung dari grafik.** Buka **Ruang riset** dari percakapan, pilih aset dalam portofolio, lalu tandai harga penutupan harian atau rentang tanggal untuk menyusun pertanyaan. Seret panel agar berdampingan dan sesuaikan lebar ruang riset. Saat kembali ke percakapan sebelum halaman dimuat ulang, pilihan grafik dan bukti riset akan muncul kembali.
   - **Pasar dan berita.** Beranda menampilkan grafik lilin harian indeks di samping tiga berita terbaru. Klik ikon globe untuk melihat jam perdagangan, berita emiten, dan laporan ke SEC. Buka **Berita pasar** di bilah samping untuk membaca ringkasan dan mengunjungi sumber asli.
   - **Suara.** Di web dan aplikasi desktop, aktifkan **Dengarkan berita** di Pengaturan → Ringkasan pasar. Suara bawaan sistem membacakan tiga judul terbaru, lalu judul yang baru masuk. Fitur ini nonaktif secara default. Setelah [memasang Whisper di server API](guides/cli-and-api.md#voice-input-in-chat-and-the-research-workspace), Anda juga bisa mendikte draf atau mencari grafik dengan suara.
@@ -90,9 +116,6 @@
   - **Backtest dan laporan.** Pantau jumlah instrumen yang datanya sudah tersedia dan kapan sumber data berganti. Laporan membedakan periode data masukan, periode evaluasi, dan rentang tanggal aktual kurva ekuitas. Baca versi Markdown yang dipilih langsung di halaman laporan atau buka PDF di tab baru.
   - **Simulasi perdagangan.** Harga eksekusi disertai mata uang instrumen meski berbeda dari mata uang akun. Buka riwayat akun untuk melihat penurunan harian dari puncak sebelumnya setelah memperhitungkan setoran dan penarikan. Tanda pisah menunjukkan data yang tidak tersedia.
   - **Pengaturan model dan CLI.** Pemilih model memeriksa konfigurasi tanpa mengirim perintah ke model. CLI membedakan kegagalan autentikasi, pembatasan laju permintaan, dan kredit yang habis tanpa menampilkan respons mentah penyedia.
-
-<details>
-<summary>Berita sebelumnya</summary>
 
 - **2026-12-22** 🧭 **Pantau backtest di obrolan dan langsung buka bagian hasil yang Anda perlukan.** Obrolan menyoroti tahap yang sedang berjalan, dari pemeriksaan konfigurasi hingga simulasi dan pengumpulan hasil. Fitur ini tersedia dalam 11 bahasa. Jika jawaban memiliki setidaknya tiga judul bagian, buka daftar isi untuk langsung menuju analisis biaya transaksi atau drawdown maksimum.
   - **Ruang kerja riset.** Halaman laporan, perbandingan strategi, portofolio, dan riset terjadwal kini menampilkan ilustrasi masing-masing saat belum ada data. Jika Anda membatalkan permintaan saat model mulai dimuat, Anda bisa langsung bertanya lagi di obrolan yang sama.
@@ -913,6 +936,8 @@ Terima kasih atas laporan, langkah reproduksi dan perbaikannya.
 </a>
 
 ## Penafian
+
+**Vibe-Trading tidak pernah dan tidak akan menerbitkan token.** Kami tidak mendukung token apa pun yang menggunakan nama atau logo kami, meskipun halamannya memuat tautan ke repositori ini.
 
 Vibe-Trading adalah software riset dan trading. Ini bukan saran investasi, tidak menyimpan dana, dan tidak menjalankan execution venue. Trading melalui channel broker yang Anda otorisasi secara eksplisit (mis. Robinhood Agentic Trading) hanya terjadi dalam batas yang Anda tetapkan dan dapat dihentikan kapan saja. Kapabilitas broker-trading ini masih eksperimental dan belum kami verifikasi terhadap akun broker nyata — gunakan dengan risiko Anda sendiri. Kinerja masa lalu tidak menjamin hasil di masa depan.
 

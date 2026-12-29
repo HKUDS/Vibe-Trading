@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { api, type PortfolioSnapshot, type RebalanceProposal as Proposal } from "@/lib/api";
 
 /** Value-only drift analysis against the exact snapshot shown to the user. */
-export function RebalanceProposal({ snapshot }: { snapshot: PortfolioSnapshot }) {
+export function RebalanceProposal({ snapshot, onReview }: { snapshot: PortfolioSnapshot; onReview?: (targets: Record<string, number>) => void }) {
   const { t, i18n } = useTranslation();
   const [targets, setTargets] = useState<Record<string, string>>({});
   const [proposal, setProposal] = useState<Proposal | null>(null);
@@ -27,6 +27,7 @@ export function RebalanceProposal({ snapshot }: { snapshot: PortfolioSnapshot })
       <button disabled={busy || !snapshot.complete || !snapshot.combined_holdings} className="my-3 rounded-md border px-4 py-2 text-sm disabled:opacity-50">{t("portfolio.rebalance.generate")}</button>
     </form>
     {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+    {proposal && onReview && <a className="block py-2 text-sm text-primary underline" href="#review" onClick={() => onReview(Object.fromEntries(ids.map(id => [id, Number(targets[id] || 0) / 100])))}>{t("portfolioReview.plan")}</a>}
     {proposal && <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th className="text-start">{t("portfolio.holdings.colSymbol")}</th><th>{t("portfolio.rebalance.current")}</th><th>{t("portfolio.rebalance.targetValue")}</th><th>{t("portfolio.rebalance.change")}</th></tr></thead><tbody>{proposal.rows.map((row) => <tr key={row.canonical_id}><td className="py-2" dir="ltr">{row.canonical_id}</td><td className="text-center">{money(row.current_value)}</td><td className="text-center">{money(row.target_value)}</td><td className="text-center">{money(row.change_value)}</td></tr>)}</tbody></table><p className="mt-2 text-xs text-muted-foreground">{t("portfolio.rebalance.hint")}</p></div>}
   </details>;
 }

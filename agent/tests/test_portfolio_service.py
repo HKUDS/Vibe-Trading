@@ -697,8 +697,12 @@ def test_analysis_context_supplies_risk_xray_arguments(tmp_path, usdt_quote):
             "2026-08-09T00:00:00+00:00",
         ),
     )
-    service.refresh()
+    snapshot = service.refresh()
     args = service.analysis_context()["risk_xray_args"]
+    review = service.review({"snapshot_id": snapshot["snapshot_id"]})
+    assert len(review["accounts"]) == len(snapshot["accounts"])
+    assert not any(r["write_verified"] for r in review["accounts"])
+    assert {r["symbol"] for r in review["book"]["rows"] if r["symbol"]} >= set(args["symbols"])
 
     # Symbols carry the market suffix the risk x-ray's loaders route on: a bare
     # "AAPL" is read as an A-share code by src.market_data.detect_source.

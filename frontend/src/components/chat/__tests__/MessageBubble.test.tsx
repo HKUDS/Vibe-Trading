@@ -145,6 +145,11 @@ describe("MessageBubble", () => {
       expect(screen.getByRole("status")).toHaveTextContent("Copied");
     });
 
+    it("carries rounded seconds into the next minute", () => {
+      render(<MessageBubble msg={makeMsg({ type: "answer", elapsed_ms: 119850 })} />);
+      expect(screen.getByText("2m 0s")).toBeInTheDocument();
+    });
+
     it("shows the total response time without exposing token counts", () => {
       render(<MessageBubble msg={makeMsg({ type: "answer", elapsed_ms: 2340 })} />);
       expect(screen.getByText("2.3 s")).toBeInTheDocument();
@@ -212,4 +217,14 @@ describe("MessageBubble", () => {
       expect(container.innerHTML).toBe("");
     });
   });
+});
+
+it("downloads only the verified output via its session, sequence and digest", async () => {
+  const file = { filename: "ledger.csv", session_id: "demo", seq: 9, sha256: "a".repeat(64) };
+  const download = vi.spyOn(await import("@/lib/api"), "downloadWrittenOutput").mockResolvedValue();
+  render(<MessageBubble msg={makeMsg({ content: "another.csv", meta: { outputs: [file] } })} />);
+  expect(screen.queryByRole("button", { name: /another.csv/ })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: /ledger.csv/ }));
+  expect(download).toHaveBeenCalledWith(file);
+  download.mockRestore();
 });

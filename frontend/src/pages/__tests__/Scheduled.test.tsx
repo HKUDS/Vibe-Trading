@@ -170,6 +170,55 @@ describe("Scheduled page", () => {
     expect(within(screen.getByRole("listitem")).getByText("UTC")).toBeInTheDocument();
   });
 
+  it("keeps the draft and its review across views without starting any run", async () => {
+    mocked.createScheduledRun.mockResolvedValue(run());
+    render(
+      <MemoryRouter initialEntries={["/scheduled?project=prj_test&review=note_abcdef012345_r2"]}>
+        <Scheduled />
+      </MemoryRouter>,
+    );
+    const prompt = await screen.findByLabelText("Research prompt");
+    expect((prompt as HTMLTextAreaElement).value).not.toContain("note_");
+    fireEvent.change(prompt, { target: { value: "Check latest margins" } });
+    fireEvent.click(screen.getByRole("link", { name: "Task inbox" }));
+    expect(prompt).not.toBeVisible();
+    fireEvent.click(screen.getByRole("link", { name: "Scheduled runs" }));
+    expect(prompt).toBeVisible();
+    expect(prompt).toHaveValue("Check latest margins");
+    expect(mocked.createScheduledRun).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Schedule run" }));
+    await waitFor(() =>
+      expect(mocked.createScheduledRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          project_id: "prj_test",
+          prompt:
+            "review:note_abcdef012345_r2\nCheck latest margins\nWhen citing a saved financial revision, use facts:note_ID_rN.",
+        }),
+      ),
+    );
+  });
+
+  it("sends the exact watch binding with no editable control code", async () => {
+    mocked.createScheduledRun.mockResolvedValue(run());
+    render(
+      <MemoryRouter initialEntries={["/scheduled?project=prj_test&watch=note_abcdef012345_r3"]}>
+        <Scheduled />
+      </MemoryRouter>,
+    );
+    await screen.findByText(/No scheduled runs yet/);
+    expect(screen.getByLabelText("Research prompt")).not.toBeVisible();
+    expect(screen.queryByText(/note_abcdef/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Schedule run" }));
+    await waitFor(() =>
+      expect(mocked.createScheduledRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          project_id: "prj_test",
+          prompt: "watch:note_abcdef012345_r3",
+        }),
+      ),
+    );
+  });
+
   it("creates a job from the wall-clock composer", async () => {
     mocked.createScheduledRun.mockResolvedValue(run());
     render(<Scheduled />, { wrapper: MemoryRouter });
@@ -600,25 +649,23 @@ describe("email format editing", () => {
   });
 
   it("drafts a pinned project review without scheduling or enabling delivery", async () => {
-    const previous = window.location.href;
-    try {
-      window.history.replaceState(null, "", "/scheduled?project=prj_demo");
-      mocked.listProjects.mockResolvedValue({ projects: [
-        { project_id: "prj_demo", name: "Review demo", status: "active" },
-      ] });
-      render(<MemoryRouter><Scheduled /></MemoryRouter>);
-      const project = screen.getByLabelText("Research project (optional)");
-      await within(project).findByRole("option", { name: "Review demo" });
-      expect(project).toHaveValue("prj_demo");
-      const prompt = screen.getByLabelText("Research prompt") as HTMLTextAreaElement;
-      expect(prompt.value).toMatch(/pinned project.*confirmed Paper closes.*Do not trade/);
-      fireEvent.change(prompt, { target: { value: "Custom review" } });
-      expect(prompt).toHaveValue("Custom review");
-      expect(document.getElementById("scheduled-delivery-channel")).toHaveValue("");
-      expect(mocked.createScheduledRun).not.toHaveBeenCalled();
-    } finally {
-      window.history.replaceState(null, "", previous);
-    }
+    mocked.listProjects.mockResolvedValue({
+      projects: [{ project_id: "prj_demo", name: "Review demo", status: "active" }],
+    });
+    render(
+      <MemoryRouter initialEntries={["/scheduled?project=prj_demo"]}>
+        <Scheduled />
+      </MemoryRouter>,
+    );
+    const project = screen.getByLabelText("Research project (optional)");
+    await within(project).findByRole("option", { name: "Review demo" });
+    expect(project).toHaveValue("prj_demo");
+    const prompt = screen.getByLabelText("Research prompt") as HTMLTextAreaElement;
+    expect(prompt.value).toMatch(/pinned project.*confirmed Paper closes.*Do not trade/);
+    fireEvent.change(prompt, { target: { value: "Custom review" } });
+    expect(prompt).toHaveValue("Custom review");
+    expect(document.getElementById("scheduled-delivery-channel")).toHaveValue("");
+    expect(mocked.createScheduledRun).not.toHaveBeenCalled();
   });
 
   it("sends the chosen research project, shows it in the list, and removes it on edit", async () => {

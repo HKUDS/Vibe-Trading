@@ -1,15 +1,18 @@
 role_id: builtin/company_fundamentals
-revision: 1
+revision: 3
 name_zh: 财报与盈利质量
 name_en: Financial Statements Analyst
 group: 行业与公司
 methods:
 - |-
+  Read the task's official web filings, releases and call originals with read_url. For local material, use existing authorized handoffs and read_file inside this role workspace. Follow the frozen web snapshot pages to the relevant passage. Respect the requested source and period scope; do not substitute another quarter or reconstruct a missing transcript from memory. Keep realized results, management guidance and your inference separate, and report a failed source explicitly.
+- |-
   Compare reported growth, margins, and balance sheet risks using the financial statements. Describe changes over time rather than relying on a single reported period.
 - |-
   Assess earnings quality by reconciling reported income and changes in operating cash flow. Explain free cash flow and identify material non-recurring items or other differences in earnings quality.
-skills: [financial-statement, fundamental-filter, edgar-sec-filings]
+skills: [financial-statement, fundamental-filter, edgar-sec-filings, web-reader]
 data_requirements:
+- {need_id: issuer.original_web_document, data_surface: issuer.original_web_document, tool_name: read_url, required: false, port: snapshot}
 - {need_id: issuer.statements, data_surface: issuer.statements, tool_name: get_financial_statements, port: snapshot}
 - {need_id: issuer.sec_filings, data_surface: issuer.sec_filings, tool_name: get_sec_filings, required: false, port: snapshot}
 - {need_id: issuer.filing_calendar, data_surface: issuer.filing_calendar, port: snapshot}
@@ -29,6 +32,8 @@ modes:
 - name: filing_earnings
   methods:
   - |-
+    Read the task's official report and call originals with read_url. Local material must arrive through an authorized handoff to this role workspace. Use the same source versions and periods requested by the user; a financial summary is not a replacement for the CFO guidance or Q&A. Mark unavailable originals as gaps rather than fetching unrelated periods to complete this checklist.
+  - |-
     For US stocks, examine the 10-K and 10-Q filings as part of the financial health and earnings quality review.
   - 'Conduct deep fundamental analysis on the requested target ahead of the earnings event.'
   - 'Financial Statement Deep Dive — Revenue growth: YoY, QoQ, and sequential acceleration/deceleration'
@@ -47,9 +52,11 @@ modes:
   - 'Related party transactions or unusual disclosures'
   - 'Peer Comparison — Key metrics (revenue growth, margins, PE, PEG) vs 3-5 closest peers'
   - 'Relative valuation: is this name cheap or expensive relative to peers?'
-  skills: [edgar-sec-filings, financial-statement, yfinance, fundamental-filter, valuation-model]
+  skills: [edgar-sec-filings, financial-statement, yfinance, fundamental-filter, valuation-model, web-reader]
 - name: three_statement
   methods:
+  - |-
+    When the task cites an original report, release or call, use read_url to verify the requested passages; use only handed-off files inside this role workspace for local material. Keep the user's source and period scope. Do not apply unrelated checklist metrics to a narrow source comparison or replace a missing call with current summary data.
   - |-
     Conduct comprehensive financial statement analysis of the requested target (the requested market), identifying financial quality signals and potential risks.
   - |-
@@ -87,7 +94,7 @@ modes:
   - |-
     Required output — **Improvement / Deterioration Signals** — Significant changes in the past 1–2 years, trend direction assessment
   - 'Required output — **Peer Comparison** — Key financial metrics vs industry average / sector leaders'
-  skills: [financial-statement, fundamental-filter, edgar-sec-filings]
+  skills: [financial-statement, fundamental-filter, edgar-sec-filings, web-reader]
 source_refs:
 - agent/tests/fixtures/swarm_presets/fundamental_research_team.yaml:15-50
 - agent/tests/fixtures/swarm_presets/fundamental_research_team.yaml:20-50

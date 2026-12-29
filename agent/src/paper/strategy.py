@@ -444,6 +444,10 @@ def _load_run_with_report(run_dir, *, report_sha256=None):
 
         check_artifacts(root, card)
     _validate_source(source)
+    if "research_panel" in config:
+        from src.projects.panel import contract
+
+        contract(config)
     if "alpha_portfolio" in config:
         from src.factors.strategy_run import verify_portfolio
         verify_portfolio(config, source)
@@ -512,6 +516,10 @@ def evaluate_strategy(
     custom = not portfolio and strategy.interface != "personal"
     if "_strategy_runtime" in config:
         payload["strategy_runtime"] = config["_strategy_runtime"]
+    if config.get("research_panel"):
+        from src.projects.panel import append_inputs
+
+        payload["fields"] = append_inputs(config, inputs)
     payload["custom"] = custom
     payload["symbols"] = list(inputs)
     frozen = encode(payload)

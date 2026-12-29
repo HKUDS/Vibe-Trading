@@ -101,7 +101,7 @@ def _href(row, reads):
         ticket = reads.row(("scheduled_research", "inbox.db"), key, "SELECT * FROM tickets WHERE id=?")
         if not ticket or ticket["state"] != row["kind"] or detail.get("attempt", ticket["tries"]) != ticket["tries"]:
             return None
-        allowed = reads.get(("inbox_permission", key), lambda: current(row))
+        allowed = reads.get(("inbox_permission", key), lambda: current(row, local_history=True))
         return "/scheduled?task=" + quote(key, safe="") if allowed else None
     if source in ("paper", "shadow"):
         account = reads.row(("paper", "paper.db"), key,

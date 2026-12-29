@@ -1992,8 +1992,12 @@ def _run_signal_module(config, run_dir, roots, signal_path, progress_token=None)
         from backtest.signal_timing import ReplayStrategy
 
         return ReplayStrategy(
-            prototype, lambda: fresh().SignalEngine(**copy.deepcopy(parameters)),
+            prototype,
+            lambda: fresh().SignalEngine(**copy.deepcopy(parameters)),
             require_all_symbols="cash_execution" in config,
+            research_fields=tuple("research_" + k for k in config["research_panel"]["fields"])
+            if config.get("research_panel")
+            else (),
         )
 
     codes = config.get("codes", [])

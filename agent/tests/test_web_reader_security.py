@@ -71,3 +71,26 @@ def test_read_url_allows_public_http_targets(monkeypatch: pytest.MonkeyPatch) ->
             "timeout": 30,
         }
     ]
+
+
+def test_continue_transcript_without_mixing_versions(monkeypatch):
+    from types import SimpleNamespace
+
+    body = "Guidance " * 5800 + "Q&A"
+    response = SimpleNamespace(status_code=200, text=body)
+    monkeypatch.setattr(web_reader_tool.requests, "get", lambda *a, **k: response)
+    url = "https://example.com/transcript"
+    reader = web_reader_tool.WebReaderTool()
+    page = json.loads(reader.execute(url=url))
+    combined = page["content"]
+    while page["next_offset"]:
+        page = json.loads(reader.execute(url=url, snapshot=page["snapshot"], offset=page["next_offset"]))
+        combined += page["content"]
+    assert body == combined
+    response.text += "updated"
+    pinned = json.loads(reader.execute(url=url, offset=8000, snapshot=page["snapshot"]))
+    assert pinned["content"] == body[8000:16000]
+    fresh = json.loads(reader.execute(url=url))
+    assert fresh["snapshot"] != page["snapshot"]
+    assert "changed" in reader.execute(url="https://example.com/different", offset=8000, snapshot=page["snapshot"])
+    assert "error" in reader.execute(url=url, offset=8000)

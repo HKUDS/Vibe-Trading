@@ -71,7 +71,7 @@ class PortfolioRiskXrayTool(BaseTool):
         "Long-only baskets are normalized to sum to 1; "
         "baskets with short positions preserve their signed exposure scale."
     )
-    catalog_summary = "Risk X-ray of a weighted basket: concentration, volatility, drawdown, VaR/ES, correlation; pairs with portfolio_summary."
+    catalog_summary = "ETF or stock diversification: fetch prices and compute correlation, volatility, drawdown, concentration and VaR/ES."
     parameters = {
         "type": "object",
         "properties": {

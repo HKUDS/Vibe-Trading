@@ -74,6 +74,32 @@
 </p>
 
 ## 📰 Noticias
+
+- **2026-12-29** 📊 **26 novedades en gestión de carteras y revisión de operaciones.** Tu estrategia propone asignar un 35% a una acción, pero el límite es del 25% y tus ETF ya aportan un 4% de exposición. Puedes mantener como máximo un 21% de forma directa. Calcula cuántas acciones puedes comprar y revisa el efecto de cada decisión tras la ejecución.
+  - **Identifica tu exposición real.** Combina tus tesis de inversión con los pesos objetivo de tus estrategias cuantitativas. Detecta solapamientos a partir de las posiciones publicadas por los ETF, compara fondos que siguen el mismo índice y localiza los datos que faltan.
+  - **Compara alternativas de rebalanceo.** Mantén la cartera, invierte solo el efectivo nuevo o reajusta las posiciones dentro de tus límites. Compara cantidades, comisiones, rotación y distancia al objetivo según el tamaño de los lotes, las restricciones de cada cuenta y las fechas de liquidación.
+  - **Evalúa el riesgo y la liquidez.** Simula cómo afectan los cambios de precio, divisa, volatilidad y tiempo a las acciones y opciones. Comprueba las desviaciones sectoriales y el error de seguimiento previsto. Consulta el calendario de 30 o 90 días para saber si el efectivo liquidado cubre los retiros previstos.
+  - **Explica la diferencia de rentabilidad.** Desglosa el rendimiento frente al índice de referencia. Sigue la propuesta original, tus ajustes, el plan viable y las ejecuciones registradas para medir el impacto del tamaño de la posición, el momento, el precio y las comisiones.
+  - **Reproduce una decisión en la cuenta espejo.** Compara tu historial con una simulación independiente, localiza la primera divergencia observable y cambia una sola regla desde el mismo punto de partida. Las lagunas de información quedan señaladas. [Probar el análisis de cartera en modo de solo lectura](guides/portfolio-2026-12-27.md#start-with-one-decision).
+
+- **2026-12-28** 🧠 **Investigación cuantamental (Quantamental Research) — De la idea de inversión a una estrategia verificable.** Presentamos 26 novedades en investigación cuantitativa y trading simulado. Combina el análisis cualitativo con datos cuantitativos, convierte tu tesis en reglas de negociación y utiliza los resultados históricos para revisar tus supuestos iniciales.
+  - **Conecta el análisis fundamental con el cuantitativo.** Convierte estados financieros, presentaciones de resultados, previsiones de analistas y eventos corporativos en señales verificables. Parte de una tesis de inversión o de una anomalía en los datos, compara posibles explicaciones y revisa tus conclusiones cuando surjan nuevas pruebas.
+  - **Crea y prueba estrategias en lenguaje natural.** Describe tu lógica de inversión, edita las reglas generadas y consulta por qué se seleccionó cada acción. Reconstruye el universo de inversión de cada fecha, ordena los valores por varios factores y prueba la estrategia solo con la información disponible entonces.
+  - **Descubre factores y entrena modelos predictivos.** Genera y evalúa fórmulas dentro de tu presupuesto de investigación. Detecta señales redundantes, reutiliza experimentos y compara versiones del modelo. Examina la contribución de cada variable a una predicción, vigila la deriva del modelo y programa su reentrenamiento periódico.
+  - **Pasa de las pruebas históricas al trading simulado.** Conserva la misma versión de la estrategia en las modalidades compatibles. Comparte capital entre estrategias, compensa órdenes opuestas, simula restricciones de ejecución y concilia posiciones, efectivo, comisiones y resultados.
+  - **Investiga las discrepancias.** Localiza el primer momento y la etapa en que la simulación se apartó de la prueba histórica. Reproduce las órdenes y las ejecuciones parciales y vuelve a las fuentes que sustentaron tu decisión. [Ver las 26 novedades](guides/portfolio-2026-12-27.md#quantamental-research).
+
+- **2026-12-27** 🔍 **23 novedades en análisis fundamental.** Tu agente puede seguir a una empresa trimestre a trimestre, poner a prueba tu tesis de inversión y mostrarte qué cambios afectarían a tu valoración.
+  - **Compara documentos.** Haz las mismas preguntas sobre informes trimestrales y transcripciones de presentaciones de resultados de distintos periodos. Contrasta las previsiones de la dirección y de los analistas con los resultados reales y consulta el pasaje original de cada respuesta.
+  - **Pon a prueba tu tesis.** Parte de una idea de inversión o de una anomalía financiera. Compara posibles explicaciones y elige la siguiente prueba que permita distinguirlas. Cuando surjan nuevos datos, revisa solo las conclusiones afectadas.
+  - **Descubre qué espera el mercado.** Calcula qué supuestos de crecimiento de ingresos, margen bruto o inversión en activos fijos refleja la cotización actual. Incorpora los últimos resultados a tu modelo financiero de Excel y actualiza las previsiones para los próximos cuatro trimestres.
+  - **Mantén tu análisis al día.** Sigue las correcciones de comunicados, las operaciones de directivos y los vínculos con clientes y proveedores. Selecciona un intervalo del gráfico o una celda para preguntar al agente y combina condiciones para recibir alertas cuando convenga revisar tu tesis. [Ver las 23 novedades](guides/portfolio-2026-12-27.md).
+
+<details>
+<summary>Noticias anteriores</summary>
+
+- **2026-12-26** 📊 **24 novedades en análisis de empresas y pruebas de estrategias.** Compara empresas del mismo sector, sigue los cambios en previsiones e informes anuales, verifica citas y revisa tu tesis al ver cómo afectan los resultados y los supuestos a la valoración. Las pruebas históricas permiten ajustar el peso de cada posición según el descuento sobre el valor estimado. Reproduce estrategias publicadas y evalúa nuevos factores con los componentes de los índices y los datos macroeconómicos disponibles en cada fecha. Compara versiones en pruebas históricas, fuera de muestra y en operaciones simuladas. Revisa lagunas de precios, uso de datos futuros, efectos de la fecha inicial y del capital, decisiones y ejecuciones, e informes exportados. También puedes comparar un analista de IA con un equipo, evaluar pronósticos, configurar alertas, programar análisis y seguir posiciones. [Ver 10 novedades de análisis empresarial y 14 de investigación cuantitativa](guides/research-2026-12-26.md).
+
 - **2026-12-25** 🔎 **Pregunta por un precio desde el gráfico.** Abre el **Espacio de análisis** desde el chat, elige una posición y marca un cierre diario o un intervalo para preparar una pregunta. Arrastra los paneles para verlos en paralelo y ajusta el ancho del espacio. Si vuelves al chat antes de recargar la página, recuperarás la selección y las evidencias.
   - **Mercados y noticias.** La portada muestra las velas diarias de los índices junto a los tres titulares más recientes. El globo abre los horarios de negociación, las noticias por empresa y los documentos presentados ante la SEC. En **Noticias de mercado** puedes leer el resumen y abrir la fuente original.
   - **Voz.** En la web y en la aplicación de escritorio, activa **Escuchar noticias** en Ajustes → Pulso del mercado. La voz del sistema lee los tres últimos titulares y los que van llegando. La lectura está desactivada por defecto. Con [Whisper en el servidor de la API](guides/cli-and-api.md#voice-input-in-chat-and-the-research-workspace) también puedes dictar borradores o buscar gráficos por voz.
@@ -90,9 +116,6 @@
   - **Backtests e informes.** Puedes ver cuántos instrumentos ya tienen datos y cuándo cambia la fuente. Los informes distinguen el periodo de entrada, el de evaluación y las fechas reales de la curva de capital. Lee la versión elegida en Markdown o abre el PDF en otra pestaña.
   - **Operaciones simuladas.** El precio de ejecución incluye la divisa del instrumento aunque difiera de la de la cuenta. Despliega el historial para ver la caída diaria desde el máximo anterior, ajustada por depósitos y retiradas. Un guion indica que falta el dato.
   - **Configuración del modelo y CLI.** El selector comprueba la configuración sin enviar una consulta al modelo. La CLI distingue errores de autenticación, límites de solicitudes y saldo agotado sin mostrar la respuesta original del proveedor.
-
-<details>
-<summary>Noticias anteriores</summary>
 
 - **2026-12-22** 🧭 **Sigue el backtest en el chat y ve directamente a los resultados.** El chat destaca la fase actual del backtest (validación de la configuración, simulación o recopilación de resultados) en los 11 idiomas disponibles. Si la respuesta tiene al menos tres encabezados, abre el índice para ir a una sección como los costes de negociación o la caída máxima.
   - **Espacio de análisis.** Los informes, la comparación de estrategias, la cartera y los análisis programados tienen ilustraciones propias cuando aún no hay datos. Si cancelas una solicitud mientras se inicia el modelo, puedes volver a preguntar de inmediato en el mismo chat.
@@ -913,6 +936,8 @@ Gracias por los informes, las reproducciones y las correcciones.
 </a>
 
 ## Aviso legal
+
+**Vibe-Trading nunca ha emitido un token ni lo hará.** No respaldamos ningún token que use nuestro nombre o logotipo, aunque su página incluya un enlace a este repositorio.
 
 Vibe-Trading es software de investigación y trading. No constituye asesoría de inversión, no custodia fondos y no opera ningún centro de ejecución. El trading a través de un canal de broker que tú autorizas explícitamente (por ejemplo, Robinhood Agentic Trading) ocurre únicamente dentro de los límites que tú estableces y que puedes detener en cualquier momento. Esta capacidad de trading a través de broker es experimental y no ha sido verificada por nosotros frente a una cuenta de broker real — utilízala bajo tu propio riesgo. El rendimiento pasado no garantiza resultados futuros.
 

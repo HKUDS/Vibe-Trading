@@ -13,6 +13,7 @@ import {
   type ProjectSummary,
 } from "@/lib/api";
 import { errorText, evidenceFromText, todayIso } from "@/lib/projects";
+import { shortTitle, displayDate, readableModel } from "@/components/projects/researchInputs";
 import { IdeaPanel } from "@/components/projects/IdeaPanel";
 import { NotePanel } from "@/components/projects/NotePanel";
 import { IDEA_KINDS, IDEA_STAGES, LifecycleBadge, StageBadge, StatusBadge } from "@/components/projects/badges";
@@ -288,10 +289,17 @@ function ProjectDetailView({ projectId }: { projectId: string }) {
                       <h1 className="text-2xl font-semibold tracking-tight">{project.name}</h1>
                       <StatusBadge status={project.status} />
                     </div>
-                    <p className="mt-2 max-w-3xl whitespace-pre-wrap text-sm text-muted-foreground">{project.question || t("projects.noQuestion")}</p>
-                    <p className="mt-1 font-mono text-[10px] text-muted-foreground">{project.project_id}</p>
+                    <p className="mt-2 max-w-3xl whitespace-pre-wrap text-sm text-muted-foreground">{project.question}</p>
+
                   </div>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
+                    {project.status === "active" && <Link to="/" className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
+                      state={{ projectDraft: {
+                        id: projectId, name: project.name,
+                        text: t("projects.researchDraft", { question: project.question?.trim() || project.name }),
+                      } }}>
+                      {t("projects.askResearch")}
+                    </Link>}
                     <button type="button" className={button} onClick={() => { setName(project.name); setQuestion(project.question); setEditing(true); }}>
                       <Pencil className="h-4 w-4" aria-hidden />{t("projects.edit")}
                     </button>
@@ -310,10 +318,10 @@ function ProjectDetailView({ projectId }: { projectId: string }) {
               {project.status === "archived" && <p className="mt-3 rounded-md border border-warning/40 bg-warning/10 p-2 text-xs">{t("projects.archivedBanner")}</p>}
             </section>
 
-            <ResearchRecords detail={detail} />
+            {!ideaId && <ResearchRecords detail={detail} />}
 
-            <div className="grid gap-6 lg:grid-cols-[minmax(280px,0.8fr)_minmax(0,1.6fr)]">
-              <div className="space-y-6">
+            <div className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-[minmax(280px,0.8fr)_minmax(0,1.6fr)]">
+              <div className="min-w-0 space-y-6">
                 <section aria-labelledby="project-ideas" className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <h2 id="project-ideas" className="flex items-center gap-2 font-medium"><Lightbulb className="h-4 w-4 text-primary" aria-hidden />{t("projects.ideas")}</h2>
@@ -357,18 +365,24 @@ function ProjectDetailView({ projectId }: { projectId: string }) {
                   )}
                   {detail.notes.length === 0 && <p className="text-sm text-muted-foreground">{t("projects.noNotes")}</p>}
                   <ul className="space-y-2">
-                    {detail.notes.map((note) => (
+                    {detail.notes.filter(n=>!n.subject.startsWith("factor-bars/v1 · ")).map((note) => {
+                      const [schema, ticker] = note.subject.split(" · ");
+                      const trial = schema === "thesis-strategy/v1" || schema === "strategy-feedback/v1";
+                      const title = schema === "thesis-strategy/v1" ? t("thesisTrade.title") : t("thesisTrade.review");
+                      return (
                       <li key={note.note_id}>
-                        <button type="button" aria-current={selectedSeries === note.note_id ? "true" : undefined} onClick={() => select("note", note.note_id)}
+                        <button type="button" aria-current={selectedSeries === note.note_id ? "true" : undefined} onClick={() => trial && note.idea_id
+                          ? setSearchParams({ idea: note.idea_id, trial: note.note_id + "_r" + note.revision })
+                          : select("note", note.note_id)}
                           className={`w-full rounded-lg border p-3 text-start transition hover:bg-muted/50 ${selectedSeries === note.note_id ? "border-primary/50 bg-primary/5" : ""}`}>
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="font-medium">{note.subject}</span>
-                            <span className="text-xs text-muted-foreground">r{note.revision}</span>
+                            <span className="font-medium">{trial ? title + " · " + ticker : note.model ? readableModel(note.model) : shortTitle(note.subject) ? t("casebook."+shortTitle(note.subject),{defaultValue:note.subject}) : note.subject}</span>
+                            <span className="text-xs text-muted-foreground">{note.revision>1 ? t("casebook.revision")+" "+note.revision : ""}</span>
                           </div>
-                          <p className="mt-1 text-xs text-muted-foreground">{t("projects.dataAsOf")}: {note.data_as_of}</p>
+                          <p className="mt-1 text-xs text-muted-foreground">{t("projects.dataAsOf")}: {displayDate(note.data_as_of)}</p>
                         </button>
                       </li>
-                    ))}
+                    )})}
                   </ul>
                 </section>
 
@@ -387,7 +401,7 @@ function ProjectDetailView({ projectId }: { projectId: string }) {
                 )}
               </div>
 
-              <div>
+              <div className={ideaId ? "order-first min-w-0 lg:order-last" : "min-w-0"}>
                 {ideaId ? (
                   <IdeaPanel key={ideaId} ideaId={ideaId} onClose={() => select(null)} onChanged={() => void load()} />
                 ) : notePanel || (
@@ -409,6 +423,8 @@ function IdeaForm({ projectId, onDone }: { projectId: string; onDone: (createdId
   const [thesis, setThesis] = useState("");
   const [universe, setUniverse] = useState("");
   const [stage, setStage] = useState("exploring");
+  const [ticker, setTicker] = useState("");
+  const [risk, setRisk] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -419,6 +435,8 @@ function IdeaForm({ projectId, onDone }: { projectId: string; onDone: (createdId
     try {
       const result = await api.createProjectIdea(projectId, {
         kind, title: title.trim(), stage,
+        ...(kind === "hypothesis" && ticker.trim() ? { instruments: ticker.toUpperCase().trim().split(/[,，\s]+/).filter(Boolean) } : {}),
+        ...(kind === "hypothesis" && risk.trim() ? { invalidation: risk.trim() } : {}),
         ...(thesis.trim() ? { thesis: thesis.trim() } : {}),
         ...(universe.trim() ? { universe: universe.trim() } : {}),
       });
@@ -449,6 +467,16 @@ function IdeaForm({ projectId, onDone }: { projectId: string; onDone: (createdId
       <label className="block text-sm">{t("projects.thesis")}
         <textarea rows={3} className={field} value={thesis} onChange={(event) => setThesis(event.target.value)} />
       </label>
+      {kind === "hypothesis" && (
+        <>
+          <label className="block text-sm">{t("thesisTrade.symbol")}
+            <input className={field} placeholder="AAPL.US" value={ticker} onChange={event => setTicker(event.target.value)} />
+          </label>
+          <label className="block text-sm">{t("thesisTrade.risk")}
+            <textarea className={field} rows={2} value={risk} onChange={event => setRisk(event.target.value)} />
+          </label>
+        </>
+      )}
       <label className="block text-sm">{t("projects.universe")}
         <input className={field} value={universe} onChange={(event) => setUniverse(event.target.value)} />
       </label>

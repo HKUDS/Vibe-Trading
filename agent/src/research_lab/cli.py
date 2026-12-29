@@ -54,6 +54,7 @@ def add_subparser(subparsers):
     wf.add_argument("--parameter", action="append", default=[])
     wf.add_argument("--train-bars", required=True, type=int)
     wf.add_argument("--test-bars", required=True, type=int)
+    wf.add_argument("--history-audit", action="store_true", help="Compare a shorter history and an earlier cutoff")
     wf.add_argument("--holdout-bars", default=0, type=int)
     wf.add_argument("--max-folds", default=5, type=int)
     wf.add_argument("--objective", choices=["sharpe", "total_return"], default="sharpe")
@@ -128,7 +129,7 @@ def dispatch(args: argparse.Namespace) -> int:
                     **pin,
                     **{
                         name: getattr(args, name)
-                        for name in ("train_bars", "test_bars", "holdout_bars", "max_folds", "objective", "training")
+                        for name in ("train_bars", "test_bars", "holdout_bars", "history_audit", "max_folds", "objective", "training")
                     },
                 },
             )

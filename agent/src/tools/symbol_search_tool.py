@@ -36,7 +36,7 @@ from src.tools._result_paging import clamp_limit
 from src.tools.tool_errors import tool_error as _error
 from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
-from src.market_data import FIAT_CODES, canonical_fx_pair
+from src.market_data import FIAT_CODES, canonical_fx_pair, china_delivery
 
 # Back-compat alias: the search tool's historical name for the shared
 # fiat-pair canonicalizer (search, fetch and grounding share one definition).
@@ -328,6 +328,13 @@ class SymbolSearchTool(BaseTool):
                 "data": {"query": query, "count": len(connector_hits[:limit]),
                          "candidates": connector_hits[:limit], "sources": sources},
             }, ensure_ascii=False)
+        delivery = china_delivery(query) if not connector_hits else None
+        if delivery is not None:
+            return json.dumps({
+                "ok": True, "market": "multi", "source": "symbol_search",
+                "data": {"query": query, "count": len(delivery), "candidates": delivery,
+                         "sources": {"contract_code": "symbol only, verify dated bars"}},
+            }, ensure_ascii=False)
         if crypto_pair is not None and not connector_hits:
             # Resolving a pair must not require a broker account. The venue
             # catalogs are public, unauthenticated REST — the same connectivity
@@ -437,6 +444,17 @@ class SymbolSearchTool(BaseTool):
             # A web fallback can confirm the listing, never a near match on another venue.
             candidates = [c for c in candidates if str(c.get("symbol") or "").upper() == query.upper()]
 
+        # Eastmoney can return an unrelated HK security through a fuzzy
+        # phonetic alias for a retired US ticker. A lone suggestion would
+        # otherwise be treated as a verified identity by the caller.
+        if re.fullmatch(r"[A-Z]{2,5}", query):
+            candidates = [
+                c for c in candidates
+                if c.get("source") != "eastmoney" or c.get("market") != "hk"
+                or query in str(c.get("name") or "").upper()
+                or any(other.get("source") != "eastmoney" and other.get("symbol") == c.get("symbol")
+                       for other in candidates)
+            ]
         merged = _merge_candidates(candidates)
         merged, sources["sec_edgar"] = _enrich_us_cik(merged)
         if sources["sec_edgar"] == _NO_US:

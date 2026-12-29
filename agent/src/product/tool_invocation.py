@@ -14,11 +14,13 @@ from src.agent.tools import durable_context
 from src.agent.tuning import _heartbeat_interval_s, _tool_timeout_seconds
 from src.kernel.progress import HeartbeatTimer, _set_emitter
 from src.kernel.tool_runner import wait_for_tool
+from src.product.tool_policy import paper_preview_refusal
 from src.product.tool_results import _is_tool_success, parse_tool_payload
 from src.product.resources.hooks import HookManager
 from src.tools.redaction import redact_payload, redact_tool_result
 from src.memory.store import turn_inputs
 from src.tools.workspace_writes import workspace_call_id
+from src.tools.research_shell import active_run
 
 
 # A tool must explicitly support detachment. Never infer it from a remote schema.
@@ -162,6 +164,14 @@ class ToolInvocation:
         if isinstance(prepared, ToolRefusal):
             return prepared.result, prepared.elapsed_ms
         effective_args = prepared.arguments
+        context = getattr(getattr(self.env, "identity", None), "resolution_context", None)
+        conflict = paper_preview_refusal(tool_name, effective_args, getattr(context, "raw_user_message", ""))
+        if conflict:
+            refusal = json.dumps({"status": "error", "error_code": "read_only_request", "skipped": True,
+                                  "message": conflict})
+            if prepared.post_result:
+                prepared.post_result(refusal, "error")
+            return refusal, 0
         # What a memory write in this call had read before it, for its provenance.
         inputs_before = tuple(dict.fromkeys(self._turn_tools))
         if tool_name not in _NOT_MEMORY_INPUTS:
@@ -277,6 +287,8 @@ class ToolInvocation:
             )
             signal_token = invocation_stop.set(stop)
             token = workspace_call_id.set(call_id)
+            shell_token = active_run.set(getattr(getattr(self.env, "memory", None), "run_dir", None)
+                                         if tool_name in {"bash", "background_run"} else None)
             inputs_token = turn_inputs.set(inputs_before)
             try:
                 return self.env.registry.execute(tool_name, effective_args)
@@ -285,6 +297,7 @@ class ToolInvocation:
                 desk_parent.reset(parent)
                 invocation_stop.reset(signal_token)
                 turn_inputs.reset(inputs_token)
+                active_run.reset(shell_token)
                 workspace_call_id.reset(token)
 
         result, elapsed_ms = wait_for_tool(

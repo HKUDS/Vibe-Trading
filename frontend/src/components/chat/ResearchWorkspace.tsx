@@ -1,3 +1,4 @@
+import { WorkspaceBook } from "../projects/ResearchBook";
 import { safeGet, safeSet } from "@/lib/storage";
 import { useMarketRefresh } from "./marketReads";
 import { Evidence, type Entry } from "../research/Evidence";
@@ -288,6 +289,7 @@ export function ResearchWorkspace({ children, ask, session }: {
           })}
           </div>
           <SectorPanel/>
+            <WorkspaceBook entries={entries} />
           </Evidence>
         </aside>}
       </div>

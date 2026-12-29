@@ -19,6 +19,7 @@ from src.tools.tool_errors import status_error
 from src.agent.tools import BaseTool
 from src.data_gateway.guidance import SHELL_DATA_GUIDANCE
 from src.tools._shell_safety import broad_python_kill_error
+from src.tools.research_shell import scoped_settings, shell_environment
 from src.tools.redaction import redact_text, redact_tool_result
 from src.tools.sandbox import SandboxSettings, SandboxUnavailableError, sandbox_command
 from src.tools.workspace_writes import WorkspaceWrites, workspace_call_id
@@ -68,6 +69,7 @@ def _start_process(command: str, *, sandbox: SandboxSettings | None = None) -> s
     kwargs: dict[str, Any] = {
         "shell": shell,
         "cwd": cwd,
+        "env": shell_environment(sandbox) if sandbox else None,
         "stdout": subprocess.PIPE,
         "stderr": subprocess.PIPE,
         "text": True,
@@ -844,7 +846,15 @@ class BackgroundRunTool(BaseTool):
         self.background = background
 
     def execute(self, **kw: Any) -> str:
-        return self.background.run(kw["command"])
+        manager = self.background
+        if manager._sandbox is not None:
+            try:
+                scoped = scoped_settings(manager._sandbox, kw["command"], kw.get("run_dir"))
+            except (OSError, ValueError, RuntimeError) as exc:
+                return status_error(str(exc))
+            if scoped is not manager._sandbox:
+                manager = manager.for_scope(manager.scope, sandbox=scoped)
+        return manager.run(kw["command"])
 
 
 class CheckBackgroundTool(BaseTool):

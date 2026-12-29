@@ -19,7 +19,7 @@ from typing import List, Optional
 from rich.console import Console
 from rich.table import Table
 
-from src.config.accessor import get_env_config, reset_env_config
+from src.config.accessor import get_env_config, get_env_value, reset_env_config
 from src.providers.registry import get_provider_capabilities
 
 
@@ -167,6 +167,14 @@ def _check_llm_provider() -> CheckResult:
             critical=True,
         )
 
+    # The desktop must open offline. A base URL ping neither authenticates
+    # the provider nor gates local work. Preserve local config errors above.
+    if get_env_value("VIBE_TRADING_DESKTOP") == "1" or get_env_value("VIBE_TRADING_DESKTOP_SECURE_CREDENTIALS") == "1":
+        return CheckResult(
+            name=f"LLM ({provider})", status="skipped",
+            message="Desktop startup is offline; connectivity checked on use", impact="",
+        )
+
     # Ping the base URL
     try:
         import requests
@@ -204,7 +212,12 @@ def _check_tushare() -> CheckResult:
         )
 
     try:
-        import tushare  # noqa: F401
+        if get_env_value("VIBE_TRADING_DESKTOP") == "1" or get_env_value("VIBE_TRADING_DESKTOP_SECURE_CREDENTIALS") == "1":
+            # Importing the SDK also loads pandas, long before the first query.
+            if find_spec("tushare") is None:
+                raise ImportError("tushare")
+        else:
+            import tushare  # noqa: F401
     except ImportError:
         return CheckResult(
             name="Tushare",
@@ -241,9 +254,8 @@ def _check_content_filter_threshold() -> CheckResult:
 
 def _check_ccxt() -> CheckResult:
     """Check ccxt availability."""
-    try:
-        import ccxt  # noqa: F401
-    except ImportError:
+    # As for AKShare, report installation only. Import exchanges on first use.
+    if find_spec("ccxt") is None:
         return CheckResult(
             name="ccxt",
             status="skipped",

@@ -8,7 +8,7 @@ import sqlite3
 
 from src.config.paths import get_runtime_root, get_swarm_runs_dir
 from src.notifications.contracts import record
-from src.scheduling.inbox import _db, _owner_action
+from src.scheduling.inbox import _db, _owner_action, _saved_rule, _ticket_signal
 
 log = logging.getLogger(__name__)
 
@@ -135,20 +135,22 @@ class Results:
             self.seen[path] = stamp
 
 
-def current(row):
+def current(row, *, local_history=False):
     """Check revocable sources without touching a broker or model.
 
     Args:
         row: Joined notification and delivery.
+        local_history: Allow the owner to reopen a completed price study after pause.
 
     Returns:
-        Whether this outcome is still authorized for outbound presentation.
+        Whether this outcome is authorized for the requested use.
     """
     source, key = row["source"], row["resource"]
     if source == "inbox":
         with _db() as db:
             task = db.execute(
-                """SELECT t.state,t.rule,t.tries,p.enabled FROM tickets t
+                """SELECT t.state,t.rule,t.tries,t.kind,t.symbol,t.event,p.enabled,p.spec,s.body FROM tickets t
+                              LEFT JOIN signals s ON t.event=s.id
                               LEFT JOIN policies p ON p.id=t.rule WHERE t.id=?""",
                 (key,),
             ).fetchone()
@@ -158,7 +160,20 @@ def current(row):
         # Older portfolio follow-ups may lack a rule link. The owner
         # check below distinguishes them from unrelated manual tickets.
         if task["rule"] and not task["enabled"]:
-            return False
+            # A pause always stops outbound delivery. Historical local price
+            # results remain visible to the owner in the task inbox.
+            if not (local_history and task["state"] == "completed" and task["enabled"] == 0
+                    and task["kind"] in ("research", "backtest") and task["body"]):
+                return False
+            try:
+                rule = _saved_rule(task["spec"])
+            except ValueError:
+                return False
+            event = _ticket_signal(task)
+            if not (event and rule.source == event["source"] == "local"
+                    and rule.topic == event["topic"] and rule.topic in ("close_return_pct", "return_pct", "drawdown_pct")
+                    and rule.symbol == event["symbol"] == task["symbol"] and rule.kind == task["kind"]):
+                return False
         # Portfolio scope can change independently of the rule. Reuse the
         # inbox check outside its transaction and release the lock before I/O.
         try:
