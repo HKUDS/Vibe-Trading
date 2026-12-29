@@ -227,6 +227,38 @@ pin an explicit tool allowlist and still passes through the live order guard.
 If IBKR issues a pre-registered OAuth client, add `clientId` and `clientSecret`
 inside `auth`.
 
+### OMDO point-in-time SEC research and claim audit
+
+To opt in to [OMDO's hosted MCP server](https://omdo.dev/docs/mcp/), merge
+this entry into `~/.vibe-trading/agent.json`. Replace the placeholder locally
+and keep the key out of version control. Queries go to OMDO.
+
+```json
+{
+  "mcpServers": {
+    "omdo": {
+      "type": "streamableHttp",
+      "url": "https://omdo.dev/mcp",
+      "headers": {
+        "X-API-Key": "YOUR_OMDO_API_KEY"
+      }
+    }
+  }
+}
+```
+
+OMDO reports `readOnlyHint: true` and `idempotentHint: true` for its tools.
+Vibe-Trading uses the read-only hint to classify these research tools as
+`READ` and make them available to child agents without a `readonlyTools` override.
+
+```bash
+vibe-trading run "Use mcp_omdo_get_financials_pit for AAPL annual revenue as of 2025-01-01T00:00:00Z. Include only filings with accepted_at <= as_of. Check the figure against that filing with mcp_omdo_audit_financial_claim and report the verdict, currency, units and SEC accession. Keep missing values null."
+```
+
+For cross-border comparisons, check the 20-F share ratio and currency before
+comparing per-share figures. [OMDO's BABA example](https://omdo.dev/audit/baba/)
+shows eight ordinary shares per ADS.
+
 ### Config reference
 
 | Field | Type | Default | Description |
