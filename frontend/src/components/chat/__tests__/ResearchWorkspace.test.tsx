@@ -136,3 +136,15 @@ it("releases a late microphone grant after the workspace is closed", async () =>
     else Reflect.deleteProperty(navigator, "mediaDevices");
   }
 });
+
+it("keeps the composer mounted while opening the deferred research book", async () => {
+  render(<ResearchWorkspace session="draft" ask={ask}>
+    <textarea aria-label="Draft" defaultValue="keep this draft" />
+  </ResearchWorkspace>);
+  const draft = screen.getByLabelText("Draft");
+  expect(screen.queryByText("Thesis & valuation")).toBeNull();
+  fireEvent.click(button("Research workspace"));
+  expect(await screen.findByText("Thesis & valuation")).toBeVisible();
+  expect(screen.getByLabelText("Draft")).toBe(draft);
+  expect(draft).toHaveValue("keep this draft");
+});

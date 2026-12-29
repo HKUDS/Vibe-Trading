@@ -1,4 +1,19 @@
 {
+  "mobile": {
+    "tools": "会话工具",
+    "jump": "跳转到提问",
+    "chat": "对话",
+    "portfolio": "持仓",
+    "more": "更多",
+    "recent": "最近会话",
+    "research": "个股研究",
+    "backtest": "策略回测",
+    "review": "持仓分析",
+    "examples": "提问示例",
+    "filters": "筛选",
+    "ask": "输入你的研究问题",
+    "all": "查看全部"
+  },
   "portfolioReview": {
     "explanation": "原因",
     "timestamp": "时间",
@@ -848,6 +863,7 @@
     }
   },
   "layout": {
+    "emptyHistory": "暂无对话",
     "home": "首页",
     "agent": "研究助手",
     "runtime": "交易状态",
@@ -872,6 +888,10 @@
     "expand": "展开",
     "skipToMain": "跳转到主要内容",
     "sidebar": "Vibe-Trading 侧边栏",
+    "devices": "设备",
+    "openWorkspace": "打开工作区",
+    "workspaceHint": "输入可信的 Vibe-Trading 服务器地址。此浏览器会记住该地址。",
+    "workspaceInvalid": "请填写 HTTPS 地址，不含路径、登录信息或参数。",
     "mainNavigation": "主导航",
     "about": "关于",
     "sessionsLoadFailed": "无法加载会话。",
@@ -1623,6 +1643,7 @@
     "requestTimeoutMutation": "请求超时。服务端可能仍在处理；请先检查当前状态，再决定是否重试。"
   },
   "welcome": {
+    "researchQuestion": "今天想研究什么？",
     "tasks": {
       "research": "研究一只股票",
       "backtest": "验证一个策略",

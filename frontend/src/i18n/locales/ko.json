@@ -1,4 +1,19 @@
 {
+  "mobile": {
+    "tools": "대화 도구",
+    "jump": "질문으로 이동",
+    "chat": "대화",
+    "portfolio": "보유 자산",
+    "more": "더보기",
+    "recent": "최근 대화",
+    "research": "종목 분석",
+    "backtest": "백테스트",
+    "review": "자산 분석",
+    "examples": "질문 예시",
+    "filters": "필터",
+    "ask": "궁금한 내용을 입력하세요",
+    "all": "전체 보기"
+  },
   "portfolioReview": {
     "explanation": "사유",
     "timestamp": "시간",
@@ -848,6 +863,7 @@
     }
   },
   "layout": {
+    "emptyHistory": "아직 대화가 없습니다",
     "home": "홈",
     "agent": "리서치 도우미",
     "runtime": "거래 상태",
@@ -872,6 +888,10 @@
     "expand": "펼치기",
     "skipToMain": "본문으로 건너뛰기",
     "sidebar": "Vibe-Trading 사이드바",
+    "devices": "기기",
+    "openWorkspace": "작업 공간 열기",
+    "workspaceHint": "신뢰하는 Vibe-Trading 서버를 입력하세요. 브라우저가 주소를 기억합니다.",
+    "workspaceInvalid": "경로, 로그인 정보, 매개변수가 없는 HTTPS 주소를 입력하세요.",
     "mainNavigation": "주 내비게이션",
     "about": "소개",
     "sessionsLoadFailed": "대화를 불러올 수 없습니다.",
@@ -1623,6 +1643,7 @@
     "requestTimeoutMutation": "요청 시간이 초과되었습니다. 서버에서 아직 처리 중일 수 있으니 현재 상태를 확인한 후 다시 시도하세요."
   },
   "welcome": {
+    "researchQuestion": "무엇을 조사할까요?",
     "tasks": {
       "research": "주식 조사하기",
       "backtest": "전략 검증하기",

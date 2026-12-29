@@ -34,10 +34,6 @@ from fastapi import Depends, FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from src.api._compat import _api_host
-from src.trading.verification import (
-    _CREDENTIAL_SOURCES, _ENVIRONMENT_IDENTITIES, _CONNECTION_STATES, _ERROR_CODES,
-    _closed_vocabulary, _canonical_utc_timestamp, _verification_scope, diagnostic_summary,
-)
 from src.live.mandate.sdk_accounts import SDK_ACCOUNT_BROKERS, AlpacaAccountUnavailable, sdk_account_choices
 from src.live.runtime.decision_budget import DecisionBudget, DecisionSettings
 
@@ -201,6 +197,8 @@ class _ConnectorVerifyCache:
 
     def get(self, profile_id: str) -> Optional[Dict[str, Any]]:
         """Return a recent, scoped status without opening a broker connection."""
+        from src.trading.verification import _verification_scope
+
         with self._lock:
             entry = self._store.get(profile_id)
             if entry is None:
@@ -216,6 +214,8 @@ class _ConnectorVerifyCache:
 
     def begin(self, profile_id: str) -> tuple:
         """Retire earlier results before I/O and return this check's token and scope."""
+        from src.trading.verification import _verification_scope
+
         with self._lock:
             self._store.pop(profile_id, None)
             token = self._active[profile_id] = object()
@@ -223,6 +223,8 @@ class _ConnectorVerifyCache:
 
     def publish(self, profile_id: str, check: tuple, payload: dict) -> bool:
         """Publish only if this request still owns the original settings."""
+        from src.trading.verification import _verification_scope
+
         token, scope = check
         with self._lock:
             if self._active.get(profile_id) is not token:
@@ -261,6 +263,7 @@ def _check_connector_status(profile_id: str, force: bool | None = None) -> Dict[
             return {"profile_id": profile_id, "connection_state": "ready"}
 
     from src.trading.service import check_connection
+    from src.trading.verification import diagnostic_summary
 
     from src.trading.profiles import profile_by_id
 
@@ -1102,6 +1105,10 @@ def register_live_routes(
         broker_sdk connectors (longbridge, etc.) discovered from the profile
         registry. Polling never starts an SDK account check.
         """
+        from src.trading.verification import (
+            _CREDENTIAL_SOURCES, _ENVIRONMENT_IDENTITIES, _CONNECTION_STATES, _ERROR_CODES,
+            _closed_vocabulary, _canonical_utc_timestamp,
+        )
         from src.live.halt import halt_flag_set
 
         all_brokers = sorted(set(_known_live_brokers()) | set(_live_broker_sdk_connectors()))

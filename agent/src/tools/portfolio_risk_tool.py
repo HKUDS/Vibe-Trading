@@ -18,7 +18,6 @@ from typing import Any, Callable, Mapping
 import pandas as pd
 
 from backtest.metrics import _bars_for_instruments
-from backtest.risk_xray import MIN_HISTORY_DAYS, compute_risk_xray
 from src.agent.tools import BaseTool
 from src.market_data import fetch_market_data
 
@@ -156,6 +155,8 @@ class PortfolioRiskXrayTool(BaseTool):
         closes, observed = self._price_panel(raw, symbols)
         unresolved = raw.get("_unresolved") if isinstance(raw, Mapping) else None
         periods_per_year = _bars_for_instruments(interval, closes.columns)
+        from backtest.risk_xray import compute_risk_xray
+
         report = compute_risk_xray(
             closes, weights, periods_per_year=periods_per_year, observed=observed
         )
@@ -218,6 +219,8 @@ class PortfolioRiskXrayTool(BaseTool):
         if isinstance(start_raw, str) and start_raw:
             start = datetime.strptime(start_raw, "%Y-%m-%d").date()
         elif interval == "1M":
+            from backtest.risk_xray import MIN_HISTORY_DAYS
+
             # Keep the same minimum sample gate for every interval. Include an
             # extra calendar month so a partial boundary month is not needed.
             start = (pd.Timestamp(end) - pd.DateOffset(months=MIN_HISTORY_DAYS + 1)).date()

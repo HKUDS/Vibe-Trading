@@ -454,7 +454,7 @@ describe("chat dictation", () => {
   const ready = () => screen.findByRole("button", { name: i18n.t("home.stopVoice") });
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.stubGlobal("navigator", Object.create(navigator, { mediaDevices: { value: {
+    vi.stubGlobal("navigator", Object.create(navigator, { userAgent: { value: navigator.userAgent }, mediaDevices: { value: {
       getUserMedia: async () => ({ getTracks: () => [] }),
     } } }));
     vi.stubGlobal("MediaRecorder", class {

@@ -75,6 +75,8 @@
 
 ## 📰 Berita
 
+- **2026-12-30** 📱 **Mulai riset di desktop dan [lanjutkan di ponsel](guides/cli-and-api.md#sharing-sessions-and-memory-across-devices).** Jalankan Vibe-Trading di komputer dan pasangkan ponsel melalui jaringan Wi-Fi tepercaya yang sama. Anda tidak memerlukan VPS. Buka percakapan yang sama untuk melihat hasil dan mengajukan pertanyaan lanjutan. Pasangkan hanya perangkat yang Anda percaya karena ponsel mendapat akses penuh, termasuk kendali transaksi.
+
 - **2026-12-29** 📊 **26 pembaruan untuk pengelolaan portofolio dan evaluasi transaksi.** Strategi Anda menyarankan alokasi 35% untuk suatu saham. Jika batasnya 25% dan eksposur lewat ETF sudah 4%, kepemilikan langsung maksimal 21%. Hitung jumlah saham yang dapat dibeli dan tinjau dampak setiap keputusan setelah transaksi terlaksana.
   - **Kenali eksposur sebenarnya.** Gabungkan tesis investasi dengan target alokasi strategi kuantitatif. Periksa tumpang tindih berdasarkan komposisi ETF yang dipublikasikan, bandingkan ETF yang mengikuti indeks yang sama, dan lihat data yang masih kurang.
   - **Bandingkan pilihan penyesuaian portofolio.** Pertahankan posisi, investasikan hanya dana baru, atau sesuaikan alokasi dalam batas yang ditetapkan. Bandingkan jumlah saham, biaya, tingkat perputaran, dan selisih dari target setelah memperhitungkan ukuran lot, batasan akun, dan tanggal penyelesaian.

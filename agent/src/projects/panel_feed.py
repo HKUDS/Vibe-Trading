@@ -7,12 +7,12 @@ import csv
 import json
 from typing import Literal
 from pydantic import Field
+from .cadence import FEED
 from .panel import Record, Panel, Part, PANEL, PART, read, resolve
 from .thesis_case import Text, _Model, write, _ref
 from .thesis_review import instant
 from src.paper.calendar import session
 
-FEED = "panel-feed/v1"
 _result = ContextVar("feed_result")
 
 

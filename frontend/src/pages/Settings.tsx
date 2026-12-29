@@ -231,14 +231,14 @@ export function Settings() {
       const endpoint = (url?: string) => (url?.trim() || selectedProvider?.default_base_url || "").replace(/\/+$/, "");
       // Desktop sends secrets over IPC only. Drop the old in-process key
       // before applying a new URL, then restart with its encrypted replacement.
-      const replaceEndpoint = isDesktop && !!apiKey.trim() && endpoint(form.base_url) !== endpoint(savedBase);
+      const replaceEndpoint = !!desktop?.setCredential && !!apiKey.trim() && endpoint(form.base_url) !== endpoint(savedBase);
       const updated = await api.updateLLMSettings({
         ...form,
         reasoning_effort: unsupportedEffort ? "" : form.reasoning_effort,
-        api_key: isDesktop ? undefined : apiKey.trim() || undefined,
+        api_key: desktop?.setCredential ? undefined : apiKey.trim() || undefined,
         clear_api_key: clearApiKey || replaceEndpoint,
       });
-      if (desktop && selectedProvider?.api_key_env && (apiKey.trim() || clearApiKey)) {
+      if (desktop?.setCredential && selectedProvider?.api_key_env && (apiKey.trim() || clearApiKey)) {
         if (selectedProvider.backend === "anthropic" && (clearApiKey || replaceEndpoint)) {
           await desktop.setCredential("ANTHROPIC_AUTH_TOKEN", null);
         }
@@ -253,7 +253,7 @@ export function Settings() {
       setApiKey("");
       setClearApiKey(false);
       toast.success(t("settings.llmSettingsSaved"));
-      if (desktop && selectedProvider?.api_key_env && (apiKey.trim() || clearApiKey)) {
+      if (desktop?.setCredential && selectedProvider?.api_key_env && (apiKey.trim() || clearApiKey)) {
         toast.info(t("settings.desktopCredentialRestarting"));
         await desktop.restartBackend();
       }
@@ -274,19 +274,19 @@ export function Settings() {
     try {
       const desktop = window.vibeDesktop;
       const updated = await api.updateDataSourceSettings({
-        tushare_token: isDesktop ? undefined : tushareToken.trim() || undefined,
-        clear_tushare_token: isDesktop ? false : clearTushareToken,
+        tushare_token: desktop?.setCredential ? undefined : tushareToken.trim() || undefined,
+        clear_tushare_token: desktop?.setCredential ? false : clearTushareToken,
         gildata_features: features,
-        gildata_token: isDesktop ? undefined : gildataToken.trim() || undefined,
-        clear_gildata_token: isDesktop ? false : clearGildataToken,
+        gildata_token: desktop?.setCredential ? undefined : gildataToken.trim() || undefined,
+        clear_gildata_token: desktop?.setCredential ? false : clearGildataToken,
       });
-      if (desktop && (tushareToken.trim() || clearTushareToken)) {
+      if (desktop?.setCredential && (tushareToken.trim() || clearTushareToken)) {
         await desktop.setCredential(
           "TUSHARE_TOKEN",
           clearTushareToken ? null : tushareToken.trim(),
         );
       }
-      if (desktop && (gildataToken.trim() || clearGildataToken)) {
+      if (desktop?.setCredential && (gildataToken.trim() || clearGildataToken)) {
         await desktop.setCredential(
           "GILDATA_TOKEN",
           clearGildataToken ? null : gildataToken.trim(),
@@ -299,7 +299,7 @@ export function Settings() {
       setGildataToken("");
       setClearGildataToken(false);
       toast.success(t("settings.dataSourceSettingsSaved"));
-      if (desktop && (tushareToken.trim() || clearTushareToken || gildataToken.trim() || clearGildataToken)) {
+      if (desktop?.setCredential && (tushareToken.trim() || clearTushareToken || gildataToken.trim() || clearGildataToken)) {
         toast.info(t("settings.desktopCredentialRestarting"));
         await desktop.restartBackend();
       }

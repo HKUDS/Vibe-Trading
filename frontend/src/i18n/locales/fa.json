@@ -1,4 +1,19 @@
 {
+  "mobile": {
+    "tools": "ابزارهای گفتگو",
+    "jump": "رفتن به پرسش",
+    "chat": "گفتگو",
+    "portfolio": "دارایی‌ها",
+    "more": "بیشتر",
+    "recent": "گفتگوهای اخیر",
+    "research": "سهام",
+    "backtest": "بک‌تست",
+    "review": "سبد دارایی",
+    "examples": "نمونه‌ها",
+    "filters": "فیلترها",
+    "ask": "دربارهٔ بازار بپرسید",
+    "all": "نمایش همه"
+  },
   "portfolioReview": {
     "explanation": "دلیل",
     "timestamp": "زمان",
@@ -854,6 +869,7 @@
     }
   },
   "layout": {
+    "emptyHistory": "هنوز گفتگویی ندارید",
     "home": "خانه",
     "agent": "ایجنت",
     "runtime": "ران‌تایم",
@@ -878,6 +894,10 @@
     "expand": "بازکردن",
     "skipToMain": "پرش به محتوای اصلی",
     "sidebar": "نوار کناری Vibe-Trading",
+    "devices": "دستگاه‌ها",
+    "openWorkspace": "باز کردن فضای کار",
+    "workspaceHint": "نشانی سرور مورد اعتماد Vibe-Trading را وارد کنید. مرورگر آن را ذخیره می‌کند.",
+    "workspaceInvalid": "نشانی HTTPS بدون مسیر، اطلاعات ورود یا پارامتر وارد کنید.",
     "mainNavigation": "ناوبری اصلی",
     "about": "درباره",
     "sessionsLoadFailed": "گفتگوها بارگذاری نمی‌شوند.",
@@ -1629,6 +1649,7 @@
     "requestTimeoutMutation": "مهلت درخواست پایان یافت. ممکن است سرور هنوز آن را پردازش کند؛ پیش از تکرار، وضعیت فعلی را بررسی کنید."
   },
   "welcome": {
+    "researchQuestion": "چه چیزی را می‌خواهید بررسی کنید؟",
     "tasks": {
       "research": "پژوهش درباره یک سهم",
       "backtest": "آزمون یک راهبرد",

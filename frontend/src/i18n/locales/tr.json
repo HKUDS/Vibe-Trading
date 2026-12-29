@@ -1,4 +1,19 @@
 {
+  "mobile": {
+    "tools": "Sohbet araçları",
+    "jump": "Soruya git",
+    "chat": "Sohbet",
+    "portfolio": "Varlıklar",
+    "more": "Diğer",
+    "recent": "Son sohbetler",
+    "research": "Hisseler",
+    "backtest": "Geri test",
+    "review": "Portföy",
+    "examples": "Örnekler",
+    "filters": "Filtreler",
+    "ask": "Piyasalar hakkında soru sor",
+    "all": "Tümünü gör"
+  },
   "portfolioReview": {
     "explanation": "Neden",
     "timestamp": "Zaman",
@@ -814,6 +829,7 @@
     "noEquityData": "Henüz hesap değeri eğrisi yok; önce geriye dönük test çalıştırın"
   },
   "layout": {
+    "emptyHistory": "Henüz sohbet yok",
     "home": "Ana Sayfa",
     "agent": "Ajan",
     "runtime": "Çalışma Zamanı",
@@ -838,6 +854,10 @@
     "expand": "Genişlet",
     "skipToMain": "Ana içeriğe geç",
     "sidebar": "Vibe-Trading kenar çubuğu",
+    "devices": "Cihazlar",
+    "openWorkspace": "Çalışma alanını aç",
+    "workspaceHint": "Güvendiğiniz Vibe-Trading sunucusunu girin. Tarayıcı adresi hatırlayacak.",
+    "workspaceInvalid": "Yol, oturum bilgisi veya parametre içermeyen bir HTTPS adresi kullanın.",
     "mainNavigation": "Ana gezinme",
     "about": "Hakkında",
     "sessionsLoadFailed": "Konuşmalar yüklenemiyor.",
@@ -1589,6 +1609,7 @@
     "requestTimeoutMutation": "İstek zaman aşımına uğradı. Sunucu hâlâ işliyor olabilir; yeniden denemeden önce mevcut durumu kontrol edin."
   },
   "welcome": {
+    "researchQuestion": "Neyi araştırmak istersiniz?",
     "categories": {
       "multiMarketBacktest": "Çoklu piyasa geriye dönük testleri",
       "researchAnalysis": "Araştırma ve analiz",

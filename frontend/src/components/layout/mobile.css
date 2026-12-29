@@ -1,0 +1,217 @@
+.phone-shell {
+  position: fixed;
+  inset-inline: 0;
+  top: var(--phone-top, 0px);
+  height: var(--phone-height, 100dvh);
+  flex-direction: column;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+.phone-panel {
+  position: fixed;
+  inset: auto;
+  inset-inline: 0;
+  bottom: 0;
+  width: min(100%, 36rem);
+  max-width: none;
+  height: min(82dvh, 42rem);
+  max-height: calc(var(--phone-height, 100dvh) - 12px);
+  margin: auto auto 0;
+  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  border-radius: 20px 20px 0 0;
+  border: 0;
+}
+
+.phone-panel::backdrop { background: rgb(18 14 9 / 32%); }
+
+.phone-shell > header :is(button, a),
+.phone-panel button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: .5rem;
+}
+
+.phone-panel a {
+  min-height: 44px;
+  font-size: .9375rem;
+}
+
+.phone-panel a.truncate {
+  line-height: 32px;
+  padding-block: 6px;
+}
+
+.phone-panel button { font-size: .8125rem; }
+.phone-panel nav section > p {
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: hsl(var(--muted-foreground));
+}
+.phone-panel nav section > div { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.phone-panel nav a {
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 7px;
+  padding: 10px 4px;
+  text-align: center;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  color: hsl(var(--foreground));
+  line-height: 1.3;
+  margin: 0;
+}
+.phone-panel nav a[aria-current] { color: var(--phone-accent); }
+.phone-panel nav a svg { width: 21px; height: 21px; stroke-width: 1.7; }
+.phone-panel[data-panel=sessions] { height: min(73dvh, 38rem); }
+.phone-panel[data-panel=sessions] .group { padding-block: 5px; border-bottom: 1px solid var(--phone-line); }
+.phone-panel[data-panel=sessions] a.truncate { display: flex; align-items: center; }
+.phone-panel[data-panel=sessions] a.truncate > span { width: 100%; }
+.phone-panel[data-panel=sessions] a.truncate > span > span.truncate { flex: 1; }
+.phone-panel[data-panel=sessions] a.truncate:not([aria-current]) { color: hsl(var(--foreground)); }
+.phone-panel button > svg { width: 17px; height: 17px; }
+.phone-panel input { min-height: 44px; font-size: 1rem; }
+
+.phone-shell > header :is(button, a):active,
+.phone-panel button:active { background: hsl(var(--muted)); }
+
+/* Keep editable fields large enough to focus without iOS auto-zoom. */
+.phone-shell :is(textarea, select, input:not([type="checkbox"], [type="radio"], [type="range"])) {
+  font-size: max(1rem, 16px);
+}
+
+.phone-shell {
+  --phone-line: hsl(var(--border) / .65);
+  --phone-accent: hsl(var(--primary));
+  --phone-paper: #faf9f6;
+  background: var(--phone-paper);
+  caret-color: var(--phone-accent);
+}
+
+.dark .phone-shell {
+  --phone-paper: hsl(var(--background));
+}
+
+.phone-shell > header svg.lucide { stroke-width: 1.65; }
+
+.phone-tabs {
+  order: 1;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  flex: none;
+  padding: 3px 4px 4px;
+  border-top: 1px solid var(--phone-line);
+  background: var(--phone-paper);
+}
+
+.phone-tabs > :is(a, button) {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  align-items: center;
+  justify-content: center;
+  min-height: 51px;
+  padding: 4px 2px;
+  color: hsl(var(--muted-foreground));
+  font-size: 12px;
+  line-height: 1.2;
+  font-weight: 500;
+  text-align: center;
+  overflow-wrap: anywhere;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.phone-tabs svg { width: 21px; height: 21px; stroke-width: 1.7; }
+.phone-tabs > :is([aria-current], [aria-expanded=true], [data-current]) {
+  color: var(--phone-accent);
+  font-weight: 600;
+}
+.phone-tabs :is([aria-current], [aria-expanded=true], [data-current]) svg {
+  fill: color-mix(in srgb, currentColor 13%, transparent);
+  stroke-width: 2;
+}
+.phone-tabs > :active { background: hsl(var(--muted)); }
+.phone-shell :focus-visible:not(textarea) { outline: 2px solid var(--phone-accent); outline-offset: -2px; }
+.phone-shell [type=search]::placeholder, .phone-shell textarea::placeholder { color: hsl(var(--muted-foreground)); }
+.phone-shell ::selection { background: hsl(var(--primary) / .22); }
+.phone-shell[data-keyboard] .phone-tabs { display: none; }
+.phone-shell .chat-scroll-container { scrollbar-width: none; }
+@media (max-height: 500px) {
+  .phone-tabs > :is(a, button) { min-height: 44px; }
+  .phone-tabs span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .phone-tabs { padding-block: 0; }
+  .phone-shell:has([data-agent-composer]:focus-within) .phone-tabs { display: none; }
+  .phone-shell > header { height: 44px; }
+}
+
+.phone-panel.phone-help { height: auto; max-height: min(80dvh, var(--phone-height, 100dvh)); }
+.phone-help p { line-height: 1.7; }
+.phone-panel[data-panel=menu] nav section { padding-inline: 6px; }
+.phone-panel[data-panel=menu] nav section > div { gap: 4px; }
+.phone-panel[data-panel=menu] nav a { border-radius: 12px; padding-block: 12px; }
+.phone-panel[data-panel=menu] nav a[aria-current] { background: hsl(var(--foreground) / .05); }
+.phone-shell [data-phone-page] {
+  --page-inset: clamp(16px, 5.15vw, 24px);
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  scroll-padding-block: 12px;
+}
+.phone-shell [data-phone-page]:not([data-phone-page=about]) > :is(div, main, section):not([role]) {
+  padding-inline: var(--page-inset);
+  padding-block: 16px 36px;
+  min-height: 0;
+  max-width: 100%;
+}
+.phone-shell [data-phone-page] h1 {
+  font-size: clamp(22px, 6.2vw, 26px);
+  line-height: 1.3;
+  letter-spacing: -.015em;
+  font-weight: 600;
+  text-wrap: balance;
+}
+.phone-shell [data-phone-page] h1 > svg.lucide { display: none; }
+.phone-shell [data-phone-page] :where(header, .flex):has(> h1) {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.phone-shell [data-phone-page] :where(header, section, form, .grid > *, .flex > div) { min-width: 0; }
+.phone-shell [data-phone-page] :is(select, textarea, input:not([type=checkbox],[type=radio],[type=range])) {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+}
+.phone-shell [data-phone-page] :where(button, [role=button], summary, [role=tab]) {
+  min-height: 44px;
+  max-width: 100%;
+}
+.phone-shell [data-phone-page] :where(button, a) > svg.lucide { flex-shrink: 0; }
+.phone-shell [data-phone-page] :where(.flex:has(> button + button), [role=tablist]) {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+.phone-shell [data-phone-page] :where([role=tablist]) {
+  flex-wrap: nowrap;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+.phone-shell [data-phone-page] [role=tablist] > * { flex-shrink: 0; }
+.phone-shell [data-phone-page] :where(.shadow-sm, .shadow-md):not([role=dialog]) { box-shadow: none; }
+.phone-shell [data-phone-page] :where(div, section):has(> table) {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+.phone-shell [data-phone-page] table { font-variant-numeric: tabular-nums; overflow-wrap: normal; }
+.phone-shell [data-phone-page] :is(th, td) { line-height: 1.45; }
+.phone-shell [data-phone-page] :where(pre) { overflow-x: auto; max-width: 100%; }
+.phone-shell [data-phone-page] :where(dialog, [role=dialog]) {
+  max-width: 100%;
+  max-height: var(--phone-height, 100dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}

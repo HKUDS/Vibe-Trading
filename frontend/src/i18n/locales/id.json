@@ -1,4 +1,19 @@
 {
+  "mobile": {
+    "tools": "Alat obrolan",
+    "jump": "Lompat ke pertanyaan",
+    "chat": "Obrolan",
+    "portfolio": "Aset",
+    "more": "Lainnya",
+    "recent": "Obrolan terbaru",
+    "research": "Saham",
+    "backtest": "Uji balik",
+    "review": "Portofolio",
+    "examples": "Contoh",
+    "filters": "Filter",
+    "ask": "Tanyakan soal pasar",
+    "all": "Lihat semua"
+  },
   "portfolioReview": {
     "explanation": "Alasan",
     "timestamp": "Waktu",
@@ -854,6 +869,7 @@
     }
   },
   "layout": {
+    "emptyHistory": "Belum ada percakapan",
     "home": "Beranda",
     "agent": "Asisten riset",
     "runtime": "Status perdagangan",
@@ -878,6 +894,10 @@
     "expand": "Perluas",
     "skipToMain": "Lewati ke konten utama",
     "sidebar": "Sidebar Vibe-Trading",
+    "devices": "Perangkat",
+    "openWorkspace": "Buka ruang kerja",
+    "workspaceHint": "Masukkan server Vibe-Trading tepercaya. Browser akan mengingat alamatnya.",
+    "workspaceInvalid": "Gunakan alamat HTTPS tanpa jalur, kredensial, atau parameter.",
     "mainNavigation": "Navigasi utama",
     "about": "Tentang",
     "sessionsLoadFailed": "Percakapan tidak dapat dimuat.",
@@ -1629,6 +1649,7 @@
     "requestTimeoutMutation": "Waktu permintaan habis. Server mungkin masih memprosesnya; periksa status saat ini sebelum mencoba lagi."
   },
   "welcome": {
+    "researchQuestion": "Apa yang ingin Anda teliti?",
     "tasks": {
       "research": "Riset sebuah saham",
       "backtest": "Uji sebuah strategi",

@@ -1,4 +1,19 @@
 {
+  "mobile": {
+    "tools": "Chat tools",
+    "jump": "Jump to a question",
+    "chat": "Chat",
+    "portfolio": "Holdings",
+    "more": "More",
+    "recent": "Recent chats",
+    "research": "Stocks",
+    "backtest": "Backtest",
+    "review": "Portfolio",
+    "examples": "Examples",
+    "filters": "Filters",
+    "ask": "Ask about the markets",
+    "all": "See all"
+  },
   "portfolioReview": {
     "explanation": "Reason",
     "timestamp": "Time",
@@ -854,6 +869,7 @@
     }
   },
   "layout": {
+    "emptyHistory": "No conversations yet",
     "home": "Home",
     "agent": "Research assistant",
     "runtime": "Trading status",
@@ -880,6 +896,10 @@
     "expand": "Expand",
     "skipToMain": "Skip to main content",
     "sidebar": "Vibe-Trading sidebar",
+    "devices": "Devices",
+    "openWorkspace": "Open workspace",
+    "workspaceHint": "Enter a trusted Vibe-Trading server. This browser will remember the address.",
+    "workspaceInvalid": "Use an HTTPS address without a path, login or parameters.",
     "mainNavigation": "Main navigation",
     "about": "About",
     "sessionsLoadFailed": "Cannot load conversations.",
@@ -1629,6 +1649,7 @@
     "requestTimeoutMutation": "The request timed out. The server may still be processing it; check the current state before trying again."
   },
   "welcome": {
+    "researchQuestion": "What would you like to research?",
     "tasks": {
       "research": "Research a stock",
       "backtest": "Test a strategy",

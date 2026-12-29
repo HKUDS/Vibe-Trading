@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import json
 import math
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 
-from backtest.options_payoff import OptionLeg, _validate_legs, expiry_payoff, scenario_grid
 from src.agent.tools import BaseTool
 from src.quantlib.units import compare_rates
+
+if TYPE_CHECKING:
+    from backtest.options_payoff import OptionLeg
 
 _MAX_LEGS = 20
 _MIN_SPOT_POINTS = 21
@@ -244,6 +246,8 @@ class OptionsPayoffTool(BaseTool):
 
     def _execute_single(self, legs: list[OptionLeg], grid: _Grid, kwargs: dict) -> dict:
         """Keep full precision until the shared-grid deltas have been computed."""
+        from backtest.options_payoff import expiry_payoff, scenario_grid
+
         entry_spot = _required_float(kwargs, "entry_spot")
         underlying_qty = _optional_float(kwargs, "underlying_qty", 0.0)
         expiry_days = _required_float(kwargs, "expiry_days")
@@ -423,6 +427,8 @@ def _compare_payoffs(base: dict, alternative: dict, base_label: str, label: str)
 
 def _coerce_legs(raw: Any) -> list[OptionLeg]:
     """Parse and validate raw JSON-style leg objects."""
+    from backtest.options_payoff import OptionLeg, _validate_legs
+
     if not isinstance(raw, list) or not raw:
         raise ValueError("legs must be a non-empty array")
     if len(raw) > _MAX_LEGS:

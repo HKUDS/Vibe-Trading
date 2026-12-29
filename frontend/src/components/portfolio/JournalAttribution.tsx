@@ -18,7 +18,7 @@ type Report = Effects & {
   return_periods?: ReturnPeriod[];
   curve: SessionPoint[];
 };
-const input = "max-w-full rounded-md border bg-background px-2 py-1.5 text-xs";
+const input = "min-h-11 min-w-0 max-w-full rounded-md border bg-background px-2 py-1.5 text-base sm:min-h-0 sm:text-xs";
 const lines = ["opening", "cash_flow", "asset_flow", "price", "dividends", "fees", "closing"] as const;
 
 type Check = {
@@ -232,7 +232,7 @@ function StatementCheck({ report }: { report: Report }) {
     }}>
       <p className="leading-relaxed text-muted-foreground">{t("portfolio.attribution.instructions")}</p>
       <div className="flex flex-wrap items-center gap-2">
-        <label className="grid gap-1">
+        <label className="grid min-w-0 max-w-full gap-1">
           {t("portfolio.attribution.statementFile")}
           <input ref={picker} type="file" accept=".csv,text/csv" disabled={busy || loadingFile} className={input}
             onChange={event => void readStatement(event.currentTarget.files?.[0])} />
@@ -303,7 +303,7 @@ function StatementCheck({ report }: { report: Report }) {
     {failed !== undefined && <p role="alert" className="mt-2 text-warning">
       {t("portfolio.attribution.invalid")} {t("portfolio.attribution.dailyError")} {failed && <bdi>{failed}</bdi>}
     </p>}
-    {result && <div role="status" className="mt-3 max-h-96 space-y-2 overflow-auto">
+    {result && <div role="status" className="mt-3 max-h-96 max-w-full space-y-2 overflow-auto overscroll-x-contain">
       <p className={result.matched ? "font-medium" : "font-medium text-warning"}>
         {t(result.matched ? "portfolio.attribution.matched" : "portfolio.attribution.delta")} · {result.matched ? result.checked : result.differences.length + " / " + result.checked}
       </p>
@@ -358,7 +358,7 @@ function Period({ version }: { version: string }) {
       const fields = new FormData(event.currentTarget);
       setQuery("&" + new URLSearchParams({ start: String(fields.get("start")), end: String(fields.get("end")) }));
     }}>
-      {(["start", "end"] as const).map((field, i) => <label key={field} className="grid gap-1 text-xs">
+      {(["start", "end"] as const).map((field, i) => <label key={field} className="grid min-w-0 max-w-full gap-1 text-xs">
         {t(`reports.${field}Date`)}
         <input className={input} name={field} type="date" required defaultValue={range[i]} min={range[0]} max={range[1]} />
       </label>)}
@@ -375,7 +375,7 @@ function Period({ version }: { version: string }) {
             ...report.curve.map(point => ({ time: point.date, equity: Number(point.twr) }))]} />}
           <p className="mt-3 text-xs leading-relaxed text-muted-foreground">{t("portfolio.attribution.note")}</p>
         </div>
-        <dl>{lines.map(key => <div className="flex justify-between gap-2 border-b py-1.5 last:font-semibold" key={key}>
+        <dl>{lines.map(key => <div className="flex flex-wrap justify-between gap-2 border-b py-1.5 last:font-semibold" key={key}>
           <dt>{t(`portfolio.attribution.${key}`)}{key === "opening" && report.opening_close ? " · " + report.opening_close : ""}</dt>
           <dd>{format.format(key === "fees" && report.fees ? -report.fees : report[key])}</dd>
         </div>)}</dl>
@@ -438,7 +438,7 @@ function JournalSelector({ currencies }: { currencies?: string[] }) {
 export function JournalAttribution({ version, currencies }: { version?: string; currencies?: string[] }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  return <details className="min-w-0 rounded-xl border bg-card p-5" onToggle={event => setOpen(event.currentTarget.open)}>
+  return <details className="min-w-0 rounded-xl border bg-card p-4 [overflow-wrap:anywhere] sm:p-5 max-sm:[&_button]:min-h-11 max-sm:[&_summary]:min-h-11 max-sm:[&_summary]:py-2" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary className="cursor-pointer font-semibold">{t("portfolio.attribution.title")}</summary>
     {open && <div className="mt-4 space-y-4">{version ? <Period key={version} version={version} /> : <JournalSelector currencies={currencies} />}</div>}
   </details>;

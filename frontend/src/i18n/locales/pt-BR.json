@@ -1,4 +1,19 @@
 {
+  "mobile": {
+    "tools": "Ferramentas da conversa",
+    "jump": "Ir para uma pergunta",
+    "chat": "Chat",
+    "portfolio": "Posições",
+    "more": "Mais",
+    "recent": "Conversas recentes",
+    "research": "Ações",
+    "backtest": "Backtest",
+    "review": "Carteira",
+    "examples": "Exemplos",
+    "filters": "Filtros",
+    "ask": "Pergunte sobre o mercado",
+    "all": "Ver tudo"
+  },
   "portfolioReview": {
     "explanation": "Motivo",
     "timestamp": "Hora",
@@ -854,6 +869,7 @@
     }
   },
   "layout": {
+    "emptyHistory": "Nenhuma conversa ainda",
     "home": "Início",
     "agent": "Assistente de pesquisa",
     "runtime": "Estado das operações",
@@ -878,6 +894,10 @@
     "expand": "Expandir",
     "skipToMain": "Pular para o conteúdo principal",
     "sidebar": "Barra lateral Vibe-Trading",
+    "devices": "Dispositivos",
+    "openWorkspace": "Abrir espaço de trabalho",
+    "workspaceHint": "Informe um servidor Vibe-Trading confiável. O navegador lembrará o endereço.",
+    "workspaceInvalid": "Use um endereço HTTPS sem caminho, credenciais ou parâmetros.",
     "mainNavigation": "Navegação principal",
     "about": "Sobre",
     "sessionsLoadFailed": "Não foi possível carregar as conversas.",
@@ -1629,6 +1649,7 @@
     "requestTimeoutMutation": "A solicitação excedeu o tempo limite. O servidor ainda pode estar processando; verifique o estado atual antes de tentar novamente."
   },
   "welcome": {
+    "researchQuestion": "O que você quer pesquisar?",
     "tasks": {
       "research": "Pesquisar uma ação",
       "backtest": "Testar uma estratégia",

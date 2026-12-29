@@ -82,6 +82,8 @@
 
 ## 📰 News
 
+- **2026-12-30** 📱 **Start on Desktop and [continue on your phone](guides/cli-and-api.md#sharing-sessions-and-memory-across-devices).** Run Vibe-Trading on your computer and pair your phone over the same trusted Wi-Fi. No VPS is needed. Open the same conversation to read the results and ask a follow-up. Pair only a phone you trust because it gets full access, including trading controls.
+
 - **2026-12-29** 📊 **26 updates to portfolio management and trade review.** Your strategy calls for a 35% position, but your portfolio limit is 25% and your ETFs already give you 4% exposure. Your direct position can be at most 21%, including shares you already own. You can now trace a research idea all the way to a feasible share count and review what actually happened.
   - **See what you already own.** Combine investment theses and strategy targets, look through disclosed ETF holdings and spot overlapping exposure. Compare ETFs tracking the same benchmark and see which holdings lack data.
   - **Compare ways to rebalance.** Keep the portfolio unchanged, invest only new cash or rebalance within your limits. Compare share counts, fees, turnover and the gap to your target after accounting for lot sizes, account restrictions and settlement dates.

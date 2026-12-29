@@ -205,6 +205,138 @@ Saves write the `channels.<name>` section of `~/.vibe-trading/agent.json` atomic
 
 </details>
 
+## Continue on your phone
+
+Open the same Web server on both devices. On your phone, choose a recent
+conversation or tap **Sessions** in the top bar. The four shortcuts on the
+start screen let you pick a prompt to edit before you send it. On a touch
+keyboard, Return adds a line. Tap Send to submit.
+
+Use the bottom tabs to check **Reports** or **Holdings** and tap **Chat**
+to return to your conversation. If you scrolled up in a long answer,
+the phone keeps your place while you check another tab. Scroll a wide
+table sideways to read its remaining columns. In Reports, tap a linked
+title to read the report, or expand its options to export it. In Holdings,
+tap an instrument to see its breakdown. The question mark in the header
+opens help where available. **More** opens the full menu, including
+Settings. The phone layout keeps up to ten unsent drafts in memory, each
+with its own conversation. Reloading the page discards them. Drafts do
+not travel to another device.
+
+Tap the model name above the input to switch models. In a conversation,
+**Chat tools** lets you attach a project, compact the context or jump
+between questions. The menu under a reply lets you copy it or start a
+branch. If the connection drops during submission, check the conversation
+and queued inputs before sending again.
+
+While the page is visible, the session and sidebar streams reconnect after
+60 seconds without data or a heartbeat. A reported connection failure uses
+backoff. Hidden pages pause failed retries and check again on return. The
+session stream resumes from the last known cursor. Reconnecting does not
+resend a submitted message.
+
+For a home-screen shortcut, open the site's HTTPS address in your phone
+browser and choose **Add to Home Screen** or **Install**. The server needs
+to stay online. This does not enable offline execution or push notifications.
+
+### Sharing sessions and memory across devices
+
+Start with **Desktop → Devices → Connect phone**. Desktop runs the server
+on your own computer. No VPS is required. Keep the computer awake and
+both devices on the same trusted private network.
+
+1. Scan the QR or enter the displayed address in your phone browser. The
+   address is temporary. If multiple networks are active, make sure the
+   displayed private IPv4 address belongs to your trusted network.
+2. The temporary HTTPS certificate is self-signed. Compare its SHA-256
+   fingerprint in the browser certificate viewer with the value on Desktop
+   before entering anything. Stop if you cannot verify it or it differs.
+   If your browser cannot inspect the certificate, use a trusted HTTPS
+   server as described below.
+3. Enter the eight-digit code within three minutes. It works once, for
+   one browser. The phone has **full operator access**, including trading
+   controls. Use only your own trusted devices. Keep the sharing window
+   open. You can minimize it.
+4. **Stop sharing**, closing that window, restarting the local service or
+   quitting Desktop disconnects the phone. Sessions last up to 12 hours.
+   Pair again for another connection. Closing a connection does not undo
+   actions already submitted. Clear site data to remove local traces.
+
+For an always-on host, open its authenticated HTTPS site on each device.
+A phone's `localhost` points to the phone. Keep one server per runtime
+directory and keep development servers off the network.
+
+Open the same session to continue its conversation. A new session has its
+own transcript. When you save a preference with `remember`, future turns
+on this host can recall it across sessions. Changes take effect when the
+next relevant turn builds its context. Answers already being generated
+keep their original context. Drafts, reading positions and browser
+preferences stay on the device.
+
+The Web client watches `GET /sessions/list/changes` while visible. The
+stream uses the same authorization as the conversation stream, including
+single-use tickets from `POST /auth/sse-ticket`. A `sessions.changed`
+event on connect, reconnect or a list change tells the client to re-read
+`GET /sessions`. The notification carries no titles or conversation data.
+
+### Connect Desktop
+
+If a server is already running, launch Desktop with `--choose-workspace`
+to select it before starting any local backend. On macOS, with the app
+closed, run `open -a Vibe-Trading --args --choose-workspace`. For an existing
+loopback-only CLI server you can use `http://127.0.0.1:8899` on the same
+computer. To share that CLI server with a phone, provide a trusted HTTPS
+address or stop the CLI server and let Desktop host the same runtime.
+
+From a local workspace choose **Devices → Open shared workspace** or
+**Application → Open shared workspace** (Ctrl/Cmd+Shift+O).
+On Windows press Alt to show the menu. Enter only the origin, such as
+`https://research.example`. HTTP is allowed on loopback for development.
+The new window has its own browser storage per origin and no desktop credential
+bridge. Enter the server key in **Settings**. The local window and its data
+stay separate. Closing a shared window keeps its browser settings. Clear the
+server key in Settings before giving someone else access to this computer.
+If the server goes offline, retry to reopen the last page. Desktop remembers
+the selected origin and skips local startup on subsequent launches.
+**Application → Use local workspace** clears that preference. Stop other
+servers writing to the same local directory before switching.
+
+For a browser-only shortcut serve the built frontend with SPA fallback and
+bookmark `/connect`. Enter a trusted server origin once. Reopening the shortcut
+returns you to that server. Use `/connect#change` to change it. This launcher
+needs no local Python API. The selected server must serve its own UI and API.
+Only the address is saved by the launcher. Authenticate on the destination.
+
+### Bring two existing histories together
+
+Stop both writers and back up both runtime roots. Run this **offline** on
+trusted copies using absolute, canonical paths. Preview first. Review the
+JSON counts, warnings, session IDs, conflicts and blockers before applying.
+
+```sh
+vibe-trading sessions merge /data/desktop /data/mobile --output /data/shared
+vibe-trading sessions merge /data/desktop /data/mobile --output /data/shared --apply
+```
+
+The first input wins conflicting memory entries. Review the other versions
+under `merge-conflicts/` and inspect `history-merge.json` in the new directory.
+Identical sessions collapse into one. Divergent sessions with one ID get
+distinct IDs. Pending turns, queued inputs and incompatible report files
+block publication. A missing note on one device may have been deleted there.
+Check imported notes and external paths before use. Treat the result as
+private. Conversations and attachments may contain sensitive information.
+Configure credentials, schedules and broker settings separately on the host.
+Point a single server at the new directory with `VIBE_TRADING_HOME=/data/shared`.
+The sources remain unchanged. This is a one-time merge.
+
+The Desktop backend stays on loopback. For a separately hosted CLI server,
+use a trusted private network with HTTPS and configure
+`API_AUTH_KEY` on the server before connecting a proxy. Verify that an
+unauthenticated request to `/sessions` returns 401. Enter the server key in
+Settings on each trusted device. The key is stored in that browser and
+grants the same operator access on every device. Keep it out of links.
+Do not expose a development server or an unauthenticated loopback proxy.
+
 ## Keep chatting during a task
 
 Web chat accepts follow-ups while a response or tool is running. In a terminal,

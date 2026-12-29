@@ -75,6 +75,8 @@
 
 ## 📰 Noticias
 
+- **2026-12-30** 📱 **Empieza en el escritorio y [continúa en el móvil](guides/cli-and-api.md#sharing-sessions-and-memory-across-devices).** Ejecuta Vibe-Trading en tu ordenador y vincula el móvil en la misma red wifi de confianza. No necesitas un VPS. Abre la misma conversación para consultar los resultados y hacer más preguntas. Vincula solo dispositivos de confianza, ya que tendrán acceso completo, incluidas las operaciones de compraventa.
+
 - **2026-12-29** 📊 **26 novedades en gestión de carteras y revisión de operaciones.** Tu estrategia propone asignar un 35% a una acción, pero el límite es del 25% y tus ETF ya aportan un 4% de exposición. Puedes mantener como máximo un 21% de forma directa. Calcula cuántas acciones puedes comprar y revisa el efecto de cada decisión tras la ejecución.
   - **Identifica tu exposición real.** Combina tus tesis de inversión con los pesos objetivo de tus estrategias cuantitativas. Detecta solapamientos a partir de las posiciones publicadas por los ETF, compara fondos que siguen el mismo índice y localiza los datos que faltan.
   - **Compara alternativas de rebalanceo.** Mantén la cartera, invierte solo el efectivo nuevo o reajusta las posiciones dentro de tus límites. Compara cantidades, comisiones, rotación y distancia al objetivo según el tamaño de los lotes, las restricciones de cada cuenta y las fechas de liquidación.

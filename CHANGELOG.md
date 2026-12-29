@@ -5,6 +5,7 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- **2026-12-30** [Continue a Desktop conversation on your phone](guides/cli-and-api.md#sharing-sessions-and-memory-across-devices) over a trusted local network, or connect both devices to an authenticated HTTPS server. Paired phones have full operator access, including trading controls. On macOS, you can type while the local service starts. Sending waits for authenticated readiness.
 - **2026-12-29** [Portfolio management and trade review](guides/portfolio-2026-12-27.md#start-with-one-decision) adds 26 updates. Combine research and strategy targets, check ETF overlap, compare constrained rebalancing plans and test cash needs under stress. Trace decisions to recorded fills or [replay one rule in a Shadow Account](guides/portfolio-2026-12-27.md#trace-shadow-decisions-and-test-competing-explanations).
 - **2026-12-28** [Quantamental research and paper trading](guides/portfolio-2026-12-27.md#quantamental-research) adds 26 ways to test dated evidence, compare rules and models, and reconcile simulated execution across strategies sharing capital.
 - **2026-12-27** [Review company evidence and valuation changes](guides/portfolio-2026-12-27.md). See the [community checks](guides/community-verification-2026-12-27.zh.md) for outstanding evidence.

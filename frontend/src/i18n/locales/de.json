@@ -1,4 +1,19 @@
 {
+  "mobile": {
+    "tools": "Chat-Werkzeuge",
+    "jump": "Zu einer Frage springen",
+    "chat": "Chat",
+    "portfolio": "Bestände",
+    "more": "Mehr",
+    "recent": "Letzte Chats",
+    "research": "Aktien",
+    "backtest": "Backtest",
+    "review": "Portfolio",
+    "examples": "Beispiele",
+    "filters": "Filter",
+    "ask": "Frage zum Markt stellen",
+    "all": "Alle ansehen"
+  },
   "portfolioReview": {
     "explanation": "Grund",
     "timestamp": "Zeit",
@@ -854,6 +869,7 @@
     }
   },
   "layout": {
+    "emptyHistory": "Noch keine Unterhaltungen",
     "home": "Startseite",
     "agent": "Rechercheassistent",
     "runtime": "Handelsstatus",
@@ -877,6 +893,10 @@
     "expand": "Ausklappen",
     "skipToMain": "Zum Hauptinhalt springen",
     "sidebar": "Vibe-Trading-Seitenleiste",
+    "devices": "Geräte",
+    "openWorkspace": "Arbeitsbereich öffnen",
+    "workspaceHint": "Vertrauenswürdigen Vibe-Trading-Server eingeben. Der Browser merkt sich die Adresse.",
+    "workspaceInvalid": "HTTPS-Adresse ohne Pfad, Anmeldedaten oder Parameter eingeben.",
     "mainNavigation": "Hauptnavigation",
     "about": "Über",
     "portfolio": "Kontopositionen",
@@ -1629,6 +1649,7 @@
     "requestTimeoutMutation": "Die Anfrage hat das Zeitlimit überschritten. Der Server verarbeitet sie möglicherweise noch; prüfe den aktuellen Status, bevor du es erneut versuchst."
   },
   "welcome": {
+    "researchQuestion": "Was möchtest du untersuchen?",
     "tasks": {
       "research": "Eine Aktie recherchieren",
       "backtest": "Eine Strategie prüfen",

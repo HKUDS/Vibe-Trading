@@ -1,0 +1,74 @@
+name: Desktop macOS and Linux
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/desktop-unix.yml'
+      - 'desktop/electron/**'
+      - 'frontend/**'
+      - 'agent/**'
+      - 'pyproject.toml'
+      - 'requirements-lock.txt'
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      NPM_CONFIG_AUDIT: "false"
+      NPM_CONFIG_FUND: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Install build tools
+        run: |
+          python -m pip install uv
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update
+            sudo apt-get install -y binutils xvfb libgtk-3-0t64 libnss3 libasound2t64 libgbm1
+          fi
+      - name: Build shared UI
+        working-directory: frontend
+        run: npm ci && npm run build
+      - name: Build local review packages
+        working-directory: desktop/electron
+        run: |
+          npm ci --ignore-scripts
+          if [ "$RUNNER_OS" = Linux ]; then npm run installer:linux; else npm run installer:mac; fi
+      - name: Test packaged UI, authentication and owned process cleanup
+        working-directory: desktop/electron
+        shell: bash
+        run: |
+          node scripts/test-desktop-protocol.mjs
+          node scripts/test-lifecycle.mjs
+          node scripts/test-backend-resolution.mjs
+          node scripts/test-locales.mjs
+          VIBE_TRADING_HOME="$(mktemp -d)" node scripts/smoke-lifecycle.mjs
+          if [ "$RUNNER_OS" = Linux ]; then
+            export VIBE_TRADING_DESKTOP_ELECTRON_EXECUTABLE="$PWD/release/linux-unpacked/vibe-trading-desktop"
+            sudo chown root:root release/linux-unpacked/chrome-sandbox
+            sudo chmod 4755 release/linux-unpacked/chrome-sandbox
+            xvfb-run -a node scripts/smoke-parent-death.mjs
+            sudo chown root:root node_modules/electron/dist/chrome-sandbox
+            sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+            VT_BENCH_BUNDLED=1 xvfb-run -a node scripts/smoke-recovery.mjs
+            VT_BENCH_BUNDLED=1 VT_BENCH_STREAM=1 xvfb-run -a node scripts/benchmark-startup.mjs
+          else
+            export VIBE_TRADING_DESKTOP_ELECTRON_EXECUTABLE="$(find release/local/mac* -path '*/Contents/MacOS/Vibe-Trading' -type f -print -quit)"
+            test -x "$VIBE_TRADING_DESKTOP_ELECTRON_EXECUTABLE"
+            node scripts/smoke-parent-death.mjs
+            node scripts/smoke-mac-keychain.mjs "${VIBE_TRADING_DESKTOP_ELECTRON_EXECUTABLE%/Contents/MacOS/*}"
+            VT_BENCH_BUNDLED=1 node scripts/smoke-recovery.mjs
+            VT_BENCH_BUNDLED=1 VT_BENCH_STREAM=1 node scripts/benchmark-startup.mjs
+          fi

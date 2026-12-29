@@ -183,6 +183,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.skills:
         return execution._coerce_exit_code(inspection.cmd_skills())
 
+    if args.command == "sessions" and args.sessions_command == "merge":
+        return sessions.cmd_merge_history(args.primary, args.incoming, args.output, args.apply)
     if args.sessions:
         return execution._coerce_exit_code(sessions.cmd_sessions())
     if args.command == "sessions" and args.sessions_command == "migrate":

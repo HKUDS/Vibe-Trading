@@ -38,12 +38,13 @@ class ScanRequest(BarsRequest):
     codes: list[str] = Field(min_length=1, max_length=10000)
 
 
-def register_gateway_routes(app: FastAPI, require_auth: Callable):
+def register_gateway_routes(app: FastAPI, require_auth: Callable, *, include_history: bool = True):
     """Mount capability and local-storage APIs using the host application's auth."""
 
-    from .history_api import register_history_routes
+    if include_history:
+        from .history_api import register_history_routes
 
-    register_history_routes(app, require_auth)
+        register_history_routes(app, require_auth)
     hub = None
 
     def get_hub():

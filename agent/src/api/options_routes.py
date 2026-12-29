@@ -41,8 +41,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-
-import numpy as np
 from typing import Annotated, Any, Awaitable, Callable, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, Query, Request
@@ -51,10 +49,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from backtest.options_payoff import OptionLeg, _leg_premiums, scenario_grid
 from src.api._compat import _api_host
-from src.quantlib.options import bs_greeks
-from src.quantlib.volatility import diagnose_iv_surface, implied_volatility_surface
 from src.tools.options_chain_tool import OptionsChainTool
 from src.tools.options_payoff_tool import OptionsPayoffTool, _coerce_legs, _shared_grid
 
@@ -215,6 +210,8 @@ def _portfolio_greeks(payload: PayoffRequest) -> dict[str, float]:
 
 def _greeks_at(payload, legs, spot, years):
     """Net portfolio sensitivities at one scenario grid point."""
+    from src.quantlib.options import bs_greeks
+
     totals = {key: 0.0 for key in _GREEK_KEYS}
     totals["delta"] = payload.underlying_qty
     for leg in legs:
@@ -233,6 +230,10 @@ def _greeks_at(payload, legs, spot, years):
 
 def _time_surface(payload: PayoffRequest):
     """Sample a bounded common price/time lattice, keeping every entry fill fixed."""
+    import numpy as np
+
+    from backtest.options_payoff import OptionLeg, _leg_premiums, scenario_grid
+
     params = _tool_params(payload)
     names = [payload.label, *(alt.label for alt in payload.alternatives)]
     labels = {name.strip().casefold() for name in names}
@@ -271,15 +272,31 @@ def _time_surface(payload: PayoffRequest):
 AuthDep = Callable[..., Awaitable[Any] | Any]
 
 
+# Load scientific dependencies inside the same worker as the computation.
+def _surface(**params):
+    from src.quantlib.volatility import implied_volatility_surface
+
+    return implied_volatility_surface(**params)
+
+
+def _diagnostics(**params):
+    from src.quantlib.volatility import diagnose_iv_surface
+
+    return diagnose_iv_surface(**params)
+
+
 def register_options_routes(
     app: FastAPI,
     require_auth: AuthDep | None = None,
+    *,
+    include_gateway: bool = True,
 ) -> None:
     """Mount the options routes onto ``app``.
 
     Args:
         app: The host FastAPI app.
         require_auth: Header-auth dependency for all options endpoints.
+        include_gateway: Also mount gateway routes when the host has not already done so.
 
     For backwards compatibility, when the dependency callable is not passed
     explicitly we resolve it from the host ``api_server`` module via
@@ -294,9 +311,10 @@ def register_options_routes(
             )
         require_auth = host.require_auth
 
-    from src.data_gateway.api import register_gateway_routes
+    if include_gateway:
+        from src.data_gateway.api import register_gateway_routes
 
-    register_gateway_routes(app, require_auth)
+        register_gateway_routes(app, require_auth)
 
     # -----------------------------------------------------------------------
     # POST /options/payoff
@@ -347,7 +365,7 @@ def register_options_routes(
         """Build an observed/interpolated IV grid without fetching market data."""
         params = payload.model_dump(exclude_none=True)
         try:
-            return await asyncio.to_thread(implied_volatility_surface, **params)
+            return await asyncio.to_thread(_surface, **params)
         except ValueError as exc:
             return JSONResponse(
                 status_code=400, content={"ok": False, "error": str(exc)}
@@ -370,7 +388,7 @@ def register_options_routes(
         """Check original observed slices without changing the interpolation grid."""
         try:
             result = await asyncio.to_thread(
-                diagnose_iv_surface, **payload.model_dump()
+                _diagnostics, **payload.model_dump()
             )
             return JSONResponse(content=result)
         except ValueError as exc:

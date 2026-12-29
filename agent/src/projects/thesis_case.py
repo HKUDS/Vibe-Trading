@@ -9,7 +9,6 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from .financial_facts import SCHEMA_VERSION as FACTS, encode_financial_facts
 from .store import canonical_json
 from .thesis_review import SCALES, align, instant
-from .valuation_bridge import calculate
 
 CASE = "thesis-case/v1"
 REVIEW = "thesis-review/v1"
@@ -311,6 +310,8 @@ def _facts(store, idea, refs):
 def _priced(case, aligned, previous=None):
     if aligned["gaps"]:
         return dict(scenarios=[], gaps=aligned["gaps"])
+    from .valuation_bridge import calculate
+
     return calculate(case, aligned["opening"], previous=previous)
 
 
