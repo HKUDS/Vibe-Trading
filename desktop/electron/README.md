@@ -78,6 +78,11 @@ Use Node 22.22 or later. On macOS or Linux, install uv and run from the
 repository root. The source launch uses the project virtual environment.
 The package scripts build a separate interpreter from managed CPython 3.12
 and install the hash-locked dependencies in `requirements-lock.txt`.
+On macOS and Linux, the build stages Python under a private temporary
+directory in `/tmp` and installs the project wheel by name. This keeps
+the checkout path out of Python launchers and package metadata.
+`scripts/check-build-paths.py` rejects the build home or checkout path
+in staged runtime files and symlink targets before packaging.
 On all three platforms, `scripts/prepare-bytecode.py` precompiles the API
 imports and existing runtime caches with checked source hashes. Installer
 timestamp changes then leave the caches usable. Python still checks the
