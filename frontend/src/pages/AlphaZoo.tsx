@@ -119,7 +119,8 @@ function BrowseView() {
   // Retain the existing US/CN preference for factors that support several markets.
   const selectedBenchUniverse = selectedAlpha?.universe.includes("equity_us") ? "sp500"
     : selectedAlpha?.universe.includes("equity_cn") ? "csi300"
-    : selectedAlpha?.universe.includes("equity_in") ? "nifty100" : "csi300";
+    : selectedAlpha?.universe.includes("equity_in") ? "nifty100"
+    : selectedAlpha?.universe.includes("equity_hk") ? "hsi" : "csi300";
 
   const compareHref =
     selected.size >= 2

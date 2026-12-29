@@ -509,6 +509,16 @@ Membership is current, not point-in-time, so historical results are
 survivorship-biased. Missing VWAP uses a labeled OHLC4 approximation. Provenance,
 missing names and data gaps are recorded in the result's `_meta`.
 
+### Hang Seng Index alpha benchmarking
+
+`hsi` uses the official Hang Seng Index constituent snapshot effective
+December 7, 2026, with daily prices in HKD:
+
+    vibe-trading alpha bench --zoo alpha101 --universe hsi --period 2026-12-07/2026-12-17
+
+Results disclose roster dates, price coverage and survivorship bias.
+See [HSI membership policy and real-data coverage](wiki/docs/hsi-benchmark.md).
+
 ## 💡 Examples
 
 - **Compare stocks.** Ask “Compare AAPL and MSFT over 2024. Which month accounts for the largest gap in returns?” Resume the conversation later with `vibe-trading resume <session_id>`.

@@ -124,7 +124,8 @@ def _load_universe_panel(
     start, end = _parse_period(period)
 
     cache_dir = get_runtime_root() / "cache"
-    cache_path = cache_dir / f"{spec.key}_{start}_{end}.pkl"
+    cache_key = f"{spec.key}_{spec.cache_version}" if spec.cache_version else spec.key
+    cache_path = cache_dir / f"{cache_key}_{start}_{end}.pkl"
     if use_cache and cache_path.is_file():
         cached = _read_pickle_cache(cache_path)
         if cached is not None:

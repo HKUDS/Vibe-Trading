@@ -75,14 +75,14 @@ def client():
 
 def test_core_api_and_cli_universe_contracts_derive_from_the_registry():
     # API accepts BTC only to return its existing explicit single-asset error.
-    assert list(BENCH_UNIVERSES) == ["csi300", "sp500", "nifty100", "btc-usdt"]
-    assert cli._UNIVERSE_CHOICES == panel_universe_keys() == ["csi300", "sp500", "nifty100"]
+    assert list(BENCH_UNIVERSES) == ["csi300", "sp500", "nifty100", "hsi", "btc-usdt"]
+    assert cli._UNIVERSE_CHOICES == panel_universe_keys() == ["csi300", "sp500", "nifty100", "hsi"]
     assert cli._LIST_UNIVERSE_ALIASES == metadata_aliases()
     assert cli._LIST_UNIVERSE_ALIASES["nifty100"] == "equity_in"
     assert "nifty100" not in api._VALID_UNIVERSES  # benchmark alias, not metadata
 
 
-@pytest.mark.parametrize("universe", ["csi300", "sp500", "nifty100", "btc-usdt"])
+@pytest.mark.parametrize("universe", ["csi300", "sp500", "nifty100", "hsi", "btc-usdt"])
 @pytest.mark.parametrize("model", [api.BenchRequest, api.CompareRequest])
 def test_request_models_accept_all_registered_benchmarks(model, universe):
     kwargs = {"zoo": "alpha101"} if model is api.BenchRequest else {"alpha_ids": IDS}
@@ -103,6 +103,7 @@ def test_request_models_reject_unsupported_benchmarks(model, universe):
     "alias,metadata",
     [
         ("nifty100", "equity_in"),
+        ("hsi", "equity_hk"),
         ("sp500", "equity_us"),
         ("csi300", "equity_cn"),
         ("btc-usdt", "crypto"),
@@ -164,7 +165,7 @@ def test_api_rejects_invalid_or_single_asset_jobs_before_worker(
 
 
 @pytest.mark.parametrize("command", ["bench", "compare"])
-@pytest.mark.parametrize("universe", ["csi300", "sp500", "nifty100"])
+@pytest.mark.parametrize("universe", ["csi300", "sp500", "nifty100", "hsi"])
 def test_cli_parser_accepts_benchmark_choices(command, universe):
     args = parser().parse_args(["alpha", command, "--universe", universe])
     assert args.universe == universe
@@ -386,7 +387,7 @@ def test_discovered_tool_schemas_advertise_nifty100_without_changing_old_descrip
     assert tool_name in discovered.tool_names
     field = definitions[tool_name]["parameters"]["properties"]["universe"]
     description = field["description"]
-    assert description.replace(" | nifty100", "") == previous_description
+    assert description.replace(" | nifty100 | hsi", "") == previous_description
     advertised = description.split(".", 1)[0].split(" | ")
     assert advertised == cli._UNIVERSE_CHOICES
     assert set(advertised) == set(BENCH_UNIVERSES) - set(single_asset_keys())
