@@ -6,7 +6,7 @@
 # ============================================================
 """Kakushadze Alpha #95.
 
-Formula (paper appendix): rank(open-ts_min(open,13)) < Ts_Rank((rank(correlation(sum((high+low)/2,19), sum(adv40,19),13))^5), 12)
+Formula (paper appendix): rank(open-ts_min(open,12)) < Ts_Rank((rank(correlation(sum((high+low)/2,19), sum(adv40,19),13))^5), 12)
 Source: Kakushadze (2015), "101 Formulaic Alphas", arXiv:1601.00991, eq. 95.
 """
 
@@ -41,7 +41,7 @@ __alpha_meta__ = {
     'id': 'alpha101_095',
     'nickname': 'Kakushadze Alpha #95',
     'theme': ['volume'],
-    'formula_latex': 'rank(open-ts_min(open,13)) < Ts_Rank((rank(correlation(sum((high+low)/2,19), sum(adv40,19),13))^5), 12)',
+    'formula_latex': 'rank(open-ts_min(open,12)) < Ts_Rank((rank(correlation(sum((high+low)/2,19), sum(adv40,19),13))^5), 12)',
     'columns_required': ['open', 'high', 'low', 'volume', 'close'],
     'extras_required': [],
     'requires_sector': False,
@@ -61,11 +61,11 @@ def compute(panel: dict) -> pd.DataFrame:
     volume = panel["volume"]
     adv40 = ts_mean(volume, 40)
 
-    lhs = rank(open_ - ts_min(open_, 13))
+    lhs = rank(open_ - ts_min(open_, 12))
     inner = rank(ts_corr(rolling_sum((high + low) / 2.0, 19), rolling_sum(adv40, 19), 13))
     inner = signed_power(inner, 5.0)
     rhs = ts_rank(inner, 12)
     out = (lhs < rhs).astype(float)
     # Reach of each input through the nested windows; a gap inside it is not a verdict (#1463).
-    # volume: adv40 + sum 19 + corr 13 + ts_rank 12; high/low: sum 19 + corr 13 + ts_rank 12; open: ts_min 13.
-    return out.where(observed_over((volume, 81), (high, 42), (low, 42), (open_, 13)))
+    # volume: adv40 + sum 19 + corr 13 + ts_rank 12; high/low: sum 19 + corr 13 + ts_rank 12; open: ts_min 12.
+    return out.where(observed_over((volume, 81), (high, 42), (low, 42), (open_, 12)))
