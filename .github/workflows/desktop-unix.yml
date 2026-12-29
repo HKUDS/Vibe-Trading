@@ -44,6 +44,10 @@ jobs:
       - name: Build local review packages
         working-directory: desktop/electron
         run: |
+          # Upstream wheels can contain their own hosted runner's home path.
+          # Use a unique build home so the privacy check identifies our files.
+          HOME=$(mktemp -d "$RUNNER_TEMP/desktop-home.XXXXXXXX")
+          export HOME
           npm ci --ignore-scripts
           if [ "$RUNNER_OS" = Linux ]; then npm run installer:linux; else npm run installer:mac; fi
       - name: Test packaged UI, authentication and owned process cleanup
