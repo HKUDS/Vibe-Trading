@@ -11,6 +11,7 @@ from threading import RLock
 from typing import Any
 
 from src.agent.tools import BaseTool, ToolRegistry
+from src.config.limits import TOOL_RESULT_LIMIT
 
 
 @lru_cache(maxsize=1)
@@ -21,6 +22,52 @@ def loading_policy() -> dict[str, Any]:
         The decoded settings from the JSON file beside this module.
     """
     return json.loads(Path(__file__).with_suffix(".json").read_text(encoding="utf-8"))
+
+
+def _fit_skill_page(payload: dict[str, Any], params: dict[str, Any]) -> str:
+    """Fit the final skill envelope, including the registry's tool metadata.
+
+    Skill offsets refer to the original skill (or named section), not a saved
+    read_file response. Preserve exact page boundaries when metadata pushes an
+    otherwise bounded result over the delivery cap.
+    """
+    content = payload.get("content")
+    offset = payload.get("offset")
+    total = payload.get("total_chars")
+    if not (isinstance(content, str) and type(offset) is int and type(total) is int
+            and type(payload.get("complete")) is bool):
+        return json.dumps(payload, ensure_ascii=False)
+
+    def encode(size: int) -> str:
+        following = offset + size
+        complete = following >= total
+        candidate = {
+            **payload, "content": content[:size],
+            "next_offset": None if complete else following, "complete": complete,
+        }
+        if not complete:
+            args = {"name": params["name"], "offset": following}
+            if params.get("section"):
+                args["section"] = params["section"]
+            candidate["next_call"] = {"name": "load_skill", "arguments": args}
+        return json.dumps(candidate, ensure_ascii=False)
+
+    full = encode(len(content))
+    if len(full) <= TOOL_RESULT_LIMIT:
+        return full
+    # JSON escaping makes the encoded size content-dependent; find the largest
+    # fitting prefix. If even metadata alone cannot fit, retain the original
+    # response for the normal artifact-preserving delivery fallback.
+    low, high = 0, len(content)
+    while low < high:
+        size = (low + high + 1) // 2
+        if len(encode(size)) <= TOOL_RESULT_LIMIT:
+            low = size
+        else:
+            high = size - 1
+    if low:
+        return encode(low)
+    return full
 
 
 class DeferredToolRegistry(ToolRegistry):
@@ -155,7 +202,7 @@ class DeferredToolRegistry(ToolRegistry):
             ``loaded_tools`` and ``unavailable_tools``.
         """
         result = super().execute(name, params)
-        if name != "load_skill" or (params or {}).get("offset"):
+        if name != "load_skill":
             return result
         try:
             payload = json.loads(result)
@@ -163,17 +210,16 @@ class DeferredToolRegistry(ToolRegistry):
             return result
         if not isinstance(payload, dict) or payload.get("status") != "ok":
             return result
-        declared = self._skill_tools(str((params or {}).get("name", "")))
-        if not declared:
-            return result
-        available = [tool for tool in declared if tool in self._tools]
-        unavailable = [tool for tool in declared if tool not in self._tools]
-        if available:
-            self.expose(available)
-            payload["loaded_tools"] = available
-        if unavailable:
-            payload["unavailable_tools"] = unavailable
-        return json.dumps(payload, ensure_ascii=False)
+        if not (params or {}).get("offset"):
+            declared = self._skill_tools(str((params or {}).get("name", "")))
+            available = [tool for tool in declared if tool in self._tools]
+            unavailable = [tool for tool in declared if tool not in self._tools]
+            if available:
+                self.expose(available)
+                payload["loaded_tools"] = available
+            if unavailable:
+                payload["unavailable_tools"] = unavailable
+        return _fit_skill_page(payload, params or {})
 
     def _skill_tools(self, skill_name: str) -> list[str]:
         """Read the ``tools`` a skill declares in its frontmatter."""

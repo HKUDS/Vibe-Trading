@@ -58,7 +58,15 @@ def _line_window(original: str, offset: int, limit: int | None, char_offset: int
         return {
             "status": "error",
             "error_code": "invalid_offset",
-            "error": "offset and char_offset must identify a character inside the selected text.",
+            "error": (
+                "offset and char_offset must identify a character inside the selected text. "
+                "Do not guess other offsets: use next_offset and next_char_offset only "
+                "when returned by read_file for this exact path. If there is no next_offset, "
+                "the file read is complete. A load_skill next_offset belongs to load_skill."
+            ),
+            "total_lines": total_lines,
+            "total_chars": len(original),
+            **({"line_chars": len(lines[offset])} if offset < total_lines else {}),
         }
     end = min(total_lines, offset + limit) if limit and limit > 0 else total_lines
     remaining = page_size

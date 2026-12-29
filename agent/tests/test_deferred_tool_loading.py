@@ -6,6 +6,7 @@ from src.config.accessor import get_env_config
 
 
 import json
+import pytest
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -155,3 +156,61 @@ def test_loops_do_not_share_schema_state_when_given_the_same_wrapper():
     assert len(request_definitions(first.registry)) == 2
     assert len(request_definitions(second.registry)) == 1
     assert len(request_definitions(shared)) == 1
+
+
+@pytest.mark.parametrize("first_offset", [None, 0])
+def test_skill_section_fits_after_tool_metadata_and_pages_exactly(first_offset):
+    """The real strategy skill formerly grew from 9889 to 10005 characters."""
+    from src.config.limits import TOOL_RESULT_LIMIT
+    from src.product.resources.skills import SkillsLoader, split_sections
+    from src.tools.load_skill_tool import LoadSkillTool
+    from src.product.result_artifacts import deliver_tool_result
+
+    source = ToolRegistry(policy=ToolPolicy.from_config(get_env_config()))
+    source.register(LoadSkillTool())
+    declared = ["backtest", "read_run_artifact", "project", "project_write",
+                "research_lab", "portfolio_summary"]
+    for name in declared:
+        source.register(ExampleTool(name))
+    deferred = DeferredToolRegistry(source)
+    name, section = "strategy-generate", "`config.json` Format"
+    args = {"name": name, "section": section}
+    if first_offset is not None:
+        args["offset"] = first_offset
+    original = SkillsLoader().get_content(name)
+    selected = next(item for item in split_sections(original) if item.title == section)
+    expected = original[selected.start:selected.end]
+    pieces = []
+    for page_index in range(10):
+        raw = deferred.execute("load_skill", args)
+        assert len(raw) <= TOOL_RESULT_LIMIT
+        result = json.loads(deliver_tool_result(raw, None, deferred, tool_name="load_skill"))
+        assert "_result_file" not in result
+        assert result["status"] == "ok"
+        if page_index == 0:
+            assert result["loaded_tools"] == declared
+            assert not result["complete"]
+        else:
+            assert "loaded_tools" not in result
+        pieces.append(result["content"])
+        if result["complete"]:
+            assert result["next_offset"] is None
+            break
+        continuation = result["next_call"]
+        assert continuation["name"] == "load_skill"
+        args = continuation["arguments"]
+        assert args == {"name": name, "section": section,
+                        "offset": sum(map(len, pieces))}
+    else:
+        raise AssertionError("Skill pagination did not terminate")
+    assert "".join(pieces) == expected
+
+
+def test_invalid_read_file_offset_has_bounds_and_recovery():
+    from src.tools.read_file_tool import _line_window
+
+    result = _line_window("short line", 0, None, 1000)
+    assert result["error_code"] == "invalid_offset"
+    assert result["total_lines"] == 1
+    assert result["line_chars"] == 10
+    assert "Do not guess other offsets" in result["error"]

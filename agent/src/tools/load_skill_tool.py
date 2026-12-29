@@ -152,13 +152,11 @@ class LoadSkillTool(BaseTool):
 
     name = "load_skill"
     description = (
-        "Load the documentation of a named skill, to learn unfamiliar strategy "
-        "patterns or workflows before starting. A skill that "
-        "fits comes back complete. A long one comes back as an outline of its "
-        "sections plus its opening text: call again with section=\"<title from "
-        "the outline>\" for that section in full, or with offset=next_offset to "
-        "read straight through. The first read also lists the skill's reference "
-        "files under resources; read them with read_file when a step needs them."
+        "Load a named skill's workflow. Short skills return full text; long skills "
+        "return an outline. Select a section by its exact heading. For partial "
+        "text, follow next_call or pass next_offset to load_skill with the same "
+        "name/section, never to read_file. Read listed reference files with "
+        "read_file only when needed."
     )
     catalog_summary = "Read a workflow or a specific section."
     parameters = {
