@@ -570,9 +570,10 @@ class RunDeskTool(DeskTool):
     description = (
         "Use roles to list personas, modes, lenses and the configured public model ID. "
         "Use that exact ID for execution.model_name or omit it to inherit configuration. "
-        "Compose saves a new editable workflow without running it. "
+        "For a custom team, use roles then compose with the original request. "
+        "Compose saves an editable workflow without running it. Share the editor_url and stop for design-only requests. "
         "Provide a proposal to choose the team yourself or omit it for automatic planning. "
-        "Run its preset_name to start research. Return the editor_url and use desk_runs for results. "
+        "Run the saved preset_name for research. Return the run ID and panel link. Use desk_runs for results. "
         "Execution is asynchronous: a running status is a snapshot, not a wait operation. "
         "Do not spend repeated turns polling an unchanged run; report pending work and use its "
         "completion notification or the user's later continuation before reading the final result."

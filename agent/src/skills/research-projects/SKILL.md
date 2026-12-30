@@ -9,6 +9,8 @@ If a tool fails, use the returned recovery instructions, its schema or this skil
 
 # Research Projects
 
+Search with `project(action="search")` before creating a project. For filing workflows, event sequences, chart annotations and trial recovery, use `project_write(action="research")` with the existing idea and revision. Keep previews read-only.
+
 For a saved reverse valuation use the original revision as inverse_of. The Projects three-statement/DCF adapter fixes capital_structure_basis=target, discounting_convention=mid_year and terminal_value_method=perpetuity_growth. Each valuation.inverse.rows price and error already comes from repricing that solution through this same original adapter. Use the persisted result for the root check. Keep every other saved input, currency, scale and diluted-share basis fixed. Choosing another discounting convention to match a price changes the model. An additional quantlib reconstruction is unnecessary; if independently requested, use these exact conventions and the tool's __assumption__ envelopes. Label a model baseline price used for self-checking as a model value. Missing historical comparisons do not block an independent range check. Mark them as missing and finish the available calculation before searching again.
 
 If search misses a known idea, list saved projects before guessing attachment paths. Read foreign evidence in its owning project. Never bypass revision ownership.

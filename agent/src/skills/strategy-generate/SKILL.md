@@ -5,6 +5,8 @@ category: strategy
 tools: [backtest, read_run_artifact, project, project_write, research_lab, portfolio_summary]
 ---
 
+For a completed run, answer follow-ups from its artifacts unless the user changes parameters. Report total_return, sharpe, max_drawdown, trade_count, validation warnings and limitations when available. Only run attribution on request.
+
 If a tool fails, use the returned recovery instructions, its schema or this skill. Use project and report references for prior results. Keep shell calculations in this run. Never search the host or other sessions to debug a tool.
 
 For an editable rule on an existing historical research panel (including 月末、超预期、事件有效期), use project(action=research,id=idea_id,query=index). Follow editable_rule on that strategy. Keep all numeric conditions in tests, use the exact extra keys in fields.metrics, and keep the user's text. The event field already uses the frozen event window. Set previous for a rule comparison. Run panel-trial/v1 on the chosen revision. Missing prior consensus cannot be filled with a newer estimate. No custom Python or price lookup is necessary.

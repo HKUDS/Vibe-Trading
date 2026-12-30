@@ -11,6 +11,7 @@ If a tool fails, use the returned recovery instructions, its schema or this skil
 
 # Risk Measurement and Stress Testing
 
+Use the relevant portfolio_summary review section: transfers for receipts, income for cash calendars, options for assignment, journal for FIFO and funds for ETF comparisons.
 
 For an uploaded Portfolio review JSON containing simulation or saved basket relative, use portfolio_summary(review={input_file:"uploads/name.json"}) directly, without copying arrays, fetching new prices or creating accounts. For a protection replay first use the reported bar. Only when requested, pass aggregate_detail:true alongside input_file in review. Compare reported_bar and derived_bar, keep the volume gap, and report the trigger bar end separately from the simulated close fill. Mainland regular 5m bars end at 09:35–11:30 and 13:05–15:00. Preserve missing intervals as unknown.
 

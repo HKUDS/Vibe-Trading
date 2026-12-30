@@ -208,7 +208,7 @@ class PortfolioSummaryTool(FileBoundTool, BaseTool):
         "properties": {
             "review": {
                 "type": "object",
-                "description": "Review alone. Discover {fields:list}. Uploaded TWAP or basket attribution: review={input_file:uploads/name.json}. Execution, journal, options, income, transfers need no account. Targets: budget+plan,tree,flows. Paper: paper_account; keep paper-* inside review.",
+                "description": "Review alone. Discover {fields:list}. For requested TWAP re-aggregation set aggregate_detail:true alongside input_file. Execution, journal, options, income, transfers need no account. Targets: budget+plan,tree,flows. Paper: paper_account; keep paper-* inside review.",
             },
             "history_limit": {
                 "type": "integer",

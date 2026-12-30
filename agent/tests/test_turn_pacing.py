@@ -30,7 +30,9 @@ def test_request_triage_and_routing_are_short_and_explicit() -> None:
     assert "one parallel batch of financial_rigor" not in prompt
     assert 'load_skill("financial-facts")' in prompt
     assert 'load_skill("trading-plan")' in prompt
-    assert 'load_skill("shadow-account") as the FIRST tool call' in prompt
+    assert 'load_skill("shadow-account") before account actions' in prompt
+    assert "Never use shell or inspect files or databases" in prompt
+    assert "Never trade, create accounts or launch a Desk for a preview" in prompt
     assert "Post-backtest attribution" not in prompt
 
 
@@ -58,7 +60,15 @@ def test_moved_workflow_rules_live_in_their_skills() -> None:
     strategy = loader.get_content("strategy-generate")
     assert "Layer 1 — Trade Attribution" in strategy
     assert "BTC-USDT-PERP" in strategy and "CCXT_EXCHANGE=binance" in strategy
-    assert "For intraday bars" in strategy and "disclose any default" in prompt
+    assert "For intraday bars" in strategy and "tell the user the default start and end dates" in strategy
+    assert "Disclose defaults" in prompt
+    routing = prompt.split("## Task Routing", 1)[1].split("## Current Date", 1)[0]
+    for detail, skill in (
+        ("total_return, sharpe, max_drawdown, trade_count", strategy),
+        ("paper_marks", loader.get_content("risk-analysis")),
+        ('project_write(action="research")', loader.get_content("research-projects")),
+    ):
+        assert detail in skill and detail not in routing
     assert "habits or biases" in prompt.split('load_skill("trade-journal")')[0]
     journal = loader.get_content("trade-journal")
     assert "shadow-account" in journal and "Phase 4c" not in journal
