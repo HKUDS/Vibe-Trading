@@ -75,10 +75,12 @@
 
 ## 📰 Berita
 
-- **2026-12-31** ⚡ **Lanjutkan pertanyaan dengan laporan keuangan yang sama.** Bandingkan pendapatan dan arus kas operasi tiga perusahaan, lalu tanyakan berapa biaya riset dan pengembangan masing-masing. Agen dapat mengambil angkanya dari laporan yang sudah disimpan.
-  - **Tampilkan kolom yang diperlukan.** Agen menyimpan seluruh halaman untuk pertanyaan berikutnya, termasuk data mulai kolom ke-201.
-  - **Periksa transaksi yang terlaksana dalam simulasi TWAP.** Jika Anda berencana membeli 400 saham, membeli 200, lalu menjual seluruhnya, posisi Anda nol dan 200 saham belum terbeli. Anda juga bisa membandingkan harga pemicu dengan harga eksekusi simulasi.
-  - **Kurangi pencarian berulang.** Kami meringkas daftar alat dan keterampilan serta memperbaiki deteksi hasil yang sama. Dalam 21 pasang pengujian dengan Doubao Seed 2.1 Pro, jumlah panggilan model turun dari 140 menjadi 86 dan estimasi biaya total turun 32%. Biaya percakapan lima putaran meningkat.
+- **2026-12-31** ⚡ **Alur kerja agen lebih ringkas dengan lebih sedikit pencarian dan pemanggilan alat berulang.** Kami mempersingkat instruksi sistem serta daftar alat dan keterampilan. Agen memuat petunjuk khusus setiap tugas bersama keterampilan yang sesuai.
+  - **Mengurangi pemeriksaan berulang.** Agen mengenali hasil pencarian yang sama dan dapat menyelesaikan perbandingan setelah memperoleh angka yang diminta. Agen memeriksa sumber lain jika Anda memintanya atau jika nilai indikator yang sama berbeda antarsumber.
+  - **Menyimpan seluruh kolom laporan keuangan.** Batas 200 kolom telah dihapus. Agen dan MCP dapat menampilkan indikator pilihan dan menyimpan halaman lengkap secara lokal untuk pertanyaan lanjutan.
+  - **Perbaikan percakapan panjang dan analisis berkas.** Saat meringkas konteks, agen mempertahankan pertanyaan saat ini dan hasil alat yang belum dibaca. Agen memprioritaskan alat peninjauan yang sesuai untuk riwayat transaksi dan berkas TWAP yang Anda unggah.
+  - **Perbaikan penghitungan token.** Total penggunaan yang dikirim ulang di akhir respons streaming hanya dihitung sekali.
+  - Dalam [21 pasang pengujian](https://github.com/HKUDS/Vibe-Trading/pull/2744), jumlah panggilan model turun dari 140 menjadi 86.
 
 - **2026-12-30** 📱 **Mulai riset di desktop dan [lanjutkan di ponsel](guides/cli-and-api.md#continue-on-your-phone).** Di komputer, tanyakan posisi mana yang paling berkontribusi terhadap penurunan portofolio bulan lalu. Buka percakapan yang sama di ponsel dan tanyakan seberapa besar penurunan itu jika posisi dengan bobot terbesar dikeluarkan.
   - **Gunakan komputer sendiri.** Anda tidak perlu menyewa VPS. Pastikan komputer tetap aktif dan kedua perangkat terhubung ke jaringan Wi-Fi tepercaya yang sama. Di desktop, pilih **Devices → Connect phone**, pindai kode QR, [cocokkan sidik jari sertifikat](guides/cli-and-api.md#sharing-sessions-and-memory-across-devices), lalu masukkan kode delapan digit dalam tiga menit. Ponsel mendapat akses penuh, termasuk kendali transaksi. Pasangkan hanya perangkat yang Anda percaya.

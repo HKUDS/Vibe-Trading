@@ -75,10 +75,12 @@
 
 ## 📰 Noticias
 
-- **2026-12-31** ⚡ **Haz otra pregunta sobre los mismos estados financieros.** Compara los ingresos y el flujo de caja operativo de tres empresas y luego pregunta cuánto gastó cada una en I+D. El agente puede consultar los informes que ya guardó.
-  - **Elige qué columnas ver.** El agente conserva la página completa para consultas posteriores, incluso los datos a partir de la columna 201.
-  - **Revisa las ejecuciones de una simulación TWAP.** Si planeabas comprar 400 acciones, compraste 200 y luego vendiste esas 200, tu posición queda en cero y faltan 200 por comprar. También puedes comparar el precio de activación con el de ejecución simulada.
-  - **Menos búsquedas repetidas.** Acortamos las listas de herramientas y habilidades y mejoramos la detección de resultados repetidos. En 21 pruebas comparativas con Doubao Seed 2.1 Pro, las llamadas al modelo bajaron de 140 a 86 y el coste total estimado cayó un 32 %. Las conversaciones de cinco turnos costaron más.
+- **2026-12-31** ⚡ **Simplificamos el ciclo del agente para reducir las búsquedas y llamadas a herramientas repetidas.** Acortamos las instrucciones generales y los listados de herramientas y habilidades. Las instrucciones de cada tarea se cargan con la habilidad correspondiente.
+  - **Menos comprobaciones redundantes.** El agente reconoce resultados repetidos y puede terminar una comparación al reunir las cifras solicitadas. Consulta otras fuentes si se lo pides o si difieren los valores del mismo indicador.
+  - **Estados financieros completos.** Eliminamos el límite de 200 columnas. El agente y MCP pueden mostrar solo los indicadores elegidos y guardar la página completa en tu equipo para consultas posteriores.
+  - **Mejor gestión de conversaciones largas y archivos.** Al comprimir el historial se conservan la pregunta actual y los resultados pendientes de lectura. El agente prioriza las herramientas de revisión correspondientes para los historiales de operaciones y los archivos TWAP que subas.
+  - **Corrección del recuento de tokens.** Si la respuesta en streaming repite el total al final, se contabiliza una sola vez.
+  - En [21 pruebas comparativas](https://github.com/HKUDS/Vibe-Trading/pull/2744), las llamadas al modelo bajaron de 140 a 86.
 
 - **2026-12-30** 📱 **Empieza a investigar en el escritorio y [continúa en el móvil](guides/cli-and-api.md#continue-on-your-phone).** Pregunta en el ordenador qué posiciones contribuyeron más a la caída de la cartera el mes pasado. Abre la misma conversación en el móvil y pregunta cuánto cambiaría la caída al excluir la posición de mayor peso.
   - **Usa tu propio ordenador.** No necesitas un VPS. Mantén el ordenador activo y conecta ambos dispositivos a la misma red wifi de confianza. En el escritorio, elige **Devices → Connect phone**, escanea el código QR, [comprueba la huella del certificado](guides/cli-and-api.md#sharing-sessions-and-memory-across-devices) e introduce el código de ocho dígitos en tres minutos. El móvil tendrá acceso completo, incluidas las operaciones de compraventa. Vincula solo dispositivos de confianza.

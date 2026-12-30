@@ -82,10 +82,12 @@
 
 ## 📰 News
 
-- **2026-12-31** ⚡ **Ask follow-up questions without starting your research over.** Compare revenue and operating cash flow across three companies, then ask how much each spent on R&D. The Agent can read the figures from the same saved statements.
-  - **Keep the full data behind the table.** The Agent can show just the requested columns while keeping the complete page for follow-ups, including fields beyond column 200.
-  - **See what actually traded.** In a TWAP simulation, buying 200 of 400 planned shares and then selling all 200 leaves you flat with half the buy plan unfilled. You can also check the trigger threshold against the simulated fill price.
-  - **Fewer repeat searches.** We shortened the tool and skill lists and improved detection of repeated search results. In 21 paired tests with Doubao Seed 2.1 Pro, model calls fell from 140 to 86. Estimated cost fell 32% overall, though the five-turn conversations cost more.
+- **2026-12-31** ⚡ **A simpler Agent loop with fewer repeated searches and tool calls.** We shortened the system prompt and the tool and skill lists. The Agent now loads task-specific instructions with the relevant skill.
+  - **Fewer redundant checks.** The Agent recognizes repeated search results and can finish a comparison once it has the requested figures. It checks other sources when you ask or when sources disagree on the same metric.
+  - **Complete financial statement pages.** We removed the 200-column cutoff. The Agent and MCP can show selected metrics while keeping the full page locally for follow-up questions.
+  - **Better handling of long conversations and uploads.** Context compression preserves the current question and unread tool results. The Agent now routes uploaded trade histories and TWAP files to the relevant review tools first.
+  - **Corrected token accounting.** Duplicate usage totals at the end of a stream count once.
+  - In [21 paired tests](https://github.com/HKUDS/Vibe-Trading/pull/2744) with Doubao Seed 2.1 Pro, model calls fell from 140 to 86.
 
 - **2026-12-30** 📱 **Start a research task on Desktop and [pick it up on your phone](guides/cli-and-api.md#continue-on-your-phone).** Ask which holdings contributed most to last month’s drawdown. Later, open the same conversation on your phone and ask how the result changes if you exclude the largest position.
   - **Use your own computer.** No VPS is required. Keep the computer awake and both devices on the same trusted Wi-Fi. Choose **Devices → Connect phone** on Desktop, scan the QR code, [verify the certificate fingerprint](guides/cli-and-api.md#sharing-sessions-and-memory-across-devices) and enter the eight-digit code within three minutes. The phone gets full access, including trading controls. Only pair a device you trust.
