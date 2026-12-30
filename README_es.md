@@ -75,7 +75,10 @@
 
 ## 📰 Noticias
 
-- **2026-12-30** 📱 **Empieza en el escritorio y [continúa en el móvil](guides/cli-and-api.md#sharing-sessions-and-memory-across-devices).** Ejecuta Vibe-Trading en tu ordenador y vincula el móvil en la misma red wifi de confianza. No necesitas un VPS. Abre la misma conversación para consultar los resultados y hacer más preguntas. Vincula solo dispositivos de confianza, ya que tendrán acceso completo, incluidas las operaciones de compraventa.
+- **2026-12-30** 📱 **Empieza a investigar en el escritorio y [continúa en el móvil](guides/cli-and-api.md#continue-on-your-phone).** Pregunta en el ordenador qué posiciones contribuyeron más a la caída de la cartera el mes pasado. Abre la misma conversación en el móvil y pregunta cuánto cambiaría la caída al excluir la posición de mayor peso.
+  - **Usa tu propio ordenador.** No necesitas un VPS. Mantén el ordenador activo y conecta ambos dispositivos a la misma red wifi de confianza. En el escritorio, elige **Devices → Connect phone**, escanea el código QR, [comprueba la huella del certificado](guides/cli-and-api.md#sharing-sessions-and-memory-across-devices) e introduce el código de ocho dígitos en tres minutos. El móvil tendrá acceso completo, incluidas las operaciones de compraventa. Vincula solo dispositivos de confianza.
+  - **Comprueba las cifras mientras lees.** Desde las pestañas inferiores, abre un informe o toca una posición para ver el desglose. Al volver al chat, podrás seguir leyendo donde lo dejaste. Los borradores sin enviar se quedan en ese dispositivo.
+  - **Conéctate a un servidor existente.** Usa el mismo servidor HTTPS con autenticación en [la aplicación de escritorio](guides/cli-and-api.md#connect-desktop) y en el navegador del móvil. Puedes abrir directamente el espacio de trabajo remoto sin iniciar otro servicio local.
 
 - **2026-12-29** 📊 **26 novedades en gestión de carteras y revisión de operaciones.** Tu estrategia propone asignar un 35% a una acción, pero el límite es del 25% y tus ETF ya aportan un 4% de exposición. Puedes mantener como máximo un 21% de forma directa. Calcula cuántas acciones puedes comprar y revisa el efecto de cada decisión tras la ejecución.
   - **Identifica tu exposición real.** Combina tus tesis de inversión con los pesos objetivo de tus estrategias cuantitativas. Detecta solapamientos a partir de las posiciones publicadas por los ETF, compara fondos que siguen el mismo índice y localiza los datos que faltan.
@@ -91,14 +94,14 @@
   - **Pasa de las pruebas históricas al trading simulado.** Conserva la misma versión de la estrategia en las modalidades compatibles. Comparte capital entre estrategias, compensa órdenes opuestas, simula restricciones de ejecución y concilia posiciones, efectivo, comisiones y resultados.
   - **Investiga las discrepancias.** Localiza el primer momento y la etapa en que la simulación se apartó de la prueba histórica. Reproduce las órdenes y las ejecuciones parciales y vuelve a las fuentes que sustentaron tu decisión. [Ver las 26 novedades](guides/portfolio-2026-12-27.md#quantamental-research).
 
+<details>
+<summary>Noticias anteriores</summary>
+
 - **2026-12-27** 🔍 **23 novedades en análisis fundamental.** Tu agente puede seguir a una empresa trimestre a trimestre, poner a prueba tu tesis de inversión y mostrarte qué cambios afectarían a tu valoración.
   - **Compara documentos.** Haz las mismas preguntas sobre informes trimestrales y transcripciones de presentaciones de resultados de distintos periodos. Contrasta las previsiones de la dirección y de los analistas con los resultados reales y consulta el pasaje original de cada respuesta.
   - **Pon a prueba tu tesis.** Parte de una idea de inversión o de una anomalía financiera. Compara posibles explicaciones y elige la siguiente prueba que permita distinguirlas. Cuando surjan nuevos datos, revisa solo las conclusiones afectadas.
   - **Descubre qué espera el mercado.** Calcula qué supuestos de crecimiento de ingresos, margen bruto o inversión en activos fijos refleja la cotización actual. Incorpora los últimos resultados a tu modelo financiero de Excel y actualiza las previsiones para los próximos cuatro trimestres.
   - **Mantén tu análisis al día.** Sigue las correcciones de comunicados, las operaciones de directivos y los vínculos con clientes y proveedores. Selecciona un intervalo del gráfico o una celda para preguntar al agente y combina condiciones para recibir alertas cuando convenga revisar tu tesis. [Ver las 23 novedades](guides/portfolio-2026-12-27.md).
-
-<details>
-<summary>Noticias anteriores</summary>
 
 - **2026-12-26** 📊 **24 novedades en análisis de empresas y pruebas de estrategias.** Compara empresas del mismo sector, sigue los cambios en previsiones e informes anuales, verifica citas y revisa tu tesis al ver cómo afectan los resultados y los supuestos a la valoración. Las pruebas históricas permiten ajustar el peso de cada posición según el descuento sobre el valor estimado. Reproduce estrategias publicadas y evalúa nuevos factores con los componentes de los índices y los datos macroeconómicos disponibles en cada fecha. Compara versiones en pruebas históricas, fuera de muestra y en operaciones simuladas. Revisa lagunas de precios, uso de datos futuros, efectos de la fecha inicial y del capital, decisiones y ejecuciones, e informes exportados. También puedes comparar un analista de IA con un equipo, evaluar pronósticos, configurar alertas, programar análisis y seguir posiciones. [Ver 10 novedades de análisis empresarial y 14 de investigación cuantitativa](guides/research-2026-12-26.md).
 
