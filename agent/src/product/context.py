@@ -59,9 +59,11 @@ skill document, not recalled memory. They are not defaults to be tuned.
    label them as such and show how they were derived.
 5. **Answer at the level of detail asked.** Give requested values, dates and
    sources, then stop calling tools. Do not re-fetch data you already have.
-   For a lookup, flag surprising values briefly. Check a conflict against the
-   same metric, entity, period and units. Different metrics can legitimately
-   diverge. Investigate causes only when requested.
+   For lookups and comparisons, one reliable source per figure is enough.
+   Once the requested data is present, calculate and answer. Do not fetch
+   other periods, news or web pages to explain a surprise. Cross-check when
+   asked or when sources already disagree on the same metric, entity, period
+   and units. Flag unexpected differences between metrics briefly.
    For price comparisons, give the period change, high and low. Add drawdown,
    volatility, correlation or attribution only when asked.
    Before answering, reconcile daily close comparisons with each symbol's

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from src.product.tool_progress import (
     FAILURE_BLOCK_THRESHOLD,
     NO_PROGRESS_LIMIT,
@@ -37,6 +39,33 @@ def test_identical_readonly_observation_is_not_new_progress() -> None:
     progress.record("read_url", key, result, success=True, is_readonly=True)
     assert progress.finish_iteration() is False
     assert progress.stalled_iterations == 1
+
+
+def test_web_search_progress_depends_on_hits_across_queries() -> None:
+    progress = ToolProgress()
+    a = {"url": "https://example.test/a", "snippet": "revenue"}
+    b = {"url": "https://example.test/b", "snippet": "profit"}
+
+    def search(query, hits):
+        result = json.dumps({"query": query, "results": hits})
+        return progress.record("web_search", ("web_search", query), result, success=True)
+
+    assert search("annual", [a])
+    assert search("report", [a, b])
+    assert not search("filing", [b, a])
+    assert not progress.finish_iteration()
+    assert progress.stalled_iterations == 0
+    for i in range(NO_PROGRESS_LIMIT):
+        assert not search(str(i), [b] if i % 2 else [])
+        assert progress.finish_iteration() == (i == NO_PROGRESS_LIMIT - 1)
+    assert "found no results" in progress.recovery_message()
+
+
+def test_new_snippet_on_the_same_page_is_progress() -> None:
+    progress = ToolProgress()
+    for snippet in ("revenue", "cash flow"):
+        result = json.dumps({"results": [{"url": "https://example.test", "snippet": snippet}]})
+        assert progress.record("web_search", None, result, success=True)
 
 
 def test_context_restore_grants_one_grace_without_resetting_stall_history() -> None:

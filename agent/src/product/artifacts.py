@@ -243,7 +243,7 @@ class ToolDelivery:
         if update_memory:
             get_tool = getattr(self.env.registry, "get", None)
             tool_def = get_tool(tc.name) if callable(get_tool) else None
-            self.progress.record(
+            advanced = self.progress.record(
                 tc.name,
                 key,
                 result,
@@ -253,6 +253,12 @@ class ToolDelivery:
                 # cannot have fixed another tool's failing call either.
                 affects_other_tools=getattr(tool_def, "invalidates_readonly_cache", True),
             )
+            if tc.name == "web_search" and success and not advanced and payload and payload.get("results"):
+                payload["note"] = (
+                    "These hits already appeared in this turn. Stop rephrasing this search. "
+                    "Use the evidence available and state any remaining gap."
+                )
+                result = json.dumps(payload, ensure_ascii=False)
         if success and not pending:
             self.replay.record_success(tc.id, key)
             if tc.name == "backtest":

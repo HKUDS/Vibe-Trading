@@ -22,6 +22,7 @@ RECOVERY_MESSAGE = (
 _NOTE_TEXT = {
     "error": "failed",
     "repeat": "returned results it had already returned",
+    "empty": "found no results",
     "blocked": "was refused before running",
     "skipped": "was skipped as a repeat of a call that already succeeded",
     "cached": "was served from cache",
@@ -75,7 +76,7 @@ class ToolProgress:
         success: bool,
         is_readonly: bool = True,
         affects_other_tools: bool = True,
-    ) -> None:
+    ) -> bool:
         """Record the result of an executed call in the progress ledger.
 
         Args:
@@ -86,12 +87,15 @@ class ToolProgress:
             is_readonly: Whether the call was read-only. Successful mutations clear failed-call counts.
             affects_other_tools: Whether the mutation can change what another tool's call would
                 return. When it cannot, only this tool's failed-call counts are cleared.
+
+        Returns:
+            Whether this call added a new observation to the turn.
         """
         if not success:
             if key is not None:
                 self.failed[key] = self.failed.get(key, 0) + 1
             self.note("error", name, _failure_detail(result))
-            return
+            return False
         if not is_readonly:
             if affects_other_tools:
                 self.failed.clear()
@@ -99,21 +103,27 @@ class ToolProgress:
                 self.failed = {failed: count for failed, count in self.failed.items() if failed[0] != name}
         if not is_readonly and key is None:
             self._new_observation = True
-            return
+            return True
+
         try:
-            result = json.dumps(json.loads(result), sort_keys=True, ensure_ascii=False)
+            payload = json.loads(result)
         except (ValueError, TypeError):
-            pass
-        observation = (
-            name,
-            None if is_readonly else key[1],
-            hashlib.sha256(result.encode("utf-8")).hexdigest(),
-        )
-        if observation not in self._observations:
-            self._observations.add(observation)
-            self._new_observation = True
+            observations = [result]
         else:
-            self.note("repeat", name)
+            # A query, engine name or different ranking is not a new search hit.
+            hits = payload.get("results") if name == "web_search" and is_readonly and isinstance(payload, dict) else None
+            items = hits if isinstance(hits, list) else [payload]
+            observations = [json.dumps(item, sort_keys=True, ensure_ascii=False) for item in items]
+
+        before = len(self._observations)
+        for item in observations:
+            digest = hashlib.sha256(item.encode("utf-8")).hexdigest()
+            self._observations.add((name, None if is_readonly else key[1], digest))
+        if len(self._observations) == before:
+            self.note("repeat" if observations else "empty", name)
+            return False
+        self._new_observation = True
+        return True
 
     def mark_context_restored(self) -> None:
         """Give the model one run-scoped grace iteration to read restored evidence."""

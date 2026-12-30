@@ -5,6 +5,8 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Rephrasing a web search or reordering its results no longer resets the
+  no-progress counter. Repeated hits stay visible, and new snippets still count.
 - Agent replies preserve the model's comparison tables. File names in a request
   no longer trigger write reminders. Removed the optional mid-turn and wrap-up
   nudge settings. Duplicate usage trailers now count once toward context and
