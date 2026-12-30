@@ -451,10 +451,18 @@ jobs:
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: desktop/electron/package-lock.json
+          cache-dependency-path: |
+            frontend/package-lock.json
+            desktop/electron/package-lock.json
 
       - name: Install Vibe-Trading source backend
         run: python -m pip install -e .
+
+      - name: Build frontend for the desktop protocol and lifecycle tests
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
 
       - name: Install desktop dependencies
         working-directory: desktop/electron

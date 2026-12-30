@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncIterator
@@ -20,6 +19,7 @@ from fastapi.responses import FileResponse  # noqa: F401
 from fastapi.middleware.cors import CORSMiddleware
 
 from src._version import __version__ as APP_VERSION
+from src.config.accessor import get_env_value
 
 # UTF-8 on Windows
 import sys as _sys
@@ -145,7 +145,7 @@ def _no_desktop_presets() -> bool:
 
 def _migrate_startup_presets() -> None:
     """Avoid loading the Desk compiler on an empty desktop installation."""
-    if os.environ.get("VIBE_TRADING_DESKTOP") == "1" and _no_desktop_presets():
+    if get_env_value("VIBE_TRADING_DESKTOP") == "1" and _no_desktop_presets():
         return
     from src.desk.entry import migrate_presets_best_effort
 
@@ -266,7 +266,7 @@ app = FastAPI(
 )
 
 # Keep the normal security and CORS stack outside delayed route construction.
-_desktop = os.environ.get("VIBE_TRADING_DESKTOP") == "1"
+_desktop = get_env_value("VIBE_TRADING_DESKTOP") == "1"
 if _desktop:
     from src.api.desktop_routes import DeferredRoutes
     from src.api.session_http import prepare_desktop_chat
