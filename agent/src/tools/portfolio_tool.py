@@ -202,7 +202,7 @@ class PortfolioSummaryTool(FileBoundTool, BaseTool):
         "Paper uses review.paper_account; keep snapshot_id inside review. holdings.spot_times lists price/FX dates. "
         "Fills: review.journal. Assignment: review.options. Uploaded attribution or TWAP JSON: review={input_file:uploads/name.json}. No credentials or account numbers."
     )
-    catalog_summary = "Basket attribution/TWAP JSON via review.input_file, Paper, ETF risk, rebalance, options, FIFO, income calendar."
+    catalog_summary = "TWAP/basket uploads via review.input_file and optional aggregate_detail. Paper, ETF risk, options, FIFO and income."
     parameters = {
         "type": "object",
         "properties": {

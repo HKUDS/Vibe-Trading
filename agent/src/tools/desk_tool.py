@@ -566,7 +566,7 @@ class RunDeskTool(DeskTool):
     """Expose the Desk launcher under its current name."""
 
     name = "run_desk"
-    catalog_summary = "Choose personas, compose an editable Desk workflow or launch background team research."
+    catalog_summary = "Choose roles, design workflows or launch team research."
     description = (
         "Use roles to list personas, modes, lenses and the configured public model ID. "
         "Use that exact ID for execution.model_name or omit it to inherit configuration. "

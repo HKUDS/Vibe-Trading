@@ -1,6 +1,6 @@
 ---
 name: event-driven
-description: "Event-driven strategy from LLM-scored news, announcements and macro events in a CSV schema. Use to backtest trading on events or news sentiment."
+description: "Trade scored news and announcements using event CSVs."
 category: strategy
 tools: [read_url, project, project_write]
 ---

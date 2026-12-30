@@ -756,7 +756,7 @@ class FinancialStatementsTool(BaseTool):
         'valuation or screen. Example: {"code": "600519.SH", "statement": "income", '
         '"period": "annual"}.'
     )
-    catalog_summary = "Fetch reported financial statements or key indicators for a stock."
+    catalog_summary = "Reported financial statements and key indicators."
     parameters = {
         "type": "object",
         "properties": {

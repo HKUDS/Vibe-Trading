@@ -154,7 +154,7 @@ def _shell_description(os_name: str) -> str:
         shell = "This host uses /bin/sh (POSIX). Use POSIX shell syntax; heredocs are supported. "
     return (
         f"Execute a shell command in the working directory. {shell}"
-        "Use scripts and data in this run only. Never search host files or other sessions to debug tools. "
+        "Use scripts and data in this run only. Attachments (uploads/) are outside this directory. Never search host files or other sessions to debug tools. "
         "Never kill Python processes by name; stop a background_run task with cancel_background."
     )
 
@@ -164,7 +164,7 @@ class BashTool(BaseTool):
 
     name = "bash"
     description = _shell_description(os.name) + SHELL_DATA_GUIDANCE
-    catalog_summary = "Run a shell command in the working directory to install packages, run scripts or inspect files."
+    catalog_summary = "Run shell commands on run files only. No uploads/ access."
     parameters = {
         "type": "object",
         "properties": {

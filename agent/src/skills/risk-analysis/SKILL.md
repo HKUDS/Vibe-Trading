@@ -1,6 +1,6 @@
 ---
 name: risk-analysis
-description: "Read-only portfolio execution checks, stress, rebalancing, TWAP, option delivery and cash calendars."
+description: "Read-only TWAP, portfolio stress, rebalancing, options and income."
 category: analysis
 tools: [quantlib_call, portfolio_risk_xray, portfolio_summary]
 ---

@@ -1,6 +1,6 @@
 ---
 name: financial-facts
-description: "Saves an issuer's statements as a cited financial-facts/v1 note in a research project. Use only when the user explicitly asks for machine-readable financial facts."
+description: "Save structured issuer statements with citations in Projects."
 category: analysis
 tools: [project_write, project]
 ---

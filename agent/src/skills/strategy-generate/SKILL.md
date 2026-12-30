@@ -1,6 +1,6 @@
 ---
 name: strategy-generate
-description: "Create and backtest strategies; inspect saved reports, larger-capital capacity, execution costs, startup sensitivity and Paper compatibility."
+description: "Build, backtest and optimize strategies or review saved runs."
 category: strategy
 tools: [backtest, read_run_artifact, project, project_write, research_lab, portfolio_summary]
 ---

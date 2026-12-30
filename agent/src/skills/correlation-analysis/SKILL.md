@@ -1,6 +1,6 @@
 ---
 name: correlation-analysis
-description: "Static correlation and cointegration: co-movement discovery, clustering, realized correlation, Engle-Granger and Johansen tests, half-life, Kalman hedge ratio. Use to find or test pairs; for regime shifts use correlation-regime."
+description: "Correlation, cointegration and clustering."
 category: analysis
 tools: [portfolio_risk_xray]
 ---

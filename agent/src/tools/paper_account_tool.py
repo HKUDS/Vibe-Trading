@@ -123,7 +123,7 @@ class PaperAccountTool(BaseTool):
         "execution_coverage; price_effect includes buys and sells. Newest first. For automatic updates use "
         "scheduled_research status with job_id paper:<id>."
     )
-    catalog_summary = "Preview strategy; Paper balances, Shadow and NAV. Projects baskets use portfolio_summary."
+    catalog_summary = "Paper balances, strategy preview, Shadow and NAV."
     is_readonly = True
     deterministic = False
     parameters = {
@@ -184,9 +184,7 @@ class PaperTradeTool(FileBoundTool, BaseTool):
         self.roots = roots
 
     name = "paper_trade"
-    catalog_summary = (
-        "Learn personal strategies, backtest, review, track a shadow or manage simulated accounts and orders."
-    )
+    catalog_summary = "Personal strategies, validation, tracking and simulated orders."
     description = (
         "Local. Required (* needs request_id, reuse on retry, omit otherwise): "
         "create* label base_currency cash|snapshot; track* source_id version label; "

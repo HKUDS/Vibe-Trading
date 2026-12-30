@@ -485,7 +485,7 @@ class FinancialRigorTool(BaseTool):
         "exact arithmetic on an expression string), 'three_scenario' (bull/base/bear "
         "target prices from EPS-growth and target-PE assumptions)."
     )
-    catalog_summary = "Exact decimal arithmetic (calc), market cap, valuation ratios, cross-source checks, Benford and scenarios."
+    catalog_summary = "Decimal arithmetic, valuation, cross-checks, Benford and scenarios."
     parameters = {
         "type": "object",
         "properties": {

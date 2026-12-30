@@ -515,7 +515,7 @@ class DocReaderTool(FileBoundTool, BaseTool):
         "(txt/md/json/yaml/csv/html/code files). Returns extracted text in "
         "a unified JSON envelope. For PDFs, accepts an optional `pages` range."
     )
-    catalog_summary = "Extract local PDF, Word, Excel, PowerPoint, image (OCR) or text. For public URLs try read_url."
+    catalog_summary = "Extract PDF, Office, OCR image and text contents. Use portfolio_summary for TWAP."
     parameters = {
         "type": "object",
         "properties": {

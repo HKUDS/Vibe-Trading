@@ -424,7 +424,7 @@ class BacktestTool(FileBoundTool, BaseTool):
         "execution.first_bar/last_bar delimit evaluation after warmup. Distinguish fill_count "
         "(individual executions) from trade_count. Verify signal timing separately."
     )
-    catalog_summary = "Backtest a prepared run_dir or build and evaluate an Alpha Zoo cash portfolio from alpha_strategy."
+    catalog_summary = "Run a prepared strategy or evaluate an Alpha Zoo cash portfolio."
     parameters = {
         "type": "object",
         "properties": {

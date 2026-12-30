@@ -289,10 +289,7 @@ class TechnicalIndicatorTool(BaseTool):
         "Uses the project's data loaders to fetch price history, then computes "
         "indicators locally."
     )
-    catalog_summary = (
-        "Compute RSI, MACD, Bollinger Bands, SMA, EMA and volume statistics for a symbol from "
-        "loaded price history."
-    )
+    catalog_summary = "RSI, MACD, Bollinger Bands, SMA, EMA and volume statistics."
     parameters = {
         "type": "object",
         "properties": {

@@ -1,6 +1,6 @@
 ---
 name: doc-reader
-description: "Read documents and data files (PDF, Word, Excel, PowerPoint, images with OCR, CSV, JSON, HTML) with read_document. Use when the user supplies a file."
+description: "Uploaded PDF, Office, images, CSV, JSON and HTML via read_document."
 category: tool
 tools: [read_document, project, project_write]
 ---

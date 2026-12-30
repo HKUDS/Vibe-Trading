@@ -126,7 +126,7 @@ class MarketDataTool(FileBoundTool, BaseTool):
         "qfq of Tencent, Eastmoney, AKShare) shifts the price level for dividends instead of scaling "
         "it, so it is not on the same scale as 'split_dividend'."
     )
-    catalog_summary = "OHLCV price bars for stocks, ETFs, indexes and crypto from the data gateway; for bulk history use history_data."
+    catalog_summary = "OHLCV price bars for stocks, ETFs, indexes and crypto."
     parameters = {
         "type": "object",
         "properties": {

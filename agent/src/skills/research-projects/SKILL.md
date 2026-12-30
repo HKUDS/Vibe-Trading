@@ -1,6 +1,6 @@
 ---
 name: research-projects
-description: "Manage ideas and revisions. Preview event sequences, rerun filing workflows, annotate equity charts and inspect trial recovery."
+description: "Ideas, revisions, filing workflows, chart notes and trial recovery."
 category: research
 tools: [project, project_write, read_document, factor_analysis, backtest, alpha_bench]
 ---
