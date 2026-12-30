@@ -232,7 +232,9 @@ def test_run_scope_constrains_native_scripts_and_background(tmp_path, monkeypatc
             return json.loads(tool.execute(command=cmd, run_dir=str(workspace)))
 
         for command in ("ls ..", f'cat "{secret}"', f'find "{other}"', "cd ../other && ls"):
-            assert "this run only" in call(command)["error"]
+            error = call(command)["error"]
+            assert "this run only" in error
+            assert "read_file" in error and "_result_file.path" in error
         if sys.platform not in {"darwin", "linux"}:
             return
         (workspace / "alias").symlink_to(other)

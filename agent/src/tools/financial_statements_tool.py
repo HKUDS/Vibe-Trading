@@ -756,7 +756,7 @@ class FinancialStatementsTool(BaseTool):
         'valuation or screen. Example: {"code": "600519.SH", "statement": "income", '
         '"period": "annual"}.'
     )
-    catalog_summary = "Fetch financial statements or key indicators. For ratios load with financial_rigor (calc)."
+    catalog_summary = "Fetch reported financial statements or key indicators for a stock."
     parameters = {
         "type": "object",
         "properties": {
@@ -799,10 +799,8 @@ class FinancialStatementsTool(BaseTool):
             "offset": {
                 "type": "integer",
                 "description": (
-                    "Index of the first period to return, newest first; "
-                    "defaults to 0. Periods are returned whole and only as many "
-                    "as fit one result — read paging.total and paging.next_offset "
-                    "in the response and call again to continue."
+                    "First period index, newest first (default 0). Use paging.next_offset "
+                    "only for requested periods missing from this page."
                 ),
             },
         },

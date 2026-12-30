@@ -20,8 +20,8 @@ from src.tools.sandbox import SandboxSettings
 # The host supplies this independently of the model's arguments.
 active_run: ContextVar[str | None] = ContextVar("active_shell_run", default=None)
 _SCOPE = (
-    "Use files in this run only. Do not inspect other runs, parent directories or host files. "
-    "For prior evidence use the project or report tools. For a tool error check its schema or skill."
+    "Shell access is limited to this run only. For saved results in this session, "
+    "use read_file with the exact _result_file.path to read the full result, including unselected fields."
 )
 
 

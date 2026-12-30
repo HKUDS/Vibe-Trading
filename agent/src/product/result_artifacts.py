@@ -347,7 +347,7 @@ def deliver_tool_result(
             selected.clear()
         note = "Null fields omitted from periods. Missing values are unknown, never zero."
         if selected:
-            note = "Selected fields for the requested period. Other columns in _result_file. Paging retrieves older periods only."
+            note = "Selected fields as reported. Paging is for older periods only."
         for company in companies:
             for i, row in enumerate(company["periods"]):
                 if not isinstance(row, dict):

@@ -24,7 +24,10 @@ def test_request_triage_and_routing_are_short_and_explicit() -> None:
 
     assert prompt.index("## Request Triage") < prompt.index("## Output Principles")
     assert "question" in prompt and "task" in prompt
-    assert "one line naming possible next steps" in prompt
+    assert "comparisons and calculations as direct questions" in prompt
+    assert "Cross-check only on request or" in prompt
+    assert "one line naming possible next steps" not in prompt
+    assert "one parallel batch of financial_rigor" not in prompt
     assert 'load_skill("financial-facts")' in prompt
     assert 'load_skill("trading-plan")' in prompt
     assert 'load_skill("shadow-account") as the FIRST tool call' in prompt
