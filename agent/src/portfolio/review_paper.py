@@ -190,6 +190,7 @@ def simulate(case):
                 # One leg wins permanently. No new parent slices after an exit.
                 size = holding
                 row["trigger"] = trigger
+                row["trigger_threshold"] = case.take if trigger == "take" else case.stop
             if not size:
                 continue
             side = "sell" if trigger else "buy"
