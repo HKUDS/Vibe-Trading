@@ -11,7 +11,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from src.tools.web_search_tool import WebSearchTool
+from src.tools.web_search_tool import WebSearchTool, _bing_cn_search, _sogou_search
 
 
 def _make_ddgs_module(text_impl):
@@ -61,7 +61,7 @@ def test_returns_results_and_passes_backend_list(monkeypatch):
     assert out["status"] == "ok"
     assert out["results"][0] == {"title": "T1", "url": "http://a", "snippet": "snippet1"}
     # The default multi-engine list is forwarded so a throttled engine falls through.
-    assert seen.get("backend") == "duckduckgo, google, bing, brave, mojeek, yahoo"
+    assert seen.get("backend") == "duckduckgo, brave, startpage, mojeek, yahoo"
 
 
 def test_env_overrides_backends(monkeypatch):
@@ -274,3 +274,133 @@ def test_max_results_capped_at_10(monkeypatch):
         WebSearchTool().execute(query="q", max_results=50)
 
     assert seen["max_results"] == 10
+
+
+def test_tls_handshake_eof_fast_fails_to_cn_fallback(monkeypatch):
+    """TLS / transport RequestError from ddgs fast-fails on attempt 1 instead of retrying 3 times."""
+    monkeypatch.setattr("src.tools.web_search_tool.time.sleep", lambda *_: None)
+    calls = {"ddgs": 0}
+
+    def text_impl(query, max_results, **kwargs):
+        calls["ddgs"] += 1
+        raise RuntimeError(
+            "RequestError: RequestError('error sending request for url (https://search.yahoo.com/) > tls handshake eof')"
+        )
+
+    monkeypatch.setattr(
+        "src.tools.web_search_tool._sogou_search",
+        lambda query, max_results=5: [
+            {"title": "fallback", "href": "https://example.test/kuaishou", "body": "ok"}
+        ],
+    )
+    with _patch_ddgs(monkeypatch, text_impl):
+        out = json.loads(WebSearchTool().execute(query="01024.HK 快手"))
+
+    assert out["status"] == "ok"
+    assert out["backends"] == "sogou_fallback"
+    assert calls["ddgs"] == 1
+
+
+def test_ddgs_timeout_is_bounded_by_source_deadline(monkeypatch):
+    """DDGS receives a per-batch timeout sized to fit inside the gateway's source deadline."""
+    seen_timeouts = []
+    module = ModuleType("ddgs")
+
+    class TimeoutAwareDDGS:
+        def __init__(self, timeout=None):
+            seen_timeouts.append(timeout)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def text(self, query, max_results=5, **kwargs):
+            return [{"title": "T", "href": "https://example.test/t", "body": "b"}]
+
+    module.DDGS = TimeoutAwareDDGS
+    monkeypatch.setitem(sys.modules, "ddgs", module)
+
+    out = json.loads(WebSearchTool().execute(query="01024.HK"))
+
+    assert out["status"] == "ok"
+    assert len(seen_timeouts) == 1
+    assert seen_timeouts[0] is not None
+    # Under the default 6s gateway source_timeout with CN fallback enabled,
+    # ddgs gets a bounded timeout that reserves room for fallbacks.
+    assert 0.5 <= seen_timeouts[0] <= 2.5
+
+
+def test_retry_stops_early_when_deadline_cannot_fit_backoff(monkeypatch):
+    """Transient rate-limit retries stop early when remaining deadline must be preserved for fallbacks."""
+    sleeps = []
+    monkeypatch.setattr("src.tools.web_search_tool.time.sleep", lambda s: sleeps.append(s))
+    monkeypatch.setattr("src.tools.web_search_tool._remaining_budget", lambda: 2.2)
+    calls = {"ddgs": 0, "sogou": 0}
+
+    def text_impl(query, max_results, **kwargs):
+        calls["ddgs"] += 1
+        raise RuntimeError("Ratelimit 429")
+
+    def fake_sogou(query, max_results=5):
+        calls["sogou"] += 1
+        return [{"title": "Sogou hit", "href": "https://example.test/s", "body": ""}]
+
+    monkeypatch.setattr("src.tools.web_search_tool._sogou_search", fake_sogou)
+    with _patch_ddgs(monkeypatch, text_impl):
+        out = json.loads(WebSearchTool().execute(query="01024.HK"))
+
+    assert out["status"] == "ok"
+    assert out["backends"] == "sogou_fallback"
+    assert calls == {"ddgs": 1, "sogou": 1}
+    assert sleeps == []
+
+
+def test_sogou_captcha_redirect_raises_instead_of_silent_empty(monkeypatch):
+    """Sogou redirecting to an anti-bot captcha page surfaces as an error rather than empty success."""
+    import urllib.request
+
+    class FakeResp:
+        def geturl(self):
+            return "https://www.sogou.com/captcha/?m=1&antip=web_sh2&tcaptcha=1"
+
+        def read(self):
+            return b"<html><title>captcha</title></html>"
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=10: FakeResp())
+
+    with pytest.raises(RuntimeError, match="captcha"):
+        _sogou_search("01024.HK 快手")
+
+
+def test_bing_cn_homepage_redirect_raises_instead_of_silent_empty(monkeypatch):
+    """Bing CN redirecting away from /search to the homepage surfaces as an error."""
+    import urllib.request
+
+    class FakeResp:
+        def geturl(self):
+            return "https://www.bing.com/?q=01024.HK&mkt=zh-CN"
+
+        def read(self):
+            return b"<html><title>Microsoft Bing</title></html>"
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=10: FakeResp())
+
+    with pytest.raises(RuntimeError, match="redirected away from search"):
+        _bing_cn_search("01024.HK")
+
+
+def test_fallback_error_summary_preserves_all_fallback_outcomes(monkeypatch):
+    """When both CN fallbacks return empty after a ddgs error, both are reported in the error message."""
+    monkeypatch.setattr("src.tools.web_search_tool.time.sleep", lambda *_: None)
+
+    def text_impl(query, max_results, **kwargs):
+        raise RuntimeError("Connection timed out")
+
+    with _patch_ddgs(monkeypatch, text_impl):
+        out = json.loads(WebSearchTool().execute(query="01024.HK"))
+
+    assert out["status"] == "error"
+    assert "sogou returned no results" in out["error"]
+    assert "bing_cn returned no results" in out["error"]
