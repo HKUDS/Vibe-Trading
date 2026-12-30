@@ -120,8 +120,16 @@ def test_split_sessions_and_uploaded_review_guards(tmp_path, monkeypatch):
     assert result["input_sha256"] == sha256(path.read_bytes()).hexdigest()
     actual = result["simulation"]
     assert actual["reported_bar"]["volume"] == 480001 and actual["derived_bar"]["volume"] == 480000
-    assert actual["twap"]["trigger"] == "take"
-    assert actual["twap"]["rows"][-1]["trigger_at"] == bars[0]["at"]
+    twap = actual["twap"]
+    assert twap["trigger"] == "take"
+    assert twap["rows"][-1]["trigger_at"] == bars[0]["at"]
+    # Both slices show a fill, but the second one liquidates the first.
+    assert [(r["side"], r["filled"]) for r in twap["rows"]] == [("buy", 200), ("sell", 200)]
+    assert sum(twap["schedule"]) == 400
+    assert (twap["bought"], twap["sold"], twap["unfilled"], twap["remaining"]) == (200, 200, 200, 0)
+    single = actual["single"]
+    assert (single["bought"], single["sold"], single["unfilled"], single["remaining"]) == (400, 400, 0, 0)
+    assert "unfilled=0" in tool.description and "remaining=bought-sold" in tool.description
     bars[0]["high"], bars[0]["low"] = 100, 99
     bars[1]["high"], bars[1]["low"] = 101, 100
     path.write_text(json.dumps(dict(simulation=sim)))

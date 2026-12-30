@@ -200,7 +200,9 @@ class PortfolioSummaryTool(FileBoundTool, BaseTool):
     description = (
         "Read broker/import/Paper. Failed sources excluded; null unknown. Portfolio execution reconciliation: review.execution. Multi-leg: review.package. "
         "Paper uses review.paper_account; keep snapshot_id inside review. holdings.spot_times lists price/FX dates. "
-        "Fills: review.journal. Assignment: review.options. Uploaded attribution or TWAP JSON: review={input_file:uploads/name.json}. No credentials or account numbers."
+        "Fills: review.journal. Assignment: review.options. TWAP/attribution: review={input_file:uploads/name.json}. "
+        "TWAP buy plan complete only if unfilled=0. Position remaining=bought-sold. "
+        "Protective sells halt buys. No credentials or account numbers."
     )
     catalog_summary = "TWAP/basket uploads via review.input_file and optional aggregate_detail. Paper, ETF risk, options, FIFO and income."
     parameters = {
