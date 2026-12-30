@@ -82,7 +82,10 @@
 
 ## 📰 News
 
-- **2026-12-30** 📱 **Start on Desktop and [continue on your phone](guides/cli-and-api.md#sharing-sessions-and-memory-across-devices).** Run Vibe-Trading on your computer and pair your phone over the same trusted Wi-Fi. No VPS is needed. Open the same conversation to read the results and ask a follow-up. Pair only a phone you trust because it gets full access, including trading controls.
+- **2026-12-30** 📱 **Start a research task on Desktop and [pick it up on your phone](guides/cli-and-api.md#continue-on-your-phone).** Ask which holdings contributed most to last month’s drawdown. Later, open the same conversation on your phone and ask how the result changes if you exclude the largest position.
+  - **Use your own computer.** No VPS is required. Keep the computer awake and both devices on the same trusted Wi-Fi. Choose **Devices → Connect phone** on Desktop, scan the QR code, [verify the certificate fingerprint](guides/cli-and-api.md#sharing-sessions-and-memory-across-devices) and enter the eight-digit code within three minutes. The phone gets full access, including trading controls. Only pair a device you trust.
+  - **Check the numbers as you read.** Open a report or tap a holding for its breakdown. Switch back to Chat and the long answer stays where you left it. Unsent drafts stay on that device.
+  - **Use an existing server.** [Connect Desktop](guides/cli-and-api.md#connect-desktop) and your phone browser to the same authenticated HTTPS server. Desktop can open the remote workspace without starting a second local service.
 
 - **2026-12-29** 📊 **26 updates to portfolio management and trade review.** Your strategy calls for a 35% position, but your portfolio limit is 25% and your ETFs already give you 4% exposure. Your direct position can be at most 21%, including shares you already own. You can now trace a research idea all the way to a feasible share count and review what actually happened.
   - **See what you already own.** Combine investment theses and strategy targets, look through disclosed ETF holdings and spot overlapping exposure. Compare ETFs tracking the same benchmark and see which holdings lack data.
@@ -98,14 +101,14 @@
   - **Move from backtesting to paper trading.** Carry the same strategy version into supported paper trading workflows. Run multiple strategies against shared capital, net overlapping orders, simulate execution constraints and reconcile positions, cash, fees and returns.
   - **Learn from discrepancies.** Trace the first divergence between backtests and simulated execution, replay orders and partial fills, and revisit the evidence behind your original investment decisions. [Explore all 26 updates](guides/portfolio-2026-12-27.md#quantamental-research).
 
+<details>
+<summary>Earlier news</summary>
+
 - **2026-12-27** 🔍 **23 updates to fundamental investment research.** Your Agent can now follow a company across earnings seasons, challenge your investment thesis and show what would change your valuation.
   - **Research across documents.** Ask the same questions across quarterly reports and earnings calls, compare management guidance with analyst expectations and actual results, and trace each answer back to the original passage.
   - **Challenge your thesis.** Start from an investment idea or a financial anomaly. Compare competing explanations, identify the next test that could distinguish them, and revisit only the conclusions affected by new evidence.
   - **Understand what the market expects.** Reverse-engineer the revenue growth, gross margin or capital expenditure assumptions implied by today's stock price. Update your financial workbook with new results and roll forecasts forward four quarters.
   - **Keep research up to date.** Track disclosure revisions, insider transactions, customers and suppliers. Ask your Agent about selected chart ranges or table cells, and set conditional alerts for developments that warrant another look. [Explore all 23 updates](guides/portfolio-2026-12-27.md).
-
-<details>
-<summary>Earlier news</summary>
 
 - **2026-12-26** 📊 **24 updates to company research and strategy testing.** Compare peers, track revisions to earnings guidance and annual reports, check citations and revisit your thesis as new financials or assumptions change a valuation. Backtests can size positions by the discount to estimated value. Use historical index membership and economic data available at the time to reproduce published strategies and test new factors. Compare strategy versions across backtests, out-of-sample tests and paper trading. Check for missing prices and look-ahead bias, vary start dates and capital, trace decisions to fills and verify exported reports. You can also compare one AI analyst with a team, score event forecasts, set price alerts, schedule research and track holdings. [Explore 10 company research and 14 quantitative research updates](guides/research-2026-12-26.md).
 
