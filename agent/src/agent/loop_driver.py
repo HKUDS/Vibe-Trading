@@ -204,7 +204,10 @@ class IterationSteps:
         state = self.state
         state.final_content = response.content or ""
         state.stream.finish(state.final_content)
-        state.truncation_reason = f"provider output truncated ({finish_reason}); partial answer retained"
+        state.truncation_reason = (
+            "provider reported failure; partial answer retained" if finish_reason == "failed"
+            else f"provider output truncated ({finish_reason}); partial answer retained"
+        )
         self.conversation.record_final_answer(state.final_content)
 
     def run_tools(self, response: LLMResponse) -> Continue | Stop:

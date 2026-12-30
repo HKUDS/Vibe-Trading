@@ -402,6 +402,7 @@ class AgentRuntime:
             recorded_user = {"role": "user", "content": llm_user_message}
             messages = [{"role": "system", "content": self._system_prompt}, *(history or [recorded_user])]
         self._conversation.turn_messages = messages
+        self._conversation.current_user = recorded_user
         trace.start(
             prompt=user_message,
             message=recorded_user,

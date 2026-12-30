@@ -88,6 +88,8 @@ def _looks_like_tool_call_syntax(content: str) -> bool:
     """
     if not content:
         return False
+    # A quoted tag in an explanation is not a provider call.
+    content = re.sub(r"`+<[^<>\n]+>`+", "", content)
     return bool(
         _FORCED_TEXT_TOOL_CALL_RE.search(content)
         or _DSML_BAR_TOOL_CALL_RE.search(content)

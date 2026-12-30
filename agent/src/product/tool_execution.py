@@ -184,6 +184,7 @@ class ToolExecution:
         compact_requested = False
         focus_topic = ""
         execution_plan: list[tuple[Any, str | None]] = []
+        scheduled = set()
         batch_authorized_symbols = (
             set(self.env.identity.authorized_symbols)
             if self.env.identity is not None
@@ -287,6 +288,15 @@ class ToolExecution:
             if use_shared_cache and self.replay.deliver_cached(tc, tool_def, repeatable, dedup_key, context, messages, trace, iteration, self.delivery):
                 continue
 
+            if (use_shared_cache and dedup_key is not None and not repeatable
+                    and self.replay._is_tool_readonly(tc.name)):
+                if dedup_key in scheduled:
+                    execution_plan.append((tc, json.dumps({
+                        "status": "error", "skipped": True,
+                        "reason": "Duplicate read in this batch. Use the first result.",
+                    })))
+                    continue
+                scheduled.add(dedup_key)
             execution_plan.append((tc, None))
 
         if not execution_plan:

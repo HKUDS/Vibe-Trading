@@ -41,7 +41,8 @@ class TurnPacing:
             A continuation when another request is needed, or a stop after answer release.
         """
         state.final_content = response.content or ""
-        if not state.final_content and not response.has_tool_calls:
+        if not state.final_content.strip() and not response.has_tool_calls:
+            state.final_content = ""
             if self._empty_response(state):
                 return Continue.FINAL_ANSWER if state.iteration == self.max_iterations else Continue.NEXT
         state.consecutive_empty_responses = 0

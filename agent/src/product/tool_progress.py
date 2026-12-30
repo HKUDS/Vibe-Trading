@@ -110,9 +110,20 @@ class ToolProgress:
         except (ValueError, TypeError):
             observations = [result]
         else:
-            # A query, engine name or different ranking is not a new search hit.
-            hits = payload.get("results") if name == "web_search" and is_readonly and isinstance(payload, dict) else None
-            items = hits if isinstance(hits, list) else [payload]
+            items = [payload]
+            if is_readonly and isinstance(payload, dict):
+                if name == "web_search" and isinstance(payload.get("results"), list):
+                    items = payload["results"]
+                elif name == "read_url" and payload.get("snapshot"):
+                    items = [(payload["snapshot"], payload.get("offset", 0))]
+                elif name == "get_financial_statements" and isinstance(payload.get("data"), dict):
+                    # Count newly visible fields, not new combinations of known ones.
+                    items = [
+                        (code, payload.get("statement"), payload.get("period"), row.get("REPORT_DATE"), field, value)
+                        for code, company in payload["data"].items() if isinstance(company, dict)
+                        for row in company.get("periods") or [] if isinstance(row, dict)
+                        for field, value in row.items()
+                    ]
             observations = [json.dumps(item, sort_keys=True, ensure_ascii=False) for item in items]
 
         before = len(self._observations)

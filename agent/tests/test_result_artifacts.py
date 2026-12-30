@@ -437,3 +437,35 @@ def test_unknown_statement_field_keeps_every_period_visible(tmp_path):
     result = deliver_tool_result(raw, tmp_path, registry_with_reader(),
                                  tool_name="get_financial_statements", arguments={"fields": ["first"]})
     assert json.loads(result)["data"]["AAA"]["periods"] == rows
+
+
+def test_new_statement_columns_progress_without_refetch_or_losing_raw_values(tmp_path, monkeypatch):
+    from src.kernel.contracts import LLMResponse, ToolCallRequest
+    from src.tools import financial_statements_tool as statements
+    from tests.test_turn_pacing import _ScriptedLLM
+
+    code = "000858.SZ"
+    row = {"REPORT_DATE": "2025-12-31", "unknown": None, **{f"item{i}": i for i in range(80)}}
+    fetched = []
+
+    def fetch(symbol, **kwargs):
+        fetched.append(symbol)
+        return {"periods": [row]}
+
+    monkeypatch.setattr(statements, "_fetch_eastmoney_statement", fetch)
+    registry = registry_with_reader()
+    registry.register(statements.FinancialStatementsTool())
+    calls = [LLMResponse(tool_calls=[ToolCallRequest(str(i), "get_financial_statements", {
+        "code": code, "statement": "income", "fields": [f"item{i}"],
+    })]) for i in range(9)]
+    llm = _ScriptedLLM(*calls, LLMResponse("done"))
+    loop = AgentRuntime(registry=registry, llm=llm, system_prompt="test")
+    loop.memory.run_dir = str(tmp_path)
+    assert loop.run(f"Review {code}")["content"] == "done"
+    assert fetched == [code]
+    receipts = [json.loads(m["content"]) for m in llm.requests[-1] if m["role"] == "tool"]
+    for i, receipt in enumerate(receipts):
+        assert receipt["data"][code]["periods"][0][f"item{i}"] == i
+    assert len(receipts) == 9
+    original = Path(receipts[-1]["_result_file"]["path"])
+    assert json.loads(original.read_text())["data"][code]["periods"] == [row]

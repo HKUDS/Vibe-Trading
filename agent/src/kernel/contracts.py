@@ -94,7 +94,7 @@ class LoopContext:
     tools: list[dict[str, Any]] | None
 
 
-PARTIAL_FINISH_REASONS = frozenset({"length", "max_tokens", "max_output_tokens", "incomplete"})
+PARTIAL_FINISH_REASONS = frozenset({"length", "max_tokens", "max_output_tokens", "incomplete", "failed"})
 
 
 @dataclass(frozen=True)

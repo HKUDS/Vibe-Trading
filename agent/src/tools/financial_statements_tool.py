@@ -790,9 +790,9 @@ class FinancialStatementsTool(BaseTool):
                 "type": "array",
                 "items": {"type": "string"},
                 "description": (
-                    "For targeted comparisons, select exact columns for this statement's preview. "
-                    "A-share income: OPERATE_INCOME (revenue), TOTAL_OPERATE_INCOME (total revenue), "
-                    "PARENT_NETPROFIT (attributable profit). Cashflow: NETCASH_OPERATE (operating cash flow). "
+                    "Select just the requested metrics. A-share income: 营业收入 = OPERATE_INCOME, "
+                    "归母净利润 = PARENT_NETPROFIT. Use TOTAL_OPERATE_INCOME only for 营业总收入. "
+                    "Cashflow: 经营活动现金流净额 = NETCASH_OPERATE. Report dates included. "
                     "Omit for all fields. Full page saved before selection."
                 ),
             },
@@ -809,7 +809,6 @@ class FinancialStatementsTool(BaseTool):
         "required": ["code"],
     }
 
-    @public_data_read()
     def execute(self, **kwargs: Any) -> str:
         """Validate inputs, dispatch by market, and return a JSON envelope.
 
@@ -846,6 +845,52 @@ class FinancialStatementsTool(BaseTool):
                 "code must carry a supported suffix: .SH/.SZ/.BJ, .US, .HK, .L, or .SA"
             )
 
+        try:
+            offset = max(int(kwargs.get("offset") or 0), 0)
+        except (TypeError, ValueError):
+            return _error("offset must be an integer")
+
+        # Cache the acquisition, not the choice of columns or page.
+        fetched = self._fetch(code, market, statement, period)
+        if isinstance(fetched, str):
+            return fetched  # Gateway failure envelope.
+        source, result = fetched["source"], fetched["data"]
+
+        # The fetch failed for every requested code (here, the single ``code``)
+        # iff its result carries an ``error``. Surface that as a top-level
+        # ``ok: false`` so a nested failure is never masked by ``ok: true``.
+        if "error" in result:
+            return dump_market_result(
+                {
+                    "ok": False,
+                    "market": market,
+                    "source": source,
+                    "statement": statement,
+                    "period": period,
+                    "data": {code: result},
+                    "error": result["error"],
+                },
+            )
+
+        # Page whole periods. A raw character cut lands mid-record, and the
+        # model reads the periods that survived as the issuer's full history.
+        periods = result.get("periods") or []
+
+        def _build(page: list[dict[str, Any]], paging: dict[str, Any]) -> dict[str, Any]:
+            return {
+                "ok": True,
+                "market": market,
+                "source": source,
+                "statement": statement,
+                "period": period,
+                "paging": paging,
+                "data": {code: dict(result, periods=page)},
+            }
+
+        return fit_records(periods, offset, _build, max_records=_MAX_PERIODS)
+
+    @public_data_read()
+    def _fetch(self, code: str, market: str, statement: str, period: str) -> dict[str, Any] | str:
         if market == "us":
             result = _fetch_sec_statement(code, statement=statement, period=period)
             source = "sec_edgar"
@@ -866,41 +911,4 @@ class FinancialStatementsTool(BaseTool):
                 code, statement=statement, period=period
             )
             source = "eastmoney"
-
-        # The fetch failed for every requested code (here, the single ``code``)
-        # iff its result carries an ``error``. Surface that as a top-level
-        # ``ok: false`` so a nested failure is never masked by ``ok: true``.
-        if "error" in result:
-            return dump_market_result(
-                {
-                    "ok": False,
-                    "market": market,
-                    "source": source,
-                    "statement": statement,
-                    "period": period,
-                    "data": {code: result},
-                    "error": result["error"],
-                },
-            )
-
-        try:
-            offset = max(int(kwargs.get("offset") or 0), 0)
-        except (TypeError, ValueError):
-            return _error("offset must be an integer")
-
-        # Page whole periods. A raw character cut lands mid-record, and the
-        # model reads the periods that survived as the issuer's full history.
-        periods = result.get("periods") or []
-
-        def _build(page: list[dict[str, Any]], paging: dict[str, Any]) -> dict[str, Any]:
-            return {
-                "ok": True,
-                "market": market,
-                "source": source,
-                "statement": statement,
-                "period": period,
-                "paging": paging,
-                "data": {code: dict(result, periods=page)},
-            }
-
-        return fit_records(periods, offset, _build, max_records=_MAX_PERIODS)
+        return {"source": source, "data": result}

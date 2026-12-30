@@ -205,3 +205,31 @@ def test_a_mutation_that_affects_no_other_tool_clears_only_its_own_failures() ->
     )
 
     assert progress.failed == {quote: FAILURE_BLOCK_THRESHOLD}
+
+
+def test_web_receipts_are_not_new_pages():
+    progress = ToolProgress()
+
+    def read(snapshot, offset, timestamp):
+        result = json.dumps(dict(snapshot=snapshot, offset=offset, retrieved_at=timestamp,
+                                 source_result={"path": f"{timestamp}.json"}))
+        return progress.record("read_url", None, result, success=True)
+
+    assert read("a", 0, 1)
+    assert not read("a", 0, 2)
+    assert read("a", 8000, 3)
+    assert read("b", 0, 4)
+
+
+def test_statement_field_reordering_and_recombination_do_not_reset_stalls():
+    progress = ToolProgress()
+
+    def read(**row):
+        payload = {"statement": "income", "data": {"AAA": {"periods": [row]}}}
+        return progress.record("get_financial_statements", None, json.dumps(payload), success=True)
+
+    assert read(profit=0)
+    assert read(revenue=2)
+    assert not read(revenue=2, profit=0)
+    assert not read(profit=0, revenue=2)
+    assert read(profit=1)

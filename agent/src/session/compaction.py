@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from src.kernel import events as vocabulary
+from src.kernel.contracts import PARTIAL_FINISH_REASONS
 from src.config.accessor import get_env_config
 from src.product.tool_results import parse_tool_payload
 
@@ -109,9 +110,21 @@ class ContextCompactor:
         """Real-token size the next request would have."""
         return self.context_meter.tokens(messages, self.tool_schema_tokens)
 
-    def _collapse(self, messages: list) -> None:
+    def _pending_results(self, messages: list) -> set[str]:
+        """Protect a whole tool batch until the next request can consume it."""
+        pending = self.replay._readonly_replay_visibility_pending.copy()
+        for message in reversed(messages):
+            if message.get("role") == "assistant":
+                pending.update(call["id"] for call in message.get("tool_calls") or [] if call.get("id"))
+                break
+        return pending
+
+    def _collapse(self, messages: list, preserve: set[str]) -> None:
         before = deepcopy(messages) if self.conversation.thread is not None else []
-        _context_collapse(messages, preserve_tool_call_ids=self.replay._readonly_replay_visibility_pending)
+        _context_collapse(
+            messages, preserve_tool_call_ids=preserve,
+            current_user=self.conversation.current_user,
+        )
         self._record_compaction_layer(messages, 2, before)
 
     def compact_if_needed(
@@ -146,19 +159,26 @@ class ContextCompactor:
             if decision is not None and decision.denied:
                 logger.info("PreCompact hook refused compaction: %s", decision.reason)
                 return
+        preserve = self._pending_results(messages)
         if tokens > budget.micro_at:
-            # Stop clearing old results once the prompt fits.
+            # Compact previews are still needed after the ratios have been calculated.
+            if not force and tokens <= budget.compact_at:
+                for msg in reversed(messages):
+                    if msg is self.conversation.current_user:
+                        break
+                    if msg.get("name") == "get_financial_statements" and msg.get("tool_call_id"):
+                        preserve.add(msg["tool_call_id"])
             self._microcompact_and_unblock(
                 messages,
                 trace,
                 iteration,
                 target_tokens=budget.micro_at,
                 measure=self._prompt_tokens,
-                preserve_tool_call_ids=self.replay._readonly_replay_visibility_pending,
+                preserve_tool_call_ids=preserve,
             )
             tokens = self._prompt_tokens(messages)
         if tokens > budget.collapse_at:
-            self._collapse(messages)
+            self._collapse(messages, preserve)
             tokens = self._prompt_tokens(messages)
         # Require regrowth before paying for another summary of a tiny window.
         regrown = (
@@ -281,12 +301,13 @@ class ContextCompactor:
             )
             if self.should_stop():
                 return
-            if (summary_resp.content or "").strip():
-                summary = summary_resp.content
-            elif not summary:
-                # An empty first summary folds nothing: those turns would vanish unnoted.
-                break
-            # An empty update keeps the summary it was asked to update.
+            if (not (summary_resp.content or "").strip()
+                    or getattr(summary_resp, "finish_reason", None) in PARTIAL_FINISH_REASONS
+                    or getattr(summary_resp, "content_filter_triggered", False) is True):
+                if not summary:
+                    break
+                continue
+            summary = summary_resp.content
             folded += 1
         if folded < len(chunks):
             # The unfolded turns leave the conversation either way; say so (#2467, #2491).
@@ -331,14 +352,16 @@ class ContextCompactor:
             logger.warning("Auto compact: nothing to compress (body too small)")
             return
 
-        # Keep each replayed pair until a successful writing request sees it.
-        pending = self.replay._readonly_replay_visibility_pending
-        leased = [msg for msg in head if (
+        # The active question and unread results must survive a lossy summary.
+        pending = self._pending_results(messages)
+        leased = [msg for msg in head if msg is self.conversation.current_user or (
             msg.get("role") == "tool" and msg.get("tool_call_id") in pending
         ) or any(call.get("id") in pending for call in msg.get("tool_calls") or [])]
         if leased:
             head = [msg for msg in head if all(msg is not kept for kept in leased)]
             tail = leased + tail
+            if not head:
+                return
 
         focus_section = _FOCUS_SECTION.format(topic=focus_topic) if focus_topic else ""
 

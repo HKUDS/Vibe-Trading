@@ -90,6 +90,7 @@ class _ScriptedLLM:
 @pytest.mark.parametrize("prompt, answer", [
     ("只阅读 README.md，不要修改任何文件。", "没有修改文件。"),
     ("Explain this XML.", "```xml\n<parameter>30</parameter>\n```"),
+    ("Explain a tag", "The `<tool_call>` tag is an example. Revenue 123.45."),
 ])
 def test_no_invented_write_or_retry(tmp_path, prompt, answer):
     llm = _ScriptedLLM(LLMResponse(content=answer))
@@ -140,3 +141,27 @@ def test_price_comparison_is_only_reconciled_offline(tmp_path):
     assert result["status"] == "success"
     assert result["content"] == draft
     assert len(llm.requests) == 2
+
+
+@pytest.mark.parametrize("reply", ["", "  \n"])
+def test_no_answer_is_still_a_failure_with_metrics(tmp_path, reply):
+    (tmp_path / "artifacts").mkdir()
+    (tmp_path / "artifacts" / "metrics.csv").write_text("return\n0.1")
+    loop = AgentRuntime(registry=ToolRegistry(policy=ToolPolicy.from_config(get_env_config())),
+                        llm=_ScriptedLLM(LLMResponse(reply), LLMResponse(reply)))
+    loop.memory.run_dir = str(tmp_path)
+    result = loop.run("Summarize the result.")
+    assert result["status"] == "failed" and "empty_model_response" in result["reason"]
+
+
+def test_provider_failed_text_is_retained_as_partial(tmp_path):
+    from types import SimpleNamespace
+    from src.providers.response import parse_response
+
+    response = parse_response(SimpleNamespace(content="Revenue 123", tool_calls=[],
+                                              response_metadata={"status": "failed"}))
+    loop = AgentRuntime(registry=ToolRegistry(policy=ToolPolicy.from_config(get_env_config())),
+                        llm=_ScriptedLLM(response))
+    loop.memory.run_dir = str(tmp_path)
+    result = loop.run("Compare filings")
+    assert result["status"] == "failed" and result["content"] == "Revenue 123"

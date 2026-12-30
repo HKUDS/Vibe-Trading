@@ -126,7 +126,18 @@ def _microcompact(
         # Only a replacement changes the size, so measure right before one.
         if target_tokens is not None and measure is not None and measure(messages) <= target_tokens:
             break
-        msg["content"] = _cleared_text(len(content))
+        marker = _cleared_text(len(content))
+        if msg.get("name") == "get_financial_statements":
+            # Preserve a direct route to the complete page even after the preview ages out.
+            try:
+                path = json.loads(content)["_result_file"]["path"]
+            except (ValueError, TypeError, KeyError):
+                path = None
+            if isinstance(path, str):
+                marker = f"{_CLEARED_PREFIX} Full statement page available via read_file: {path}]"
+                if len(marker) >= len(content):
+                    continue
+        msg["content"] = marker
         if msg.get("name"):
             newly_cleared.append(msg["name"])
     surviving = {m.get("name") for m in tool_msgs if not _is_cleared(m.get("content"))}
@@ -138,11 +149,17 @@ def _result_data_gone(content: Any) -> bool:
     return _is_cleared(content) or content == _STUB_RESULT_CONTENT
 
 
-def _context_collapse(messages: list, *, preserve_tool_call_ids: Optional[set[str]] = None) -> None:
+def _context_collapse(
+    messages: list, *, preserve_tool_call_ids: Optional[set[str]] = None, current_user=None,
+) -> None:
     """Layer 2: fold long text blocks in older messages without LLM call."""
     if len(messages) <= COLLAPSE_PRESERVE_RECENT + 1:
         return
+    if current_user is None:
+        current_user = next((m for m in reversed(messages) if m.get("role") == "user"), None)
     for msg in messages[1:-COLLAPSE_PRESERVE_RECENT]:
+        if msg is current_user:
+            continue
         if msg.get("role") == "tool" and msg.get("tool_call_id") in (preserve_tool_call_ids or ()):
             continue
         content = msg.get("content")

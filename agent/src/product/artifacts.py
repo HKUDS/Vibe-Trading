@@ -239,6 +239,13 @@ class ToolDelivery:
 
         pending = bool(payload and payload.get("background") and payload.get("status") == "running")
         success = _is_tool_success(result)
+
+        def deliver():
+            return deliver_tool_result(
+                result, self.env.memory.run_dir, self.env.registry, tool_name=tc.name, arguments=tc.arguments,
+            )
+
+        statement = deliver() if tc.name == "get_financial_statements" else None
         key = self.replay._identical_call_key(tc.name, tc.arguments) if update_memory or success else None
         if update_memory:
             get_tool = getattr(self.env.registry, "get", None)
@@ -246,7 +253,7 @@ class ToolDelivery:
             advanced = self.progress.record(
                 tc.name,
                 key,
-                result,
+                statement or result,
                 success=success,
                 is_readonly=self.replay._is_tool_readonly(tc.name),
                 # A tool that leaves other reads valid (remember, history_data)
@@ -311,11 +318,8 @@ class ToolDelivery:
                                 "download_url": f"/api/reports/{report_id}"}
             except (ValueError, TypeError, AttributeError, OSError):
                 pass
-        truncated = deliver_tool_result(
-            result, self.env.memory.run_dir, self.env.registry, tool_name=tc.name, arguments=tc.arguments,
-        )
         self._append_tool_result(
-            messages, context, tc.id, tc.name, truncated,
+            messages, context, tc.id, tc.name, statement or deliver(),
             status=status, elapsed_ms=elapsed_ms, artifact=artifact,
             images=image_refs,
         )

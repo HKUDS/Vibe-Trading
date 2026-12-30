@@ -204,7 +204,9 @@ def finish_outcome(state, *, iterations, activity, runtime, max_iterations, budg
             cancelled=activity.cancel.is_set(),
             no_progress_reason=state.no_progress_reason,
             content_filter_circuit_breaker=state.content_filter_circuit_breaker,
-            has_output=(run_dir / "artifacts" / "metrics.csv").exists() or bool(state.final_content),
+            has_output=bool(state.final_content.strip()) or (
+                state.empty_model_response_iter is None and (run_dir / "artifacts" / "metrics.csv").exists()
+            ),
             released_fallback=state.released_fallback,
             released_fallback_reason=state.released_fallback_reason,
             empty_model_response_iter=state.empty_model_response_iter,
@@ -212,7 +214,7 @@ def finish_outcome(state, *, iterations, activity, runtime, max_iterations, budg
             empty_response_model=runtime.configured_model or "(unset)",
             max_iterations=max_iterations,
             budget_reason=budget_reason,
-            answer_released=bool(state.final_content),
+            answer_released=bool(state.final_content.strip()),
             truncation_reason=state.truncation_reason,
             waiting_user=waiting_user,
         )
