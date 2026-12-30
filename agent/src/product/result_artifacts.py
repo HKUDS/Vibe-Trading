@@ -278,7 +278,8 @@ def deliver_tool_result(result: str, run_dir: str | Path | None, registry, *, to
         run_dir: Current task workspace, if available.
         registry: Actual registry, used to check for a local file reader.
         tool_name: Executed tool. A read_file receipt describes the saved response's
-            partial or complete source content and keeps the source path.
+            partial or complete source content and keeps the source path. Statement
+            previews omit null fields only after saving the complete page.
 
     Returns:
         The original bounded result or a receipt naming its full file and readable
@@ -286,7 +287,8 @@ def deliver_tool_result(result: str, run_dir: str | Path | None, registry, *, to
         presentation without claiming a file was saved.
     """
     result = redact_tool_result(result)
-    if len(result) <= TOOL_RESULT_LIMIT or not run_dir:
+    statements = tool_name == "get_financial_statements" and "null" in result
+    if not run_dir or (len(result) <= TOOL_RESULT_LIMIT and not statements):
         return truncate_tool_result(result)
     from src.tools.bash_tool import BashTool
     from src.tools.read_file_tool import ReadFileTool
@@ -296,8 +298,9 @@ def deliver_tool_result(result: str, run_dir: str | Path | None, registry, *, to
         reader = registry.get('read_file')
         readable = isinstance(getattr(shell, "_tool", shell), BashTool)
         if not readable and isinstance(getattr(reader, "_tool", reader), ReadFileTool):
-            safe_run_dir(str(run_dir), roots=registry.policy.file_roots)
             readable = True
+        if readable:
+            safe_run_dir(str(run_dir), roots=registry.policy.file_roots)
     except (AttributeError, KeyError, ValueError):
         readable = False
     if not readable:
@@ -319,6 +322,23 @@ def deliver_tool_result(result: str, run_dir: str | Path | None, registry, *, to
     except (OSError, UnicodeError, ValueError):
         logger.warning('Could not preserve complete tool result', exc_info=True)
         return truncate_tool_result(result)
+
+    # Keep every reported value visible. Missing fields stay in the saved original.
+    if statements and isinstance(payload, dict) and isinstance(payload.get("data"), dict):
+        for company in payload["data"].values():
+            if isinstance(company, dict) and isinstance(company.get("periods"), list):
+                company["periods"] = [
+                    {k: v for k, v in row.items() if v is not None} if isinstance(row, dict) else row
+                    for row in company["periods"]
+                ]
+        compact = json.dumps({
+            **payload, "_result_file": {"path": ref["path"]},
+            "_delivery": "Null fields omitted from periods. Missing values are unknown, never zero.",
+        }, ensure_ascii=False, separators=(",", ":"))
+        if len(compact) < len(result) and len(compact) <= TOOL_RESULT_LIMIT:
+            return compact
+    if len(result) <= TOOL_RESULT_LIMIT:
+        return result
 
     receipt = {
         '_result_file': ref,

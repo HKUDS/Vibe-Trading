@@ -96,13 +96,7 @@ _CLEARED_PREFIX = "[CLEARED FROM CONTEXT:"
 
 def _cleared_text(original_len: int) -> str:
     """Build the self-describing placeholder that replaces a pruned result."""
-    return (
-        f"{_CLEARED_PREFIX} this tool call SUCCEEDED and returned "
-        f"{original_len} characters, which were removed to free context "
-        "space. This is NOT a tool failure and NOT an empty result. If you "
-        "need these values, request the same tool call again; the loop may "
-        "restore the prior successful result without refetching it.]"
-    )
+    return f"{_CLEARED_PREFIX} {original_len} characters removed. Re-request only missing read-only data.]"
 
 
 def _is_cleared(content: Any) -> bool:
@@ -198,7 +192,7 @@ def _msg_estimate_tokens(msg: dict) -> int:
 
 
 def _tail_cut_index(body: list, budget: int = TAIL_TOKEN_BUDGET) -> int:
-    """First index of the preserved ``body`` tail that fits ``budget`` tokens."""
+    """Choose a bounded tail without splitting a tool batch, even for a forced fold."""
     accumulated = 0
     cut_idx = len(body)
     for i in range(len(body) - 1, -1, -1):
@@ -208,6 +202,9 @@ def _tail_cut_index(body: list, budget: int = TAIL_TOKEN_BUDGET) -> int:
             break
         accumulated += msg_tokens
         cut_idx = i
+    if cut_idx == 0 and len(body) > 2:
+        # Forced compaction still needs a complete tool batch on each side.
+        cut_idx = len(body) // 2
     while 0 < cut_idx < len(body) and body[cut_idx].get("role") == "tool":
         cut_idx += 1
     return cut_idx

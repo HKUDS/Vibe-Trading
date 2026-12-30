@@ -113,39 +113,6 @@ _VALID_PERIODS = ("annual", "quarter")
 
 # Defensive caps so a payload can never blow up the LLM context.
 _MAX_PERIODS = 40
-_MAX_FIELDS_PER_PERIOD = 200
-
-
-def _truncate_period(record: dict[str, Any]) -> dict[str, Any]:
-    """Cap one period's field count so a single record stays context-safe.
-
-    Args:
-        record: A flat period dict (field name -> value).
-
-    Returns:
-        A new dict with at most :data:`_MAX_FIELDS_PER_PERIOD` items, preserving
-        insertion order. The original is never mutated.
-    """
-    items = list(record.items())
-    if len(items) <= _MAX_FIELDS_PER_PERIOD:
-        return dict(items)
-    return dict(items[:_MAX_FIELDS_PER_PERIOD])
-
-
-def _cap_periods(periods: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Cap each period's field count, keeping every period.
-
-    The record count is no longer clipped here: ``execute`` pages whole periods
-    against the result-size budget, so clipping at the parser would put the
-    older history permanently out of reach of any ``offset``.
-
-    Args:
-        periods: Period records as returned by the provider parser.
-
-    Returns:
-        A new list of field-capped records, one per input period.
-    """
-    return [_truncate_period(record) for record in periods]
 
 
 def _eastmoney_market_group(secid: str) -> str | None:
@@ -283,7 +250,7 @@ def _fetch_eastmoney_statement(
         # A stale report or column reads as a rejection, not as no filings (#1502).
         return {"error": f"eastmoney rejected the request: {rejection}"}
     periods = _filter_by_period(_parse_eastmoney_periods(payload), period)
-    return {"periods": _cap_periods(periods)}
+    return {"periods": periods}
 
 
 # Yahoo quoteSummary module + result-key per (statement, cadence). UK
@@ -373,7 +340,7 @@ def _fetch_yahoo_statement(
     if not periods:
         return {"error": f"Yahoo returned no {statement} history for {code}"}
     periods.sort(key=lambda row: str(row.get("endDate") or ""), reverse=True)
-    return {"periods": _cap_periods(periods)}
+    return {"periods": periods}
 
 
 # CVM statement codes per requested statement, consolidated first. CVM files
@@ -446,7 +413,7 @@ def _fetch_cvm_statement(code: str, *, statement: str, period: str) -> dict[str,
         key=lambda rec: (rec["period_end"], rec["period_start"] or ""),
         reverse=True,
     )
-    return {"periods": _cap_periods(ordered), "point_in_time": False,
+    return {"periods": ordered, "point_in_time": False,
             "basis": "latest stored CVM revisions"}
 
 
@@ -745,7 +712,7 @@ def _fetch_sec_statement(code: str, *, statement: str, period: str) -> dict[str,
     )
     for record in periods:
         record.pop("_filed", None)
-    return {"periods": _cap_periods(periods)}
+    return {"periods": periods}
 
 
 def _classify_market(code: str) -> str | None:

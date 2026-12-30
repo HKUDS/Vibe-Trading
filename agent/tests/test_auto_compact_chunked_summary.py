@@ -159,14 +159,17 @@ def test_auto_compact_folds_all_head_chunks_and_preserves_empty_update(
     assert compact_entries[0]["summary_chunks"] == len(llm.prompts)
 
 
-def test_compaction_reattaches_verified_result_from_folded_head(tmp_path):
+def test_compaction_keeps_exact_calculator_results_only(tmp_path):
     """The handoff retains an exact calculation omitted by the model's summary."""
     agent = _build_agent(_CompactionLLM(["Earlier work."]))
     messages = [
         {"role": "system", "content": "system"},
         {"role": "assistant", "content": "", "tool_calls": [
+            {"id": "other", "function": {"name": "read_file", "arguments": "{}"}},
             {"id": "calc", "function": {"name": "financial_rigor", "arguments": "{}"}},
         ]},
+        {"role": "tool", "tool_call_id": "other", "name": "read_file",
+         "content": json.dumps({"status": "ok", "command": "calc", "expr": "1+1", "result_exact": "5"})},
         {"role": "tool", "tool_call_id": "calc", "name": "financial_rigor",
          "content": json.dumps({"status": "ok", "command": "calc", "expr": "1/8", "result_exact": "0.125"})},
         {"role": "assistant", "content": "The calculation is complete."},
@@ -180,6 +183,8 @@ def test_compaction_reattaches_verified_result_from_folded_head(tmp_path):
 
     assert "Earlier work." in messages[1]["content"]
     assert "calc 1/8 = 0.125" in messages[1]["content"]
+    assert "1+1" not in messages[1]["content"]
+    assert "Verified tool results" not in messages[1]["content"]
     assert not any(message.get("role") == "tool" for message in messages)
     assert [message["content"] for message in messages[2:]] == [
         "The calculation is complete.", "Continue the analysis.",

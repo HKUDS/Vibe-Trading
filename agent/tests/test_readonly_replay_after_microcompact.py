@@ -299,10 +299,8 @@ class _VisibilityLLM:
                 )
             )
         self.monkeypatch.setattr(
-            __import__("src.agent.tuning", fromlist=["TOKEN_THRESHOLD"]),
-            "TOKEN_THRESHOLD",
-            max(2, int(estimate_tokens(future) * 1.6)),
-            raising=False,
+            "src.session.context_budget.CompactionBudget.micro_at",
+            max(1, int(estimate_tokens(future) * 0.8)),
         )
         return LLMResponse(tool_calls=calls)
 

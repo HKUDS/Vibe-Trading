@@ -389,3 +389,21 @@ def test_offloaded_long_line_receipt_keeps_the_character_cursor(tmp_path):
         **arguments, 'offset': receipt['next_offset'], 'char_offset': receipt['next_char_offset'],
     }))
     assert last['content'] == source.read_text(encoding='utf-8')[receipt['returned_chars']:]
+
+
+def test_statement_preview_keeps_reported_values_and_saves_nulls(tmp_path):
+    missing = {f"field_{i}": None for i in range(100)}
+    values = {"amount": 0, "expense": 10.12, "audited": False, "note": ""}
+    data = {"AAA": {"periods": [{**values, **missing}]}, "BBB": {"periods": [values]}}
+    raw = json.dumps({"ok": True, "data": data, "_provenance": {"source": "fixture"}})
+    registry = registry_with_reader()
+    result = deliver_tool_result(raw, tmp_path, registry, tool_name="get_financial_statements")
+    assert len(result) < len(raw)
+    receipt = json.loads(result)
+    assert receipt["_provenance"] == {"source": "fixture"}
+    assert receipt["data"]["AAA"]["periods"] == [values]
+    assert receipt["data"]["BBB"]["periods"] == [values]
+    assert "Null" in receipt["_delivery"]
+    assert Path(receipt["_result_file"]["path"]).read_text() == raw
+    assert deliver_tool_result(raw, tmp_path, None, tool_name="get_financial_statements") == raw
+    assert deliver_tool_result(raw, tmp_path, registry, tool_name="read_file") == raw

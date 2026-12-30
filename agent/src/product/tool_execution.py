@@ -9,7 +9,6 @@ from itertools import groupby
 from typing import Any
 
 from src.agent.tools import ToolRegistry
-from src.agent.tuning import _override
 from src.kernel.contracts import BoundCall, ToolCallRequest
 from src.kernel.tool_runner import execute_batch
 from src.product.context import ContextBuilder
@@ -206,9 +205,9 @@ class ToolExecution:
             if tc.name == "compact" and (self.invocation.successful_reads is None or self.env.registry.get(tc.name) is not None):
                 self.delivery.progress.note("compact", "compact")
                 self.delivery._emit_tool_started(tc, {}, iteration)
-                budget = None if _override("TOKEN_THRESHOLD") is not None else self._context_budget(messages)
-                tokens = self._prompt_tokens(messages) if budget is not None else 0
-                if budget is not None and tokens <= budget.micro_at:
+                budget = self._context_budget(messages)
+                tokens = self._prompt_tokens(messages)
+                if tokens <= budget.micro_at:
                     # A small prompt still carries evidence the model would otherwise have to fetch again.
                     declined = json.dumps({
                         "status": "ok",

@@ -5,6 +5,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Agent replies preserve the model's comparison tables. File names in a request
+  no longer trigger write reminders. Removed the optional mid-turn and wrap-up
+  nudge settings. Duplicate usage trailers now count once toward context and
+  goal budgets.
+- Financial statements retain fields beyond column 200. The agent can read a
+  shorter view with null fields omitted and retrieve the complete saved page.
+
 - **2026-12-30** [Continue a Desktop conversation on your phone](guides/cli-and-api.md#sharing-sessions-and-memory-across-devices) over a trusted local network, or connect both devices to an authenticated HTTPS server. Paired phones have full operator access, including trading controls. On macOS, you can type while the local service starts. Sending waits for authenticated readiness.
 - **2026-12-29** [Portfolio management and trade review](guides/portfolio-2026-12-27.md#start-with-one-decision) adds 26 updates. Combine research and strategy targets, check ETF overlap, compare constrained rebalancing plans and test cash needs under stress. Trace decisions to recorded fills or [replay one rule in a Shadow Account](guides/portfolio-2026-12-27.md#trace-shadow-decisions-and-test-competing-explanations).
 - **2026-12-28** [Quantamental research and paper trading](guides/portfolio-2026-12-27.md#quantamental-research) adds 26 ways to test dated evidence, compare rules and models, and reconcile simulated execution across strategies sharing capital.
