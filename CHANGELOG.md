@@ -11,8 +11,12 @@ This project adheres to [Semantic Versioning](https://semver.org/).
   no longer trigger write reminders. Removed the optional mid-turn and wrap-up
   nudge settings. Duplicate usage trailers now count once toward context and
   goal budgets.
-- Financial statements retain fields beyond column 200. The agent can read a
-  shorter view with null fields omitted and retrieve the complete saved page.
+- Financial statements retain fields beyond column 200. The agent and MCP
+  can request a preview with `fields`. The complete page stays available
+  through `read_file`. Statement ratios use the existing decimal calculator.
+- Web search keeps snippets with unusable links and gives multi-engine
+  searches the configured request deadline. The reader reports upstream
+  HTTP errors even when the reading service returns a successful response.
 
 - **2026-12-30** [Continue a Desktop conversation on your phone](guides/cli-and-api.md#sharing-sessions-and-memory-across-devices) over a trusted local network, or connect both devices to an authenticated HTTPS server. Paired phones have full operator access, including trading controls. On macOS, you can type while the local service starts. Sending waits for authenticated readiness.
 - **2026-12-29** [Portfolio management and trade review](guides/portfolio-2026-12-27.md#start-with-one-decision) adds 26 updates. Combine research and strategy targets, check ETF overlap, compare constrained rebalancing plans and test cash needs under stress. Trace decisions to recorded fills or [replay one rule in a Shadow Account](guides/portfolio-2026-12-27.md#trace-shadow-decisions-and-test-competing-explanations).

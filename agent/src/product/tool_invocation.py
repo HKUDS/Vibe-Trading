@@ -265,7 +265,10 @@ class ToolInvocation:
                     from src.product.result_artifacts import deliver_tool_result
 
                     def deliver(value):
-                        return deliver_tool_result(value, self.env.memory.run_dir, self.env.registry, tool_name=tool_name)
+                        return deliver_tool_result(
+                            value, self.env.memory.run_dir, self.env.registry,
+                            tool_name=tool_name, arguments=effective_args,
+                        )
 
                     return bg.adopt(tool_name, results, deadline, elapsed, finish,
                                     tuning.vibe_trading_background_limit, stop, fingerprint, deliver, work_id=work_id)

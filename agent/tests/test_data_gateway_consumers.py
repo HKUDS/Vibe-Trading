@@ -260,3 +260,28 @@ def test_large_analysis_universe_is_chunked_without_losing_errors(gateway):
     assert loader.fetch_errors == {"S3": "unavailable"}
     assert gateway.config.source_timeout == 6
     assert gateway.config.request_timeout == 15
+
+
+def test_web_search_uses_request_budget_and_keeps_parent_deadline(gateway, monkeypatch):
+    from backtest.loaders.acquisition import source_deadline
+    from src.tools import web_search_tool
+
+    observed = []
+
+    def search(*args, **kwargs):
+        observed.append(source_deadline.get() - time.monotonic())
+        return [{"href": "https://example.org/report"}]
+
+    monkeypatch.setattr(web_search_tool, "_aliyun_iqs_search", search)
+    monkeypatch.setenv("ALIYUN_IQS_API_KEY", "test")
+    tool = web_search_tool.WebSearchTool()
+    assert json.loads(tool.execute(query="filing"))["status"] == "ok"
+    assert gateway.config.source_timeout < observed[0] <= gateway.config.request_timeout
+    parent = source_deadline.set(time.monotonic() + 2)
+    try:
+        assert json.loads(tool.execute(query="second filing"))["status"] == "ok"
+        assert 0 < observed[1] <= 2
+    finally:
+        source_deadline.reset(parent)
+    remaining = read(gateway, "single", {}, lambda: source_deadline.get() - time.monotonic(), cacheable=False)
+    assert 0 < remaining <= gateway.config.source_timeout

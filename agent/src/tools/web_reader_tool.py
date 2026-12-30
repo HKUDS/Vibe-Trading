@@ -131,6 +131,12 @@ def read_url(url: str, no_cache: bool = False, offset: int = 0, snapshot: str | 
                 logger.warning("read_url upstream HTTP %s: %s", resp.status_code, resp.text[:500])
                 return status_error(f"remote reader returned HTTP {resp.status_code}: {resp.text[:500]}")
             text = resp.text
+            # Reader may return HTTP 200 for a failed target. Only trust its header.
+            header, marker, _ = text.partition("Markdown Content:")
+            failure = re.search(r"(?m)^Warning: Target URL returned error ([45]\d{2})\b", header)
+            if marker and failure:
+                code = int(failure[1])
+                return status_error(f"Target returned HTTP {code}", url=target_url, http_status=code)
             title = next((line[6:].strip() for line in text.split("\n") if line.startswith("Title:")), "")
             fingerprint = hashlib.sha256((target_url + "\0" + text).encode()).hexdigest()
             prior = checked(cache.get(cache_key(fingerprint)), fingerprint)

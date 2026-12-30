@@ -270,7 +270,18 @@ def _file_read_receipt(payload) -> dict | None:
     return receipt
 
 
-def deliver_tool_result(result: str, run_dir: str | Path | None, registry, *, tool_name: str | None = None) -> str:
+_STATEMENT_METADATA = {
+    "SECUCODE", "SECURITY_CODE", "SECURITY_NAME_ABBR", "REPORT_DATE", "REPORT_TYPE",
+    "NOTICE_DATE", "UPDATE_DATE", "CURRENCY", "PERIOD_START", "PERIOD_DAYS", "PERIOD_TYPE",
+    "FISCAL_YEAR", "FISCAL_PERIOD", "FORM", "ACCESSION", "FILED", "LAST_FILED",
+    "period_start", "period_end", "endDate",
+}
+
+
+def deliver_tool_result(
+    result: str, run_dir: str | Path | None, registry, *, tool_name: str | None = None,
+    arguments: dict | None = None,
+) -> str:
     """Keep a large result in full, with a bounded valid JSON receipt.
 
     Args:
@@ -279,7 +290,8 @@ def deliver_tool_result(result: str, run_dir: str | Path | None, registry, *, to
         registry: Actual registry, used to check for a local file reader.
         tool_name: Executed tool. A read_file receipt describes the saved response's
             partial or complete source content and keeps the source path. Statement
-            previews omit null fields only after saving the complete page.
+            previews are created only after saving the complete page.
+        arguments: Original tool arguments, including optional statement preview fields.
 
     Returns:
         The original bounded result or a receipt naming its full file and readable
@@ -287,7 +299,9 @@ def deliver_tool_result(result: str, run_dir: str | Path | None, registry, *, to
         presentation without claiming a file was saved.
     """
     result = redact_tool_result(result)
-    statements = tool_name == "get_financial_statements" and "null" in result
+    fields = (arguments or {}).get("fields") if tool_name == "get_financial_statements" else None
+    selected = set(fields) if isinstance(fields, list) and all(isinstance(k, str) for k in fields) else set()
+    statements = tool_name == "get_financial_statements" and (bool(selected) or "null" in result)
     if not run_dir or (len(result) <= TOOL_RESULT_LIMIT and not statements):
         return truncate_tool_result(result)
     from src.tools.bash_tool import BashTool
@@ -323,17 +337,32 @@ def deliver_tool_result(result: str, run_dir: str | Path | None, registry, *, to
         logger.warning('Could not preserve complete tool result', exc_info=True)
         return truncate_tool_result(result)
 
-    # Keep every reported value visible. Missing fields stay in the saved original.
     if statements and isinstance(payload, dict) and isinstance(payload.get("data"), dict):
-        for company in payload["data"].values():
-            if isinstance(company, dict) and isinstance(company.get("periods"), list):
-                company["periods"] = [
-                    {k: v for k, v in row.items() if v is not None} if isinstance(row, dict) else row
-                    for row in company["periods"]
-                ]
+        companies = [
+            c for c in payload["data"].values() if isinstance(c, dict) and isinstance(c.get("periods"), list)
+        ]
+        # If any period lacks a requested key, show all reported columns on this page.
+        rows = (row for c in companies for row in c["periods"] if isinstance(row, dict))
+        if selected and any(not selected.issubset(row) for row in rows):
+            selected.clear()
+        note = "Null fields omitted from periods. Missing values are unknown, never zero."
+        if selected:
+            note = "Selected fields for the requested period. Other columns in _result_file. Paging retrieves older periods only."
+        for company in companies:
+            for i, row in enumerate(company["periods"]):
+                if not isinstance(row, dict):
+                    continue
+                if selected:
+                    preview = {
+                        k: v for k, v in row.items()
+                        if k in selected or k in _STATEMENT_METADATA or k.startswith("_")
+                    }
+                else:
+                    preview = {k: v for k, v in row.items() if v is not None}
+                company["periods"][i] = preview
         compact = json.dumps({
             **payload, "_result_file": {"path": ref["path"]},
-            "_delivery": "Null fields omitted from periods. Missing values are unknown, never zero.",
+            "_delivery": note,
         }, ensure_ascii=False, separators=(",", ":"))
         if len(compact) < len(result) and len(compact) <= TOOL_RESULT_LIMIT:
             return compact

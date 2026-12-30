@@ -407,3 +407,33 @@ def test_statement_preview_keeps_reported_values_and_saves_nulls(tmp_path):
     assert Path(receipt["_result_file"]["path"]).read_text() == raw
     assert deliver_tool_result(raw, tmp_path, None, tool_name="get_financial_statements") == raw
     assert deliver_tool_result(raw, tmp_path, registry, tool_name="read_file") == raw
+
+
+def test_statement_fields_only_narrow_the_preview(tmp_path):
+    registry = registry_with_reader()
+    row = {"REPORT_DATE": "2025-12-31", "CURRENCY": "CNY", "profit": 0, "margin": None,
+           "expense": 12.34, **{f"item_{i}": i for i in range(250)}}
+    raw = json.dumps({"source": "fixture", "paging": {"next_offset": 1},
+                      "data": {"AAA": {"periods": [row]}}})
+    kwargs = dict(tool_name="get_financial_statements", arguments={"fields": ["profit", "margin"]})
+    receipt = json.loads(deliver_tool_result(raw, tmp_path, registry, **kwargs))
+    assert receipt["data"]["AAA"]["periods"] == [
+        {"REPORT_DATE": "2025-12-31", "CURRENCY": "CNY", "profit": 0, "margin": None}
+    ]
+    assert receipt["paging"]["next_offset"] == 1 and receipt["source"] == "fixture"
+    assert "Selected fields" in receipt["_delivery"]
+    path = receipt["_result_file"]["path"]
+    assert Path(path).read_text() == raw
+    reread = registry.execute("read_file", {
+        "path": path, "run_dir": str(tmp_path), "pointer": "/data/AAA/periods/0/item_249",
+    })
+    assert json.loads(reread)["content"] == "249"
+    assert deliver_tool_result(raw, tmp_path, None, **kwargs) == raw
+
+
+def test_unknown_statement_field_keeps_every_period_visible(tmp_path):
+    rows = [{"first": 1, "second": 2, "extra": "x" * 1200}, {"second": 3}]
+    raw = json.dumps({"data": {"AAA": {"periods": rows}}})
+    result = deliver_tool_result(raw, tmp_path, registry_with_reader(),
+                                 tool_name="get_financial_statements", arguments={"fields": ["first"]})
+    assert json.loads(result)["data"]["AAA"]["periods"] == rows

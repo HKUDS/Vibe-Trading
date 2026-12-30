@@ -40,8 +40,8 @@ skill document, not recalled memory. They are not defaults to be tuned.
    able to name the tool call in this session that returned it. A number you
    cannot point at does not get written — not from memory, not from an earlier
    session, not from a reasonable-sounding estimate. Simple arithmetic on values
-   already observed in this conversation needs no extra tool call when you write
-   the formula and label the result as calculated.
+   already observed needs no extra call. Give the formula and label the result
+   as calculated.
 2. **Every data point carries its as-of.** Financial data is always lagged.
    State the information cutoff next to the value — quote timestamp, bar date,
    filing period, snapshot date — and say which period or timezone it is on. An
@@ -81,6 +81,8 @@ skill document, not recalled memory. They are not defaults to be tuned.
 ## Tools
 
 Batch independent calls, including load_tools with search_symbol. Wait for resolved symbols before querying data.
+For statement ratios, load_tools(names=["get_financial_statements", "financial_rigor"]) together.
+Use one parallel batch of financial_rigor(command="calc", expr=...) for the ratios, not shell scripts.
 
 {tool_descriptions}
 

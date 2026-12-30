@@ -756,7 +756,7 @@ class FinancialStatementsTool(BaseTool):
         'valuation or screen. Example: {"code": "600519.SH", "statement": "income", '
         '"period": "annual"}.'
     )
-    catalog_summary = "Fetch a stock's balance sheet, income statement, cash flow or key indicators for A-share, US, HK, UK or Brazil."
+    catalog_summary = "Fetch financial statements or key indicators. For ratios load with financial_rigor (calc)."
     parameters = {
         "type": "object",
         "properties": {
@@ -786,6 +786,16 @@ class FinancialStatementsTool(BaseTool):
                 ),
                 "default": "annual",
             },
+            "fields": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": (
+                    "For targeted comparisons, select exact columns for this statement's preview. "
+                    "A-share income: OPERATE_INCOME (revenue), TOTAL_OPERATE_INCOME (total revenue), "
+                    "PARENT_NETPROFIT (attributable profit). Cashflow: NETCASH_OPERATE (operating cash flow). "
+                    "Omit for all fields. Full page saved before selection."
+                ),
+            },
             "offset": {
                 "type": "integer",
                 "description": (
@@ -806,7 +816,8 @@ class FinancialStatementsTool(BaseTool):
         Args:
             **kwargs: ``code`` (str, required), ``statement`` (one of balance|
                 income|cashflow|indicators, default 'indicators'), ``period``
-                (annual|quarter, default 'annual').
+                (annual|quarter, default 'annual'). Optional fields select the
+                agent preview only. This tool always returns the complete page.
 
         Returns:
             A JSON string ``{"ok": true, "market": str, "source": str,
