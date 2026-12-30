@@ -133,6 +133,13 @@ class TestFitRecords:
 
         assert all(set(row) == {"i", "pad"} for row in rows)
 
+    def test_a_wide_record_fits_without_whitespace(self):
+        rows = [{f"field_{i}": None for i in range(300)}]
+        raw = fit_records(rows, 0, self._build)
+        compact = fit_records(rows, 0, self._build, limit=len(raw) - 1)
+        assert len(compact) < len(raw)
+        assert json.loads(compact)["rows"] == rows
+
     def test_a_single_oversized_record_stops_paging_at_that_offset(self, oversized_field):
         rows = [{"id": 1}, {"pad": oversized_field}, {"id": 3}]
         first = json.loads(fit_records(rows, 0, self._build))

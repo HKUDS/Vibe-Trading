@@ -82,6 +82,13 @@
 
 ## 📰 News
 
+- **2026-12-31** ⚡ **A simpler Agent loop with fewer repeated searches and tool calls.** We shortened the system prompt and the tool and skill lists. The Agent now loads task-specific instructions with the relevant skill.
+  - **Fewer redundant checks.** The Agent recognizes repeated search results and can finish a comparison once it has the requested figures. It checks other sources when you ask or when sources disagree on the same metric.
+  - **Complete financial statement pages.** We removed the 200-column cutoff. The Agent and MCP can show selected metrics while keeping the full page locally for follow-up questions.
+  - **Better handling of long conversations and uploads.** Context compression preserves the current question and unread tool results. The Agent now routes uploaded trade histories and TWAP files to the relevant review tools first.
+  - **Corrected token accounting.** Duplicate usage totals at the end of a stream count once.
+  - In [21 paired tests](https://github.com/HKUDS/Vibe-Trading/pull/2744) with Doubao Seed 2.1 Pro, model calls fell from 140 to 86.
+
 - **2026-12-30** 📱 **Start a research task on Desktop and [pick it up on your phone](guides/cli-and-api.md#continue-on-your-phone).** Ask which holdings contributed most to last month’s drawdown. Later, open the same conversation on your phone and ask how the result changes if you exclude the largest position.
   - **Use your own computer.** No VPS is required. Keep the computer awake and both devices on the same trusted Wi-Fi. Choose **Devices → Connect phone** on Desktop, scan the QR code, [verify the certificate fingerprint](guides/cli-and-api.md#sharing-sessions-and-memory-across-devices) and enter the eight-digit code within three minutes. The phone gets full access, including trading controls. Only pair a device you trust.
   - **Check the numbers as you read.** Open a report or tap a holding for its breakdown. Switch back to Chat and the long answer stays where you left it. Unsent drafts stay on that device.
@@ -94,15 +101,15 @@
   - **Explain the result.** Break down performance relative to a benchmark. Trace the original recommendation, your edits, the feasible plan and recorded fills to see how sizing, timing, execution prices and fees affected the outcome.
   - **Replay one decision in a Shadow Account.** Compare your trade history with an independent simulation, locate the first observable difference and change one rule to replay from the same starting point. Missing evidence stays visible. [Try a read-only portfolio review](guides/portfolio-2026-12-27.md#start-with-one-decision).
 
+<details>
+<summary>Earlier news</summary>
+
 - **2026-12-28** 🧠 **Quantamental Research — From Investment Ideas to Testable Strategies.** 26 updates to quantitative research and paper trading. Combine qualitative insights with quantitative evidence. Turn investment theses into trading rules, test them against historical data, and bring the results back to challenge your original assumptions.
   - **Connect fundamental and quantitative research.** Turn financial statements, earnings calls, analyst expectations and corporate events into testable signals. Start with an investment thesis or a quantitative anomaly, investigate competing explanations and refine your conclusions as new evidence arrives.
   - **Build and test strategies in natural language.** Describe your investment logic, edit the generated rules and inspect why each stock was selected. Build historical stock universes, rank securities across multiple factors and test strategies using only information available at the time.
   - **Discover factors and train predictive models.** Generate and evaluate factor expressions within a research budget, identify redundant signals, reuse previous experiments and compare model versions. Explain individual predictions, monitor model drift and schedule rolling retraining.
   - **Move from backtesting to paper trading.** Carry the same strategy version into supported paper trading workflows. Run multiple strategies against shared capital, net overlapping orders, simulate execution constraints and reconcile positions, cash, fees and returns.
   - **Learn from discrepancies.** Trace the first divergence between backtests and simulated execution, replay orders and partial fills, and revisit the evidence behind your original investment decisions. [Explore all 26 updates](guides/portfolio-2026-12-27.md#quantamental-research).
-
-<details>
-<summary>Earlier news</summary>
 
 - **2026-12-27** 🔍 **23 updates to fundamental investment research.** Your Agent can now follow a company across earnings seasons, challenge your investment thesis and show what would change your valuation.
   - **Research across documents.** Ask the same questions across quarterly reports and earnings calls, compare management guidance with analyst expectations and actual results, and trace each answer back to the original passage.

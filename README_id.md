@@ -75,6 +75,13 @@
 
 ## 📰 Berita
 
+- **2026-12-31** ⚡ **Alur kerja agen lebih ringkas dengan lebih sedikit pencarian dan pemanggilan alat berulang.** Kami mempersingkat instruksi sistem serta daftar alat dan keterampilan. Agen memuat petunjuk khusus setiap tugas bersama keterampilan yang sesuai.
+  - **Mengurangi pemeriksaan berulang.** Agen mengenali hasil pencarian yang sama dan dapat menyelesaikan perbandingan setelah memperoleh angka yang diminta. Agen memeriksa sumber lain jika Anda memintanya atau jika nilai indikator yang sama berbeda antarsumber.
+  - **Menyimpan seluruh kolom laporan keuangan.** Batas 200 kolom telah dihapus. Agen dan MCP dapat menampilkan indikator pilihan dan menyimpan halaman lengkap secara lokal untuk pertanyaan lanjutan.
+  - **Perbaikan percakapan panjang dan analisis berkas.** Saat meringkas konteks, agen mempertahankan pertanyaan saat ini dan hasil alat yang belum dibaca. Agen memprioritaskan alat peninjauan yang sesuai untuk riwayat transaksi dan berkas TWAP yang Anda unggah.
+  - **Perbaikan penghitungan token.** Total penggunaan yang dikirim ulang di akhir respons streaming hanya dihitung sekali.
+  - Dalam [21 pasang pengujian](https://github.com/HKUDS/Vibe-Trading/pull/2744), jumlah panggilan model turun dari 140 menjadi 86.
+
 - **2026-12-30** 📱 **Mulai riset di desktop dan [lanjutkan di ponsel](guides/cli-and-api.md#continue-on-your-phone).** Di komputer, tanyakan posisi mana yang paling berkontribusi terhadap penurunan portofolio bulan lalu. Buka percakapan yang sama di ponsel dan tanyakan seberapa besar penurunan itu jika posisi dengan bobot terbesar dikeluarkan.
   - **Gunakan komputer sendiri.** Anda tidak perlu menyewa VPS. Pastikan komputer tetap aktif dan kedua perangkat terhubung ke jaringan Wi-Fi tepercaya yang sama. Di desktop, pilih **Devices → Connect phone**, pindai kode QR, [cocokkan sidik jari sertifikat](guides/cli-and-api.md#sharing-sessions-and-memory-across-devices), lalu masukkan kode delapan digit dalam tiga menit. Ponsel mendapat akses penuh, termasuk kendali transaksi. Pasangkan hanya perangkat yang Anda percaya.
   - **Periksa angka sambil membaca.** Gunakan tab di bagian bawah untuk membuka laporan atau ketuk posisi untuk melihat rinciannya. Saat kembali ke obrolan, Anda bisa melanjutkan dari bagian terakhir yang dibaca. Draf yang belum dikirim tetap di perangkat tersebut.
@@ -87,15 +94,15 @@
   - **Jelaskan selisih hasil investasi.** Uraikan kinerja relatif terhadap tolok ukur. Telusuri usulan awal, perubahan manual, rencana yang layak, dan catatan eksekusi untuk menilai dampak ukuran posisi, waktu, harga eksekusi, dan biaya.
   - **Ulangi satu keputusan di akun bayangan.** Bandingkan riwayat transaksi dengan simulasi independen dan temukan perbedaan pertama yang dapat diamati. Ubah satu aturan dan ulangi simulasi dari kondisi awal yang sama. Bagian yang kekurangan bukti ditandai. [Coba tinjauan portofolio dalam mode baca saja](guides/portfolio-2026-12-27.md#start-with-one-decision).
 
+<details>
+<summary>Berita sebelumnya</summary>
+
 - **2026-12-28** 🧠 **Riset kuantamental (Quantamental Research) — Dari ide investasi menjadi strategi yang bisa diuji.** Ada 26 pembaruan untuk riset kuantitatif dan simulasi perdagangan. Padukan analisis kualitatif dengan bukti kuantitatif, ubah tesis investasi menjadi aturan transaksi, lalu gunakan hasil pengujian historis untuk meninjau kembali asumsi awal.
   - **Hubungkan analisis fundamental dengan riset kuantitatif.** Ubah laporan keuangan, paparan kinerja, perkiraan analis, dan peristiwa perusahaan menjadi sinyal yang dapat diuji. Mulailah dari tesis investasi atau anomali data, bandingkan beberapa kemungkinan penjelasan, dan perbarui kesimpulan saat ada bukti baru.
   - **Susun dan uji strategi dengan bahasa sehari-hari.** Jelaskan logika investasi Anda, sunting aturan yang dihasilkan, dan lihat alasan setiap saham terpilih. Susun kembali daftar saham yang memenuhi syarat pada tiap tanggal, urutkan berdasarkan beberapa faktor, lalu uji strategi hanya dengan informasi yang tersedia saat itu.
   - **Temukan faktor dan latih model prediksi.** Buat dan evaluasi rumus faktor sesuai anggaran riset, kenali sinyal yang berulang, gunakan kembali eksperimen terdahulu, dan bandingkan versi model. Periksa kontribusi setiap fitur pada prediksi, pantau pergeseran model, dan jadwalkan pelatihan ulang secara berkala.
   - **Lanjutkan dari pengujian historis ke simulasi perdagangan.** Gunakan versi strategi yang sama dalam simulasi yang didukung. Beberapa strategi dapat berbagi modal dan saling mengimbangi pesanan beli dan jual. Simulasikan kendala eksekusi, lalu cocokkan posisi, kas, biaya, dan hasil investasi.
   - **Telusuri penyebab perbedaan.** Temukan kapan dan pada tahap mana hasil pengujian historis dan simulasi mulai berbeda. Putar ulang pesanan dan transaksi yang hanya terpenuhi sebagian, lalu tinjau kembali bukti yang mendasari keputusan awal. [Lihat seluruh 26 pembaruan](guides/portfolio-2026-12-27.md#quantamental-research).
-
-<details>
-<summary>Berita sebelumnya</summary>
 
 - **2026-12-27** 🔍 **23 pembaruan untuk analisis fundamental.** Agen Anda kini dapat mengikuti perkembangan perusahaan dari kuartal ke kuartal, menguji tesis investasi Anda, dan menunjukkan perubahan yang memengaruhi valuasi.
   - **Bandingkan beberapa dokumen.** Ajukan pertanyaan yang sama pada laporan kuartalan dan transkrip paparan kinerja dari beberapa periode. Bandingkan proyeksi manajemen, perkiraan analis, dan hasil aktual. Telusuri kutipan asli yang mendasari setiap jawaban.

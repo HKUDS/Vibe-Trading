@@ -2510,12 +2510,14 @@ def get_sec_filings(
 
 
 @mcp.tool
-def get_financial_statements(code: str, statement: str = "indicators", period: str = "annual", offset: int = 0) -> str:
+def get_financial_statements(
+    code: str, statement: str = "indicators", period: str = "annual", offset: int = 0,
+    fields: list[str] | None = None,
+) -> str:
     """Fetch a stock's financial statements or key per-period indicators.
 
-    Markets: A-share (.SH/.SZ/.BJ, via Sina), US (.US) and Hong Kong (.HK, via
-    Eastmoney). Reports come back newest-first as flat per-period rows. Use this
-    to read fundamentals before building a valuation or screen.
+    Reports come back newest-first as flat per-period rows. The default
+    returns whole periods. A preview keeps the complete page in the workspace.
 
     Args:
         code: Single symbol with a market suffix (e.g. "600519.SH", "AAPL.US").
@@ -2525,11 +2527,21 @@ def get_financial_statements(code: str, statement: str = "indicators", period: s
             to 0. Periods are returned whole and only as many as fit one
             response — read paging.total and paging.next_offset and call
             again with that offset to continue.
+        fields: Optional exact column names for a preview. Use read_file on
+            _result_file.path for unselected columns.
     """
+    from src.product.result_artifacts import deliver_tool_result
+
     registry = _get_registry()
-    return registry.execute(
-        "get_financial_statements",
-        {"code": code, "statement": statement, "period": period, "offset": offset},
+    params = {"code": code, "statement": statement, "period": period, "offset": offset}
+    if fields:
+        params["fields"] = fields
+    result = registry.execute("get_financial_statements", params)
+    if not fields:
+        return result
+    return deliver_tool_result(
+        result, _calculation_workspace(registry.policy), registry,
+        tool_name="get_financial_statements", arguments=params,
     )
 
 

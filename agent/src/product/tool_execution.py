@@ -9,7 +9,6 @@ from itertools import groupby
 from typing import Any
 
 from src.agent.tools import ToolRegistry
-from src.agent.tuning import _override
 from src.kernel.contracts import BoundCall, ToolCallRequest
 from src.kernel.tool_runner import execute_batch
 from src.product.context import ContextBuilder
@@ -185,6 +184,7 @@ class ToolExecution:
         compact_requested = False
         focus_topic = ""
         execution_plan: list[tuple[Any, str | None]] = []
+        scheduled = set()
         batch_authorized_symbols = (
             set(self.env.identity.authorized_symbols)
             if self.env.identity is not None
@@ -206,9 +206,9 @@ class ToolExecution:
             if tc.name == "compact" and (self.invocation.successful_reads is None or self.env.registry.get(tc.name) is not None):
                 self.delivery.progress.note("compact", "compact")
                 self.delivery._emit_tool_started(tc, {}, iteration)
-                budget = None if _override("TOKEN_THRESHOLD") is not None else self._context_budget(messages)
-                tokens = self._prompt_tokens(messages) if budget is not None else 0
-                if budget is not None and tokens <= budget.micro_at:
+                budget = self._context_budget(messages)
+                tokens = self._prompt_tokens(messages)
+                if tokens <= budget.micro_at:
                     # A small prompt still carries evidence the model would otherwise have to fetch again.
                     declined = json.dumps({
                         "status": "ok",
@@ -288,6 +288,15 @@ class ToolExecution:
             if use_shared_cache and self.replay.deliver_cached(tc, tool_def, repeatable, dedup_key, context, messages, trace, iteration, self.delivery):
                 continue
 
+            if (use_shared_cache and dedup_key is not None and not repeatable
+                    and self.replay._is_tool_readonly(tc.name)):
+                if dedup_key in scheduled:
+                    execution_plan.append((tc, json.dumps({
+                        "status": "error", "skipped": True,
+                        "reason": "Duplicate read in this batch. Use the first result.",
+                    })))
+                    continue
+                scheduled.add(dedup_key)
             execution_plan.append((tc, None))
 
         if not execution_plan:

@@ -1,6 +1,6 @@
 ---
 name: defi-yield
-description: "DeFi yields: lending, LP and staking returns, farming strategies, risk-adjusted comparison and protocol sustainability. Use for on-chain yield questions."
+description: "Lending, LP, staking, farming and risk-adjusted yields."
 category: crypto
 ---
 # DeFi Yield Analysis & Optimization

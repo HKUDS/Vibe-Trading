@@ -155,7 +155,7 @@ class DeferredToolRegistry(ToolRegistry):
             ``loaded_tools`` and ``unavailable_tools``.
         """
         result = super().execute(name, params)
-        if name != "load_skill" or (params or {}).get("offset") is not None:
+        if name != "load_skill" or (params or {}).get("offset"):
             return result
         try:
             payload = json.loads(result)

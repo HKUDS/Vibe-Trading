@@ -200,15 +200,17 @@ class PortfolioSummaryTool(FileBoundTool, BaseTool):
     description = (
         "Read broker/import/Paper. Failed sources excluded; null unknown. Portfolio execution reconciliation: review.execution. Multi-leg: review.package. "
         "Paper uses review.paper_account; keep snapshot_id inside review. holdings.spot_times lists price/FX dates. "
-        "Fills: review.journal. Assignment: review.options. Uploaded attribution or TWAP JSON: review={input_file:uploads/name.json}. No credentials or account numbers."
+        "Fills: review.journal. Assignment: review.options. TWAP/attribution: review={input_file:uploads/name.json}. "
+        "TWAP buy plan complete only if unfilled=0. Position remaining=bought-sold. "
+        "Protective sells halt buys. No credentials or account numbers."
     )
-    catalog_summary = "Basket attribution/TWAP JSON via review.input_file, Paper, ETF risk, rebalance, options, FIFO, income calendar."
+    catalog_summary = "TWAP/basket uploads via review.input_file and optional aggregate_detail. Paper, ETF risk, options, FIFO and income."
     parameters = {
         "type": "object",
         "properties": {
             "review": {
                 "type": "object",
-                "description": "Review alone. Discover {fields:list}. Uploaded TWAP or basket attribution: review={input_file:uploads/name.json}. Execution, journal, options, income, transfers need no account. Targets: budget+plan,tree,flows. Paper: paper_account; keep paper-* inside review.",
+                "description": "Review alone. Discover {fields:list}. For requested TWAP re-aggregation set aggregate_detail:true alongside input_file. Execution, journal, options, income, transfers need no account. Targets: budget+plan,tree,flows. Paper: paper_account; keep paper-* inside review.",
             },
             "history_limit": {
                 "type": "integer",

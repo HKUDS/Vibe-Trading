@@ -175,13 +175,13 @@ class ReadFileTool(FileBoundTool, BaseTool):
 
     name = "read_file"
     description = (
-        "Read a file from the workspace. Returns file contents, or the JSON value an RFC 6901 "
+        "Read run files, saved results or skills. Cannot open uploads/. For TWAP or basket JSON use "
+        "portfolio_summary(review={input_file: ...}), for trades analyze_trade_journal(file_path=...). "
+        "Returns file contents, or the JSON value an RFC 6901 "
         "pointer selects. Use offset and limit for line windows. Continue with next_offset "
         "and, when returned, next_char_offset as char_offset."
     )
-    catalog_summary = (
-        "Read a text or JSON file from the run directory or bundled skills; for backtest CSV artifacts use read_run_artifact."
-    )
+    catalog_summary = "Read run files, saved results and bundled skills. Excludes uploads/."
     parameters = {
         "type": "object",
         "properties": {
@@ -332,11 +332,13 @@ class ReadFileTool(FileBoundTool, BaseTool):
             else:
                 error_code = "outside_readable_roots"
                 reason = f"{file_path} is outside what read_file may open."
-            if (file_path.startswith("uploads/") and file_path.count("/") == 1
-                    and file_path.lower().endswith(".json")):
-                reason += (" For an uploaded portfolio attribution or TWAP review JSON, "
-                           "use portfolio_summary(review={input_file: the original uploads/ path}) directly. "
-                           "It checks the attachment and resolves the project ledger. No manual copying.")
+            if file_path.startswith("uploads/") and file_path.count("/") == 1:
+                reason = (
+                    "uploads/ identifies an attachment outside the run directory. Pass the original handle "
+                    "directly to analyze_trade_journal(file_path=...) for a trade export, "
+                    "portfolio_summary(review={input_file: ...}) for TWAP or attribution JSON, "
+                    "or read_document(file_path=...) for document contents. Skip shell searches."
+                )
             return json.dumps(
                 {
                     "status": "error",

@@ -62,7 +62,7 @@ class OptionsPayoffTool(BaseTool):
         "underlying_qty=1 gives a covered collar/covered call "
         "(shares = underlying_qty * multiplier); default 0 analyzes only options. Research only; does not place orders."
     )
-    catalog_summary = "Payoff, breakevens, max profit/loss and spot/IV scenarios for multi-leg option strategies, several compared at once."
+    catalog_summary = "Multi-leg P&L, breakevens, risk and spot/IV scenarios."
     repeatable = True
     deterministic = True
     parameters = {

@@ -103,3 +103,25 @@ def test_mcp_get_sec_filings_offset_reaches_the_second_page():
         f["accession_number"] for f in page2["data"]["filings"]
     }
     assert len(combined_ids) == 40, "paging through offset must recover every filing"
+
+
+def test_mcp_statement_preview_retains_original_page(tmp_path, monkeypatch):
+    from src.config.accessor import get_env_config
+    from src.product.tool_policy import ToolPolicy
+    from src.agent.tools import ToolRegistry
+    from src.tools.read_file_tool import ReadFileTool
+
+    monkeypatch.setenv("VIBE_TRADING_ALLOWED_RUN_ROOTS", str(tmp_path))
+    registry = ToolRegistry(policy=ToolPolicy.from_config(get_env_config()))
+    registry.register(ReadFileTool(roots=registry.policy.file_roots))
+    raw = json.dumps({"data": {"AAA.US": {"periods": [{"sales": 42, "other": "x" * 1200}]}}})
+    with patch.object(mcp_server, "_get_registry", return_value=registry), \
+         patch.object(mcp_server, "_calculation_workspace", return_value=str(tmp_path)), \
+         patch.object(registry, "execute", return_value=raw) as execute:
+        assert _fin("AAA.US") == raw
+        view = json.loads(_fin("AAA.US", statement="income", offset=2, fields=["sales"]))
+        assert execute.call_args.args[1]["offset"] == 2
+        assert execute.call_args.args[1]["fields"] == ["sales"]
+    assert view["data"]["AAA.US"]["periods"] == [{"sales": 42}]
+    result = registry.execute("read_file", {"path": view["_result_file"]["path"], "run_dir": str(tmp_path)})
+    assert json.loads(result)["content"] == raw

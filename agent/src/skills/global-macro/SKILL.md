@@ -1,6 +1,6 @@
 ---
 name: global-macro
-description: "Macro releases, historical vintages and cross-asset allocation: dated revisions, Fed, PBOC and ECB policy, FX and economic cycles."
+description: "Macro releases, vintages, central banks and cross-asset effects."
 category: analysis
 ---
 # Global Macro Analysis

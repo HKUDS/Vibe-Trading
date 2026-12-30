@@ -20,9 +20,7 @@ class ResearchLabTool(BaseTool):
         "Without it, archive files are still checked and source_check must remain explicit; compare the returned report digest. "
         "Link the returned review_url for saved evidence instead of reconstructing source fingerprints."
     )
-    catalog_summary = (
-        "Read saved Lab jobs or test costs, startup/prefix leakage, walk-forward and Paper execution."
-    )
+    catalog_summary = "Lab jobs, trading costs, leakage, walk-forward and Paper tests."
     is_readonly = False
     repeatable = True
     parameters = {

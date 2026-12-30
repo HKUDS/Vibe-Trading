@@ -94,7 +94,7 @@ class LoopContext:
     tools: list[dict[str, Any]] | None
 
 
-PARTIAL_FINISH_REASONS = frozenset({"length", "max_tokens", "max_output_tokens", "incomplete"})
+PARTIAL_FINISH_REASONS = frozenset({"length", "max_tokens", "max_output_tokens", "incomplete", "failed"})
 
 
 @dataclass(frozen=True)
@@ -141,7 +141,7 @@ class LoopResult:
 
 @dataclass(frozen=True)
 class LoopPorts:
-    """Bind host operations, including an optional pre-cancellation check that receives the started iteration count."""
+    """Bind host operations for one run."""
 
     before_iteration: Callable[[LoopContext], Stop | None]
     prepare_request: Callable[[LoopContext, Iteration], Stop | None]
@@ -153,7 +153,6 @@ class LoopPorts:
     on_cancel: Callable[[], None]
     read_delta: Callable[[], list[ModelMessage]]
     read_usage: Callable[[], dict[str, int]]
-    before_cancel_check: Callable[[int], Stop | None] | None = None
 
 
 @dataclass(frozen=True)

@@ -1,6 +1,6 @@
 ---
 name: ml-strategy
-description: "Train or reload saved local models; preview rolling retraining, drift and expiry; build sklearn walk-forward signals."
+description: "Local model training, reuse, rolling retraining and drift."
 category: strategy
 tools: [project, project_write]
 ---

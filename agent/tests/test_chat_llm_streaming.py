@@ -39,6 +39,18 @@ def _client(fake_llm: _FakeStreamingLLM):
     return chat_with_adapter(fake_llm, model="deepseek-v4-pro")
 
 
+def test_equal_usage_deltas_before_finish_are_still_additive():
+    delta = {"input_tokens": 0, "output_tokens": 1, "total_tokens": 1}
+    client = _client(_FakeStreamingLLM([
+        AIMessageChunk(content="A", usage_metadata=delta),
+        AIMessageChunk(content="", usage_metadata=delta),
+        AIMessageChunk(content="B", response_metadata={"finish_reason": "stop"}),
+    ]))
+    response = client.stream_chat([{"role": "user", "content": "hi"}])
+    assert response.content == "AB"
+    assert response.usage_metadata["total_tokens"] == 2
+
+
 def test_reasoning_only_chunks_emit_progress_without_final_answer_text() -> None:
     fake = _FakeStreamingLLM([
         AIMessageChunk(content="", additional_kwargs={"reasoning_content": "thinking "}),
@@ -472,7 +484,8 @@ def test_sdk_retry_wait_can_interrupt_before_resending():
 @pytest.mark.parametrize("adapter_kind", ["compatible", "native"])
 @pytest.mark.parametrize("terminal", [True, False])
 @pytest.mark.parametrize("tool_call", [True, False])
-def test_actual_chat_stream_requires_terminal_metadata(terminal, tool_call, adapter_kind):
+@pytest.mark.parametrize("repeat_usage", [False, True])
+def test_actual_chat_stream_requires_terminal_metadata(terminal, tool_call, adapter_kind, repeat_usage):
     """Replay a clean EOF through the real SDK; truncated JSON is not a call."""
     import json
     import httpx
@@ -493,6 +506,8 @@ def test_actual_chat_stream_requires_terminal_metadata(terminal, tool_call, adap
                             "finish_reason": "tool_calls" if tool_call else "stop"}]})
         packets.append({**packets[0], "choices": [], "usage": {
             "prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30}})
+        if terminal and repeat_usage:
+            packets[-2]["usage"] = packets[-1]["usage"]
         # EOF without [DONE] is intentionally legal only if choice termination
         # was already observed. An empty chunk/usage packet alone is not proof.
         body = "".join("data: " + json.dumps(item) + "\n\n" for item in packets)

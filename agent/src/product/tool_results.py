@@ -1,4 +1,4 @@
-"""Classify tool responses and identify archived backtests and write targets."""
+"""Classify tool responses and identify archived backtests."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from src.tools.path_utils import FileRoots, safe_run_dir
 ARCHIVE_MANIFEST = ".archived_backtest.json"
 
 logger = logging.getLogger(__name__)
+
 
 def parse_tool_payload(result: str) -> dict | None:
     """Decode a structured result while allowing plain text.
@@ -57,7 +58,7 @@ def _is_tool_success(result: str) -> bool:
 
 # Recognize plain XML and both ASCII and fullwidth DSML bar spellings.
 _FORCED_TEXT_TOOL_CALL_RE = re.compile(
-    r"<\s*/?\s*(?:invoke|parameter|tool_calls?|dsml)\b",
+    r"<\s*/?\s*(?:invoke|tool_calls?|dsml)\b",
     re.IGNORECASE,
 )
 _DSML_BAR_TOOL_CALL_RE = re.compile(
@@ -87,59 +88,13 @@ def _looks_like_tool_call_syntax(content: str) -> bool:
     """
     if not content:
         return False
+    # A quoted tag in an explanation is not a provider call.
+    content = re.sub(r"`+<[^<>\n]+>`+", "", content)
     return bool(
         _FORCED_TEXT_TOOL_CALL_RE.search(content)
         or _DSML_BAR_TOOL_CALL_RE.search(content)
         or _NATIVE_TOOL_TOKEN_RE.search(content)
     )
-
-
-# Allow spaces in Windows drive paths and stop at the first .md suffix.
-_TARGET_PATH_RE = re.compile(
-    r"[A-Za-z]:\\[^<>|?*\x22\x27\r\n]+?\.md\b"
-    r"|/[\w./\\-]+\.md\b"
-    r"|\b[\w./\\-]+\.md\b"
-)
-_TARGET_ACTION_RE = re.compile(
-    r"update|create|write|add|make|edit|generate|overwrite|append"
-    r"|更新|创建|写|添加|修改|生成|建立|编制",
-    re.IGNORECASE,
-)
-
-
-_INPUT_LABEL = re.compile(
-    r"(?:附件|输入文件|参考文件|原始回执|\b(?:attachment|attached file|input file|source file))"
-    r"[\s:：=\x22\x27`]*$", re.IGNORECASE,
-)
-
-
-def _named_target_paths(text: str) -> list[Path]:
-    """Return unique .md paths, including Windows absolute paths with spaces."""
-    seen: set[str] = set()
-    paths: list[Path] = []
-    for match in _TARGET_PATH_RE.finditer(text or ""):
-        # An attachment reference cannot become a mandatory overwrite merely
-        # because another sentence asks for a report (or says "do not write code").
-        prefix = text[max(0, match.start() - 80):match.start()]
-        label = _INPUT_LABEL.search(prefix)
-        if label and not re.search(
-            r"(?:update|edit|overwrite|append to|修改|覆盖|更新|追加到)\s*$", prefix[:label.start()], re.IGNORECASE
-        ):
-            continue
-        raw = match.group(0).strip().strip("\x22\x27")
-        try:
-            p = Path(raw)
-        except (ValueError, OSError):
-            continue
-        if p.suffix != ".md":
-            continue
-        key = str(p).casefold()
-        if key in seen:
-            continue
-        seen.add(key)
-        paths.append(p)
-    return paths
-
 
 
 def _previously_archived(target: Path, payload: dict) -> set[str]:

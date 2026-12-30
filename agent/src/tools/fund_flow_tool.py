@@ -177,7 +177,7 @@ class FundFlowTool(BaseTool):
         "buckets remain null, not zero. Example: "
         '{"codes": ["600519.SH", "00700.HK"], "period": "daily", "days": 30}.'
     )
-    catalog_summary = "Get per-stock main/large/medium/small-order net inflow; for market-wide Stock Connect flow use get_northbound_flow."
+    catalog_summary = "Per-stock net inflows by order size."
     parameters = {
         "type": "object",
         "properties": {

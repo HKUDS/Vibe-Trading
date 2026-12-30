@@ -75,10 +75,7 @@ class ResearchReportsTool(BaseTool):
         "the trailing two years). Example: {\"code\": \"600519.SH\", \"limit\": 10, \"beginTime\": "
         "\"20240101\", \"endTime\": \"20261231\"}."
     )
-    catalog_summary = (
-        "Fetch A-share broker research reports with per-broker EPS/PE forecasts and consensus "
-        "EPS; China A-shares only."
-    )
+    catalog_summary = "A-share broker reports, consensus and EPS/PE forecasts."
     parameters = {
         "type": "object",
         "properties": {

@@ -1,6 +1,6 @@
 ---
 name: alpha-zoo
-description: "Inspect a named formula or browse and bench Alpha101, GTJA 191, Qlib 158 and classical factors."
+description: "Inspect and benchmark Alpha101, GTJA191, Qlib158 and classic factors."
 category: research
 tools: [alpha_zoo, alpha_bench, factor_analysis, backtest]
 ---

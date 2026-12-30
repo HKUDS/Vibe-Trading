@@ -7,6 +7,7 @@ import ipaddress
 import json
 import logging
 import re
+import time
 from datetime import datetime, UTC
 from urllib.parse import urlsplit
 
@@ -14,7 +15,7 @@ import requests
 
 from src.tools.tool_errors import status_error
 from src.kernel.progress import emit_progress
-from src.data_gateway.reads import managed_reader, public_data_read
+from src.data_gateway.reads import managed_reader, public_data_read, public_http_get
 from src.agent.tools import BaseTool, FileBoundTool
 from src.tools.path_utils import FileRoots
 from src.tools._arguments import boolean_argument
@@ -23,7 +24,6 @@ from src.security.scanner import with_security_warnings
 logger = logging.getLogger(__name__)
 
 _JINA_PREFIX = "https://r.jina.ai/"
-_TIMEOUT = 30
 _MAX_LENGTH = 8000
 _CACHED_MARKER = "Warning: This is a cached snapshot"
 
@@ -125,12 +125,23 @@ def read_url(url: str, no_cache: bool = False, offset: int = 0, snapshot: str | 
             if no_cache:
                 headers["x-no-cache"] = "true"
             emit_progress("fetching", message=f"GET {target_url[:60]}{'…' if len(target_url) > 60 else ''}")
-            resp = requests.get(f"{_JINA_PREFIX}{target_url}", headers=headers, timeout=_TIMEOUT)
+            from backtest.loaders.acquisition import source_deadline
+
+            resp = public_http_get(f"{_JINA_PREFIX}{target_url}", headers=headers)
+            until = source_deadline.get()
+            if until is not None and time.monotonic() >= until:
+                return status_error("Reader deadline exceeded")
             emit_progress("parsing", message="extracting markdown")
             if resp.status_code != 200:
                 logger.warning("read_url upstream HTTP %s: %s", resp.status_code, resp.text[:500])
                 return status_error(f"remote reader returned HTTP {resp.status_code}: {resp.text[:500]}")
             text = resp.text
+            # Reader may return HTTP 200 for a failed target. Only trust its header.
+            header, marker, _ = text.partition("Markdown Content:")
+            failure = re.search(r"(?m)^Warning: Target URL returned error ([45]\d{2})\b", header)
+            if marker and failure:
+                code = int(failure[1])
+                return status_error(f"Target returned HTTP {code}", url=target_url, http_status=code)
             title = next((line[6:].strip() for line in text.split("\n") if line.startswith("Title:")), "")
             fingerprint = hashlib.sha256((target_url + "\0" + text).encode()).hexdigest()
             prior = checked(cache.get(cache_key(fingerprint)), fingerprint)
@@ -168,7 +179,7 @@ def read_url(url: str, no_cache: bool = False, offset: int = 0, snapshot: str | 
         return json.dumps(with_security_warnings(result, fields=("content",)), ensure_ascii=False)
 
     except requests.Timeout:
-        return status_error(f"Request timed out ({_TIMEOUT}s)")
+        return status_error("Reader request timed out")
     except Exception as exc:
         logger.warning("read_url request failed: %s", exc)
         return status_error(f"remote reader request failed: {exc}")
@@ -180,9 +191,7 @@ class WebReaderTool(FileBoundTool, BaseTool):
     name = "read_url"
     background_safe = True
     description = "Fetch web page content: provide a URL and receive the page as Markdown text. Useful for reading docs, articles, API references, etc."
-    catalog_summary = (
-        "Fetch a web page by URL and return it as Markdown text; find URLs first with web_search."
-    )
+    catalog_summary = "Read a public web page as Markdown."
     parameters = {
         "type": "object",
         "properties": {

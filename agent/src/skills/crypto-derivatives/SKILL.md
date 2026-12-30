@@ -1,6 +1,6 @@
 ---
 name: crypto-derivatives
-description: "Crypto derivatives: funding-rate regimes and carry trades, basis and term structure, open interest with funding, BTC and ETH option skew and Greeks. Use for perpetual, futures or crypto option questions."
+description: "Perpetual funding, basis, carry and futures curves."
 category: crypto
 ---
 

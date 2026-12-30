@@ -1,6 +1,6 @@
 ---
 name: backtest-diagnose
-description: "Diagnose a failed or underperforming backtest, find the root cause and fix it. Use when a backtest errors or its results look wrong."
+description: "Diagnose failed or weak backtests and fix root causes."
 category: tool
 tools: [backtest, project_write, research_lab]
 ---

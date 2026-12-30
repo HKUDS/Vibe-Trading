@@ -59,6 +59,17 @@ def test_a_missing_file_inside_a_root_is_not_found(run_dir: Path) -> None:
     assert "load_skill" in body["error"]
 
 
+@pytest.mark.parametrize("name, tool", [
+    ("trades.csv", "analyze_trade_journal"),
+    ("bars.json", "portfolio_summary"),
+    ("report.pdf", "read_document"),
+])
+def test_attachment_handles_point_to_the_reader(run_dir: Path, name: str, tool: str) -> None:
+    body = _read(f"uploads/{name}", run_dir)
+    assert body["error_code"] == "not_found"
+    assert tool in body["error"] and "outside the run directory" in body["error"]
+
+
 def test_a_directory_is_answered_with_its_entries(run_dir: Path) -> None:
     listing = _read("artifacts", run_dir)
     skill = _read("skills/strategy-generate", run_dir)

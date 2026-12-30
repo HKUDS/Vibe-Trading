@@ -244,10 +244,7 @@ class SymbolSearchTool(BaseTool):
         "an ambiguous name into a concrete symbol before calling get_market_data "
         'or get_sec_filings. Example: search_symbol(query="apple", limit=5).'
     )
-    catalog_summary = (
-        "Resolve a company name or ticker fragment to candidate trading symbols with market, "
-        "before calling data tools."
-    )
+    catalog_summary = "Resolve names and tickers to symbols and markets before data calls."
     parameters = {
         "type": "object",
         "properties": {

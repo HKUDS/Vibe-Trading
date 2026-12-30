@@ -75,6 +75,13 @@
 
 ## 📰 Noticias
 
+- **2026-12-31** ⚡ **Simplificamos el ciclo del agente para reducir las búsquedas y llamadas a herramientas repetidas.** Acortamos las instrucciones generales y los listados de herramientas y habilidades. Las instrucciones de cada tarea se cargan con la habilidad correspondiente.
+  - **Menos comprobaciones redundantes.** El agente reconoce resultados repetidos y puede terminar una comparación al reunir las cifras solicitadas. Consulta otras fuentes si se lo pides o si difieren los valores del mismo indicador.
+  - **Estados financieros completos.** Eliminamos el límite de 200 columnas. El agente y MCP pueden mostrar solo los indicadores elegidos y guardar la página completa en tu equipo para consultas posteriores.
+  - **Mejor gestión de conversaciones largas y archivos.** Al comprimir el historial se conservan la pregunta actual y los resultados pendientes de lectura. El agente prioriza las herramientas de revisión correspondientes para los historiales de operaciones y los archivos TWAP que subas.
+  - **Corrección del recuento de tokens.** Si la respuesta en streaming repite el total al final, se contabiliza una sola vez.
+  - En [21 pruebas comparativas](https://github.com/HKUDS/Vibe-Trading/pull/2744), las llamadas al modelo bajaron de 140 a 86.
+
 - **2026-12-30** 📱 **Empieza a investigar en el escritorio y [continúa en el móvil](guides/cli-and-api.md#continue-on-your-phone).** Pregunta en el ordenador qué posiciones contribuyeron más a la caída de la cartera el mes pasado. Abre la misma conversación en el móvil y pregunta cuánto cambiaría la caída al excluir la posición de mayor peso.
   - **Usa tu propio ordenador.** No necesitas un VPS. Mantén el ordenador activo y conecta ambos dispositivos a la misma red wifi de confianza. En el escritorio, elige **Devices → Connect phone**, escanea el código QR, [comprueba la huella del certificado](guides/cli-and-api.md#sharing-sessions-and-memory-across-devices) e introduce el código de ocho dígitos en tres minutos. El móvil tendrá acceso completo, incluidas las operaciones de compraventa. Vincula solo dispositivos de confianza.
   - **Comprueba las cifras mientras lees.** Desde las pestañas inferiores, abre un informe o toca una posición para ver el desglose. Al volver al chat, podrás seguir leyendo donde lo dejaste. Los borradores sin enviar se quedan en ese dispositivo.
@@ -87,15 +94,15 @@
   - **Explica la diferencia de rentabilidad.** Desglosa el rendimiento frente al índice de referencia. Sigue la propuesta original, tus ajustes, el plan viable y las ejecuciones registradas para medir el impacto del tamaño de la posición, el momento, el precio y las comisiones.
   - **Reproduce una decisión en la cuenta espejo.** Compara tu historial con una simulación independiente, localiza la primera divergencia observable y cambia una sola regla desde el mismo punto de partida. Las lagunas de información quedan señaladas. [Probar el análisis de cartera en modo de solo lectura](guides/portfolio-2026-12-27.md#start-with-one-decision).
 
+<details>
+<summary>Noticias anteriores</summary>
+
 - **2026-12-28** 🧠 **Investigación cuantamental (Quantamental Research) — De la idea de inversión a una estrategia verificable.** Presentamos 26 novedades en investigación cuantitativa y trading simulado. Combina el análisis cualitativo con datos cuantitativos, convierte tu tesis en reglas de negociación y utiliza los resultados históricos para revisar tus supuestos iniciales.
   - **Conecta el análisis fundamental con el cuantitativo.** Convierte estados financieros, presentaciones de resultados, previsiones de analistas y eventos corporativos en señales verificables. Parte de una tesis de inversión o de una anomalía en los datos, compara posibles explicaciones y revisa tus conclusiones cuando surjan nuevas pruebas.
   - **Crea y prueba estrategias en lenguaje natural.** Describe tu lógica de inversión, edita las reglas generadas y consulta por qué se seleccionó cada acción. Reconstruye el universo de inversión de cada fecha, ordena los valores por varios factores y prueba la estrategia solo con la información disponible entonces.
   - **Descubre factores y entrena modelos predictivos.** Genera y evalúa fórmulas dentro de tu presupuesto de investigación. Detecta señales redundantes, reutiliza experimentos y compara versiones del modelo. Examina la contribución de cada variable a una predicción, vigila la deriva del modelo y programa su reentrenamiento periódico.
   - **Pasa de las pruebas históricas al trading simulado.** Conserva la misma versión de la estrategia en las modalidades compatibles. Comparte capital entre estrategias, compensa órdenes opuestas, simula restricciones de ejecución y concilia posiciones, efectivo, comisiones y resultados.
   - **Investiga las discrepancias.** Localiza el primer momento y la etapa en que la simulación se apartó de la prueba histórica. Reproduce las órdenes y las ejecuciones parciales y vuelve a las fuentes que sustentaron tu decisión. [Ver las 26 novedades](guides/portfolio-2026-12-27.md#quantamental-research).
-
-<details>
-<summary>Noticias anteriores</summary>
 
 - **2026-12-27** 🔍 **23 novedades en análisis fundamental.** Tu agente puede seguir a una empresa trimestre a trimestre, poner a prueba tu tesis de inversión y mostrarte qué cambios afectarían a tu valoración.
   - **Compara documentos.** Haz las mismas preguntas sobre informes trimestrales y transcripciones de presentaciones de resultados de distintos periodos. Contrasta las previsiones de la dirección y de los analistas con los resultados reales y consulta el pasaje original de cada respuesta.
