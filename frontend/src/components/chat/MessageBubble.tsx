@@ -1,16 +1,19 @@
+import { useTranslation } from "react-i18next";
+import { usePhoneLayout } from "@/hooks/usePhoneLayout";
 import { AnswerReader } from "./AnswerReader";
 import { useCopyText } from "@/lib/clipboard";
 import i18n from '@/i18n';
-import { Component, lazy, memo, Suspense, type ReactNode } from "react";
-import { XCircle, RefreshCw, Copy, Check, Paperclip, Users, Target, Clock3 } from "lucide-react";
+import { Component, lazy, memo, Suspense, useEffect, useState, useRef, type ReactNode } from "react";
+import { XCircle, RefreshCw, Copy, Check, Paperclip, Users, Target, Clock3, Ellipsis, GitFork } from "lucide-react";
 import ReactMarkdown, { type Options as ReactMarkdownOptions } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { toast } from "sonner";
 import { normalizeMathDelimiters } from "@/lib/markdown";
-import { downloadGeneratedReport } from "@/lib/api";
+import { Link } from "react-router";
+import { api, downloadGeneratedReport, downloadWrittenOutput } from "@/lib/api";
 import type { AgentMessage } from "@/types/agent";
-import type { StoredAgentMessage } from "@/stores/agent";
+import { useAgentStore, type StoredAgentMessage } from "@/stores/agent";
 import { AgentAvatar } from "./AgentAvatar";
 import { RunCompleteCard } from "./RunCompleteCard";
 
@@ -26,7 +29,7 @@ const markdownComponents: ReactMarkdownOptions["components"] = {
   table: ({ node, ...props }) => {
     void node;
     return (
-      <div className="overflow-x-auto">
+      <div data-message-table tabIndex={0} className="overflow-x-auto focus-visible:outline-ring">
         <table {...props} />
       </div>
     );
@@ -78,7 +81,42 @@ class MarkdownErrorBoundary extends Component<MarkdownErrorBoundaryProps, Markdo
   }
 }
 
+function SavedNote({ reference }: { reference: string }) {
+  const sid = useAgentStore(state => state.sessionId);
+  const [note, setNote] = useState<{ title: string; path: string }>();
+  useEffect(() => {
+    if (!sid) return;
+    let active = true;
+    // Only turn a model-supplied reference into a link after the attached
+    // project confirms both the note and its current revision.
+    void api.getSessionProject(sid).then(async ({ project }) => {
+      if (!project || !active) return;
+      const detail = await api.getProject(project.project_id);
+      const found = detail.notes.find(item => item.note_id === reference ||
+        item.note_id + "_r" + item.revision === reference);
+      if (active && found && detail.project.project_id === project.project_id) {
+        setNote({ title: found.subject,
+          path: "/projects/" + encodeURIComponent(project.project_id) + "?note=" + encodeURIComponent(found.note_id) });
+      }
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [sid, reference]);
+  return note ? <Link className="text-primary underline" to={note.path}>{note.title}</Link> : <code>{reference}</code>;
+}
+
+const answerComponents: ReactMarkdownOptions["components"] = {
+  ...markdownComponents,
+  code: ({ node, children, ...props }) => {
+    void node;
+    if (!props.className && typeof children === "string" && /^note_[a-f0-9]{12}(?:_r[1-9]\d*)?$/.test(children)) {
+      return <SavedNote key={children} reference={children} />;
+    }
+    return <code {...props}>{children}</code>;
+  },
+};
+
 interface MarkdownContentProps {
+  resolveNotes?: boolean;
   content: string;
   streaming?: boolean;
   showCursor?: boolean;
@@ -88,6 +126,7 @@ export const MarkdownContent = memo(function MarkdownContent({
   content,
   streaming = false,
   showCursor = false,
+  resolveNotes = false,
 }: MarkdownContentProps) {
   let normalized = content;
   try {
@@ -103,14 +142,14 @@ export const MarkdownContent = memo(function MarkdownContent({
   );
 
   return (
-    <div className={`${proseClassName} vt-bidi`} dir="auto">
+    <div data-message-prose className={`${proseClassName} vt-bidi`} dir="auto">
       <MarkdownErrorBoundary content={content}>
         {streaming ? structuralMarkdown : (
           <Suspense fallback={structuralMarkdown}>
             <EnhancedMarkdown
               content={normalized}
               remarkPlugins={remarkPlugins}
-              components={markdownComponents}
+              components={resolveNotes ? answerComponents : markdownComponents}
             />
           </Suspense>
         )}
@@ -122,7 +161,7 @@ export const MarkdownContent = memo(function MarkdownContent({
   );
 });
 
-function CopyButton({ text, className }: { text: string; className?: string }) {
+function CopyButton({ text, className, showLabel }: { text: string; className?: string; showLabel?: boolean }) {
   const { copied, handleCopy } = useCopyText(text, 1500);
   const label = copied ? i18n.t("messageBubble.copied") : i18n.t("messageBubble.copy");
   const placementClassName = className
@@ -141,6 +180,7 @@ function CopyButton({ text, className }: { text: string; className?: string }) {
           {i18n.t("messageBubble.copied")}
         </span>
       )}
+      {showLabel && label}
     </button>
   );
 }
@@ -157,25 +197,86 @@ function getRetryHint(content: string): string {
 }
 
 interface Props {
+  onFork?: () => void;
   msg: StoredAgentMessage;
   onRetry?: (msg: AgentMessage) => void;
 }
 
 function formatElapsed(elapsedMs: number): string {
   if (elapsedMs < 1000) return `${Math.max(1, Math.round(elapsedMs))} ms`;
-  const seconds = elapsedMs / 1000;
+  const seconds = elapsedMs < 10000 ? elapsedMs / 1000 : Math.round(elapsedMs / 1000);
   if (seconds < 60) return `${seconds < 10 ? seconds.toFixed(1) : Math.round(seconds)} s`;
   const minutes = Math.floor(seconds / 60);
   return `${minutes}m ${Math.round(seconds % 60)}s`;
 }
 
-export const MessageBubble = memo(function MessageBubble({ msg, onRetry }: Props) {
+function AnswerActions({ text, elapsedMs, onFork }: { text: string; elapsedMs?: number; onFork?: () => void }) {
+  const { t } = useTranslation();
+  const phoneLayout = usePhoneLayout();
+  const menu = useRef<HTMLDetailsElement>(null);
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (!phoneLayout || !open) return;
+    const dismiss = (event: PointerEvent) => {
+      if (menu.current && !menu.current.contains(event.target as Node)) menu.current.open = false;
+    };
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, [open, phoneLayout]);
+
+  if (!phoneLayout) {
+    return <div className="flex items-center gap-2 text-[10px] text-muted-foreground/55">
+      <CopyButton text={text} className="text-muted-foreground/60 hover:bg-muted" />
+      {elapsedMs != null && <span className="inline-flex items-center gap-1 tabular-nums" title={t("messageBubble.elapsedTime")}>
+        <Clock3 className="h-3 w-3" aria-hidden="true" />{formatElapsed(elapsedMs)}
+      </span>}
+    </div>;
+  }
+
+  return <div data-message-actions>
+    <details ref={menu} data-message-menu onToggle={event => {
+      const node = event.currentTarget;
+      setOpen(node.open);
+      const viewport = node.closest(".chat-scroll-container");
+      const panel = node.querySelector<HTMLElement>("[data-message-menu-panel]");
+      if (!node.open || !viewport || !panel) return;
+      const bounds = viewport.getBoundingClientRect();
+      const trigger = node.getBoundingClientRect();
+      const above = trigger.top - bounds.top;
+      const below = bounds.bottom - trigger.bottom;
+      const down = above < panel.scrollHeight + 10 && below > above;
+      node.toggleAttribute("data-below", down);
+      panel.style.maxHeight = Math.max(44, (down ? below : above) - 8) + "px";
+    }}
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }}
+      onKeyDown={event => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        event.currentTarget.open = false;
+        event.currentTarget.querySelector("summary")?.focus();
+      }}>
+      <summary aria-label={t("agent.moreOptions")} title={t("agent.moreOptions")}>
+        <Ellipsis size={18} aria-hidden="true" />
+      </summary>
+      <div data-message-menu-panel role="group" aria-label={t("agent.moreOptions")}>
+        <CopyButton text={text} className="" showLabel />
+        {onFork && <button type="button" onClick={() => { if (menu.current) menu.current.open = false; onFork(); }}>
+          <GitFork size={15} aria-hidden="true" /><span>{t("agent.forkFromHere")}</span>
+        </button>}
+        {elapsedMs != null && <p data-message-duration><span>{t("messageBubble.elapsedTime")}</span><bdi>{formatElapsed(elapsedMs)}</bdi></p>}
+      </div>
+    </details>
+  </div>;
+}
+
+export const MessageBubble = memo(function MessageBubble({ msg, onRetry, onFork }: Props) {
   if (msg.type === "user") {
     const meta = msg.meta;
     const attachments = meta?.attachments
       ?? (meta?.attachment ? [meta.attachment] : []);
     return (
-      <div className="flex justify-end group">
+      <div data-message-kind="user" className="flex justify-end group">
         <div className="relative max-w-[72%]">
           <div dir="auto" className="max-h-[40vh] overflow-y-auto break-words rounded-[18px] bg-muted px-4 py-3 pe-10 text-[15px] text-foreground leading-relaxed whitespace-pre-wrap">
             {meta && (attachments.length > 0 || meta.deskMode || meta.goalMode) && (
@@ -218,19 +319,25 @@ export const MessageBubble = memo(function MessageBubble({ msg, onRetry }: Props
 
   if (msg.type === "answer") {
     return (
-      <div className="flex gap-3 group relative">
+      <div data-message-kind="answer" className="flex gap-3 group relative">
         <AgentAvatar />
         <div className="flex-1 min-w-0 space-y-1.5">
-          <CopyButton text={msg.content} />
-          <AnswerReader><MarkdownContent content={msg.content} /></AnswerReader>
-          {msg.elapsed_ms != null && (
-            <div className="mt-1 flex items-center gap-2 text-[10px] text-muted-foreground/55">
-              <span className="inline-flex items-center gap-1 tabular-nums" title={i18n.t("messageBubble.elapsedTime")}>
-                <Clock3 className="h-3 w-3" aria-hidden="true" />
-                {formatElapsed(msg.elapsed_ms)}
-              </span>
-            </div>
+          {msg.content && <>
+            <AnswerReader><MarkdownContent content={msg.content} resolveNotes /></AnswerReader>
+          </>}
+          {msg.meta?.partial && !!msg.meta.outputs?.length && (
+            <p className="text-sm text-muted-foreground">{i18n.t("deskStatus.partialResults")}</p>
           )}
+          {msg.meta?.outputs?.map(file => (
+            <button key={file.seq} type="button"
+              className="flex max-w-full items-center gap-2 rounded-md border bg-background px-3 py-2 text-start text-sm hover:bg-muted"
+              onClick={() => void downloadWrittenOutput(file).catch(() => toast.error(i18n.t("settings.unknownError")))}>
+              <Paperclip aria-hidden className="h-4 w-4 shrink-0" />
+              <span className="shrink-0">{i18n.t("history.download")}</span>
+              <bdi className="min-w-0 [overflow-wrap:anywhere]">{file.filename}</bdi>
+            </button>
+          ))}
+          {msg.content && <AnswerActions text={msg.content} elapsedMs={msg.elapsed_ms} onFork={onFork} />}
         </div>
       </div>
     );

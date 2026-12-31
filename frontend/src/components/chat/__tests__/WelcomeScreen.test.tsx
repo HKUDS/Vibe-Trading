@@ -1,6 +1,9 @@
+import { MemoryRouter } from "react-router";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18n from "../../../i18n";
+import { useSessionsStore } from "@/stores/sessions";
+import { PhoneWelcome } from "../PhoneWelcome";
 import { WelcomeScreen } from "../WelcomeScreen";
 
 describe("WelcomeScreen", () => {
@@ -45,7 +48,7 @@ describe("WelcomeScreen", () => {
       },
     ];
     const user = userEvent.setup();
-    render(<WelcomeScreen onExample={onExample} />);
+    render(<WelcomeScreen onExample={onExample} />, { wrapper: MemoryRouter });
 
     const quickActions = screen.getByRole("group", { name: "Quick actions" });
     expect(within(quickActions).getAllByRole("button")).toHaveLength(3);
@@ -61,7 +64,7 @@ describe("WelcomeScreen", () => {
 
   it("marks the clicked quick action as selected and moves the selection", async () => {
     const user = userEvent.setup();
-    render(<WelcomeScreen onExample={onExample} />);
+    render(<WelcomeScreen onExample={onExample} />, { wrapper: MemoryRouter });
 
     const quickActions = screen.getByRole("group", { name: "Quick actions" });
     const buttons = within(quickActions).getAllByRole("button");
@@ -91,7 +94,7 @@ describe("WelcomeScreen", () => {
 
   it("reveals eight category tabs and switches example cards from the disclosure", async () => {
     const user = userEvent.setup();
-    render(<WelcomeScreen onExample={onExample} />);
+    render(<WelcomeScreen onExample={onExample} />, { wrapper: MemoryRouter });
 
     const trigger = screen.getByRole("button", { name: "Browse all examples" });
     const library = document.getElementById("welcome-example-library");
@@ -140,7 +143,7 @@ describe("WelcomeScreen", () => {
 
   it("closes the example library with Escape and restores focus to its trigger", async () => {
     const user = userEvent.setup();
-    render(<WelcomeScreen onExample={onExample} />);
+    render(<WelcomeScreen onExample={onExample} />, { wrapper: MemoryRouter });
 
     const trigger = screen.getByRole("button", { name: "Browse all examples" });
     await user.click(trigger);
@@ -157,7 +160,7 @@ describe("WelcomeScreen", () => {
 
   it("lists featured examples under their own category and fills their prompts", async () => {
     const user = userEvent.setup();
-    render(<WelcomeScreen onExample={onExample} />);
+    render(<WelcomeScreen onExample={onExample} />, { wrapper: MemoryRouter });
 
     expect(screen.queryByRole("region", { name: "Featured examples" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Browse all examples" }));
@@ -187,17 +190,42 @@ describe("WelcomeScreen", () => {
   });
 
   it("states the fill hint once and leaves the page's main landmark to the page", () => {
-    const { container } = render(<WelcomeScreen onExample={onExample} />);
+    const { container } = render(<WelcomeScreen onExample={onExample} />, { wrapper: MemoryRouter });
 
     expect(screen.getAllByText(i18n.t("welcome.tasks.hint"))).toHaveLength(1);
     expect(container.querySelector("main")).toBeNull();
   });
 
   it("does not render capability chips", () => {
-    render(<WelcomeScreen onExample={onExample} />);
+    render(<WelcomeScreen onExample={onExample} />, { wrapper: MemoryRouter });
 
     expect(screen.queryByText("Finance Skills Library")).not.toBeInTheDocument();
     expect(screen.queryByText("Swarm Agent Teams")).not.toBeInTheDocument();
     expect(screen.queryByText("Shadow Account Backtest")).not.toBeInTheDocument();
+  });
+});
+
+describe("PhoneWelcome", () => {
+  afterEach(() => useSessionsStore.getState().reset());
+
+  it("offers setup and editable prompt shortcuts on first use", async () => {
+    const onExample = vi.fn();
+    render(<MemoryRouter><PhoneWelcome newChat onExample={onExample} /></MemoryRouter>);
+    expect(screen.getByRole("link", { name: i18n.t("setup.title") })).toHaveAttribute("href", "/settings#setup");
+    const actions = screen.getByRole("group", { name: i18n.t("welcome.quickActions") });
+    expect(within(actions).getAllByRole("button")).toHaveLength(4);
+    await userEvent.setup().click(within(actions).getByRole("button", { name: i18n.t("welcome.tasks.research") }));
+    expect(onExample).toHaveBeenCalledExactlyOnceWith(i18n.t("welcome.tasks.researchPrompt"));
+  });
+
+  it("shows recent conversations without the setup prompt and expands older links", async () => {
+    useSessionsStore.setState({
+      sessions: ["A", "B", "C", "D"].map(title => ({ title, session_id: "chat " + title })),
+    });
+    render(<MemoryRouter><PhoneWelcome newChat onExample={vi.fn()} /></MemoryRouter>);
+    expect(screen.queryByRole("link", { name: i18n.t("setup.title") })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("link")).toHaveLength(3);
+    await userEvent.setup().click(screen.getByRole("button", { name: i18n.t("mobile.all") }));
+    expect(screen.getByRole("link", { name: "D" })).toHaveAttribute("href", "/agent?session=chat%20D");
   });
 });

@@ -18,7 +18,6 @@ class TurnState:
     trace: Any
     context: Any
     user_message: str
-    run_started_wall: float
     session_id: str
     state_store: Any
     iteration: int = 0
@@ -34,8 +33,6 @@ class TurnState:
     released_fallback_reason: str | None = None
     truncation_reason: str | None = None
     last_response_model: str | None = None
-    no_commentary_rounds: int = 0
-    mid_turn_nudge_rounds: int = 0
     final_answer_retry: bool = False
     stream: Any = None
     thinking_text: str = ""

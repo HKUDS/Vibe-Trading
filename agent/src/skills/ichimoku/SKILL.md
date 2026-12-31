@@ -1,6 +1,6 @@
 ---
 name: ichimoku
-description: "Ichimoku signal engine: Tenkan and Kijun crosses, cloud position, Chikou confirmation. Use to backtest Ichimoku signals."
+description: "Tenkan, Kijun, cloud and Chikou signals."
 category: strategy
 ---
 # Ichimoku Kinko Hyo

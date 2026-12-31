@@ -109,8 +109,10 @@ def test_deferred_prompt_retains_grounding_and_every_skill_name():
     assert original.split("## Output Principles", 1)[1].split("## Tools", 1)[0] == compact.split("## Output Principles", 1)[1].split("## Tools", 1)[0]
     assert all(skill.name in compact for skill in lazy.skills_loader.skills)
     assert "No catalog entry is hidden" in compact
-    assert "Layer 2" in compact
-    assert "MUST" in _SYSTEM_PROMPT
+    assert 'load_skill("strategy-generate")' in compact
+    assert "Layer 2 — Beta Regression" in lazy.skills_loader.get_content("strategy-generate")
+    assert "Beta Regression" not in compact
+    assert "Wait for the results before fetching data" in _SYSTEM_PROMPT
 
 
 def test_new_schemas_change_measured_context_size_without_double_counting():

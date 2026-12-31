@@ -337,6 +337,8 @@ def recover_briefing(job):
                 and revision.data_as_of == _review_day(job.run_history[0]["briefing_observed_at"])
                 and _matches_snapshot(job, snapshot["links"], revision.content)
                 and _matches_snapshot(job, revision.review_links, revision.content)):
+            from .research_hooks import scheduled_review
+            scheduled_review(store, job, revision.content, job.run_history[0]["briefing_observed_at"])
             return revision
     except Exception:
         logger.warning("Could not verify prior project filing for job %s", job.id)
@@ -401,6 +403,8 @@ def file_briefing(job: Any, session_id: str, text: str, observed_ms: int, *, fro
                 ))
                 or not store.verify_revision(revision)):
             raise ValueError("The saved review does not match the original briefing.")
+        from .research_hooks import scheduled_review
+        scheduled_review(store, job, text, observed_ms)
         return revision
     except Exception:  # noqa: BLE001 - the job's verdict must be recorded regardless
         logger.warning("Could not save scheduled job %s briefing into project %s", job.id, job.project_id,

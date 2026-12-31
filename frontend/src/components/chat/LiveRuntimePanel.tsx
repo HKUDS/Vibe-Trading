@@ -1,3 +1,4 @@
+import { apiNetworkAvailable } from "@/lib/apiTransport";
 import {
   createContext,
   forwardRef,
@@ -154,12 +155,27 @@ export const LiveRuntimePanel = memo(forwardRef<LiveRuntimePanelHandle, Props>(
     }, []);
 
     useEffect(() => {
-      refreshLiveStatus();
-      const timer = setInterval(() => {
+      // This timer only updates the status display. Keep event handling,
+      // explicit refreshes and server-side mandate checks independent.
+      let timer: number | undefined;
+      const poll = () => {
         if (!currentRead.current) void refreshLiveStatus();
-      }, LIVE_STATUS_POLL_INTERVAL_MS);
+      };
+      const sync = () => {
+        window.clearInterval(timer);
+        if (document.hidden || !apiNetworkAvailable()) return;
+        poll();
+        timer = window.setInterval(poll, LIVE_STATUS_POLL_INTERVAL_MS);
+      };
+      sync();
+      document.addEventListener("visibilitychange", sync);
+      window.addEventListener("online", sync);
+      window.addEventListener("offline", sync);
       return () => {
-        clearInterval(timer);
+        document.removeEventListener("visibilitychange", sync);
+        window.removeEventListener("online", sync);
+        window.removeEventListener("offline", sync);
+        window.clearInterval(timer);
         currentRead.current?.abort();
       };
     }, [refreshLiveStatus]);

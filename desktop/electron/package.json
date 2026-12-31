@@ -1,14 +1,15 @@
 {
-  "name": "vibe-trading-desktop-unofficial-community",
+  "name": "vibe-trading-desktop",
   "version": "0.3.1",
   "private": true,
-  "author": "Vibe-Trading Desktop Community Contributors",
+  "author": "Vibe-Trading Contributors",
   "license": "MIT",
-  "description": "Vibe-Trading Desktop (Unofficial Community Build)",
+  "description": "Vibe-Trading",
   "main": "dist/main.js",
   "scripts": {
     "build": "tsc && node scripts/copy-static.mjs",
     "start": "npm run build && npm run prepare:electron && electron .",
+    "test:workspace": "npm run build && node scripts/test-remote-workspace.mjs && node scripts/test-phone-share.mjs",
     "test:locales": "npm run build && node scripts/test-locales.mjs",
     "test:backend-watchdog": "npm run build && node scripts/test-backend-watchdog.mjs",
     "test:backend-resolution": "npm run build && node scripts/test-backend-resolution.mjs",
@@ -18,11 +19,16 @@
     "prepare:electron": "node scripts/prepare-electron.mjs",
     "runtime:win": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-backend.ps1",
     "smoke:credentials": "npm run build && npm run prepare:electron && electron scripts/smoke-credentials.cjs",
-    "smoke:lifecycle": "npm run build && npm run prepare:electron && node scripts/test-packaging-preparation.mjs && node scripts/test-locales.mjs && node scripts/test-backend-resolution.mjs && node scripts/test-backend-watchdog.mjs && node scripts/smoke-lifecycle.mjs && node scripts/smoke-parent-death.mjs",
+    "smoke:lifecycle": "npm run build && npm run prepare:electron && node scripts/test-packaging-preparation.mjs && node scripts/test-desktop-protocol.mjs && node scripts/test-lifecycle.mjs && node scripts/test-locales.mjs && node scripts/test-backend-resolution.mjs && node scripts/test-backend-watchdog.mjs && node scripts/test-remote-workspace.mjs && node scripts/smoke-lifecycle.mjs && node scripts/smoke-parent-death.mjs",
     "pack:win": "npm run build && npm run prepare:electron && electron-builder --publish never --win dir",
     "installer:win:review": "npm run runtime:win -- -Clean && npm run build && npm run prepare:electron && node scripts/build-review-installer.mjs",
     "installer:win:signed": "node scripts/build-signed-installer.mjs",
-    "sbom": "npm sbom --sbom-format cyclonedx"
+    "sbom": "npm sbom --sbom-format cyclonedx",
+    "runtime:unix": "bash scripts/build-runtime.sh",
+    "installer:mac": "npm run runtime:unix && npm run build && npm run prepare:electron && node scripts/build-mac.mjs local",
+    "installer:mac:release": "npm run runtime:unix && npm run build && npm run prepare:electron && node scripts/build-mac.mjs release",
+    "installer:linux": "npm run runtime:unix && npm run build && npm run prepare:electron && electron-builder --publish never --linux AppImage deb",
+    "benchmark:startup": "npm run build && npm run prepare:electron && node scripts/benchmark-startup.mjs"
   },
   "overrides": {
     "brace-expansion@^1.0.0": "^1.1.21",
@@ -37,17 +43,23 @@
   },
   "devDependencies": {
     "@electron-internal/extract-zip": "1.0.4",
+    "@resvg/resvg-js": "2.6.2",
     "@types/node": "^24.10.0",
+    "@types/qrcode": "^1.5.6",
     "electron": "43.9.1",
     "electron-builder": "26.18.0",
     "typescript": "^5.9.3"
   },
   "build": {
     "appId": "io.github.vibetrading.community.desktop",
-    "productName": "Vibe-Trading Desktop (Unofficial Community Build)",
+    "productName": "Vibe-Trading",
     "compression": "normal",
-    "artifactName": "Vibe-Trading-Desktop-Unofficial-${version}-${arch}.${ext}",
+    "artifactName": "Vibe-Trading-Desktop-${version}-${arch}.${ext}",
     "asar": true,
+    "asarUnpack": [
+      "dist/keychain-ui.node",
+      "dist/backend-watchdog-mac"
+    ],
     "electronLanguages": [
       "ar",
       "en-GB",
@@ -77,10 +89,14 @@
       {
         "from": "../../NOTICE",
         "to": "licenses/Vibe-Trading-NOTICE.txt"
+      },
+      {
+        "from": "../../frontend/dist",
+        "to": "frontend"
       }
     ],
     "win": {
-      "icon": "../../assets/icon.png",
+      "icon": "dist/icon.png",
       "target": [
         {
           "target": "nsis",
@@ -97,10 +113,43 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "deleteAppDataOnUninstall": false
+    },
+    "mac": {
+      "icon": "dist/icon-mac.png",
+      "category": "public.app-category.finance",
+      "target": [
+        "dmg"
+      ]
+    },
+    "deb": {
+      "compression": "gz"
+    },
+    "toolsets": {
+      "appimage": "1.0.3"
+    },
+    "appImage": {
+      "executableArgs": []
+    },
+    "linux": {
+      "icon": "dist/icon.png",
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Office",
+      "maintainer": "HKUDS <noreply@github.com>",
+      "syncDesktopName": true,
+      "executableName": "vibe-trading-desktop"
     }
   },
   "desktopUpdates": {
     "feedUrl": "",
     "allowedPublisherCertificateSha256": []
+  },
+  "desktopName": "vibe-trading-desktop.desktop",
+  "homepage": "https://github.com/HKUDS/Vibe-Trading",
+  "dependencies": {
+    "qrcode": "1.5.4",
+    "selfsigned": "5.5.0"
   }
 }

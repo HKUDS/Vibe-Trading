@@ -328,10 +328,11 @@ def normalize_position(broker: str, row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def value_position(row: dict[str, Any], *, rates: Rates) -> dict[str, Any]:
+def value_position(row: dict[str, Any], *, rates: Rates, include_cny: bool = True) -> dict[str, Any]:
     """Calculate USD/CNY market value and unrealized P/L.
 
     Args:
+        include_cny: Omit the CNY figure on a local Paper view without a verified cross.
         row: A normalized position row; it is updated in place.
         rates: Currency units per USD used to convert non-USD rows. A row in a
             valid ISO currency without a rate fails closed here instead of
@@ -369,7 +370,7 @@ def value_position(row: dict[str, Any], *, rates: Rates) -> dict[str, Any]:
     row.update(
         priced=priced,
         market_value_usd=wire_number(market_usd),
-        market_value_cny=wire_number(from_usd(market_usd, "CNY", rates)),
+        market_value_cny=wire_number(from_usd(market_usd, "CNY", rates)) if include_cny else None,
         unrealized_pnl_usd=wire_number(pnl_usd) if pnl_usd is not None else None,
     )
     for key in (

@@ -2,7 +2,7 @@
 name: research-discipline
 category: analysis
 tools: [financial_rigor, report_audit]
-description: "A 60-second bias checklist (leader, English, narrative, confirmation, recency) to run before a stock screen, sector study or company deep-dive."
+description: "Check narrative, confirmation, recency and coverage biases."
 ---
 
 # AI Research Bias Self-Check

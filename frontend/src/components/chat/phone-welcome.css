@@ -1,0 +1,88 @@
+.phone-welcome { padding: 0 20px 12px; }
+.phone-intro {
+  margin-block: clamp(32px, 8cqh, 64px) 26px;
+  font-size: clamp(22px, 6.2vw, 26px);
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -.015em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.phone-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: clamp(24px, 5cqh, 44px);
+}
+.phone-actions button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 8px 14px;
+  background: hsl(var(--foreground) / .045);
+  border-radius: 12px;
+  font-size: 14px;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.phone-actions svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: hsl(var(--muted-foreground));
+  stroke-width: 1.7;
+}
+.phone-actions button:active { background: hsl(var(--muted)); }
+.phone-suggestion {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 12px;
+  min-height: 52px;
+  padding-block: 8px;
+  font-size: 15px;
+  text-align: start;
+}
+.phone-suggestion + .phone-suggestion { border-top: 1px solid var(--phone-line); }
+.phone-suggestion span { flex: 1; overflow-wrap: anywhere; }
+.phone-suggestion:active { color: var(--phone-accent); }
+.phone-suggestion time, .phone-suggestion svg { flex: none; color: hsl(var(--muted-foreground)); font-size: 12px; }
+.phone-setup {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  min-height: 44px;
+  margin-block: 7px 14px;
+  color: hsl(var(--muted-foreground));
+  font-size: 13px;
+}
+.phone-library {
+  width: min(100vw, 37rem);
+  max-width: none;
+  margin: auto auto 0;
+  color: inherit;
+  background: hsl(var(--card));
+  border-radius: 20px 20px 0 0;
+  max-height: 83dvh;
+  overscroll-behavior: contain;
+  padding: 0 0 env(safe-area-inset-bottom);
+}
+.phone-library::backdrop { background: rgb(30 19 8 / 32%); }
+.phone-library > div > div:last-child { padding-inline: 16px; }
+.phone-library section { margin-top: 12px; }
+.phone-library section ul { grid-template-columns: 1fr; }
+.phone-library section li button { padding: 12px; }
+.phone-library section li button > span:first-child { display: none; }
+
+@container phone-chat (max-height: 38rem) {
+  .phone-intro { margin-block: 16px; }
+  .phone-actions { gap: 8px; margin-bottom: 14px; }
+  .phone-actions button, .phone-suggestion { min-height: 44px; }
+}
+
+@container phone-chat (max-height: 25rem) {
+  .phone-intro { display: none; }
+  .phone-actions { margin-block: 8px 4px; }
+}

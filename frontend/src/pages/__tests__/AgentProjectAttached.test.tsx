@@ -1,10 +1,13 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import i18n from "@/i18n";
 import { Agent } from "../Agent";
 import { useAgentStore } from "@/stores/agent";
 
 const apiMock = vi.hoisted(() => ({
+  createSession: vi.fn(),
+  setSessionProject: vi.fn(),
+  sendMessage: vi.fn(),
   getGoal: vi.fn(),
   getLLMSettings: vi.fn(),
   getRunPreview: vi.fn(),
@@ -57,6 +60,22 @@ describe("Agent research project stream events", () => {
     }]);
     apiMock.getSessionProject.mockResolvedValue({ project: null });
     Object.defineProperty(HTMLElement.prototype, "scrollTo", { configurable: true, value: vi.fn() });
+  });
+
+  it("keeps project research editable and never sends to a different project", async () => {
+    const projectDraft = { id: "prj_1", name: "Momentum study", text: "Compare the last two closes" };
+    const router = createMemoryRouter([{ path: "/", element: <Agent /> }], {
+      initialEntries: [{ pathname: "/", state: { projectDraft } }],
+    });
+    apiMock.createSession.mockResolvedValue({ session_id: "draft-session" });
+    apiMock.setSessionProject.mockResolvedValue({ project: { project_id: "prj_2", pinned: true, status: "active" } });
+    render(<RouterProvider router={router} />);
+    expect(await screen.findByDisplayValue(projectDraft.text)).toBeVisible();
+    expect(apiMock.createSession).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: i18n.t("agent.send") }));
+    await waitFor(() => expect(apiMock.setSessionProject).toHaveBeenCalledWith("draft-session", "prj_1"));
+    expect(await screen.findByText(i18n.t("projects.attach.error"))).toBeVisible();
+    expect(apiMock.sendMessage).not.toHaveBeenCalled();
   });
 
   it("shows a translated line for an agent save and refreshes the attach indicator", async () => {

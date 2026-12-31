@@ -2,7 +2,7 @@
 
 ## 🔌 MCP Plugin
 
-Vibe-Trading exposes 76 MCP tools for any MCP-compatible client. Runs as a stdio subprocess — no server setup needed. Core research tools work with zero API keys for HK/US/crypto; trading connector tools use the selected connector profile, and background Desk research starts with `run_desk` and requires an LLM key.
+Vibe-Trading exposes 77 MCP tools for any MCP-compatible client. Runs as a stdio subprocess — no server setup needed. Core research tools work with zero API keys for HK/US/crypto; trading connector tools use the selected connector profile, and background Desk research starts with `run_desk` and requires an LLM key.
 
 **Environment variables:** the client spawns the server itself, so a shell `export` never reaches it — set them in the client's `env` block. Generated backtest code is sandboxed to the allowed run roots, so writing results into a workspace of your own needs `VIBE_TRADING_ALLOWED_RUN_ROOTS`:
 
@@ -71,7 +71,7 @@ with `--host` / `--port`.
 
 </details>
 
-**MCP tools exposed (76):** `list_skills`, `load_skill`, `start_research_goal`, `get_research_goal`, `update_research_goal`, `add_goal_evidence`, `update_research_goal_status`, `backtest`, `factor_analysis`, `alpha_zoo`, `alpha_bench`, `analyze_options`, `analyze_options_payoff`, `pattern_recognition`, `read_url`, `read_document`, `web_search`, `write_file`, `read_file`, `read_run_artifact`, `list_backtest_runs`, `project`, `project_write`, `trading_connections`, `trading_select_connection`, `trading_check`, `trading_account`, `trading_positions`, `trading_orders`, `trading_quote`, `trading_history`, `list_desk_presets`, `run_desk`, `desk_runs`, `get_market_data`, `get_fund_flow`, `get_dragon_tiger`, `get_northbound_flow`, `get_southbound_flow`, `get_margin_trading`, `get_block_trades`, `get_shareholder_count`, `get_lockup_expiry`, `get_sector_info`, `get_research_reports`, `get_stock_news`, `get_sec_filings`, `get_financial_statements`, `get_options_chain`, `history_data`, `get_stock_profile`, `screen_market`, `search_symbol`, `get_macro_series`, `iwencai_search`, `get_institutional_holdings`, `etf_holdings`, `prediction_market`, `research_papers`, `get_run_result`, `list_runs`, `reap_stale_runs`, `analyze_trade_journal`, `quantlib_call`, `cashflow_performance`, `orderbook_depth`, `sentiment`, `technical_indicators`, `get_fundamentals`, `get_fund_nav`, `get_cn_macro_series`, `get_cn_announcements`, `search_broker_reports`, `paper_account`, `paper_trade`, `research_lab`.
+**MCP tools exposed (77):** `list_skills`, `load_skill`, `start_research_goal`, `get_research_goal`, `update_research_goal`, `add_goal_evidence`, `update_research_goal_status`, `backtest`, `factor_analysis`, `alpha_zoo`, `alpha_bench`, `analyze_options`, `analyze_options_payoff`, `pattern_recognition`, `read_url`, `read_document`, `web_search`, `write_file`, `read_file`, `read_run_artifact`, `list_backtest_runs`, `portfolio_summary`, `project`, `project_write`, `trading_connections`, `trading_select_connection`, `trading_check`, `trading_account`, `trading_positions`, `trading_orders`, `trading_quote`, `trading_history`, `list_desk_presets`, `run_desk`, `desk_runs`, `get_market_data`, `get_fund_flow`, `get_dragon_tiger`, `get_northbound_flow`, `get_southbound_flow`, `get_margin_trading`, `get_block_trades`, `get_shareholder_count`, `get_lockup_expiry`, `get_sector_info`, `get_research_reports`, `get_stock_news`, `get_sec_filings`, `get_financial_statements`, `get_options_chain`, `history_data`, `get_stock_profile`, `screen_market`, `search_symbol`, `get_macro_series`, `iwencai_search`, `get_institutional_holdings`, `etf_holdings`, `prediction_market`, `research_papers`, `get_run_result`, `list_runs`, `reap_stale_runs`, `analyze_trade_journal`, `quantlib_call`, `cashflow_performance`, `orderbook_depth`, `sentiment`, `technical_indicators`, `get_fundamentals`, `get_fund_nav`, `get_cn_macro_series`, `get_cn_announcements`, `search_broker_reports`, `paper_account`, `paper_trade`, `research_lab`.
 
 `desk_runs(action="cancel", run_id=run_id)` requests cooperative cancellation from the process
 running the Desk workflow. Poll `desk_runs(action="status", run_id=run_id)` for the final run state.
@@ -79,11 +79,18 @@ running the Desk workflow. Poll `desk_runs(action="status", run_id=run_id)` for 
 `project` reads [research projects](research.md#research-projects): `search`
 over projects, ideas (evidence-gated unless `gated` is false) and notes, `get`,
 `compare` and `export` of note revisions, and `decay_check` for one idea.
-`project_write` exposes only `adapt` (a child strategy idea from a parent with
-fresh, sufficient regime evidence) and `refresh_evidence` (rebuild the
-disposable per-regime evidence cache from local runs; `evidence_scope` defaults
-to `all`). Both write only the research-project store; their entries are marked `source: mcp` and record no session. MCP has no save, link, attach or detach: create projects, ideas and
-notes from the Web UI, the CLI or a chat session.
+Use `project(action="research", query="list")` to inspect the available research inputs.
+For an existing idea, `project_write(action="research", id=idea_id, config={"schema": schema, "input": inputs})`
+uses the same project checks as the CLI and Web UI. The other write actions are
+`adapt` and `refresh_evidence`. Create projects and ideas in the Web UI, CLI or chat.
+
+Use `get_sec_filings` with an accession number and `find` to locate literal text in an HTML filing.
+For a long transcript opened with `read_url`, pass the original URL, the returned
+`snapshot` and `next_offset` as `offset` to continue reading the same capture.
+
+For a read-only sample, call `portfolio_summary(review={"example": true})` and
+pass the returned `input` as `review` to see direct holdings and disclosed ETF
+exposure. Repeat the same review with `page_cursor` when a next page is returned.
 
 `paper_account` reads saved simulations, personal versions (`strategies`) and forward comparisons (`compare`). Use `paper_trade` to import a complete journal, run a historical review or backtest, or start independent tracking with `track`. See the [paper workflow](../agent/src/paper/README.md) for inputs and limits. `paper_trade` writes to the local simulation ledger. Use a stable `request_id` when retrying a creation or order. Settle explicitly after the daily bar is available.
 

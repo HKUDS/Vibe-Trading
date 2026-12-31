@@ -160,7 +160,7 @@ class LoadSkillTool(BaseTool):
         "read straight through. The first read also lists the skill's reference "
         "files under resources; read them with read_file when a step needs them."
     )
-    catalog_summary = "Load a named skill's workflow documentation, whole or section by section."
+    catalog_summary = "Read a workflow or a specific section."
     parameters = {
         "type": "object",
         "properties": {

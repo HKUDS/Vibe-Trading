@@ -9,7 +9,7 @@ import re
 from dataclasses import replace
 from typing import Any, Dict, List, Optional
 
-from fastapi import Depends, FastAPI, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -21,7 +21,8 @@ from src.api.session_http import (
     session_service,
 )
 from src.api.session_prices import observed_prices
-from src.session.thread_display import display_page
+from src.api.session_files import written_output
+from src.session.thread_display import display_item, display_page
 
 
 logger = logging.getLogger(__name__)
@@ -260,14 +261,54 @@ def _project_attached_frame_from_tool_result(event: Any) -> Optional[str]:
     return frame.to_sse()
 
 
+async def _session_list_changes(bus):
+    """Announce dirtiness only. Each client reads its own authorized snapshot."""
+    loop = asyncio.get_running_loop()
+    pending = asyncio.Event()
+
+    def changed(event):
+        if event.event_type in {
+            "session.created", "session.forked", "sessions.changed", "message.received",
+            "run.completed", "run.failed", "run.cancelled",
+        }:
+            loop.call_soon_threadsafe(pending.set)
+
+    bus.add_listener(changed)
+    try:
+        # Subscribe before asking for a new snapshot, including on reconnect.
+        # No thread data, titles, session IDs or memory travel on this stream.
+        pending.set()
+        while True:
+            try:
+                await asyncio.wait_for(pending.wait(), timeout=bus.heartbeat_interval_s)
+            except asyncio.TimeoutError:
+                yield "event: heartbeat\ndata: {}\n\n"
+                continue
+            pending.clear()
+            yield "event: sessions.changed\ndata: {}\n\n"
+    finally:
+        bus.remove_listener(changed)
+
+
 def register_session_reads(app: FastAPI, host) -> None:
     """Register reads with the host authentication dependencies."""
     @app.get("/sessions", response_model=List[SessionResponse], dependencies=[Depends(host.require_auth)])
     async def list_sessions(limit: int = Query(50, ge=1, le=200)):
         """List sessions."""
         svc = session_service(host)
-        sessions = svc.list_sessions(limit=limit)
+        # The limit is applied after reading and sorting every session.json.
+        # Keep the singleton lookup above on the loop, but not the disk scan.
+        sessions = await asyncio.to_thread(svc.list_sessions, limit=limit)
         return [SessionResponse.model_validate(session) for session in sessions]
+
+    @app.get("/sessions/list/changes", dependencies=[Depends(host.require_event_stream_auth)])
+    async def session_list_changes():
+        """Invalidate the session list on this host's other connected clients."""
+        return StreamingResponse(
+            _session_list_changes(session_service(host).event_bus),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        )
 
     @app.post("/api/sessions/search", dependencies=[Depends(host.require_auth)])
     def search_sessions(request: SessionSearchRequest):
@@ -354,8 +395,13 @@ def register_session_reads(app: FastAPI, host) -> None:
         svc, _session = existing_session(host, session_id)
         items = await asyncio.to_thread(svc.store.thread_log(session_id).read)
         page = display_page(items, after=after, before=before, limit=limit)
+        runs = {it.turn_id: it.get("run_dir") for it in items if it.type == "turn_end"}
         remaining = 8
         for view in reversed(page["items"]):
+            if view.get("name") in {"write_file", "edit_file"}:
+                output = await asyncio.to_thread(written_output, svc, session_id, view, runs.get(view["turn_id"]))
+                if output:
+                    view["written_output"] = dict(output[0], session_id=session_id)
             if remaining and view.get("name") == "get_market_data" and view.get("status") == "ok":
                 remaining -= 1
                 prices = await asyncio.to_thread(observed_prices, svc, session_id, view)
@@ -365,6 +411,27 @@ def register_session_reads(app: FastAPI, host) -> None:
             if change is not None:
                 view["project_change"] = change
         return ThreadPageResponse(session_id=session_id, **page)
+
+    @app.get("/sessions/{session_id}/outputs/{seq}/{digest}", dependencies=[Depends(host.require_auth)])
+    def download_output(session_id: str, seq: int, digest: str):
+        """Revalidate a recorded output, never accept a download path from chat or the client."""
+        from urllib.parse import quote
+
+        host._validate_path_param(session_id, "session_id")
+        svc, _ = existing_session(host, session_id)
+        items = svc.store.thread_log(session_id).read()
+        row = next((it for it in items if it.seq == seq and it.type == "tool_result"), None)
+        if row:
+            directory = next((it.get("run_dir") for it in items
+                              if it.type == "turn_end" and it.turn_id == row.turn_id), None)
+            output = written_output(svc, session_id, display_item(row), directory)
+            if output and output[0]["sha256"] == digest:
+                name = quote(output[0]["filename"], safe="")
+                return Response(output[1], media_type="application/octet-stream", headers={
+                    "Content-Disposition": f"attachment; filename*=UTF-8''{name}",
+                    "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+                })
+        raise HTTPException(404, "Output unavailable or changed. Refresh the session and verify the original write.")
 
     @app.get("/sessions/{session_id}/events", dependencies=[Depends(host.require_event_stream_auth)])
     async def session_events(
@@ -407,6 +474,11 @@ def register_session_reads(app: FastAPI, host) -> None:
                     break
                 if event.event_type == "item.completed":
                     item = event.data.get("item")
+                    if isinstance(item, dict) and item.get("name") in {"write_file", "edit_file"}:
+                        output = await asyncio.to_thread(written_output, svc, session_id, item)
+                        if output:
+                            projected = {**item, "written_output": dict(output[0], session_id=session_id)}
+                            event = replace(event, data={**event.data, "item": projected})
                     if isinstance(item, dict) and item.get("name") == "get_market_data":
                         prices = await asyncio.to_thread(observed_prices, svc, session_id, item)
                         if prices:

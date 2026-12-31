@@ -628,3 +628,14 @@ def test_local_event_date_on_exchange_timezone_index():
     day = returns.index[180]
     actual = event_study(returns, market, [("S00", day.strftime("%Y-%m-%d"))])
     assert actual.events[0].event_date == day
+
+
+@pytest.mark.parametrize("wrong", [pd.Series([.01,.02]), {"AAPL.US": [.01,.02]}])
+def test_event_study_reports_panel_shape_before_using_columns(wrong):
+    with pytest.raises(ValueError, match="returns must be a DataFrame"):
+        event_study(wrong, pd.Series([.01,.02]), [("AAPL.US","2025-01-03")])
+
+
+def test_event_study_requires_indexed_market_returns():
+    with pytest.raises(ValueError, match="market_returns must be an indexed Series"):
+        event_study(pd.DataFrame({"AAPL.US":[.01,.02]}), [.01,.02], [("AAPL.US","2025-01-03")])

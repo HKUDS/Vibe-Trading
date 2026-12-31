@@ -64,7 +64,7 @@ class HistoryDataTool(BaseTool):
         "scan_status and scan_cancel inspect/stop it; scan jobs are process-local coverage metadata, not durable datasets. "
         "Storage returns global disk quota/retention; pin protects a dataset from automatic cleanup."
     )
-    catalog_summary = "Plan, download, inspect and page through large local historical datasets; not for quick lookups (get_market_data)."
+    catalog_summary = "Download, inspect and page through bulk historical data."
     # Start, pin, unpin, cancel and delete change the catalog, and status polls a
     # moving job: an identical repeat must run against the current state (#2497).
     is_readonly = False

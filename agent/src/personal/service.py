@@ -57,6 +57,7 @@ class PersonalAction(BaseModel):
     label: str | None = Field(None, max_length=80)
     request_id: str | None = Field(None, max_length=128)
     account_id: str | None = None
+    automatic: bool | None = Field(None, strict=True)
     anchor_version: str | None = None
     snapshot_id: str | None = None
     portfolio_source: str | None = None
@@ -213,6 +214,8 @@ def execute(req: PersonalAction, *, roots=None, timeout=300):
         "switch": ["account_id", "version"],
         "stop": ["account_id"],
     }
+    if "automatic" in req.model_fields_set and req.action != "track":
+        raise ValueError("automatic only applies when opening a shadow account")
     for field in required[req.action]:
         if getattr(req, field) in (None, ""):
             raise ValueError("missing_" + field)
@@ -282,9 +285,14 @@ def execute(req: PersonalAction, *, roots=None, timeout=300):
                 metadata=lambda s, *_: metadata[s],
                 deadline=deadline,
                 portfolio=portfolio, broker_pin=broker_pin,
-                anchor_version=req.anchor_version,
+                anchor_version=req.anchor_version, automatic=req.automatic,
             )
         else:
             aid = req.account_id
             change(ledger, aid, now, req.version if req.action == "switch" else None)
+        if req.action == "track":
+            default = ledger.connection.execute(
+                "SELECT enabled FROM tracking_defaults WHERE account_id=?", (aid,)
+            ).fetchone()
+            return {"account_id": aid, "automatic_at_creation": bool(default[0]) if default else None}
         return {"account_id": aid}

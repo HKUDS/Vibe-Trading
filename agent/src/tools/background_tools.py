@@ -19,6 +19,7 @@ from src.tools.tool_errors import status_error
 from src.agent.tools import BaseTool
 from src.data_gateway.guidance import SHELL_DATA_GUIDANCE
 from src.tools._shell_safety import broad_python_kill_error
+from src.tools.research_shell import scoped_settings, shell_environment
 from src.tools.redaction import redact_text, redact_tool_result
 from src.tools.sandbox import SandboxSettings, SandboxUnavailableError, sandbox_command
 from src.tools.workspace_writes import WorkspaceWrites, workspace_call_id
@@ -68,6 +69,7 @@ def _start_process(command: str, *, sandbox: SandboxSettings | None = None) -> s
     kwargs: dict[str, Any] = {
         "shell": shell,
         "cwd": cwd,
+        "env": shell_environment(sandbox) if sandbox else None,
         "stdout": subprocess.PIPE,
         "stderr": subprocess.PIPE,
         "text": True,
@@ -834,7 +836,7 @@ class BackgroundRunTool(BaseTool):
         "shell is cmd.exe, not PowerShell. Poll with check_background and stop "
         "only with cancel_background; never use taskkill/pkill/killall."
     ) + SHELL_DATA_GUIDANCE
-    catalog_summary = "Run a long shell command in a tracked background process and get a task_id; poll with check_background."
+    catalog_summary = "Start a tracked background shell command."
     parameters = {"type": "object", "properties": {
         "command": {"type": "string", "description": "Shell command to run in background"},
     }, "required": ["command"]}
@@ -844,7 +846,15 @@ class BackgroundRunTool(BaseTool):
         self.background = background
 
     def execute(self, **kw: Any) -> str:
-        return self.background.run(kw["command"])
+        manager = self.background
+        if manager._sandbox is not None:
+            try:
+                scoped = scoped_settings(manager._sandbox, kw["command"], kw.get("run_dir"))
+            except (OSError, ValueError, RuntimeError) as exc:
+                return status_error(str(exc))
+            if scoped is not manager._sandbox:
+                manager = manager.for_scope(manager.scope, sandbox=scoped)
+        return manager.run(kw["command"])
 
 
 class CheckBackgroundTool(BaseTool):
@@ -854,7 +864,7 @@ class CheckBackgroundTool(BaseTool):
         "the 300-second automatic timeout. Omit task_id to list all. To stop "
         "a running task, pass its task_id to cancel_background."
     )
-    catalog_summary = "Check the status and remaining time of background_run tasks, or list them all."
+    catalog_summary = "List background tasks or check time remaining."
     parameters = {"type": "object", "properties": {
         "task_id": {"type": "string", "description": "Task id from background_run; omit to list all tasks."},
     }, "required": []}
@@ -875,7 +885,7 @@ class CancelBackgroundTool(BaseTool):
         "Cancel exactly one background_run task by task_id using its tracked "
         "process group/PID. Never kills processes by executable name."
     )
-    catalog_summary = "Cancel one background_run task by task_id; the only sanctioned way to stop a background process."
+    catalog_summary = "Stop a background task by task_id."
     parameters = {
         "type": "object",
         "properties": {

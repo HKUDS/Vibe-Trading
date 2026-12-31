@@ -25,7 +25,7 @@ class RememberTool(BaseTool):
         "the journal; research notes, hypotheses and strategies are in project, not here. "
         "forget: delete a note you saved. Notes and theses the user wrote are read-only."
     )
-    catalog_summary = "Save or recall the user's own preferences, rules and theses; research ideas, notes and financial facts are in project."
+    catalog_summary = "User preferences, rules and theses. Use project for research."
     is_readonly = False
     # Mutates the memory directory, not the workspace a readonly result describes.
     invalidates_readonly_cache = False

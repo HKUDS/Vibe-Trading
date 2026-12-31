@@ -23,7 +23,8 @@ def test_main_system_message_contains_policy_and_no_direct_fetch_exception():
     assert messages[0]["role"] == "system"
     assert DATA_ACCESS_POLICY in prompt
     assert "If you fetch via bash/yfinance instead" not in prompt
-    assert "tool's returned artifact paths" in prompt
+    assert "Reuse returned data and artifact paths." in DATA_ACCESS_POLICY
+    assert "Python is for computation on those artifacts by default." in DATA_ACCESS_POLICY
     assert "each child would\nhave its own gateway limits" in prompt
 
 

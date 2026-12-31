@@ -492,6 +492,8 @@ def serve():
     Returns:
         Exit status. A second owner exits without taking work.
     """
+    from src.scheduling.close_alerts import due_symbol, check_due
+
     lock = _lock()
     if lock is None:
         return 1
@@ -522,7 +524,13 @@ def serve():
             version = monitor.execute("PRAGMA data_version").fetchone()[0]
             for key, future in list(active.items()):
                 if future.done():
-                    future.result()
+                    if key is None:
+                        try:
+                            future.result()
+                        except Exception:
+                            log.exception("Daily alert check failed")
+                    else:
+                        future.result()
                     del active[key]
                     cancellations.pop(key, None)
             _emit()
@@ -533,8 +541,10 @@ def serve():
                     signal_event = cancellations.get(item[0])
                     if signal_event:
                         signal_event.set()
+                # A close check uses one existing slot. No separate service or per-rule timer.
+                check = None if stopped.is_set() or None in active or len(active) >= 2 else due_symbol(db)
                 pending = [] if stopped.is_set() else db.execute(
-                    "SELECT * FROM tickets WHERE state='queued' ORDER BY created LIMIT ?", (2 - len(active),)
+                    "SELECT * FROM tickets WHERE state='queued' ORDER BY created LIMIT ?", (2 - len(active) - int(check is not None),)
                 ).fetchall()
             if stopped.is_set():
                 # Drain without claiming more work. Continue forwarding cancellations
@@ -543,6 +553,8 @@ def serve():
                     break
                 wait(active.values(), timeout=0.1)
                 continue
+            if check is not None:
+                active[None] = pool.submit(check_due, check)
             for row in pending:
                 with _db(True) as db:
                     if stopped.is_set() or db.execute("SELECT stopping FROM control").fetchone()[0]:

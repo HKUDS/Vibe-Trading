@@ -307,7 +307,7 @@ class QuantlibCallTool(FileBoundTool, BaseTool):
         'Example: quantlib_call(action="call", module="risk", '
         'function="historical_var", kwargs={"returns": [0.01, -0.02], "confidence": 0.95}).'
     )
-    catalog_summary = "Run tested finance-math functions: options, bonds, VaR, attribution, event studies, factor models, fund returns, DCF."
+    catalog_summary = "Finance math for bonds, options, VaR, factors, attribution, funds and DCF."
     is_readonly = True
     repeatable = True
     parameters = {
@@ -338,7 +338,8 @@ class QuantlibCallTool(FileBoundTool, BaseTool):
             "kwargs": {
                 "type": "object",
                 "description": (
-                    "Keyword arguments. Pass an indexed pandas Series as "
+                    'DCF assumptions use {"__assumption__":{"name":"terminal_growth","value":0.03,"basis":"user"}}. '
+                    "Pass an indexed pandas Series as "
                     '{"__series__": {"index": [...], "values": [...]}} and a '
                     'DataFrame as {"__dataframe__": {"index": [...], '
                     '"columns": [...], "data": [[...]]}}; a plain list stays a list. '

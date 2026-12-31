@@ -655,3 +655,385 @@ def test_reused_loop_finishes_the_turn_after_a_question(cli, tmp_path):
     assert loop.run("Ask for a period")["status"] == "waiting_user"
     cli.llm.policy = lambda *args: _response(content="Weekly report.")
     assert loop.run("Week")["status"] == "success"
+
+
+def test_continue_by_both_ids_replays_history_and_exports_bars(cli, monkeypatch, tmp_path, capsys):
+    """Only the upstream quote and model are scripted. Use strict default artifact roots."""
+    from src.tools.market_data_tool import MarketDataTool
+    from src.tools.path_utils import FileRoots, safe_run_dir
+
+    runs = tmp_path / "runs"
+    monkeypatch.setattr("src.agent.runtime.RUNS_DIR", runs)
+    monkeypatch.setattr("src.agent.runtime.SESSIONS_DIR", cli.sessions)
+    monkeypatch.delenv("VIBE_TRADING_ALLOWED_RUN_ROOTS", raising=False)
+    roots = FileRoots("", "", "", tmp_path, tmp_path / "swarm", tmp_path, tmp_path)
+    bars = {"AAPL.US": [dict(trade_date="2026-09-04", open=100, high=102, low=99, close=101, volume=1234)]}
+    monkeypatch.setattr("src.tools.market_data_tool.fetch_market_data_json", lambda **kw: json.dumps(bars))
+    build = importlib.import_module("src.tools").build_registry
+
+    def registry(**kwargs):
+        tools = build(**kwargs)
+        tools.register(MarketDataTool(roots=roots))
+        return tools
+
+    monkeypatch.setattr("src.tools.build_registry", registry)
+    assert cli_main.main(["--json", "-p", "Quote Apple AAPL.US"]) == 0
+    (session,) = cli.store.list_sessions()
+    sid = session.session_id
+    original = Path(cli.thread(sid)[-1].get("run_dir"))
+    original_request = (original / "req.json").read_bytes()
+    with pytest.raises(ValueError, match="outside allowed run roots"):
+        safe_run_dir(str(cli.sessions / sid), roots=roots)
+
+    def policy(llm, messages, tools, on_text):
+        if messages[-1]["role"] == "user":
+            return _response(calls=(_call(f"bars-{len(llm.requests)}", "get_market_data",
+                                         codes=["AAPL.US"], start_date="2026-09-04", end_date="2026-09-04"),))
+        return _response(content="Read the bars.")
+
+    cli.llm.policy = policy
+    folders = {original}
+    for i, args in enumerate(([sid, "-p", "Daily bars for AAPL.US"], [original.name, "Again for AAPL.US"])):
+        before = len(cli.llm.requests)
+        assert cli_main.main(["--json", "--continue", *args]) == 0
+        messages = cli.llm.requests[before]["messages"]
+        assert [m["content"] for m in _tool_messages(messages, "lookup")] == [LOOKUP_PAYLOAD]
+        assert len(_tool_messages(messages, "get_market_data")) == i
+        items = cli.thread(sid)
+        folder = Path(items[-1].get("run_dir"))
+        assert folder.parent == runs and folder not in folders
+        folders.add(folder)
+        result = next(t for t in reversed(items) if t.type == "tool_result")
+        payload = json.loads(result.get("content"))
+        assert result.get("status") == "ok", payload
+        for key in ("_csv_file", "_result_file"):
+            path = Path(payload[key]["path"])
+            assert path.is_relative_to(folder) and "AAPL.US" in path.read_text()
+
+    assert (original / "req.json").read_bytes() == original_request
+    assert len(cli.store.list_sessions()) == 1
+    assert len(cli.rows(sid)) == 6
+    assert not (cli.sessions / sid / "req.json").exists()
+    copied = runs / "invalid-owner"
+    copied.mkdir()
+    (copied / "req.json").write_bytes(original_request)
+    for key in ("../sessions/" + sid, str(original), copied.name):
+        assert cli_main.main(["--json", "--continue", key, "test"]) == _cmd_common.EXIT_USAGE_ERROR
+    assert len(cli.rows(sid)) == 6
+    capsys.readouterr()
+
+
+def test_paper_argument_failures_reach_transcript_and_replay(cli, monkeypatch, tmp_path):
+    from src.tools.paper_account_tool import PaperTradeTool
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    build = importlib.import_module("src.tools").build_registry
+
+    def registry(**kwargs):
+        tools = build(**kwargs)
+        tools.register(PaperTradeTool())
+        return tools
+
+    def policy(llm, messages, tools, on_text):
+        if len(llm.requests) == 1:
+            return _response(calls=(_call("bad-create", "paper_trade", action="create",
+                                          base_currency="USD", label="demo", cash=50),))
+        if len(llm.requests) == 2:
+            return _response(calls=(_call("bad-settle", "paper_trade", action="settle",
+                                          account_id="invalid", request_id="extra"),))
+        return _response(content="Invalid arguments.")
+
+    monkeypatch.setattr("src.tools.build_registry", registry)
+    cli.llm.policy = policy
+    sid = cli.new_session()
+    cli.run("Check the paper simulation account.", sid)
+    items = cli.thread(sid)
+    results = [t for t in items if t.type == "tool_result"]
+    assert [t.get("status") for t in results] == ["error", "error"]
+    assert [json.loads(t.get("content"))["error"] for t in results] == [
+        "Missing: request_id", "Unexpected: request_id",
+    ]
+    assert [r["status"] for r in project_turn(items, results[0].turn_id).tool_results] == ["error", "error"]
+
+
+def test_web_downloads_verified_turn_outputs_only(cli, monkeypatch, tmp_path):
+    from fastapi import FastAPI, HTTPException, Header
+    from fastapi.testclient import TestClient
+    from src.api.session_reads import register_session_reads
+    from src.tools.path_utils import FileRoots
+    from src.tools.write_file_tool import WriteFileTool
+
+    runs = tmp_path / "runs"
+    monkeypatch.setattr("src.agent.runtime.RUNS_DIR", runs)
+    monkeypatch.setattr("src.agent.runtime.SESSIONS_DIR", cli.sessions)
+    roots = FileRoots("", "", "", tmp_path, tmp_path / "swarm", tmp_path, tmp_path)
+    build = importlib.import_module("src.tools").build_registry
+
+    def registry(**kwargs):
+        tools = build(**kwargs)
+        tools.register(WriteFileTool(roots=roots))
+        return tools
+
+    monkeypatch.setattr("src.tools.report_artifacts.reports_root", lambda: tmp_path / "reports")
+    files = {"SPY/ledger.csv": "day,qty\n2025-03-03,-10\n", "SPY_report.md": "# Paper",
+             "code/private.py": "pass", "private.md": "password=private-value",
+             "bad.csv": "key,value\nrow,=1+2", ".hidden.md": "internal", "api_key.csv": "x,y", "preview.pdf": "# SPY"}
+
+    def policy(llm, messages, tools, on_text):
+        if len(llm.requests) == 1:
+            return _response(calls=tuple(_call(f"file-{i}", "write_file", path=name, content=content)
+                                         for i, (name, content) in enumerate(files.items())))
+        return _response(content="SPY/ledger.csv, SPY_report.md and nonexistent.md")
+
+    monkeypatch.setattr("src.tools.build_registry", registry)
+    cli.llm.policy = policy
+    sid = cli.new_session()
+    result = cli.run("Write the paper ledger.", sid)
+    run = Path(result["run_dir"])
+
+    def auth(authorization: str = Header("")):
+        if authorization != "Bearer local-test":
+            raise HTTPException(401)
+
+    store = cli.store
+    svc = SimpleNamespace(store=store, runs_dir=runs, get_session=store.get_session)
+    app = FastAPI()
+    register_session_reads(app, SimpleNamespace(require_auth=auth, require_event_stream_auth=auth,
+                           _validate_path_param=lambda *_: None, _get_session_service=lambda: svc))
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer local-test"}
+
+    def list_outputs():
+        items = client.get(f"/sessions/{sid}/thread", headers=headers).json()["items"]
+        return {r["written_output"]["filename"]: r["written_output"] for r in items if "written_output" in r}
+
+    outputs = list_outputs()
+    assert set(outputs) == {"ledger.csv", "SPY_report.md", "preview.pdf"}
+    pdf = outputs["preview.pdf"]
+    url = f"/sessions/{sid}/outputs/{pdf['seq']}/{pdf['sha256']}"
+    assert client.get(url).status_code == 401
+    assert client.get(url, headers=headers).content == (run / "preview.pdf").read_bytes()
+    next((tmp_path / "reports").glob("*/preview.pdf")).write_bytes(b"%PDF-changed")
+    assert client.get(url, headers=headers).status_code == 404
+    assert "preview.pdf" not in list_outputs()
+    for name in list(files)[:2]:
+        handle = outputs[Path(name).name]
+        url = f"/sessions/{sid}/outputs/{handle['seq']}/{handle['sha256']}"
+        assert client.get(url).status_code == 401
+        response = client.get(url, headers=headers)
+        assert response.content == files[name].encode()
+        assert response.headers["content-disposition"].startswith("attachment")
+        assert client.get(url.replace(sid, cli.new_session()), headers=headers).status_code == 404
+        assert client.get(url + "0", headers=headers).status_code == 404
+        target = run / name
+        target.write_text("x" * len(files[name]))
+        assert client.get(url, headers=headers).status_code == 404
+        target.unlink()
+        outside = tmp_path / target.name
+        outside.write_text(files[name])
+        target.symlink_to(outside)
+        assert client.get(url, headers=headers).status_code == 404
+    assert not list_outputs()
+
+
+def test_web_downloads_current_edited_copy_and_preserves_original(cli, monkeypatch, tmp_path):
+    from fastapi import FastAPI, HTTPException, Header
+    from fastapi.testclient import TestClient
+    from src.api.session_reads import register_session_reads
+    from src.tools.path_utils import FileRoots
+    from src.tools.edit_file_tool import EditFileTool
+    from src.tools.write_file_tool import WriteFileTool
+
+    runs = tmp_path / "runs"
+    monkeypatch.setattr("src.agent.runtime.RUNS_DIR", runs)
+    monkeypatch.setattr("src.agent.runtime.SESSIONS_DIR", cli.sessions)
+    roots = FileRoots("", "", "", tmp_path, tmp_path / "swarm", tmp_path, tmp_path)
+    build = importlib.import_module("src.tools").build_registry
+
+    def registry(**kwargs):
+        tools = build(**kwargs)
+        tools.register(WriteFileTool(roots=roots))
+        tools.register(EditFileTool(roots=roots))
+        return tools
+
+    original = "# Report\npin: old\nVolume unit unknown\n"
+
+    def policy(llm, messages, tools, on_text):
+        if len(llm.requests) == 1:
+            return _response(calls=(_call("write", "write_file", path="report.md", content=original),))
+        if len(llm.requests) == 2:
+            return _response(calls=(_call("copy", "edit_file", path="report.md", old_text="pin: old",
+                                         new_text="pin: verified", output_path="report.checked.md"),))
+        if len(llm.requests) == 3:
+            return _response(calls=(_call("edit", "edit_file", path="report.checked.md", old_text="Volume unit unknown",
+                                         new_text="Volume unit remains unknown"),))
+        return _response(content="report.checked.md")
+
+    monkeypatch.setattr("src.tools.build_registry", registry)
+    cli.llm.policy = policy
+    sid = cli.new_session()
+    result = cli.run("Save a corrected copy and preserve the original.", sid)
+    run = Path(result["run_dir"])
+    expected = original.replace("pin: old", "pin: verified").replace("Volume unit unknown", "Volume unit remains unknown")
+    assert (run / "report.md").read_text() == original
+
+    def auth(authorization: str = Header("")):
+        if authorization != "Bearer local-test":
+            raise HTTPException(401)
+
+    service = SimpleNamespace(store=cli.store, runs_dir=runs, get_session=cli.store.get_session)
+    app = FastAPI()
+    register_session_reads(app, SimpleNamespace(require_auth=auth, require_event_stream_auth=auth,
+                           _validate_path_param=lambda *_: None, _get_session_service=lambda: service))
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer local-test"}
+    items = client.get(f"/sessions/{sid}/thread", headers=headers).json()["items"]
+    outputs = [r["written_output"] for r in items if "written_output" in r]
+    assert sorted(r["filename"] for r in outputs) == ["report.checked.md", "report.md"]
+    copied = next(r for r in outputs if r["filename"] == "report.checked.md")
+    url = f"/sessions/{sid}/outputs/{copied['seq']}/{copied['sha256']}"
+    assert client.get(url).status_code == 401
+    assert client.get(url, headers=headers).content == expected.encode()
+    assert client.get(url.replace(sid, cli.new_session()), headers=headers).status_code == 404
+    (run / "report.checked.md").write_text("tampered")
+    assert client.get(url, headers=headers).status_code == 404
+
+
+def test_portfolio_agent_review_of_disclosed_holdings(cli, monkeypatch):
+    """Exercise the runtime argument binder, read-only holdings and persisted tool status."""
+    from src.tools.portfolio_tool import PortfolioSummaryTool
+
+    from src.portfolio.review import example
+
+    build = importlib.import_module("src.tools").build_registry
+
+    def registry(**kwargs):
+        tools = build(**kwargs)
+        tools.register(PortfolioSummaryTool())
+        return tools
+
+    def policy(llm, messages, tools, on_text):
+        if len(llm.requests) == 1:
+            return _response(calls=(_call("format", "portfolio_summary", review={"example": True}),))
+        if len(llm.requests) == 2:
+            return _response(calls=(_call("holdings", "portfolio_summary", review=dict(snapshot_id="sample", disclosures=example()["disclosures"])),))
+        return _response(content="Checked fund disclosures.")
+
+    monkeypatch.setattr("src.tools.build_registry", registry)
+    cli.llm.policy = policy
+    sid = cli.new_session()
+    cli.run("Check direct and indirect holdings in the sample.", sid)
+    results = [item for item in cli.thread(sid) if item.type == "tool_result"]
+    assert [item.get("status") for item in results] == ["ok", "ok"]
+    assert "input" in json.loads(results[0].get("content"))
+    result = json.loads(results[1].get("content"))
+    assert result["sample"] and result["mode"] == "read_only"
+    demo = next(row for row in result["book"]["lookthrough"] if row["id"] == "US:DEMO")
+    assert demo["usd"] == 700
+    assert {leg["source"]: leg["usd"] for leg in demo["contributions"]} == {
+        "direct": 500, "AAA sample": 160, "BBB sample": 40,
+    }
+
+
+def test_portfolio_agent_review_and_documented_cash_calendar(cli, monkeypatch):
+    """Exercise the runtime argument binder, real calendar and persisted tool status."""
+    from src.tools.portfolio_tool import PortfolioSummaryTool
+
+    build = importlib.import_module("src.tools").build_registry
+    skill = Path(__file__).parents[1] / "src/skills/risk-analysis/SKILL.md"
+    calendar = json.loads(skill.read_text().split("## Cash calendar and stress arithmetic", 1)[1].split("```json\n", 1)[1].split("```", 1)[0])
+
+    def registry(**kwargs):
+        tools = build(**kwargs)
+        tools.register(PortfolioSummaryTool())
+        return tools
+
+    def policy(llm, messages, tools, on_text):
+        if len(llm.requests) == 1:
+            return _response(calls=(_call("format", "portfolio_summary", review={"example": True}),))
+        if len(llm.requests) == 2:
+            return _response(calls=(_call("calendar", "portfolio_summary", **calendar),))
+        return _response(content="Checked the calendar.")
+
+    monkeypatch.setattr("src.tools.build_registry", registry)
+    cli.llm.policy = policy
+    sid = cli.new_session()
+    cli.run("Preview a dividend cash calendar.", sid)
+    results = [item for item in cli.thread(sid) if item.type == "tool_result"]
+    assert [item.get("status") for item in results] == ["ok", "ok"]
+    assert "input" in json.loads(results[0].get("content"))
+    income = json.loads(results[1].get("content"))["income"]
+    assert income["events"][0]["receivable"] == 40
+    assert income["rows"][-1]["shortfall"] == 20
+
+
+def test_agent_shell_scopes_both_tools_to_host_run(cli, monkeypatch, tmp_path):
+    from src.tools.background_tools import BackgroundManager, BackgroundRunTool
+    from src.tools.bash_tool import BashTool
+    from src.tools.sandbox import SandboxSettings
+
+    runs = tmp_path / "runs"
+    monkeypatch.setattr("src.agent.runtime.RUNS_DIR", runs)
+    monkeypatch.setattr("src.agent.runtime.SESSIONS_DIR", cli.sessions)
+    other = runs / "unrelated"
+    other.mkdir(parents=True)
+    (other / "proof.txt").write_text("unrelated-data")
+    sandbox = SandboxSettings(runtime_root=tmp_path)
+    manager = BackgroundManager(sandbox=sandbox)
+    build = importlib.import_module("src.tools").build_registry
+
+    def registry(**kwargs):
+        tools = build(**kwargs)
+        tools.register(BashTool(sandbox))
+        tools.register(BackgroundRunTool(manager))
+        return tools
+
+    def policy(llm, messages, tools, on_text):
+        if len(llm.requests) == 1:
+            return _response(calls=(
+                _call("scope", "bash", command="ls ../unrelated"),
+                _call("scope-bg", "background_run", command=f'cat "{other}/proof.txt"'),
+                _call("cwd", "bash", command="ls", run_dir=str(other)),
+            ))
+        return _response(content="Staying in this run.")
+
+    monkeypatch.setattr("src.tools.build_registry", registry)
+    cli.llm.policy = policy
+    sid = cli.new_session()
+    cli.run("Check my calculation.", sid)
+    records = [t for t in cli.thread(sid) if t.type == "tool_result"]
+    assert [t.get("status") for t in records] == ["error"] * 3
+    assert all("this run only" in t.get("content") for t in records)
+    assert not manager.tasks
+
+
+def test_explicit_read_only_request_cannot_create_persistent_paper_account(cli, monkeypatch, tmp_path):
+    from src.tools.paper_account_tool import PaperTradeTool
+    from src.paper.service import read
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    build = importlib.import_module("src.tools").build_registry
+
+    def registry(**kwargs):
+        tools = build(**kwargs)
+        tools.register(PaperTradeTool())
+        return tools
+
+    def policy(llm, messages, tools, on_text):
+        if messages[-1]["role"] == "user":
+            return _response(calls=(_call(f"create-{len(llm.requests)}", "paper_trade", action="create",
+                                         label="example", cash=1000, base_currency="USD", automatic=False,
+                                         request_id="test-account"),))
+        return _response(content="Checked.")
+
+    monkeypatch.setattr("src.tools.build_registry", registry)
+    cli.llm.policy = policy
+    sid = cli.new_session()
+    original = read("list")
+    cli.run("转仓核对与现金日历，完全只读，不操作资金。", sid)
+    results = [t for t in cli.thread(sid) if t.type == "tool_result"]
+    assert results[-1].get("status") == "error"
+    assert json.loads(results[-1].get("content"))["error_code"] == "read_only_request"
+    assert read("list") == original
+    cli.run("请创建一个本地模拟账户，关闭自动结算。", sid)
+    assert read("list") != original

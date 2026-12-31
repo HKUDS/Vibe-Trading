@@ -1,8 +1,16 @@
+import { usePhoneLayout } from "@/hooks/usePhoneLayout";
+import { RunCompleteCard } from "@/components/chat/RunCompleteCard";
+import { PhoneWelcome } from "@/components/chat/PhoneWelcome";
+import { restoreReading, usePhoneReading } from "@/components/chat/reading";
+import "@/components/chat/mobile-chat.css";
+import "@/components/chat/mobile-message.css";
+import { selectionReturn } from "@/lib/presentation/selectionReturn";
+import { ResearchWorkspace } from "@/components/chat/ResearchWorkspace";
 import { downloadBlob } from "@/lib/download";
 import { useTranslation } from 'react-i18next';
 import i18n from "@/i18n";
-import { useEffect, useLayoutEffect, useRef, useState, useMemo, useCallback } from "react";
-import { useLocation, useSearchParams } from "react-router";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useMemo, useCallback } from "react";
+import { Link, useLocation, useSearchParams } from "react-router";
 import { ArrowDown } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -15,7 +23,7 @@ import { useSessionsStore } from "@/stores/sessions";
 import { BackgroundTasks } from "@/components/chat/BackgroundTasks";
 import { useSSE } from "@/hooks/useSSE";
 import { useLlmUsageCounter } from "@/hooks/useLlmUsageCounter";
-import { ApiError, AUTH_REQUIRED_MESSAGE, api, isAuthRequiredError, isQueuedMessage, type GoalSnapshot, type MandateProposal, type MandateCommitted, type ScheduledResearchProposal, type LiveAction, type LiveHalted, type ModelChoice, type LLMSettings, type LLMReadiness, type SessionModelSelection } from "@/lib/api";
+import { ApiError, AUTH_REQUIRED_MESSAGE, api, type RunPreview, isAuthRequiredError, isQueuedMessage, type GoalSnapshot, type MandateProposal, type MandateCommitted, type ScheduledResearchProposal, type LiveAction, type LiveHalted, type ModelChoice, type LLMSettings, type LLMReadiness, type SessionModelSelection } from "@/lib/api";
 import {
   addQueuedInput,
   applyThreadEvent,
@@ -39,7 +47,6 @@ import type { AgentMessage, DeskRunStatus } from "@/types/agent";
 import { QueuedInputs } from "@/components/chat/QueuedInputs";
 import { AgentAvatar } from "@/components/chat/AgentAvatar";
 import { WelcomeScreen } from "@/components/chat/WelcomeScreen";
-import { MarkdownContent, MessageBubble } from "@/components/chat/MessageBubble";
 import { QuestionNavigator } from "@/components/chat/QuestionNavigator";
 import { ModelRuntimeBar } from "@/components/chat/ModelRuntimeBar";
 import { ThinkingTimeline } from "@/components/chat/ThinkingTimeline";
@@ -56,8 +63,6 @@ import {
 import { LlmUsageCounter } from "@/components/chat/LlmUsageCounter";
 import { MandateProposalCard } from "@/components/chat/MandateProposalCard";
 import { ScheduledResearchProposalCard } from "@/components/chat/ScheduledResearchProposalCard";
-import { DeskStatusCard } from "@/components/chat/DeskStatusCard";
-import { DeskLeadCard } from "@/components/desk/DeskLeadCard";
 import { PlanCard } from "@/components/chat/PlanCard";
 import { QuestionCard } from "@/components/chat/QuestionCard";
 import { ImageResult } from "@/components/chat/ImageResult";
@@ -86,6 +91,11 @@ import { readThread } from "@/pages/agentHydration";
 import { groupMessages, type MsgGroup } from "@/pages/agentTranscript";
 
 const act = () => useAgentStore.getState();
+
+const MarkdownContent = lazy(() => import("@/components/chat/MessageBubble").then(m => ({ default: m.MarkdownContent })));
+const MessageBubble = lazy(() => import("@/components/chat/MessageBubble").then(m => ({ default: m.MessageBubble })));
+const DeskStatusCard = lazy(() => import("@/components/chat/DeskStatusCard").then(m => ({ default: m.DeskStatusCard })));
+const DeskLeadCard = lazy(() => import("@/components/desk/DeskLeadCard").then(m => ({ default: m.DeskLeadCard })));
 
 async function hydrateDeskRunDetail(runId: string): Promise<void> {
   const payload = await api.getDeskRun(encodeURIComponent(runId)).catch(() => null);
@@ -240,14 +250,12 @@ export function Agent() {
   const [searchParams, setSearchParams] = useSearchParams();
   const listRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<ComposerHandle>(null);
-  const paperLocation = useLocation();
-  const paperDraftKey = useRef<string | null>(null);
-  useEffect(() => {
-    const draft = paperLocation.state?.paperDraft;
-    if (typeof draft !== "string" || paperDraftKey.current === paperLocation.key) return;
-    paperDraftKey.current = paperLocation.key;
-    composerRef.current?.fill(draft);
-  }, [paperLocation]);
+  const draftLocation = useLocation();
+  const paperDraft = !searchParams.has("session") && typeof draftLocation.state?.paperDraft === "string"
+    ? draftLocation.state.paperDraft as string : undefined;
+  const projectDraft = !searchParams.has("session") ? draftLocation.state?.projectDraft as
+    { id: string; name: string; text: string } | undefined : undefined;
+  const initialDraft = projectDraft?.text ?? paperDraft;
   const liveRuntimeRef = useRef<LiveRuntimePanelHandle>(null);
   const goalOpenRequestRef = useRef(0);
   const sseSessionRef = useRef<string | null>(null);
@@ -262,7 +270,7 @@ export function Agent() {
   const pendingProgressRef = useRef<Map<string, Record<string, unknown>>>(new Map());
   const progressRafRef = useRef(0);
   const pendingTextRef = useRef("");
-  const pendingReasoningRef = useRef<boolean | null>(null);
+  const pendingReasoningRef = useRef<string | null>(null);
   const streamFlushTimerRef = useRef(0);
   const pendingDeskEventsRef = useRef<Map<string, unknown[]>>(new Map());
   const deskRafRef = useRef(0);
@@ -300,6 +308,18 @@ export function Agent() {
   const reasoningTail = useAgentStore(s => s.reasoningTail);
   const deskRuns = useAgentStore(s => s.deskRuns);
   const sessionLoading = useAgentStore(s => s.sessionLoading);
+  const evidenceReturn = useMemo(() => {
+    if (sessionLoading) return;
+    if (!sessionId && typeof draftLocation.state?.evidenceReturn === "string") {
+      return draftLocation.state.evidenceReturn;
+    }
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const msg = messages[i];
+      if (msg.type !== "user") continue;
+      const link = selectionReturn(msg.meta?.requestText || msg.content);
+      if (link) return link;
+    }
+  }, [draftLocation.state, sessionLoading, messages, sessionId]);
   const queuedInputs = useAgentStore(s => s.thread.queued);
   const previousStatusRef = useRef(status);
 
@@ -315,6 +335,9 @@ export function Agent() {
   } = useLlmUsageCounter();
 
   const urlSessionId = searchParams.get("session");
+  const phoneLayout = usePhoneLayout();
+  const reading = usePhoneReading(phoneLayout ? urlSessionId : null, listRef, visibleRowCount);
+  const followRef = useRef(true);
   const visibleRuntimeIdentity = runtimeIdentity.sessionId === urlSessionId
     ? runtimeIdentity
     : {};
@@ -329,7 +352,7 @@ export function Agent() {
   const rafRef = useRef(0);
   const scrollToBottom = useCallback(() => {
     if (smoothScrollingRef.current) return;
-    if (!isNearBottom()) {
+    if (!(phoneLayout ? followRef.current : isNearBottom())) {
       setShowScrollBtn(true);
       return;
     }
@@ -337,9 +360,10 @@ export function Agent() {
     rafRef.current = requestAnimationFrame(() => {
       if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
     });
-  }, [isNearBottom]);
+  }, [isNearBottom, phoneLayout]);
 
   const forceScrollToBottom = useCallback((smooth = false) => {
+    followRef.current = true;
     setShowScrollBtn(false);
     window.clearTimeout(smoothScrollTimerRef.current);
     smoothScrollingRef.current = smooth;
@@ -365,9 +389,17 @@ export function Agent() {
     window.clearTimeout(historyScrollTimerRef.current);
     historyScrollTimerRef.current = window.setTimeout(() => {
       historyScrollTimerRef.current = 0;
+      if (listRef.current && reading.current) {
+        const saved = reading.current;
+        reading.current = null;
+        restoreReading(listRef.current, saved);
+        followRef.current = isNearBottom();
+        setShowScrollBtn(false);
+        return;
+      }
       forceScrollToBottom();
     }, 50);
-  }, [forceScrollToBottom]);
+  }, [forceScrollToBottom, isNearBottom, reading]);
 
   const flushPendingStreamUpdate = useCallback(() => {
     window.clearTimeout(streamFlushTimerRef.current);
@@ -377,6 +409,7 @@ export function Agent() {
     pendingTextRef.current = "";
     pendingReasoningRef.current = null;
     if (pendingText) act().appendDelta(pendingText);
+    if (pendingReasoning !== null) act().setReasoningTail(pendingReasoning);
     if (pendingText || pendingReasoning !== null) scrollToBottom();
     return pendingText;
   }, [scrollToBottom]);
@@ -388,9 +421,9 @@ export function Agent() {
     pendingReasoningRef.current = null;
   }, []);
 
-  const queueStreamUpdate = useCallback((text: string, reasoning: boolean) => {
+  const queueStreamUpdate = useCallback((text: string, reasoning?: string) => {
     pendingTextRef.current += text;
-    pendingReasoningRef.current = reasoning;
+    if (reasoning !== undefined) pendingReasoningRef.current = reasoning;
     if (streamFlushTimerRef.current) return;
     streamFlushTimerRef.current = window.setTimeout(
       flushPendingStreamUpdate,
@@ -499,7 +532,8 @@ export function Agent() {
     if (!el) return;
     const onScroll = () => {
       if (smoothScrollingRef.current) return;
-      if (isNearBottom()) setShowScrollBtn(false);
+      followRef.current = isNearBottom();
+      if (followRef.current) setShowScrollBtn(false);
     };
     el.addEventListener("scroll", onScroll, { passive: true });
     return () => el.removeEventListener("scroll", onScroll);
@@ -574,10 +608,19 @@ export function Agent() {
         const runId = item.display?.run_id || runIdFromDir(item.run_dir);
         if (runId) previewIds.add(runId);
       }
-      const previewEntries = await Promise.all(
-        [...previewIds].map(async (runId) => [runId, await api.getRunPreview(runId).catch(() => null)] as const),
-      );
-      const previews = new Map(previewEntries);
+      const previews = new Map<string, RunPreview | null>();
+      const ids = [...previewIds];
+      if (ids.length <= 3) {
+        await Promise.all(ids.map(async id => previews.set(id, await api.getRunPreview(id).catch(() => null))));
+      } else {
+        // Limit history fan-out and leave chart data to visible cards.
+        for (let i = 0; i < ids.length; i += 32) {
+          if (genRef.current !== gen) return false;
+          const page = ids.slice(i, i + 32);
+          const results = await api.getRunSummaries(page).catch(() => null);
+          for (const id of page) previews.set(id, results?.[id] ?? null);
+        }
+      }
       const projectLines = projectChangesFromThread(thread.items);
       let latestRuntimeIdentity: RuntimeIdentity | null = null;
       for (const item of thread.items) {
@@ -601,9 +644,12 @@ export function Agent() {
         const turnMeta: TurnMeta = historyReply(item);
         if (runId) {
           turnMeta.runId = runId;
+          const preview = previews.get(runId);
+          const card = runCardFields(preview ?? null);
           turnMeta.card = hasStoredMetrics(item.display?.metrics)
-            ? { metrics: item.display!.metrics } : runCardFields(previews.get(runId) ?? null);
-          if (turnMeta.card && !turnMeta.card.equityCurve) turnMeta.card.equityCurve = [];
+            ? { ...card, metrics: item.display!.metrics }
+            : card;
+          if (turnMeta.card && !turnMeta.card.equityCurve && !preview?.curve_deferred) turnMeta.card.equityCurve = [];
         }
         const start = starts.get(item.turn_id);
         if (start?.ts) turnMeta.startedAt = start.ts * 1000;
@@ -760,7 +806,7 @@ export function Agent() {
       } else if (turnId && current.attemptId !== turnId) {
         store.startActivity(turnId, startedAt);
       }
-      act().setActivityState(state);
+      if (act().activity?.state !== state) act().setActivityState(state);
       return true;
     };
     const markStreaming = () => {
@@ -799,13 +845,13 @@ export function Agent() {
             cancelPendingStreamFlush();
             act().clearStreaming();
           }
-          applyItem(eventType, d);
+          // Live text and reasoning only advance the thread when a cursor is supplied.
+          if (d.cursor !== undefined) applyItem(eventType, d);
           if (kind === "text.delta") {
-            queueStreamUpdate(String(d.delta || ""), false);
+            queueStreamUpdate(String(d.delta || ""));
           } else {
             // The backend sends a bounded rolling tail — replace, never append.
-            act().setReasoningTail(String(d.tail ?? ""));
-            queueStreamUpdate("", true);
+            queueStreamUpdate("", String(d.tail ?? ""));
           }
           return;
         }
@@ -1275,18 +1321,33 @@ export function Agent() {
     act().updateThread((view) => ({ ...view, loaded: true }));
   }, []);
 
+  const createChat = useCallback(async (title: string) => {
+    if (!projectDraft) return api.createSession(title.slice(0, 50), draftModel);
+    const session = await api.createSession(title.slice(0, 50), draftModel, "explicit");
+    try {
+      const { project } = await api.setSessionProject(session.session_id, projectDraft.id);
+      if (project?.project_id !== projectDraft.id || !project.pinned || project.status !== "active") {
+        throw new Error();
+      }
+      return session;
+    } catch {
+      // Never send the research request to an unrelated or unbound project.
+      throw new ApiError(t("projects.attach.error"), 409, "project_attach_failed");
+    }
+  }, [draftModel, projectDraft, t]);
+
   const ensureGoalSession = useCallback(async (title: string): Promise<string> => {
     let sid = act().sessionId;
     if (sid) return sid;
-    const session = await api.createSession(title.slice(0, 50), draftModel);
+    const session = await createChat(title);
     useSessionsStore.getState().upsert(session);
     sid = session.session_id;
     pendingGoalSessionRef.current = sid;
     adoptNewSession(sid);
-    setSearchParams({ session: sid }, { replace: true });
+    setSearchParams({ session: sid }, { replace: true, state:{evidenceReturn:draftLocation.state?.evidenceReturn} });
     setupSSE(sid);
     return sid;
-  }, [adoptNewSession, draftModel, setSearchParams, setupSSE]);
+  }, [adoptNewSession, createChat, setSearchParams, setupSSE]);
 
   /** Send a message that starts a turn. A session busy elsewhere queues it instead. */
   const sendTurn = useCallback(async (sid: string, requestText: string) => {
@@ -1422,18 +1483,18 @@ export function Agent() {
       if (!sid) {
         const sessionTitle = prompt.trim()
           || attachments.map(({ filename }) => filename).join(", ");
-        const session = await api.createSession(sessionTitle.slice(0, 50), draftModel);
+        const session = await createChat(sessionTitle);
         useSessionsStore.getState().upsert(session);
         sid = session.session_id;
         adoptNewSession(sid);
-        setSearchParams({ session: sid }, { replace: true });
+        setSearchParams({ session: sid }, { replace: true, state:{evidenceReturn:draftLocation.state?.evidenceReturn} });
       }
       await sendTurn(sid, finalPrompt);
     } catch (error) {
       useAgentStore.setState({ activity: null, toolCalls: [] });
       act().setStatus("error");
       const message = isAuthRequiredError(error) ? AUTH_REQUIRED_MESSAGE
-        : error instanceof ApiError && ['message_too_long', 'network_error', 'request_timeout'].includes(error.code || '') ? error.message : t('agent.failedToSend');
+        : error instanceof ApiError && ['message_too_long', 'network_error', 'request_timeout', 'project_attach_failed'].includes(error.code || '') ? error.message : t('agent.failedToSend');
       toast.error(message);
       act().addMessage({ id: "", type: "error", content: message, timestamp: Date.now() });
       return false as const;
@@ -1442,7 +1503,7 @@ export function Agent() {
     adoptNewSession,
     clearStreamingView,
     ensureGoalSession,
-    draftModel,
+    createChat,
     forceScrollToBottom,
     goalComposerActive,
     queuePrompt,
@@ -1462,8 +1523,11 @@ export function Agent() {
       endLiveTurn();
       return;
     }
+    const generation = genRef.current;
+    const turnId = act().activity?.attemptId;
     try {
       const result = await api.cancelSession(sessionId);
+      if (generation !== genRef.current || act().sessionId !== sessionId || act().activity?.attemptId !== turnId) return;
       // Cancelling the session only stops the ReAct loop; a Desk tool call that
       // already returned keeps its workers running. Tell the Desk endpoint too
       // and settle the cards locally, so the user sees "cancelled" immediately
@@ -1480,7 +1544,6 @@ export function Agent() {
       }
       // The turn shows as stopped now; its recorded end confirms it. Events
       // still in flight for it no longer restart the live view.
-      const turnId = act().activity?.attemptId;
       if (turnId) act().setTurnMeta(turnId, { stopRequested: true, localEndedAt: Date.now() });
       endLiveTurn();
       const pending = result?.pending_inputs;
@@ -1496,12 +1559,14 @@ export function Agent() {
   useEffect(() => {
     if (status !== "streaming") return;
     const cancelOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.repeat) return;
+      if (event.key !== "Escape" || event.repeat || event.defaultPrevented ||
+          event.isComposing || event.keyCode === 229) return;
       event.preventDefault();
       void handleCancel();
     };
-    document.addEventListener("keydown", cancelOnEscape);
-    return () => document.removeEventListener("keydown", cancelOnEscape);
+    // Dialogs and menus handle Escape first, including document-level listeners.
+    window.addEventListener("keydown", cancelOnEscape);
+    return () => window.removeEventListener("keydown", cancelOnEscape);
   }, [handleCancel, status]);
 
   const handleDiscardQueued = useCallback(async (inputId: string) => {
@@ -1642,8 +1707,8 @@ export function Agent() {
   }, [messages]);
   useEffect(() => {
     visibleRowsSessionRef.current = sessionId;
-    setVisibleRowCount(TIMELINE_WINDOW_SIZE);
-  }, [sessionId]);
+    setVisibleRowCount(reading.current?.rows ?? TIMELINE_WINDOW_SIZE);
+  }, [sessionId, reading]);
 
   /* Merge message groups with live-channel items, ordered by timestamp, so a
    * mandate proposal / live-action chip renders inline at the point it arrived. */
@@ -1718,13 +1783,17 @@ export function Agent() {
     if (!target) return;
     target.tabIndex = -1;
     target.focus({ preventScroll: true });
+    // A long smooth scroll can spend over a second traversing offscreen turns.
+    const container = listRef.current;
+    const distant = container && Math.abs(target.getBoundingClientRect().top -
+      container.getBoundingClientRect().top) > container.clientHeight;
     target.scrollIntoView({
       block: "center",
-      behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+      behavior: distant || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
     });
   }, [jump, messages, sessionId]);
 
-  const showWelcome = !sessionLoading && !historyError && messages.length === 0;
+  const showWelcome = status !== "streaming" && !sessionLoading && !historyError && messages.length === 0;
   const modelControl = <ModelRuntimeBar compact={showWelcome} sessionKey={sessionId ?? ""} draftModel={sessionId ? undefined : draftModel}
         settings={llmSettings}
         runtimeProvider={visibleRuntimeIdentity.provider}
@@ -1737,8 +1806,9 @@ export function Agent() {
         onClearSelection={clearSessionModel}
       />;
   return (
-    <div className="flex flex-col flex-1 min-w-0 overflow-hidden h-full">
-      {!showWelcome && <div className="flex justify-end px-4">
+    <ResearchWorkspace session={sessionId} ask={fillComposer}>
+    <div data-agent-page className="flex flex-col flex-1 min-w-0 min-h-0 overflow-hidden">
+      {(!showWelcome || phoneLayout) && <div className="flex justify-end px-4">
         <QuestionNavigator key={sessionId} messages={messages} onJump={jumpToQuestion} />
         {modelControl}
       </div>}
@@ -1885,9 +1955,11 @@ export function Agent() {
                   data-msg-idx={g.msgIdx}
                   className={shouldAnimate ? "msg-enter" : undefined}
                 >
-                  {deskStatus.deskLead
-                    ? <DeskLeadCard runId={deskStatus.runId} title={deskStatus.display_name} />
-                    : <DeskStatusCard status={deskStatus} />}
+                  <Suspense fallback={null}>
+                    {deskStatus.deskLead
+                      ? <DeskLeadCard runId={deskStatus.runId} title={deskStatus.display_name} />
+                      : <DeskStatusCard status={deskStatus} />}
+                  </Suspense>
                 </div>
               );
             }
@@ -1898,8 +1970,14 @@ export function Agent() {
                 className={shouldAnimate ? "msg-enter" : undefined}
               >
                 {g.msg.meta?.background && <p className="mb-2 text-xs font-medium text-muted-foreground">{t("agent.taskResult")}</p>}
-                <MessageBubble msg={g.msg} onRetry={g.msg.type === "error" ? handleRetry : undefined} />
-                {g.msg.type === "answer" && g.msg.meta?.turnId && (
+                {g.msg.type === "run_complete" && g.msg.runId ? (
+                  <RunCompleteCard msg={g.msg} />
+                ) : (
+                  <Suspense fallback={<div dir="auto" className="whitespace-pre-wrap break-words">{g.msg.content}</div>}>
+                    <MessageBubble msg={g.msg} onFork={phoneLayout && g.msg.meta?.turnId ? () => void forkFromTurn(g.msg.meta?.turnId || "") : undefined} onRetry={g.msg.type === "error" ? handleRetry : undefined} />
+                  </Suspense>
+                )}
+                {!phoneLayout && g.msg.type === "answer" && g.msg.meta?.turnId && (
                   <button
                     type="button"
                     onClick={() => void forkFromTurn(g.msg.meta?.turnId || "")}
@@ -1922,7 +2000,9 @@ export function Agent() {
                 <LlmUsageCounter input={usageInput} output={usageOutput} />
                 {streamingText && (
                   <div aria-live="polite" aria-atomic="false">
-                    <MarkdownContent content={streamingText} streaming showCursor />
+                    <Suspense fallback={<div className="whitespace-pre-wrap break-words">{streamingText}</div>}>
+                      <MarkdownContent content={streamingText} streaming showCursor />
+                    </Suspense>
                   </div>
                 )}
               </div>
@@ -1948,11 +2028,12 @@ export function Agent() {
             <ArrowDown className="h-3 w-3" /> {t('agent.newMessages')}
           </button>
         )}
-        <ConversationTimeline messages={messages} containerRef={listRef} onJump={jumpToQuestion} />
+        {!phoneLayout && <ConversationTimeline messages={messages} containerRef={listRef} onJump={jumpToQuestion} />}
       </div>
 
-      <div className={showWelcome ? "welcome-start flex-1 overflow-auto px-4 pb-8" : "shrink-0"}>
-      <WelcomeScreen showWelcome={showWelcome} onExample={fillComposer}>
+      {phoneLayout && showWelcome && <div className="flex-1 overflow-auto"><PhoneWelcome newChat={!sessionId} onExample={fillComposer} /></div>}
+      <div className={showWelcome && !phoneLayout ? "welcome-start flex-1 overflow-auto px-4 pb-8" : "shrink-0"}>
+      <WelcomeScreen showWelcome={showWelcome && !phoneLayout} onExample={fillComposer}>
       <div
         data-agent-composer
         className={showWelcome ? "" : "border-t p-4 bg-background/80 backdrop-blur-sm"}
@@ -1965,10 +2046,17 @@ export function Agent() {
             // Project lines are research context, not live-trading activity.
             hasLiveItems={liveItems.some((item) => item.kind !== "project_attached")}
           >
+            {evidenceReturn && /^\/(?:projects|runs|run|portfolio)(?:[/?]|$)/.test(evidenceReturn) && <Link className="text-xs underline" to={evidenceReturn}>↩ {t("casebook.askSelection")}</Link>}
+            {projectDraft && !sessionId && <Link to={"/projects/" + encodeURIComponent(projectDraft.id)}
+              className="mb-2 inline-block text-sm text-primary underline underline-offset-2">
+              {t("projects.attach.label")} · {projectDraft.name}
+            </Link>}
             <Composer
               ref={composerRef}
-              sessionKey={sessionId ?? ""}
-              modelControl={showWelcome ? modelControl : undefined}
+              sessionKey={sessionId ?? (initialDraft ? "draft:" + draftLocation.key : "")}
+              initialDraft={sessionId ? undefined : initialDraft}
+              paperLabel={paperDraft ? draftLocation.state?.paperLabel || t("paper.title") : undefined}
+              modelControl={showWelcome && !phoneLayout ? modelControl : undefined}
               streaming={status === "streaming"}
               canQueue={sessionId != null && !goalComposerActive}
               activityLabel={activity ? t(`agent.activity.verbs.${activity.verb}` as never) : undefined}
@@ -2004,5 +2092,6 @@ export function Agent() {
       </WelcomeScreen>
       </div>
     </div>
+    </ResearchWorkspace>
   );
 }

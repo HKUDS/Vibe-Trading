@@ -795,7 +795,7 @@ class AlphaBenchTool(FileBoundTool, BaseTool):
         "period: IC mean/std/IR/positive-ratio per alpha, plus an HTML report. "
         "Returns aggregate stats only, no per-stock per-date payloads."
     )
-    catalog_summary = "Benchmark one alpha or a whole zoo by IC/IR and write an HTML report; for a named subset use alpha_compare."
+    catalog_summary = "Benchmark one alpha or a whole zoo by IC/IR with HTML output."
     parameters = {
         "type": "object",
         "properties": {
@@ -851,6 +851,7 @@ class AlphaBenchTool(FileBoundTool, BaseTool):
                 "description": "Optional daily in-sample cost replay of the IR leader. Give capital and annual borrow_rate as decimal.",
                 "properties": {
                     "capital": {"type": "number", "description": "Initial local currency capital."},
+                    "locates": {"type": "array", "items": {"type": "object"}, "description": "Dated short availability and annual rates. See alpha-zoo."},
                     "borrow_rate": {"type": "number", "description": "Annual short borrow rate, e.g. 0.03."},
                     "slippage_bps": {"type": "number", "description": "Spread and fees per traded unit (bps)."},
                     "max_participation": {"type": "number", "description": "ADV participation ceiling as a fraction."},

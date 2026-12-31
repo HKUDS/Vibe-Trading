@@ -10,6 +10,8 @@ const apiMock = vi.hoisted(() => ({
   getRunCode: vi.fn(),
   getRunFactor: vi.fn(),
 }));
+const viewport = vi.hoisted(() => ({ phone: false }));
+vi.mock("@/hooks/usePhoneLayout", () => ({ usePhoneLayout: () => viewport.phone }));
 
 vi.mock("@/lib/api", () => ({ api: apiMock }));
 vi.mock("@/components/charts/FactorResearchPanel", () => ({
@@ -54,9 +56,46 @@ function renderRunDetail(path = "/runs/old") {
 
 describe("RunDetail page", () => {
   beforeEach(() => {
+    viewport.phone = false;
     apiMock.getRun.mockReset();
     apiMock.getRunCode.mockReset();
     apiMock.getRunFactor.mockReset();
+  });
+
+  it("puts the phone result before optional context while keeping all metrics and trade columns available", async () => {
+    viewport.phone = true;
+    apiMock.getRun.mockResolvedValue({
+      status: "success", run_id: "old", chart_symbols: [], prompt: "Research with every original observation.",
+      metrics: { total_return: 0, max_drawdown: -0.08, sharpe: 1.3, trade_count: 42, win_rate: 0.55 },
+      artifacts_equity_csv: [{ timestamp: "2026-01-02", equity: "100" }, { timestamp: "2026-01-05", equity: "100" }],
+      artifacts_trades_csv: [{ timestamp: "2026-01-05", code: "AAPL.US", side: "BUY", price: "110.25", qty: "10", fee: "1.25" }],
+      run_card: { annualisation: { bars_per_year: 252 } },
+    });
+    apiMock.getRunCode.mockResolvedValue({});
+    renderRunDetail();
+    const sample = await screen.findByText(/2 observations.*short samples/);
+    expect(sample).toBeVisible();
+    const quickMetrics = document.querySelector(".report-primary-metrics")!;
+    expect(quickMetrics).toHaveTextContent("0.00%");
+    expect(quickMetrics).toHaveTextContent("-8.00%");
+    expect(quickMetrics).toHaveTextContent("1.30");
+    expect(quickMetrics.querySelectorAll("dt")).toHaveLength(3);
+    const options = document.querySelector<HTMLDetailsElement>(".report-detail-options")!;
+    expect(options.open).toBe(false);
+    const expandPrompt = within(options).getByText("Show full prompt");
+    expect(expandPrompt).not.toBeVisible();
+    fireEvent.click(options.querySelector("summary")!);
+    expect(expandPrompt).toBeVisible();
+    expect(within(options).getByText("Research with every original observation.")).toBeVisible();
+    expect(within(options).getByText("42")).toBeVisible();
+    expect(within(options).getByText("+55.00%")).toBeVisible();
+    fireEvent.click(screen.getByRole("tab", { name: "Trades" }));
+    const table = screen.getByRole("region", { name: "Trades" });
+    expect(table).toHaveAttribute("tabindex", "0");
+    expect(table).toHaveTextContent("AAPL.US");
+    expect(table).toHaveTextContent("110.25");
+    expect(table).toHaveTextContent("1.25");
+    expect(screen.getByRole("button", { name: i18n.t("runDetail.goBack") })).toBeVisible();
   });
 
   it.each([
@@ -75,8 +114,35 @@ describe("RunDetail page", () => {
     expect(await screen.findByText(destination)).toBeVisible();
   });
 
+  it("retries a transient error with the original version without disclosing the diagnostic", async () => {
+    apiMock.getRun.mockRejectedValueOnce(Object.assign(new Error("/tmp/private"), { status: 503 }))
+      .mockResolvedValue({ run_id: "old", status: "success", prompt: "Recovered report" });
+    apiMock.getRunCode.mockResolvedValue({});
+    renderRunDetail("/runs/old?report_sha256=original&version=v1");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(i18n.t("compare.loadError"));
+    expect(alert).not.toHaveTextContent("/tmp/");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Recovered report")).toBeVisible();
+    expect(apiMock.getRun).toHaveBeenLastCalledWith("old", expect.objectContaining({ report_sha256: "original", version: "v1" }));
+  });
+
+  it.each(["Code", "Factor Research"])("retries only %s after a failed panel read", async tab => {
+    apiMock.getRun.mockResolvedValue({ run_id: "old", status: "success", has_factor_artifacts: true });
+    apiMock.getRunCode.mockResolvedValue({});
+    const read = tab === "Code" ? apiMock.getRunCode : apiMock.getRunFactor;
+    read.mockRejectedValueOnce(new Error("private failure")).mockResolvedValue(tab === "Code" ? {} : { exists: false });
+    renderRunDetail();
+    fireEvent.click(await screen.findByRole("tab", { name: tab }));
+    expect(await screen.findByRole("alert")).not.toHaveTextContent("private failure");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText(i18n.t(tab === "Code" ? "runDetail.noCodeFiles" : "factor.noFactorData"))).toBeVisible();
+    expect(apiMock.getRun).toHaveBeenCalledOnce();
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
   it("passes the project pin to the report and source requests and shows stale evidence", async () => {
-    apiMock.getRun.mockRejectedValue(new Error("409"));
+    apiMock.getRun.mockRejectedValue(Object.assign(new Error("409"), { status: 409 }));
     apiMock.getRunCode.mockResolvedValue({});
     renderRunDetail("/runs/old?report_sha256=original");
     expect(await screen.findByText(i18n.t("projects.changedEvidence"))).toBeInTheDocument();

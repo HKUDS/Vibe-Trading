@@ -69,6 +69,10 @@ _LOCAL_DATE = re.compile(r"(?<![\d$€£¥￥+−-])(\d{4})年(?:(\d{1,2})月(?:
 _DATE_CONTEXT = re.compile(r"(?:\b(?:in|during|since|until|from|through|as of|year|date)|\ufffc)[^\S\n]+$", re.I)
 _YEAR = re.compile(r"(?:19|20)\d{2}(?:\d{4})?")
 _FILING_FORM = re.compile(r"(?<![A-Za-z0-9])Form[ -]+\d{1,3}(?:-[A-Z]{1,3})?(?![A-Za-z0-9]|\.\d)", re.I)
+_FILING_EXHIBIT = re.compile(
+    r"(?<![A-Za-z0-9])(?:EX-|Exhibit[ \t]+)\d{1,3}\.\d{1,3}"
+    rf"(?![A-Za-z0-9.%％]|\.\d|[ \t]*(?:{_DISPLAY_UNIT}|(?:{_SCALE})(?![A-Za-z])))", re.I,
+)
 _MATURITY = re.compile(r"(?<![A-Za-z0-9.])\d+(?:[Yy](?![A-Za-z0-9])|年期)")
 _ORDINAL = re.compile(r"(?m)^[^\S\n]*(?:#{1,6}[^\S\n]*)?\d{1,3}[.)、][^\S\n]+")
 _HEADING_OUTLINE = re.compile(r"(?m)^ {0,3}#{1,6}[ \t]+\d+(?:\.\d+)+[.)]?[ \t]+")
@@ -132,6 +136,7 @@ def _shape_text(text: str) -> str:
     text = _HEADING_OUTLINE.sub(_mask, text)
     text = _MATURITY.sub(_mask, text)
     text = _FILING_FORM.sub(_mask, text)
+    text = _FILING_EXHIBIT.sub(_mask, text)
     text = _CALENDAR.sub(
         lambda m: _mask(m) if _valid_date(
             int(m["year"] or 2000), int(m["month"] or m["short_month"]), int(m["day"] or m["short_day"]),
@@ -206,8 +211,28 @@ def _path_candidates(value: object, parts: tuple, *, root: bool = True) -> Itera
                 yield key, *tail
 
 
+def _pointer_path(value: object, pointer: str) -> tuple:
+    """Resolve exact JSON pointer tokens against a frozen evidence record."""
+    path = []
+    for token in pointer.split("/")[1:]:
+        if re.search(r"~(?![01])", token):
+            return ()
+        key = token.replace("~1", "/").replace("~0", "~")
+        if isinstance(value, Mapping) and _visible_field(key, root=not path) and key in value:
+            path.append(key)
+            value = value[key]
+        elif isinstance(value, (tuple, list)) and re.fullmatch(r"0|[1-9][0-9]{0,17}", key) and int(key) < len(value):
+            path.append(int(key))
+            value = value[int(key)]
+        else:
+            return ()
+    return tuple(path)
+
+
 def _record_path(value: object, text: str) -> tuple:
     """Resolve a field path, accepting dotted keys only when unambiguous."""
+    if text.startswith("/"):
+        return _pointer_path(value, text)
     path = _exact_path(text)
     if not path or _value_at(value, path, missing=_MISSING) is not _MISSING:
         return path

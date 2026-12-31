@@ -140,23 +140,20 @@ class ProjectTool(_ProjectStoreAccess, BaseTool):
         "revisions of a note by number (default: previous against latest), no get needed first. export renders a note series as Markdown or JSON. decay_check recommends a "
         "lifecycle change for an idea without applying it."
     )
-    catalog_summary = (
-        "Find, rank hypotheses, strategies, factors by Sharpe and bull/bear evidence; decay check; read, "
-        "compare, export notes."
-    )
+    catalog_summary = "Search ideas by Sharpe or regime, inspect decay, notes and inputs."
     is_readonly = True
     repeatable = True
     parameters = {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["search", "get", "compare", "export", "decay_check"],
-                       "description": "What to do"},
+            "action": {"type": "string", "enum": ["search", "get", "compare", "export", "decay_check", "research"],
+                       "description": "research: query=list/schema for inputs. With idea id: query=index, stages, revision ID or full."},
             "target": {"type": "string", "enum": ["projects", "ideas", "notes"],
                        "description": "What search looks for (default ideas)"},
             "id": {"type": "string", "description": "prj_, idea_ or note_ id. To get or export a filed review or investigation note, use its exact project_revision without a range."},
             "project_id": {"type": "string", "description": "Limit a search to one project"},
             "query": {"type": "string", "description": "Text matched against names, titles and note bodies"},
-            "kind": {"type": "string", "enum": ["hypothesis", "strategy", "factor"], "description": "Idea kind"},
+            "kind": {"type": "string", "enum": ["hypothesis", "strategy", "factor"], "description": "Use strategy for model training, factor for factor search."},
             "stage": {"type": "string", "description": "Idea stage: exploring, testing, validated, rejected, monitoring"},
             "lifecycle": {"type": "string",
                           "description": "Lifecycle: created, benching, active, monitoring, decayed, disabled"},
@@ -227,7 +224,7 @@ class ProjectTool(_ProjectStoreAccess, BaseTool):
         """
         handlers: dict[str, Callable[[dict[str, Any]], str]] = {
             "search": self._search, "get": self._get, "compare": self._compare,
-            "export": self._export, "decay_check": self._decay_check,
+            "research": self._research, "export": self._export, "decay_check": self._decay_check,
         }
         handler = handlers.get(str(kwargs.get("action") or ""))
         if handler is None:
@@ -236,6 +233,168 @@ class ProjectTool(_ProjectStoreAccess, BaseTool):
             return handler(kwargs)
         except (KeyError, ValueError) as exc:
             return _error(str(exc.args[0]) if exc.args else str(exc))
+
+    def _research(self, kwargs):
+        from src.projects.thesis_case import research
+
+        query = _text(kwargs, "query") or ""
+        if not kwargs.get("id"):
+            from .research_fields import research_fields
+
+            return _ok(**research_fields(query))
+        idea = self.store.get_idea(_text(kwargs, "id") or "")
+        if not idea:
+            raise KeyError("idea not found")
+        if query == "stages":
+            if idea.kind != "strategy":
+                raise ValueError("Select a strategy idea for stage evidence.")
+            from src.projects.strategy_stages import stages
+
+            evidence = stages(self.store, idea)
+            fields = {"stage", "source", "definition", "report", "run", "version", "start", "end",
+                      "total_return", "drawdown", "fees", "benchmark", "benchmark_name", "trades", "reason",
+                      "overlaps", "currency", "binding", "paper_version", "attached", "clock", "days"}
+            rows = [{k: v for k, v in row.items() if k in fields} for row in evidence["stages"]]
+            attempts = evidence.get("attempts", [])
+            return _ok(idea_id=idea.idea_id, definition=evidence["definition"], stages=rows[:100],
+                       forward_pair="For a future comparison of two bound strategies, read "
+                                    "project(action=research,query='forward-pair/v1'). Link each account to its idea.",
+                       missing=evidence["missing"], attempts=attempts[:30],
+                       stage_count=len(rows), attempt_count=len(attempts),
+                       truncated=len(rows) > 100 or len(attempts) > 30)
+        if query == "list" or query.endswith("/v1") or query.startswith("schema:"):
+            from .research_fields import research_fields
+
+            return _ok(**research_fields(query))
+        if query.startswith("rows:note_"):
+            from src.projects.panel import slice_rows
+
+            revision, _, symbol = query[5:].partition(":")
+            return _ok(**slice_rows(self.store, idea, revision, symbol,
+                                    _int(kwargs, "offset", 0), _int(kwargs, "limit", 20)))
+        if query.startswith("audit:note_"):
+            from src.projects.basket import audit
+
+            return _ok(audit=audit(self.store, idea, query.removeprefix("audit:")))
+        full = query.startswith("full:note_")
+        if full:
+            query = query.removeprefix("full:")
+
+        def view(row):
+            from .research_fields import revision_summary
+
+            return row if full or not kwargs.get("run_dir") else revision_summary(row)
+
+        if query.startswith("note_"):
+            part = self.store.get_revision(query)
+            if part and part.schema in ("factor-bars/v1", "panel-part/v1") and (
+                part.project_id == idea.project_id and part.idea_id == idea.idea_id
+            ):
+                return _ok(documents=[view(dict(schema=part.schema, revision=part.revision_id,
+                                                idea_id=part.idea_id, created_at=part.created_at,
+                                                document=json.loads(part.content)))])
+        result = research(self.store, idea)
+        if query not in ("", "index", "full"):
+            rows = [r for r in result["documents"] if r["revision"] == query]
+            if not rows:
+                raise ValueError("Select a revision from query=index. For schema fields omit id.")
+            if rows[0]["schema"] == "history-panel/v1" and kwargs.get("run_dir"):
+                from src.projects.panel import EDITION_CLOCK
+
+                return _ok(edition_clock=EDITION_CLOCK, panel_rows=f"project(action=research,id={idea.idea_id},"
+                           f"query='rows:{query}:<symbol>',limit=5). Check provenance and gaps, use next_offset.",
+                           documents=[view(row) for row in rows])
+            return _ok(documents=[view(row) for row in rows])
+        if query == "index" or (
+            not query and kwargs.get("run_dir") and "limit" not in kwargs and "offset" not in kwargs
+            and len(json.dumps(result, default=str)) > 16000
+        ):
+            rows = []
+            for r in result["documents"]:
+                row = {k: v for k, v in r.items() if k != "document"}
+                values = r["document"].get("input", {})
+                if isinstance(values, dict):
+                    row.update({k: values[k] for k in ("name", "instrument", "as_of", "through", "start", "end")
+                                if isinstance(values.get(k), str)})
+                if row["schema"] == "filing-section/v1":
+                    row.update({k: values[k] for k in ("subject", "section", "available_at", "retrieved_at",
+                                                        "complete", "url") if k in values})
+                if row["schema"] == "financial-facts/v1":
+                    row["subject"] = r["document"].get("subject")
+                    row["fact_fields"] = [{k: f.get(k) for k in ("metric", "scope", "period_end", "unit")}
+                                          for f in r["document"].get("facts", [])[:20]]
+                summary = r["document"].get("result", {})
+                if isinstance(summary, dict) and row.get("schema") in ("history-panel/v1", "panel-feed/v1"):
+                    for key in ("start", "end", "count", "panel", "cursor", "changed"):
+                        if isinstance(summary.get(key), (str, int)):
+                            row[key] = summary[key]
+                if row.get("schema") == "history-panel/v1" and isinstance(values, dict):
+                    row["fields"] = {k: values[k] for k in (
+                        "clock", "metric", "metrics", "units", "event_mode", "event_sessions", "membership"
+                    ) if k in values}
+                rows.append(row)
+            from .research_fields import research_pin
+
+            for part in self.store.list_notes(idea.project_id):
+                if part.idea_id == idea.idea_id and part.schema in ("factor-bars/v1", "panel-part/v1"):
+                    pin = research_pin(part)
+                    rows.append(dict(pin, revision=part.revision_id, idea_id=part.idea_id, created_at=part.created_at))
+            rows.sort(key=lambda row: row["created_at"], reverse=True)
+            result = dict(documents=rows, index=True, idea_id=idea.idea_id, kind=idea.kind,
+                          read="Same idea id with query=revision ID for one record. Don't read full for version selection.")
+            if idea.kind == "strategy":
+                result["stage_read"] = "Use action=research with the same idea id and query=stages for checked stage evidence."
+            if any(row["schema"] in ("financial-facts/v1", "filing-section/v1") for row in rows):
+                result["filing_actions"] = (
+                    "For a company valuation use project(action=research,query=thesis-case/v1), then "
+                    "project_write(action=research,id=idea_id,config={schema:thesis-case/v1,input:...}). "
+                    "The annual_revision form runs both statements and DCF. No separate quantlib calls. "
+                    "Use the selected filing revisions directly. project_write(action=research,id=idea_id,"
+                    "config={schema:disclosure-comparison/v1,input:{revisions,as_of,terms:[English keywords]}}) "
+                    "compares entire filings first then retains matching changes and unchanged passages. "
+                    "For a peer matrix use just revisions and as_of, no claims. "
+                    "For a question matrix use evidence-grid/v1 with revisions,as_of,questions:[{question,terms}]. "
+                    "Use timestamp with offset. Do not read or copy every page. For numeric claim checks "
+                    "inspect project(action=research,query=disclosure-comparison/v1) and use claims."
+                )
+            if any(row["schema"] == "basket-replay/v1" for row in rows):
+                result["basket_actions"] = (
+                    "This ledger is in Projects, separate from regular paper accounts. "
+                    "For complete accounting checks read project(action=research,id=idea_id,"
+                    "query='audit:note_..._r1') with the selected basket revision. "
+                    "Use project_write action=research on this strategy with cooldown/v1 "
+                    "{basket,rule,losses,drawdown,cooldown} or decision-review/v1 "
+                    "{basket,target,source,symbol?,day?}. Use revision IDs. Never copy daily records."
+                )
+            if any(row["schema"] == "history-panel/v1" for row in rows):
+                result["panel_rows"] = (
+                    "Read actual computed rows including provenance and gaps, even outside preview: "
+                    "project(action=research,id=idea_id,query='rows:<panel revision>:<symbol>',offset=0,limit=5). "
+                    "Use next_offset. Omit :<symbol> for all symbols."
+                )
+                if idea.kind == "strategy":
+                    result["editable_rule"] = (
+                        "project_write(action=research,id=idea_id,config={schema:panel-rule/v1,input:{"
+                        "panel:panel revision,text:user wording,weight:fraction,cadence:monthly or daily,"
+                        "tests:[{metric:surprise or event or fundamental or a fields.metrics key,"
+                        "op:gt/ge/lt/le/eq,value:number}]}}). AND. Missing evidence is unknown. "
+                        "Set previous to the first rule revision for a comparison. "
+                        "Backtest panel-trial/v1 with {revision:rule revision,symbol,cash,slippage_bps?}. Native Paper fees, 5 warmup bars. "
+                        "Reuse panel inputs. No Python or new market downloads."
+                    )
+                result["incremental_update"] = (
+                    "project_write(action=research,id=idea_id,config={schema:panel-feed/v1,input:{"
+                    "action:preview,rule:{panel:history-panel revision,parts:[panel-part revision]}}}). "
+                    "For repeat delivery preview the same part with result.panel. No need to read rows."
+                )
+        if "limit" in kwargs or "offset" in kwargs:
+            limit = _int(kwargs, "limit", 20) or 20
+            offset = _int(kwargs, "offset", 0) or 0
+            if not 1 <= limit <= 200 or offset < 0:
+                raise ValueError("use 1..200 records and a nonnegative offset")
+            result["total"] = len(result["documents"])
+            result["documents"] = result["documents"][offset:offset + limit]
+        return _ok(**result)
 
     # -- search ----------------------------------------------------------------
 
@@ -286,6 +445,13 @@ class ProjectTool(_ProjectStoreAccess, BaseTool):
             for row in rows:
                 row.pop("text", None)
             reply["ideas"] = rows
+            if not rows and not offset and kwargs.get("run_dir"):
+                reply["next"] = (
+                    "No matching saved idea. If the user requests new research, use project_write action=save "
+                    "target=idea in a selected project. For new shared historical rules use kind=strategy, "
+                    "then project action=research query=list for panel and basket schemas. "
+                    "For read-only requests report the missing input without creating records."
+                )
         if scope in ("all", "zoo"):
             reply["zoo"] = self.catalog.list_strategies(limit=limit, offset=offset, source="alpha_zoo")
         return _ok(**reply)
@@ -296,15 +462,15 @@ class ProjectTool(_ProjectStoreAccess, BaseTool):
         from src.projects import ids
 
         item_id = _text(kwargs, "id") or ""
-        if "@" in item_id:
-            return self._get_note(item_id)
+        if "@" in item_id or (item_id.startswith("note_") and "_r" in item_id):
+            return self._get_note(item_id, summary=bool(kwargs.get('run_dir')))
         kind = ids.kind_of(item_id)
         if kind == "prj":
             return self._get_project(item_id)
         if kind == "idea":
-            return self._get_idea(item_id)
+            return self._get_idea(item_id, summary=bool(kwargs.get("run_dir")))
         if kind == "note":
-            return self._get_note(item_id)
+            return self._get_note(item_id, summary=bool(kwargs.get('run_dir')))
         if item_id.startswith("alpha_zoo:"):
             return json.dumps(self.catalog.get_strategy_evidence(item_id, regime=kwargs.get("regime")),
                               ensure_ascii=False, default=str)
@@ -320,7 +486,18 @@ class ProjectTool(_ProjectStoreAccess, BaseTool):
         ideas = [{"idea_id": i.idea_id, "kind": i.kind, "title": i.title, "stage": i.stage,
                   "lifecycle": i.lifecycle, "universe": i.universe}
                  for i in entries]
+        def comparison_title(note):
+            if note.schema == "desk-comparison/v1":
+                pairs = json.loads(note.content)["result"].get("paired", {})
+                if pairs:
+                    return {"model": next(iter(pairs.values()))["single"]["model"]}
+            return {}
+
+        from .research_fields import research_pin
+
         notes = [{"note_id": n.note_id, "subject": n.subject, "revision": n.revision_number,
+                  **research_pin(n),
+                  **comparison_title(n),
                   "data_as_of": n.data_as_of, "idea_id": n.idea_id,
                   **({"investigation_revision": n.filed_reference} if n.review_links is None
                      and n.filed_reference and self.store.verify_revision(n) else {})}
@@ -336,11 +513,15 @@ class ProjectTool(_ProjectStoreAccess, BaseTool):
                 row["launch_matches"] = row["launch_sha256"] == definitions[row["entry_id"]]
         return _ok(project=asdict(project), ideas=ideas, notes=notes, links=links, research=research)
 
-    def _get_idea(self, idea_id: str) -> str:
+    def _get_idea(self, idea_id: str, *, summary: bool = False) -> str:
         idea = self.store.get_idea(idea_id)
         if idea is None:
             raise KeyError(f"idea not found: {idea_id}")
         payload: dict[str, Any] = {"idea": idea.to_dict()}
+        if summary and idea.kind == "hypothesis":
+            from .research_fields import INQUIRY_ROUTE
+
+            payload["workflow_hint"] = INQUIRY_ROUTE
         edges = self.store.edges(idea.project_id, include_stale=False)
         from src.projects.lifecycle import idea_run_records
         from src.projects.store import idea_definition_sha256
@@ -372,10 +553,16 @@ class ProjectTool(_ProjectStoreAccess, BaseTool):
             raise KeyError(f"note not found: {item_id}")
         return revisions[-1], revisions
 
-    def _get_note(self, note_id: str) -> str:
+    def _get_note(self, note_id: str, *, summary: bool = False) -> str:
         from src.projects.lifecycle import investigation_check
 
-        selected, revisions = self._note_selection(note_id)
+        if "@" not in note_id and "_r" in note_id:
+            selected = self.store.get_revision(note_id)
+            if not selected or selected.filed_reference:
+                raise ValueError("Select an existing revision. Filed records need the exact project_revision.")
+            revisions = [selected]
+        else:
+            selected, revisions = self._note_selection(note_id)
         extra = {}
         if revisions is None:
             extra["revision_history_incomplete"] = True
@@ -387,7 +574,27 @@ class ProjectTool(_ProjectStoreAccess, BaseTool):
             from src.projects.scheduled import review_checks
 
             extra["review_checks"] = review_checks(self.store, selected)
-        return _ok(note=selected.to_dict(), **extra, revisions=[
+        note = selected.to_dict()
+        if summary and selected.schema and selected.idea_id and not selected.filed_reference:
+            from .research_fields import INQUIRY_ROUTE, revision_summary
+
+            if selected.schema in ("thesis-case/v1", "basket-replay/v1", "panel-trial/v1", "history-panel/v1"):
+                from .research_fields import research_pin
+
+                extra["workflow_hint"] = research_pin(selected).get("actions")
+            if selected.schema == "financial-facts/v1":
+                extra["workflow_hint"] = INQUIRY_ROUTE
+            try:
+                document = json.loads(selected.content)
+            except ValueError:
+                document = None
+            if isinstance(document, dict) and "input" in document:
+                view = revision_summary(dict(schema=selected.schema, revision=selected.revision_id,
+                                             idea_id=selected.idea_id, document=document))
+                if view.get("summary_only"):
+                    note.pop("content", None)
+                    extra["research"] = view
+        return _ok(note=note, **extra, revisions=[
             {"revision_id": r.revision_id, "revision_number": r.revision_number, "data_as_of": r.data_as_of,
              "verification_status": r.verification_status, "created_at": r.created_at, "identity_hash": r.identity_hash,
              **({"project_revision": r.filed_reference} if r.filed_reference else {}),
@@ -455,20 +662,14 @@ class ProjectWriteTool(_ProjectStoreAccess, FileBoundTool, BaseTool):
 
     name = "project_write"
     description = (
-        "Change research projects. save creates or revises a project, idea or note; with an id it "
-        "changes only the fields given (a note gets a new immutable revision; financial-facts/v1 notes "
-        "are validated). link ties runs under the run roots, a memory thesis or a goal to an entry. "
-        "attach/detach set this session's project. adapt derives a child strategy from a parent with "
-        "fresh, sufficient evidence. refresh_evidence rebuilds regime evidence from run paths. "
-        "enable/disable set an idea's lifecycle. scan runs the decay scan. Act on ids directly: every "
-        "action reads the current entry itself, so no get first. A new idea or note goes to project_id "
-        "or the attached project; with neither, project search (target projects) or create one. "
-        "Research only: nothing here trades."
+        "Manage research projects without trading. Use ids directly, no prior get needed. "
+        "save creates or patches supplied fields only. Notes append immutable revisions. "
+        "For new ideas or notes, specify project_id, attach a project, or find/create one first. "
+        "link associates runs, memory theses or goals. attach/detach set the session project. "
+        "adapt derives a strategy with fresh, sufficient evidence. refresh_evidence rebuilds regime evidence. "
+        "enable/disable change lifecycle. scan checks decay."
     )
-    catalog_summary = (
-        "Start projects; save hypotheses, strategies, factors, notes, financial facts; link runs; "
-        "refresh evidence; adapt; scan."
-    )
+    catalog_summary = "Save research, revisions, workflows, alerts and chart notes."
     is_readonly = False
     repeatable = True
     parameters = {
@@ -476,8 +677,8 @@ class ProjectWriteTool(_ProjectStoreAccess, FileBoundTool, BaseTool):
         "properties": {
             "action": {"type": "string",
                        "enum": ["save", "link", "attach", "detach", "adapt", "refresh_evidence", "enable",
-                                "disable", "scan"],
-                       "description": "What to do"},
+                                "disable", "scan", "research"],
+                       "description": "Structured work needs research and idea id. Discover with project(action=research,query=list)."},
             "target": {"type": "string", "enum": ["project", "idea", "note"], "description": "What save writes"},
             "id": {"type": "string", "description": "Existing prj_, idea_ or note_ id; omit to create"},
             "project_id": {"type": "string",
@@ -485,7 +686,7 @@ class ProjectWriteTool(_ProjectStoreAccess, FileBoundTool, BaseTool):
             "name": {"type": "string", "description": "Project name, or adapt's child name"},
             "question": {"type": "string", "description": "Project research question"},
             "title": {"type": "string", "description": "Idea title"},
-            "kind": {"type": "string", "enum": ["hypothesis", "strategy", "factor"], "description": "Idea kind"},
+            "kind": {"type": "string", "enum": ["hypothesis", "strategy", "factor"], "description": "Use strategy for model training, factor for factor search."},
             "thesis": {"type": "string", "description": "Idea thesis"},
             "universe": {"type": "string", "description": "Universe of an idea, note or adapted child"},
             "signal_definition": {"type": "string", "description": "How the signal is computed"},
@@ -515,7 +716,7 @@ class ProjectWriteTool(_ProjectStoreAccess, FileBoundTool, BaseTool):
                      "description": ("link: [{run_id, report_sha256?}, {study_id, report_sha256?}, {paper_account_id, binding_id + version optional together}] or [{run_dir, metrics?, notes?}], read run_card.json when "
                                      "omitted; refresh_evidence: [{strategy_id, run_dir}]")},
             "thesis_symbol": {"type": "string", "description": "Memory thesis symbol to link"},
-            "config": {"type": "object", "description": "adapt: backtest config with source, codes, dates"},
+            "config": {"type": "object", "description": "research {schema,input}. Query project by schema for fields. consensus-history, ownership, trained-model, factor-search, chart-note etc use /v1."},
             "position_sizing": {"type": "string", "description": "adapt: new position sizing"},
             "manifest_path": {"type": "string", "description": "Evidence manifest; give this or runs"},
             "evidence_scope": {"type": "string", "enum": ["strategies", "all"],
@@ -574,7 +775,7 @@ class ProjectWriteTool(_ProjectStoreAccess, FileBoundTool, BaseTool):
             "save": self._save, "link": self._link, "attach": self._attach, "detach": self._detach,
             "adapt": self._adapt,
             "refresh_evidence": self._refresh_evidence, "enable": self._enable,
-            "disable": self._disable, "scan": self._scan,
+            "research": self._research, "disable": self._disable, "scan": self._scan,
         }
         handler = handlers.get(str(kwargs.get("action") or ""))
         if handler is None:
@@ -585,9 +786,145 @@ class ProjectWriteTool(_ProjectStoreAccess, FileBoundTool, BaseTool):
                 turn.check_open()
             return handler(kwargs)
         except ProjectRefused as exc:
-            return json.dumps({"status": "refused", "error": str(exc)}, ensure_ascii=False)
+            return json.dumps({"status": "refused", "ok": False, "error": str(exc)}, ensure_ascii=False)
         except (KeyError, ValueError) as exc:
             return _error(str(exc.args[0]) if exc.args else str(exc))
+
+    def _research(self, kwargs):
+        from src.projects.thesis_case import write
+
+        if not _text(kwargs, "id"):
+            raise ValueError("project_write(action=research) needs the selected idea_id in top-level id, beside config")
+        idea = self.store.get_idea(_text(kwargs, "id"))
+        config = kwargs.get("config")
+        if not idea or not isinstance(config, dict):
+            raise ValueError("research requires idea id and config")
+        self._check_target(idea.project_id)
+        try:
+            from src.projects.thesis_strategy import TEST, RECHECK, execute
+            from src.projects import panel_trial
+
+            if config.get("schema") in (panel_trial.TRIAL, panel_trial.PAPER, panel_trial.BATCH):
+                output = panel_trial.execute(
+                    self.store, idea, config["schema"], config.get("input"), self.source, self.roots
+                )
+                if config["schema"] == panel_trial.TRIAL:
+                    output["next"] = (
+                        "The examples list includes the first actual fill. Fees exclude fixed_slippage, "
+                        "already reflected in prices. Monthly signals set weights, the cash executor "
+                        "can rebalance daily. Never estimate fills from weights. "
+                        "Open this exact trial in Projects to confirm a local historical Paper replay. "
+                        "Every continuation also needs the owner. Keep mode=replay and select a later through date. "
+                        "Never use advance on historical accounts. Do not create a second manual account. "
+                        "If probe_required, select a separate same-project panel with raw SPY.US daily bars "
+                        "covering the replay period for the exchange calendar only."
+                    )
+                return _ok(schema=config["schema"], **output)
+            if config.get("schema") in (TEST, RECHECK):
+                return _ok(**execute(self.store, idea, config["schema"], config.get("input"), self.source, self.roots))
+            if (config.get("schema") == "rolling-model/v1" and isinstance(config.get("input"), dict)
+                    and isinstance(config["input"].get("rule"), dict)
+                    and "market_result" in config["input"]["rule"]):
+                from src.projects.market_input import rolling_materialize
+
+                config = dict(config, input=rolling_materialize(
+                    self.store, idea, config["input"], kwargs.get("run_dir"), self.roots))
+            if (config.get("schema") in ("trained-model/v1", "factor-search/v1", "theme/v1", "event-reaction/v1", "panel-part/v1")
+                    and isinstance(config.get("input"), dict) and "market_result" in config["input"]):
+                from src.projects.market_input import materialize
+
+                if config["schema"] == "event-reaction/v1":
+                    from src.projects import reaction
+
+                    payload = reaction.materialize(config["input"], kwargs.get("run_dir"), self.roots)
+                else:
+                    payload = materialize(config["schema"], config["input"], kwargs.get("run_dir"), self.roots)
+                config = dict(config, input=payload)
+            if config.get("schema") == "model-pair/v1" and isinstance(config.get("input"), dict):
+                data = config["input"]
+                if set(data) == {"replay"}:
+                    from src.projects.thesis_case import _ref
+
+                    saved = json.loads(_ref(self.store, idea, data["replay"], "model-pair/v1").content)["input"]
+                    if "days" not in saved or "candidate" in saved:
+                        raise ValueError("select a historical model comparison with a saved daily series")
+                    config = dict(config, input=saved)
+            if config.get("schema") == "trained-model/v1" and isinstance(config.get("input"), dict):
+                data = config["input"]
+                if data.get("repeat_predictions") is True and set(data) == {"revision", "repeat_predictions"}:
+                    from src.projects.thesis_case import _ref
+
+                    saved = json.loads(_ref(self.store, idea, data["revision"], "trained-model/v1").content)["input"]
+                    if not saved.get("predict"):
+                        raise ValueError("This version has no prediction inputs to repeat.")
+                    config = dict(config, input=dict(revision=data["revision"], features=saved["features"],
+                                                     predict=saved["predict"]))
+            if config.get("schema") == "operating-sheet/v1" and isinstance(config.get("input"), dict):
+                from base64 import b64encode
+                from src.tools.path_utils import safe_document_path
+
+                data = dict(config["input"])
+                if "workbook_path" in data:
+                    path = safe_document_path(data.pop("workbook_path"), roots=self.roots)
+                    if "workbook" in data or path.suffix.lower() != ".xlsx" or not path.is_file():
+                        raise ValueError("choose one authorized xlsx document")
+                    with path.open("rb") as stream:
+                        raw = stream.read(4000001)
+                    if len(raw) > 4000000:
+                        raise ValueError("workbook too large")
+                    config = dict(config, input=dict(data, workbook=b64encode(raw).decode("ascii")))
+            if (config.get("schema") == "financial-facts/v1" and isinstance(config.get("input"), dict)
+                    and "sec_accession" in config["input"]):
+                from src.projects.sec_evidence import filing_facts
+
+                facts = filing_facts(config["input"], idea.instruments)
+                config = dict(config, input=facts, as_of=facts["sources"][0]["retrieved_at"])
+            if config.get("schema") in ("call-guidance/v1", "call-stream/v1"):
+                from src.projects.outlook import reader_context
+
+                with reader_context(config.get("input"), kwargs.get("run_dir"), self.roots) as prepared:
+                    response = write(self.store, idea, dict(config, input=prepared), self.source)
+            else:
+                response = write(self.store, idea, config, self.source)
+            if config.get("schema") == "recover-trial/v1" and "status" in response:
+                return _ok(recovery=response)
+            if config.get("schema") == "operating-sheet/v1" and "preview" in response:
+                response["saved"] = bool(response.get("revision"))
+                if not response["saved"]:
+                    response["next"] = (
+                        "Preview only. To keep a reopenable worksheet preview if requested, repeat the same "
+                        "research input with config.save_preview=true. Only the user can confirm a copy."
+                    )
+            if "revision" in response and isinstance(response.get("document"), dict):
+                response["schema"] = config["schema"]
+                if kwargs.get("run_dir") and config["schema"] == "financial-facts/v1":
+                    response["next"] = ("To review an existing valuation file project_write(action=research,id=idea_id,"
+                                        "config={schema:thesis-review/v1,input:{case_ref:original thesis revision,"
+                                        "observations:[this revision],as_of:now}}). "
+                                        "Use these filed facts directly. No more SEC pages needed.")
+                if kwargs.get("run_dir") and config["schema"] in (
+                    "theme/v1", "quarter-material/v1",
+                    "filing-section/v1", "model-pair/v1", "trained-model/v1", "stage-diff/v1",
+                    "panel-part/v1", "history-panel/v1", "panel-rule/v1", "basket-replay/v1",
+                    "decision-review/v1", "disclosure-comparison/v1", "thesis-review/v1",
+                    "rolling-model/v1", "factor-search/v1",
+                ):
+                    from .research_fields import revision_summary
+
+                    response = revision_summary(dict(response, idea_id=idea.idea_id))
+                if config["schema"] in ("consensus-history/v1", "call-guidance/v1"):
+                    response["usable"] = response["document"]["result"].get(
+                        "selected" if config["schema"] == "consensus-history/v1" else "latest"
+                    ) is not None
+                if config["schema"] == "history-panel/v1" and isinstance(response["revision"], str):
+                    from .research_fields import research_pin
+
+                    saved = self.store.get_revision(response["revision"])
+                    if saved is not None:
+                        response["workflow_hint"] = research_pin(saved).get("actions")
+            return _ok(**response)
+        except (TypeError, AttributeError, OverflowError, IndexError) as exc:
+            raise ValueError("invalid research input; check field types and dates") from exc
 
     # -- save --------------------------------------------------------------------
 
@@ -717,6 +1054,11 @@ class ProjectWriteTool(_ProjectStoreAccess, FileBoundTool, BaseTool):
         values = self._idea_values(kwargs)
         item_id = _text(kwargs, "id")
         if item_id:
+            from src.projects import ids
+
+            if ids.kind_of(item_id) != "idea":
+                raise ValueError("to create an idea omit id and supply project_id, kind, title, instruments. "
+                                 "To edit use an existing idea ID.")
             if kwargs.get("title") is not None:
                 values["title"] = _text(kwargs, "title")
             self._check_target(self._owner_project(item_id))
@@ -772,7 +1114,20 @@ class ProjectWriteTool(_ProjectStoreAccess, FileBoundTool, BaseTool):
             session_id=_session_id(self.default_session_id),
             turn_id=_turn_id(),
         )
-        return {"revision": revision.to_dict(), "created": created}, revision.project_id
+        # Put the type before the body so a long note cannot truncate its receipt.
+        scope = ("Saved financial facts." if schema else
+                 "Plain note only. No editable research form or calculation was saved. "
+                 "To create one use project(action=research,query=list) then project_write(action=research). "
+                 "For formal portfolio targets use target-review/v1 based on the original research revision.")
+        if facts is not None and any(not all(s.get(k) for k in ("available_at", "retrieved_at", "method"))
+                                     for s in facts["sources"]):
+            scope += (" A URL alone cannot establish visible actuals. To compare guidance, use project_write "
+                      "action=research on the hypothesis idea_id, config={schema:financial-facts/v1,as_of:cutoff,"
+                      "input:complete facts document}. Use the exact symbol as subject. Include method, available_at, "
+                      "retrieved_at, excerpt on every source. Use a documented receipt as a conservative bound "
+                      "only when requested. Copy the fact's exact scope, metric and definition to the guidance.")
+        return {"structured_research": False, "schema": schema, "scope": scope,
+                "created": created, "revision": revision.to_dict()}, revision.project_id
 
     # -- link --------------------------------------------------------------------
 

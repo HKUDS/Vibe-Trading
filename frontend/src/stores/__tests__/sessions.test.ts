@@ -29,6 +29,21 @@ describe("session list store", () => {
     vi.mocked(api.deleteSession).mockReset().mockResolvedValue({ status: "ok" } as never);
   });
 
+  it("shows a startup preview only until a live list or local change wins", async () => {
+    store().preview([one]);
+    expect(store().phase).toBe("refreshing");
+    expect(store().sessions).toEqual([one]);
+    vi.mocked(api.listSessions).mockResolvedValueOnce([two] as never);
+    await store().refresh();
+    store().preview([one]);
+    expect(store().sessions).toEqual([two]);
+    expect(store().phase).toBe("settled");
+    store().reset();
+    store().upsert(two);
+    store().preview([one]);
+    expect(store().sessions).toEqual([two]);
+  });
+
   it("is initial until the first list arrives, then refreshes in the background", async () => {
     const first = deferred<typeof one[]>();
     vi.mocked(api.listSessions).mockReturnValueOnce(first.promise as never);

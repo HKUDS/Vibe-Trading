@@ -7,13 +7,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 import json
 from threading import Lock
-
-import httpx
+from typing import TYPE_CHECKING
 
 from src.kernel.contracts import LLMResponse
 from src.product.usage import _normalize_llm_usage
-from src.providers.chat import ChatLLM
 from src.providers.response import usage_metadata
+
+if TYPE_CHECKING:
+    from src.providers.chat import ChatLLM
 
 
 @dataclass(slots=True)
@@ -106,6 +107,8 @@ def _capture_wire_receipt(response) -> None:
 
 
 def _transport_failure(exc: Exception, *, anthropic: bool) -> str | None:
+    import httpx
+
     unsent = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
     uncertain = (httpx.TransportError,)
     if anthropic:

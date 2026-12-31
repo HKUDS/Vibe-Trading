@@ -12,7 +12,7 @@ type Totals = Record<typeof columns[number], number>;
 type Allocation = Pick<Contributions, "positions" | "cash_fx">;
 type Daily = Totals & Allocation & {
   date: string;
-  accounts: (Totals & {
+  accounts: (Totals & Partial<Allocation> & {
     version: string; market: string; native_currency: string;
     source_opening: string; source_close: string; native_opening: string; native_closing: string;
     opening_rate: string; closing_rate: string;
@@ -21,7 +21,7 @@ type Daily = Totals & Allocation & {
 type Combined = Totals & Allocation & {
   daily_detail?: Daily;
   status: "ok";
-  accounts: (Totals & { version: string; market: string; native_currency: string })[];
+  accounts: (Totals & Partial<Allocation> & { version: string; market: string; native_currency: string })[];
   currency: string;
   twr: number | null;
   max_drawdown: number | null;
@@ -31,11 +31,14 @@ type Combined = Totals & Allocation & {
 const field = "rounded-md border bg-background px-2 py-1.5";
 
 function CombinedResult({ report, inputs, labels }: { report: Combined; inputs: object; labels: Map<string, string> }) {
+  const [version, choose] = useState("");
   const [date, select] = useState(report.curve[report.curve.length - 1].date);
   const [detail, show] = useState<Daily>();
   const [pending, wait] = useState(false);
   const [failed, fail] = useState<string>();
   const active = detail?.date === date ? detail : undefined;
+  const period = active ?? report;
+  const breakdown = period.accounts.find(row => row.version === version) ?? period;
   async function inspect() {
     wait(true);
     fail(undefined);
@@ -98,8 +101,18 @@ function CombinedResult({ report, inputs, labels }: { report: Combined; inputs: 
         <tfoot className="font-semibold"><tr><th>{report.currency}</th>{cells(active ?? report)}</tr></tfoot>
       </table>
     </div>
-    {(active ?? report).positions && <ContributionTable
-      report={{ currency: report.currency, positions: (active ?? report).positions, cash_fx: (active ?? report).cash_fx }}
+    {period.accounts.some(row => row.positions) && <label className="flex flex-wrap items-center gap-2">
+      {t("runtime.account")}
+      <select className={field} value={version} onChange={event => choose(event.target.value)}>
+        <option value="">{t("portfolio.attribution.combine")} · {report.currency}</option>
+        {period.accounts.map(row => <option key={row.version} value={row.version}>
+          {labels.get(row.version) ?? row.version} · {row.market.toUpperCase()} · {row.native_currency}
+        </option>)}
+      </select>
+      <bdi className="font-medium tabular-nums">{money.format(breakdown.net)}</bdi>
+    </label>}
+    {breakdown.positions && <ContributionTable
+      report={{ currency: report.currency, positions: breakdown.positions, cash_fx: breakdown.cash_fx }}
       caption={t("portfolio.attribution.byInstrument") + " · " + (active?.date ?? t("portfolio.attribution.fullPeriod"))}
     />}
     <p className="text-muted-foreground">{t("portfolio.attribution.fxMethod")}</p>
@@ -129,7 +142,7 @@ export function CombinedJournals({ rows, currencies }: { rows: PersonalVersion[]
       show(undefined);
       try {
         const inputs = {
-          versions, currency: data.get("currency"), anchor: data.get("anchor") || undefined,
+          versions, account_breakdown: true, currency: data.get("currency"), anchor: data.get("anchor") || undefined,
           through: data.get("through") || undefined, fx_csv: data.get("rates") ?? undefined,
         };
         const result = await request<Combined | { status: "rates_required"; template: string }>(

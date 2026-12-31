@@ -19,6 +19,7 @@ class ConversationState:
         self.thread = thread
         self.queued_inputs = queued_inputs
         self.turn_messages = None
+        self.current_user = None
         self.delta: list[dict[str, Any]] = []
         self.dependency_lists = ()
 
@@ -141,4 +142,5 @@ class ConversationState:
         ):
             return
         for message in self.queued_inputs.deliver():
+            self.current_user = message
             self.append(messages, message)

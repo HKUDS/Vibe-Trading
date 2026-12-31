@@ -97,3 +97,10 @@ it("does not save defaults before the first storage read succeeds", async () => 
   expect(screen.getByRole("button", { name: i18n.t("history.save") })).toBeDisabled();
   expect(api.saveHistoryStorage).not.toHaveBeenCalled();
 });
+
+it("waits for the storage and queue before suggesting a first download", async () => {
+  render(<HistoryStorageSettings />);
+  expect(screen.queryByText(/No downloads yet/)).toBeNull();
+  expect(await screen.findByText(/No downloads yet/)).toBeVisible();
+  expect(api.createHistory).not.toHaveBeenCalled();
+});

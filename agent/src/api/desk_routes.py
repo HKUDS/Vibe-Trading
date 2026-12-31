@@ -21,7 +21,6 @@ from src.api.security import require_auth
 from src.config.paths import get_runtime_root
 from src.desk import definitions
 from src.desk.runner import run_profile
-from src.desk.compose import _lenses, compose_desk
 from src.desk.contracts import (
     DEFAULT_BUDGET_PROFILE,
     DEFAULT_DEBATE_ROUNDS,
@@ -149,6 +148,8 @@ def _catalog():
 
 @router.get("/roles")
 def _roles():
+    from src.desk.compose import _lenses
+
     return {
         "cards": [
             asdict(definitions.load_role_card(ref))
@@ -161,6 +162,7 @@ def _roles():
 
 @router.post("/compose", status_code=201)
 def _compose(payload: dict[str, Any]):
+    from src.desk.compose import compose_desk
     from src.desk.entry import DeskModelConfigurationError
 
     try:

@@ -15,6 +15,7 @@ import json
 import logging
 import time
 from typing import Any
+from urllib.parse import urljoin
 
 from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
@@ -92,10 +93,10 @@ def _bing_cn_search(query: str, max_results: int = 5) -> list[dict]:
         if not a:
             continue
         title = _re.sub(r"<[^>]+>", "", a.group(2)).strip()
-        href = a.group(1)
+        href = urljoin(url, a.group(1)) if a.group(1) else ""
         snip_m = _re.search(r"<p[^>]*>(.*?)</p>", b, _re.S)
         snippet = _re.sub(r"<[^>]+>", "", snip_m.group(1)).strip() if snip_m else ""
-        if title and href.startswith("http"):
+        if title and href:
             out.append({"title": title, "href": href, "body": snippet[:180]})
     return out
 
@@ -125,11 +126,33 @@ def _sogou_search(query: str, max_results: int = 5) -> list[dict]:
         hm = _re.search(r'<a[^>]*href="([^"]*)"', b)
         title = _re.sub(r"<[^>]+>", "", tm.group(1)).strip() if tm else ""
         href = hm.group(1) if hm else ""
-        if href.startswith("/"):
-            href = "https://www.sogou.com" + href
+        if href:
+            href = urljoin(url, href)
         if title and href:
             out.append({"title": title, "href": href, "body": ""})
     return out
+
+
+def _search_result(query: str, backends: str, raw: list[dict]) -> str:
+    from src.tools.web_reader_tool import _url_allowed
+
+    results = []
+    for row in raw:
+        href = (row.get("href") or "").strip()
+        # Aggregated hits have no reliable base URL for a relative redirect.
+        if href.startswith("//"):
+            href = "https:" + href
+        readable, _ = _url_allowed(href)
+        results.append({
+            "title": row.get("title", ""), "url": href if readable else "",
+            "snippet": row.get("body", ""),
+        })
+    payload = {"status": "ok", "query": query, "backends": backends, "results": results}
+    if any(not hit["url"] for hit in results):
+        payload["note"] = "Blank URL means snippet only. Use returned absolute links, never guess a URL."
+    return json.dumps(with_security_warnings(
+        payload, fields=("results.*.title", "results.*.snippet")
+    ), ensure_ascii=False)
 
 
 class WebSearchTool(BaseTool):
@@ -151,10 +174,7 @@ class WebSearchTool(BaseTool):
         "Returns top results with title, URL, and snippet. Use "
         "this to find information, news, or URLs before reading them with read_url."
     )
-    catalog_summary = (
-        "Search the web for information, news or URLs; returns titles, URLs and snippets, then "
-        "read a page with read_url."
-    )
+    catalog_summary = "Find web pages, news, links and snippets."
     parameters = {
         "type": "object",
         "properties": {
@@ -172,7 +192,8 @@ class WebSearchTool(BaseTool):
     }
     repeatable = True
 
-    @public_data_read(cacheable=False)
+    # DDGS queries several engines and may fall back to another provider.
+    @public_data_read(cacheable=False, multi_source=True)
     def execute(self, **kwargs: Any) -> str:
         """Run a web search across free engines with retry and backend fallback.
 
@@ -216,19 +237,7 @@ class WebSearchTool(BaseTool):
             try:
                 raw = _aliyun_iqs_search(query, max_results=max_results)
                 if raw:
-                    payload = {
-                        "status": "ok",
-                        "query": query,
-                        "backends": "aliyun_iqs",
-                        "results": [
-                            {"title": r.get("title", ""), "url": r.get("href", ""), "snippet": r.get("body", "")}
-                            for r in raw
-                        ],
-                    }
-                    payload = with_security_warnings(
-                        payload, fields=("results.*.title", "results.*.snippet")
-                    )
-                    return json.dumps(payload, ensure_ascii=False)
+                    return _search_result(query, "aliyun_iqs", raw)
                 logger.warning("aliyun_iqs returned no results, trying other search providers")
             except Exception as exc:  # noqa: BLE001
                 logger.warning("aliyun_iqs failed: %s, trying other search providers", exc)
@@ -275,25 +284,7 @@ class WebSearchTool(BaseTool):
             if not raw:
                 last_error = None
                 break
-            results = [
-                {
-                    "title": r.get("title", ""),
-                    "url": r.get("href", ""),
-                    "snippet": r.get("body", ""),
-                }
-                for r in raw
-            ]
-            payload = {
-                "status": "ok",
-                "query": query,
-                "backends": backends,
-                "results": results,
-            }
-            payload = with_security_warnings(
-                payload,
-                fields=("results.*.title", "results.*.snippet"),
-            )
-            return json.dumps(payload, ensure_ascii=False)
+            return _search_result(query, backends, raw)
 
         # Fallback chain when ddgs is empty or blocked (common behind
         # restricted egress, e.g. CN hosts without VPN): sogou first (best CN
@@ -306,19 +297,7 @@ class WebSearchTool(BaseTool):
                 try:
                     raw = fb_fn(query, max_results=max_results)
                     if raw:
-                        payload = {
-                            "status": "ok",
-                            "query": query,
-                            "backends": f"{fb_name}_fallback",
-                            "results": [
-                                {"title": r.get("title", ""), "url": r.get("href", ""), "snippet": r.get("body", "")}
-                                for r in raw
-                            ],
-                        }
-                        payload = with_security_warnings(
-                            payload, fields=("results.*.title", "results.*.snippet")
-                        )
-                        return json.dumps(payload, ensure_ascii=False)
+                        return _search_result(query, f"{fb_name}_fallback", raw)
                     fb_err = f"{fb_name} returned no results"
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("%s fallback failed: %s", fb_name, exc)

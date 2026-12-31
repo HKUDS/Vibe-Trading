@@ -10,6 +10,7 @@ from .contracts import NumericRole, ProposedValue, _freeze_numeric_fields
 # Deliberately local built-ins. Registry membership alone also admits unrelated
 # host/MCP tools, and a general-purpose strategy runner executes supplied Python.
 _RESEARCH_MODULES = {
+    "read_url": "web_reader_tool",
     "etf_holdings": "etf_holdings_tool",
     "get_financial_statements": "financial_statements_tool",
     "get_fund_flow": "fund_flow_tool",

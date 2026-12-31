@@ -11,6 +11,7 @@ from __future__ import annotations
 
 
 import logging
+from datetime import datetime, UTC
 from typing import Any, Dict, List, Optional
 
 from backtest.loaders.yahoo_client import get_quote_summary
@@ -300,10 +301,7 @@ class StockProfileTool(BaseTool):
         'get_stock_profile(ticker="AAPL.US", '
         'sections=["key_stats", "financials"]).'
     )
-    catalog_summary = (
-        "Fetch Yahoo Finance key stats, analyst estimates and ownership for US/HK/UK/AR/BR "
-        "listings; prices: get_market_data."
-    )
+    catalog_summary = "Yahoo statistics, analyst estimates and ownership for US/HK/UK/AR/BR."
     parameters = {
         "type": "object",
         "properties": {
@@ -367,6 +365,7 @@ class StockProfileTool(BaseTool):
         except Exception as exc:  # noqa: BLE001 - surface upstream as envelope
             logger.warning("get_stock_profile failed for %s: %s", ticker, exc)
             return self._error(f"yahoo quoteSummary request failed: {exc}")
+        collected_at = datetime.now(UTC).isoformat()
 
         shaped: Dict[str, Any] = {}
         for name in sections:
@@ -385,6 +384,13 @@ class StockProfileTool(BaseTool):
                 "ok": True,
                 "market": _market_for(ticker),
                 "source": "yahoo",
+                "collected_at": collected_at,
+                "time_basis": "Host snapshot collection time, retained on cache reuse; not the source's publication time.",
+                "project_hint": (
+                    "For a consensus-history/v1 snapshot use rows[].value from the actual estimate and "
+                    "rows[].retrieved=collected_at. Unknown first publication stays published=null. "
+                    "Use the source row's actual fiscal end_date; do not infer the target fiscal year from today's year."
+                ),
                 "data": {"ticker": ticker, "listing": listing, "sections": shaped},
             },
         )

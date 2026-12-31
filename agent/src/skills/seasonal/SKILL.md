@@ -1,6 +1,6 @@
 ---
 name: seasonal
-description: "Calendar-effect strategy: month-of-year, day-of-week and similar patterns. Use to backtest seasonality."
+description: "Calendar effects by month, weekday or season."
 category: strategy
 ---
 # Seasonal / Calendar Effect Strategy
