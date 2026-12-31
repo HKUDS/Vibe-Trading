@@ -324,3 +324,17 @@ def test_indicator_envelopes_match_strategy_series(tool):
     assert payload["result"]["__dataframe__"]["data"][-1] == compute_bollinger(close, 3).iloc[-1].tolist()
     with pytest.raises(ValueError, match="index"):
         compute_obv(close, close.iloc[1:])
+
+
+def test_obv_missing_bar_does_not_swallow_next_signed_volume():
+    import math
+
+    import pandas as pd
+    from src.quantlib.indicators import compute_obv
+
+    close = pd.Series([10.0, 11.0, float("nan"), 12.0, 11.0])
+    volume = pd.Series([100.0] * 5)
+    result = compute_obv(close, volume).tolist()
+    assert result[:2] == [0.0, 100.0]
+    assert math.isnan(result[2])
+    assert result[3:] == [200.0, 100.0]
