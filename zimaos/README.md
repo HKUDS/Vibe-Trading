@@ -1,7 +1,7 @@
 # Vibe-Trading on ZimaOS
 
 Import `docker-compose.yml` as a custom app, or run it with Docker Compose.
-Set `VIBE_TRADING_IMAGE` to an image and version you have reviewed,
+Set `VIBE_TRADING_IMAGE` to a digest-pinned image (`image@sha256:...`) you have reviewed,
 `VIBE_TRADING_APPDATA` to your persistent directory (default
 `/DATA/AppData/vibe-trading`), `API_AUTH_KEY` to a strong random key, and
 `OPENROUTER_API_KEY` to your provider key. `LANGCHAIN_MODEL_NAME` is optional.
@@ -13,11 +13,20 @@ docker compose -f zimaos/docker-compose.yml config --quiet
 docker compose -f zimaos/docker-compose.yml up -d
 ```
 
-Open `http://<zimaos-ip>:8899` and enter `API_AUTH_KEY` in Settings → API
-authentication key. The initialization container changes ownership only within
-the mounted application directories to the image's `vibe` user. It does not
-mount the Docker socket. Keep `home`, `runs`, `sessions`, `swarm-runs`, `uploads`
-and `br-data` on persistent storage.
+Compose binds port 8899 to `127.0.0.1` only and never sends `API_AUTH_KEY` over
+plaintext LAN HTTP. Put an HTTPS reverse proxy (Caddy, Nginx, Traefik, or
+`tailscale serve`) in front of ZimaOS with a trusted certificate, forward it to
+`http://127.0.0.1:8899`, and open the resulting `https://` address to enter
+`API_AUTH_KEY` in Settings → API authentication key. Tailscale also keeps the
+ingress off the LAN entirely.
+
+The initialization container keeps UID 0 only so Docker can grant the three
+capabilities it needs (`CHOWN`, `FOWNER`, `DAC_OVERRIDE`); all other
+capabilities are dropped, `no-new-privileges:true` and a read-only rootfs are
+set, and it changes ownership of symlinks without dereferencing them. It uses
+the same digest-pinned image as the app and does not mount the Docker socket.
+Keep `home`, `runs`, `sessions`, `swarm-runs`, `uploads` and `br-data` on
+persistent storage.
 
 ## Optional Brazilian data
 
@@ -81,7 +90,8 @@ roll back, select a previous immutable `sha-<commit>` tag and restart Compose.
 
 ## Resumo em português
 
-Configure a imagem, a pasta persistente e as chaves antes de importar o Compose.
+Configure uma imagem com digest fixo (`image@sha256:...`), a pasta persistente e as chaves antes de importar o Compose.
+A porta fica vinculada a `127.0.0.1`: use um proxy reverso HTTPS ou Tailscale antes de informar `API_AUTH_KEY`.
 O aplicativo não inicia com chaves de exemplo. A sincronização diária dos dados
 brasileiros não usa mais contêiner separado nem perfil do Compose: ela roda no
 contêiner principal como tarefa de sistema protegida (`system:br-data-sync`),

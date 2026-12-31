@@ -1,4 +1,7 @@
 # ZimaOS custom-app template. Configure required variables before importing.
+# Set VIBE_TRADING_IMAGE to a digest-pinned image (image@sha256:...) you have
+# reviewed; pull_policy: missing keeps init and app on that same local digest.
+# Port 8899 binds to 127.0.0.1 only — see README.md for TLS/Tailscale ingress.
 # Daily data sync runs as a system job inside the main app (see the flags in
 # that service); Watchtower updates are opt-in; see README.md.
 name: vibe-trading
@@ -6,12 +9,15 @@ name: vibe-trading
 services:
   # One-shot: creates the AppData folders and hands them to the image's
   # unprivileged `vibe` user. Docker creates missing bind-mount folders as
-  # root, which `vibe` could not write to. Only files not already owned by
-  # `vibe` are touched, so restarts stay fast even with GBs of data.
+  # root, which `vibe` could not write to. UID 0 is required for Docker's
+  # cap_add to grant effective capabilities, so drop ALL default capabilities
+  # and keep only CHOWN/FOWNER/DAC_OVERRIDE with no-new-privileges and a
+  # read-only rootfs. Only files not already owned by `vibe` are touched,
+  # so restarts stay fast even with GBs of data.
   vibe-trading-init:
-    image: ${VIBE_TRADING_IMAGE:?Set VIBE_TRADING_IMAGE to a reviewed image tag}
+    image: ${VIBE_TRADING_IMAGE:?Set VIBE_TRADING_IMAGE to a digest-pinned image}
     container_name: vibe-trading-init
-    pull_policy: always
+    pull_policy: missing
     user: "0:0"
     restart: "no"
     # Plain argv, no shell and no variables: ZimaOS interpolates the compose
@@ -29,11 +35,23 @@ services:
       - vibe
       - -exec
       - chown
+      - -h
       - vibe:vibe
       - "{}"
       - +
     healthcheck:
       disable: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - FOWNER
+      - DAC_OVERRIDE
+    security_opt:
+      - "no-new-privileges:true"
+    read_only: true
+    tmpfs:
+      - /tmp
     volumes:
       - ${VIBE_TRADING_APPDATA:-/DATA/AppData/vibe-trading}/runs:/app/agent/runs
       - ${VIBE_TRADING_APPDATA:-/DATA/AppData/vibe-trading}/sessions:/app/agent/sessions
@@ -43,19 +61,20 @@ services:
       - ${VIBE_TRADING_APPDATA:-/DATA/AppData/vibe-trading}/uploads:/app/agent/uploads
 
   vibe-trading:
-    image: ${VIBE_TRADING_IMAGE:?Set VIBE_TRADING_IMAGE to a reviewed image tag}
+    image: ${VIBE_TRADING_IMAGE:?Set VIBE_TRADING_IMAGE to a digest-pinned image}
     container_name: vibe-trading
-    pull_policy: always
+    pull_policy: missing
     restart: unless-stopped
     depends_on:
       vibe-trading-init:
         condition: service_completed_successfully
     ports:
-      - "8899:8899"
+      - "127.0.0.1:8899:8899"
     environment:
-      # REQUIRED: the port is published on the LAN, and the API refuses
-      # non-loopback clients without a key. Use a long random value
-      # (e.g. `openssl rand -hex 32`) and enter it in the Web UI when asked.
+      # REQUIRED: the API refuses non-loopback clients without a key, and the
+      # HTTPS reverse proxy or Tailscale ingress forwards to this loopback
+      # port. Use a long random value (e.g. `openssl rand -hex 32`) and enter
+      # it in the Web UI when asked. Never send the key over plaintext LAN HTTP.
       API_AUTH_KEY: "${API_AUTH_KEY:?Set a strong API_AUTH_KEY}"
       TZ: America/Sao_Paulo
       # LLM via OpenRouter (https://openrouter.ai/keys). Values set here win
@@ -85,8 +104,9 @@ services:
       VIBE_TRADING_ENABLE_SCHEDULER: "${VIBE_TRADING_ENABLE_SCHEDULER:-0}"
       VIBE_BR_SYNC_ENABLED: "${VIBE_BR_SYNC_ENABLED:-0}"
       VIBE_BR_SYNC_TIME: "${VIBE_BR_SYNC_TIME:-21:30}"
-      # Do NOT set VIBE_TRADING_TRUST_DOCKER_LOOPBACK here: with a LAN-published
-      # port it would treat LAN clients as local.
+      # Do NOT set VIBE_TRADING_TRUST_DOCKER_LOOPBACK here: with a reverse proxy
+      # reaching this service over loopback, it would extend loopback trust to
+      # the Docker gateway in keyless/dev mode. API_AUTH_KEY stays required.
     volumes:
       - ${VIBE_TRADING_APPDATA:-/DATA/AppData/vibe-trading}/runs:/app/agent/runs
       - ${VIBE_TRADING_APPDATA:-/DATA/AppData/vibe-trading}/sessions:/app/agent/sessions
@@ -115,8 +135,8 @@ services:
       envs:
         - container: API_AUTH_KEY
           description:
-            en_us: Required. Secret key for LAN access to the Web UI / API.
-            pt_br: Obrigatório. Chave secreta para acesso ao Web UI / API pela rede.
+            en_us: Required. Secret key entered through the HTTPS/Tailscale ingress to the Web UI / API.
+            pt_br: Obrigatório. Chave secreta informada via ingress HTTPS/Tailscale para acesso ao Web UI / API.
         - container: OPENROUTER_API_KEY
           description:
             en_us: OpenRouter API key (https://openrouter.ai/keys)
