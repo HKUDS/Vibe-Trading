@@ -76,6 +76,10 @@ jobs:
         working-directory: desktop/electron
         run: npm run test:update-safety
 
+      - name: Verify signed installer security gates
+        working-directory: desktop/electron
+        run: npm run test:signed-installer-gates
+
       - name: Prepare verified Electron runtime
         working-directory: desktop/electron
         run: npm run prepare:electron

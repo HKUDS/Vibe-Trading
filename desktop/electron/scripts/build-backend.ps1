@@ -94,6 +94,15 @@ function Resolve-SevenZip {
     throw '7z.exe is required to extract the checksum-pinned GTK archive without executing its legacy installer.'
 }
 
+function Assert-GtkRuntimeHashes {
+    param([Parameter(Mandatory)][string]$BinDirectory)
+
+    & node (Join-Path $PSScriptRoot 'verify-gtk-runtime.mjs') $BinDirectory
+    if ($LASTEXITCODE -ne 0) {
+        throw "GTK runtime DLL hash verification failed: $BinDirectory"
+    }
+}
+
 if (-not $BuildPython) {
     $pythonCandidates = @(
         (Join-Path $repoRoot '.packaging-venv\Scripts\python.exe'),
@@ -310,6 +319,7 @@ if (-not (Test-Path -LiteralPath $gtkGObject) -or -not (Test-Path -LiteralPath $
         Remove-Item -LiteralPath $temporaryExtractRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
+Assert-GtkRuntimeHashes -BinDirectory $gtkArchiveBin
 
 $runtimeGtk = Join-Path $runtimeRoot 'gtk'
 New-Item -ItemType Directory -Path (Join-Path $runtimeGtk 'bin') -Force | Out-Null
@@ -320,6 +330,7 @@ foreach ($gtkDll in $gtkRuntimeDlls) {
         -Destination (Join-Path $runtimeGtk 'bin') `
         -Force
 }
+Assert-GtkRuntimeHashes -BinDirectory (Join-Path $runtimeGtk 'bin')
 Copy-Item `
     -LiteralPath $gtkArchiveFonts `
     -Destination (Join-Path $runtimeGtk 'etc') `
