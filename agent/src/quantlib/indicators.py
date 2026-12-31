@@ -174,7 +174,12 @@ def compute_obv(close: pd.Series, volume: pd.Series) -> pd.Series:
     """
     if not close.index.equals(volume.index):
         raise ValueError("close and volume must share the same index")
-    sign = np.sign(close.astype(float).diff())
-    if len(sign) and pd.notna(close.iloc[0]):
-        sign.iloc[0] = 0.0
-    return (volume * sign).cumsum()
+    close = close.astype(float)
+    # Compare against the last observed close so a missing bar does not
+    # swallow the next bar's signed volume. Missing bars stay NaN.
+    sign = np.sign(close.ffill().diff()).where(close.notna() & volume.notna())
+    observed = close.first_valid_index()
+    if observed is not None:
+        sign.loc[observed] = 0.0
+    signed = volume * sign
+    return signed.cumsum().where(signed.notna())
