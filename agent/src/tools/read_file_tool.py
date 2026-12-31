@@ -378,7 +378,9 @@ class ReadFileTool(FileBoundTool, BaseTool):
                     ensure_ascii=False,
                 )
 
-            source_text = original = resolved.read_text(encoding="utf-8")
+            # Keep offsets and exact edit_file matches in the file's own text.
+            with resolved.open(encoding="utf-8", newline="") as stream:
+                source_text = original = stream.read()
             body: dict = {"status": "ok", "path": str(resolved)}
             if pointer is not None:
                 from src.tools.data_refs import resolve_json_pointer

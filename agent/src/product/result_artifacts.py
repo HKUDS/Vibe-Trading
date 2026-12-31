@@ -164,11 +164,12 @@ def _write_original(path: Path, content: str, root: Path) -> None:
         raise ValueError('Result artifact escapes workspace')
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
-        with path.open('x', encoding='utf-8') as stream:
+        with path.open("x", encoding="utf-8", newline="") as stream:
             stream.write(content)
     except FileExistsError:
-        if path.read_text(encoding='utf-8') != content:
-            raise ValueError('Existing result artifact was modified')
+        with path.open(encoding="utf-8", newline="") as stream:
+            if stream.read() != content:
+                raise ValueError("Existing result artifact was modified")
 
 
 def save_result_parts(content: str, folder: Path, root: Path) -> list[str]:

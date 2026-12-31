@@ -555,6 +555,8 @@ MCP clients can launch the same package over stdio. Add this entry to Claude Des
 }
 ```
 
+For plain text, `write_file` and `read_file` preserve line endings. A CRLF pair counts as two characters and one line break when paging through a file.
+
 For other clients or a custom output directory, see the [MCP configurations](guides/mcp.md).
 
 ## 🏛 Ecosystem
