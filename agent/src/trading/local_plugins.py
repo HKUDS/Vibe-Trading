@@ -105,6 +105,19 @@ def plugin_root() -> Path:
     return get_runtime_root() / "connectors"
 
 
+def is_link(path: Path) -> bool:
+    """Return whether a path is itself a symlink or a Windows directory junction.
+
+    Args:
+        path: Path to inspect without following it.
+
+    Returns:
+        True for a link of either kind, including a dangling one.
+    """
+    # Path.is_junction only exists on Python 3.12+.
+    return path.is_symlink() or getattr(path, "is_junction", lambda: False)()
+
+
 def parse_manifest(path: Path) -> LocalConnectorPlugin:
     """Validate a local manifest as a strictly read-only connector contract.
 
@@ -118,8 +131,11 @@ def parse_manifest(path: Path) -> LocalConnectorPlugin:
         ValueError: If the manifest is unreadable, malformed, declares any
             capability outside the read set, omits ``account.read`` or
             ``positions.read``, is not marked read-only, or names an
-            entrypoint that escapes the manifest directory or does not exist.
+            entrypoint that escapes the manifest directory or does not exist,
+            or if the manifest or entrypoint is a symlink.
     """
+    if is_link(path):
+        raise ValueError(f"connector manifest must not be a symlink: {path}")
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
@@ -162,6 +178,8 @@ def parse_manifest(path: Path) -> LocalConnectorPlugin:
             "connector entrypoint must be a Python file in the manifest directory"
         )
     module_path = path.parent / entrypoint
+    if is_link(module_path):
+        raise ValueError(f"connector entrypoint must not be a symlink: {module_path}")
     if not module_path.is_file():
         raise ValueError(f"connector entrypoint does not exist: {module_path}")
     auth = payload.get("auth") if isinstance(payload.get("auth"), dict) else {}
@@ -294,9 +312,13 @@ def load_adapter(plugin: LocalConnectorPlugin) -> ModuleType:
         The imported adapter module.
 
     Raises:
-        RuntimeError: If the module cannot be loaded, or does not implement
-            ``check_status``, ``get_account_snapshot`` and ``get_positions``.
+        RuntimeError: If the module is a symlink, cannot be loaded, or does not
+            implement ``check_status``, ``get_account_snapshot`` and
+            ``get_positions``.
     """
+    # Discovery is cached on the manifest alone, so the entrypoint may have changed since.
+    if is_link(plugin.module_path):
+        raise RuntimeError(f"connector entrypoint must not be a symlink: {plugin.module_path}")
     module_name = (
         f"vibe_local_connector_{plugin.profile.id.replace('-', '_').replace('.', '_')}"
     )

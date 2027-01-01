@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 from pathlib import Path
@@ -10,6 +11,7 @@ from pathlib import Path
 from src.trading.local_plugins import (
     MANIFEST_FILENAME,
     LocalConnectorPlugin,
+    is_link,
     parse_manifest,
     plugin_root,
 )
@@ -113,6 +115,25 @@ def scaffold_connector(connector_id: str, destination: Path) -> Path:
     return target
 
 
+def _reject_links(directory: Path) -> None:
+    """Refuse a connector directory that links to files or directories.
+
+    Installing copies the whole tree and would follow each link, pulling in
+    files from outside the connector.
+
+    Args:
+        directory: Resolved connector directory to inspect.
+
+    Raises:
+        ValueError: If any entry below the directory is a symlink or junction.
+    """
+    for parent, directories, files in os.walk(directory):
+        for name in sorted(directories + files):
+            path = Path(parent) / name
+            if is_link(path):
+                raise ValueError(f"connector directory must not contain symlinks: {path.relative_to(directory)}")
+
+
 def validate_connector(directory: Path) -> LocalConnectorPlugin:
     """Validate a local connector directory without importing its Python code.
 
@@ -124,9 +145,13 @@ def validate_connector(directory: Path) -> LocalConnectorPlugin:
 
     Raises:
         ValueError: If the manifest is missing, malformed, or declares
-            anything beyond read-only capabilities.
+            anything beyond read-only capabilities, or if the directory
+            contains a symlink.
     """
-    return parse_manifest(directory.expanduser().resolve() / MANIFEST_FILENAME)
+    source = directory.expanduser().resolve()
+    plugin = parse_manifest(source / MANIFEST_FILENAME)
+    _reject_links(source)
+    return plugin
 
 
 def install_connector(directory: Path) -> Path:
