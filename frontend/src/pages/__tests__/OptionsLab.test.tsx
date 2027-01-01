@@ -5,6 +5,8 @@ import type { OptionsLabParams, OptionsPayoffResponse } from "@/lib/options";
 import { OptionsLab } from "../OptionsLab";
 
 vi.mock("@/lib/api", () => ({ api: { analyzeOptionsPayoff: vi.fn() } }));
+const toastMock = vi.hoisted(() => ({ error: vi.fn() }));
+vi.mock("sonner", () => ({ toast: toastMock }));
 vi.mock("@/components/options/StrategyBuilder", () => ({ StrategyBuilder: ({ params, onParamsChange }: { params: OptionsLabParams; onParamsChange: (p: OptionsLabParams) => void }) => <button onClick={() => onParamsChange({ ...params, entry_spot: params.entry_spot + 10 })}>Edit spot</button> }));
 vi.mock("@/components/options/OptionsChainTable", () => ({ OptionsChainTable: () => <div>chain loaded</div> }));
 vi.mock("@/components/options/GreeksCards", () => ({ GreeksCards: () => null }));
@@ -78,10 +80,13 @@ it("shows an export error instead of downloading a malformed scenario grid", asy
 
   fireEvent.click(screen.getByRole("button", { name: "Export JSON" }));
   expect(createObjectURL).not.toHaveBeenCalled();
-  expect(screen.getByRole("alert")).toHaveTextContent("finite");
+  expect(toastMock.error).toHaveBeenCalledWith("Unable to export.");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
   expect(createObjectURL).not.toHaveBeenCalled();
   expect(click).not.toHaveBeenCalled();
+  expect(toastMock.error).toHaveBeenCalledTimes(2);
+  expect(toastMock.error).toHaveBeenLastCalledWith("Unable to export.");
   click.mockRestore();
 });
 
