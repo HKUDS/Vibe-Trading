@@ -33,6 +33,9 @@ def test_backtest_runtime_env_keeps_market_data_configuration(
         "VIBE_TRADING_SEC_UA": "Research Bot bot@example.com",
         "VIBE_TRADING_DATA_CACHE": "1",
         "VIBE_TRADING_ALLOWED_RUN_ROOTS": str(tmp_path),
+        "VIBE_GATEWAY_SOURCE_TIMEOUT": "25",
+        "VIBE_GATEWAY_REQUEST_TIMEOUT": "50",
+        "VIBE_GATEWAY_HTTP_TIMEOUT": "12",
         "VIBE_TRADING_FMP_MIN_INTERVAL": "0.5",
         "CCXT_EXCHANGE": "okx",
         "CCXT_TIMEOUT_MS": "12000",
@@ -757,3 +760,33 @@ def test_probe_only_alternative_interpreters(tmp_path, monkeypatch, available):
     monkeypatch.setattr(sys, "executable", str(alternative))
     assert runner._pick_python_interpreter() == str(alternative)
     assert probed == [str(alternative)]
+
+
+def test_execute_forwards_gateway_timeouts_to_backtest_subprocess(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    """Operator-configured data-gateway timeout overrides must reach backtest loaders."""
+    real_home = tmp_path / "real-home"
+    run_dir = real_home / ".vibe-trading" / "runs" / "run-gateway-timeout"
+    run_dir.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(real_home))
+    monkeypatch.delenv("VIBE_TRADING_HOME", raising=False)
+    monkeypatch.delenv("VIBE_TRADING_ALLOWED_RUN_ROOTS", raising=False)
+    monkeypatch.setenv("VIBE_GATEWAY_SOURCE_TIMEOUT", "25")
+    monkeypatch.setenv("VIBE_GATEWAY_REQUEST_TIMEOUT", "50")
+    monkeypatch.setenv("VIBE_GATEWAY_HTTP_TIMEOUT", "12")
+
+    entry = _probe_entry(
+        tmp_path,
+        "from src.data_gateway.config import Config\n"
+        "from src.config.accessor import get_env_value\n"
+        "cfg = Config.from_env()\n"
+        "print(cfg.source_timeout, cfg.request_timeout, get_env_value('VIBE_GATEWAY_HTTP_TIMEOUT', ''))\n",
+    )
+    agent_root = Path(runner_mod.__file__).resolve().parents[2]
+
+    result = Runner(timeout=60).execute(entry, run_dir, cwd=agent_root)
+
+    assert result.success, result.stderr
+    assert result.stdout.split()[-3:] == ["25.0", "50.0", "12"]
