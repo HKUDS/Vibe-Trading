@@ -2398,16 +2398,19 @@ def fetch_data_map(config: dict, *, roots: FileRoots) -> DataFetchResult:
         NoAvailableSourceError: If a requested symbol cannot be served.
     """
     config = copy.deepcopy(config)
-    if "history_job_id" in config and not config.get("frozen_data_manifest"):
+    # model_dump() includes None for an omitted selection. Raw selections
+    # are validated by freeze_history before reaching this loader.
+    history_job_id = config.get("history_job_id")
+    if history_job_id is not None and not config.get("frozen_data_manifest"):
         raise ValueError("prepare the selected history through the backtest tool or runner CLI")
     if config.get("frozen_data_manifest"):
         from backtest.frozen import load_frozen_benchmark, load_frozen_frames
 
         manifest_path = config["frozen_data_manifest"]
         frames, manifest = load_frozen_frames(manifest_path, config, roots=roots)
-        if "history_job_id" in config:
+        if history_job_id is not None:
             spec = manifest.get("spec", {})
-            if (manifest.get("history_job_id") != config["history_job_id"] or config.get("source") != "binance"
+            if (manifest.get("history_job_id") != history_job_id or config.get("source") != "binance"
                     or any(spec.get(k) != config.get(k) for k in ("codes", "start_date", "end_date", "interval"))):
                 raise ValueError("history selection does not match snapshot")
         progress.fetched(frames)

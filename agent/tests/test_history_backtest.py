@@ -128,3 +128,12 @@ def test_full_report_window_crosses_read_pages(history_run):
     data = pd.read_csv(manifest.with_name("0.csv"))
     assert len(data) == 8544 and data.funding_settlement_time.notna().sum() == 1068
     assert data.trade_date.is_unique
+
+
+@pytest.mark.parametrize("job", ["", "selected-job"])
+def test_unprepared_history_never_falls_back_to_network(job):
+    from backtest.runner import fetch_data_map
+
+    roots = FileRoots.from_config(get_env_config().api)
+    with pytest.raises(ValueError, match="prepare the selected history"):
+        fetch_data_map({"history_job_id": job}, roots=roots)
