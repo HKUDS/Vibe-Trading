@@ -25,8 +25,11 @@ def _live_api_call(
     url = f"{_live_api_base()}{path}"
     headers = _api_auth_headers()
     try:
-        if method.upper() == "GET":
+        verb = method.upper()
+        if verb == "GET":
             response = httpx.get(url, headers=headers, timeout=30.0)
+        elif verb == "PUT":
+            response = httpx.put(url, json=body or {}, headers=headers, timeout=30.0)
         else:
             response = httpx.post(url, json=body or {}, headers=headers, timeout=30.0)
         response.raise_for_status()
