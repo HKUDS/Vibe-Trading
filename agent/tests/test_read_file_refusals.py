@@ -21,7 +21,9 @@ from pathlib import Path
 
 import pytest
 
+from src.tools.edit_file_tool import EditFileTool
 from src.tools.read_file_tool import ReadFileTool
+from src.tools.write_file_tool import WriteFileTool
 
 
 @pytest.fixture()
@@ -29,7 +31,7 @@ def run_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("VIBE_TRADING_ALLOWED_RUN_ROOTS", str(tmp_path))
     run = tmp_path / "run"
     (run / "artifacts").mkdir(parents=True)
-    (run / "artifacts" / "metrics.csv").write_text("sharpe\n0.69\n", encoding="utf-8")
+    (run / "artifacts" / "metrics.csv").write_bytes(b"sharpe\n0.69\n")
     (run / "artifacts" / ".archived_backtest.json").write_text("{}", encoding="utf-8")
     return run
 
@@ -90,6 +92,31 @@ def test_a_complete_read_is_not_marked_partial(run_dir: Path) -> None:
     assert not _read("artifacts/metrics.csv", run_dir).get("truncated")
 
 
+def test_read_window_matches_exact_edit_text(run_dir: Path) -> None:
+    roots = FileRoots.from_config(get_env_config().api)
+    writer = WriteFileTool(roots=roots)
+    path = run_dir / "notes.md"
+    written = writer.execute(
+        path="notes.md", run_dir=str(run_dir), content="first\r\nsecond\rthird\n"
+    )
+    assert json.loads(written)["status"] == "ok"
+    assert path.read_bytes() == b"first\r\nsecond\rthird\n"
+
+    page = _read_limited("notes.md", run_dir, 2)
+    editor = EditFileTool(roots=roots)
+    result = editor.execute(
+        path="notes.md",
+        run_dir=str(run_dir),
+        old_text=page["content"],
+        new_text="updated\r\n",
+    )
+
+    assert json.loads(result)["status"] == "ok"
+    assert path.read_bytes() == b"updated\r\nthird\n"
+    assert page["returned_chars"] == len("first\r\nsecond\r")
+    assert page["total_chars"] == len("first\r\nsecond\rthird\n")
+
+
 def _read_limited(path: str, run: Path, limit: int | None) -> dict:
     tool = ReadFileTool(roots=FileRoots.from_config(get_env_config().api))
     return json.loads(tool.execute(path=path, run_dir=str(run), limit=limit))
@@ -98,7 +125,7 @@ def _read_limited(path: str, run: Path, limit: int | None) -> dict:
 @pytest.mark.parametrize("line_limit", [None, 1])
 def test_partial_file_preview_names_the_complete_input(run_dir: Path, line_limit: int | None) -> None:
     original = json.dumps({"bars": [1] * 20000}) + "\nsecond line\n"
-    (run_dir / "data.json").write_text(original, encoding="utf-8")
+    (run_dir / "data.json").write_text(original, encoding="utf-8", newline="")
 
     body = _read_limited("data.json", run_dir, line_limit)
 
@@ -121,7 +148,7 @@ def test_line_limit_marks_partial_even_below_character_cap(run_dir: Path) -> Non
 
 def _numbered(run: Path, count: int = 2000) -> str:
     original = "".join(f"line {i:06d} " + "x" * 40 + "\n" for i in range(count))
-    (run / "numbered.txt").write_text(original, encoding="utf-8")
+    (run / "numbered.txt").write_text(original, encoding="utf-8", newline="")
     return original
 
 
@@ -209,7 +236,7 @@ def test_character_cursor_continues_an_oversized_line(run_dir: Path) -> None:
         run_dir: Allowed directory containing the test file.
     """
     original = "x" * 70_000 + "\nlast line without a newline"
-    (run_dir / "numbered.txt").write_text(original, encoding="utf-8")
+    (run_dir / "numbered.txt").write_text(original, encoding="utf-8", newline="")
     first = _read_window(run_dir)
     assert first["next_offset"] == 0
     assert first["next_char_offset"] == first["returned_chars"]
