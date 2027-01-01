@@ -56,6 +56,7 @@ for (const [path, priority] of [
   ["/home/", "1.0"],
   ["/tutorials/", "0.7"],
   ["/alpha-library/", "0.7"],
+  ["/projects/", "0.7"],
   ["/research-lab/", "0.6"],
 ]) {
   push(`${SITE}${path}`, lastmodFor(`${path.slice(1)}index.html`), "", priority);

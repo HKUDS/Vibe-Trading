@@ -207,6 +207,7 @@ def track(
     portfolio=None,
     broker_pin=None,
     anchor_version=None,
+    automatic=None,
 ):
     """Copy the last reconciled balance once and start an independent simulation.
 
@@ -219,6 +220,7 @@ def track(
         now: Server time.
         metadata: Market metadata resolver.
         anchor_version: Latest snapshot observed by the caller.
+        automatic: Opt into automatic settlement for a new account. Omitted on legacy retries.
         broker_pin: Private broker overlap key from the authorized snapshot.
         portfolio: Optional persisted snapshot and selected source for reconciliation.
         deadline: Optional market budget.
@@ -243,6 +245,10 @@ def track(
     ).fetchone()
     if previous:
         identity = _creation_identity(previous["request_hash"])
+        if automatic is not None and identity:
+            requested = evidence_json(previous["request_hash"])[-1] != "manual"
+            if automatic != requested:
+                raise ValueError("request_id_conflict")
         if (not identity or previous["label"] != label or previous["source_id"] != source_id
                 or identity[:2] != [source_id, version]):
             raise ValueError("request_id_conflict")
@@ -316,7 +322,8 @@ def track(
     binding = Binding(strategy, row["run_id"], instruments, "builtin", first.day, {})
     opening = _Mirror(row, binding, marks, inherited, current, reconciliation,
                       portfolio[0]["created_at"] if portfolio else None, account_pin, broker_pin)
-    return ledger.create(label, ccy, marks["cash"], now, request_id=request_id, opening=opening)
+    return ledger.create(label, ccy, marks["cash"], now, request_id=request_id,
+                         opening=opening, automatic=automatic is True)
 
 
 def sync(ledger, aid, now):
@@ -768,13 +775,14 @@ def _forward_baskets(db, aid, anchor, end, market):
         try:
             current = session(market, date.fromisoformat(day))
             checked_decision(row["targets"], "personal", isolation="builtin")
-            # Built-in rules may replay prior closes later. It is the version
-            # binding, not the replay's wall clock, that must precede commitment.
+            # The journal reconciles historical transfers too. Flag delayed
+            # decisions separately below. Projects excludes these from forward scores.
             if (not current
                     or row["result_ref"] != timestamp(current.opens)
                     or not row["sha256"] or row["request_hash"] != row["version_sha256"]
                     or row["sha256"] != row["version_sha256"]
                     or row["effective_from_utc"] != row["stored_at_utc"]
+                    or not datetime.fromisoformat(row["stored_at_utc"]) <= datetime.fromisoformat(row["computed_at_utc"])
                     or datetime.fromisoformat(row["stored_at_utc"]) >= current.commitment):
                 continue
             baskets[day] = (row, timestamp(current.commitment))
@@ -965,6 +973,7 @@ def compare(ledger, aid, *, sources=None, marks=None, gap_history=None, split_ma
             break
         if (cutoff and day >= cutoff) or flow != applied_flow or (real.get("transfers") and day not in flows):
             reason = "cashflow_break"
+            evidence_break = {"date": day, "check": "transfer"}
             break
         if broken and day >= broken:
             reason = "ledger_evidence_break"
@@ -1096,6 +1105,16 @@ def compare(ledger, aid, *, sources=None, marks=None, gap_history=None, split_ma
             "paper": float(decimal(paper[through]["market_value_base"]) / before_paper) if before_paper else None,
         }
         returns.finish(result)
+        late = [day for day, basket in baskets.items() if day <= through and basket
+                and datetime.fromisoformat(basket[0]["computed_at_utc"]) >= datetime.fromisoformat(basket[1])]
+        if late:
+            result["first_late_decision"] = min(late)
+    from .divergence import first
+
+    orders = defaultdict(list)
+    for order in db.execute("SELECT session_date,symbol,side,status,reason_code FROM orders WHERE account_id=?", (aid,)):
+        orders[order["session_date"]].append(order)
+    result["first_divergence"] = first(result, orders, journal_entries, trades, baskets)
     return result
 
 

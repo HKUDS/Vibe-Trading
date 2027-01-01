@@ -1,6 +1,6 @@
 ---
 name: sector-rotation
-description: "China sector rotation: Shenwan industry prosperity scores, momentum ranking, supply-chain transmission, valuation, earnings and flow comparison. Use for A-share sector allocation."
+description: "Shenwan industries, relative strength and rotation signals."
 category: asset-class
 ---
 

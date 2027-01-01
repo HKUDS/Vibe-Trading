@@ -76,6 +76,25 @@ describe("Agent activity elapsed clock survives navigation", () => {
     });
   });
 
+  it("counts distinct usage events for the same iteration and stops on a question", async () => {
+    const router = createMemoryRouter([{ path: "/", element: <Agent /> }], {
+      initialEntries: ["/?session=session-one"],
+    });
+    const { container } = render(<RouterProvider router={router} />);
+    await waitFor(() => expect(sseMock.connect).toHaveBeenCalled());
+    const turn_id = "usage-turn";
+    const usage = { turn_id, kind: "run.usage", iter: 1, input_tokens: 12, output_tokens: 8 };
+    act(() => {
+      latestHandlers()["run.started"]({ turn_id });
+      for (const id of ["evt1", "evt2", "evt1"]) {
+        latestHandlers()["item.delta"]({ ...usage, _sseEventId: id });
+      }
+    });
+    expect(container.textContent).toContain("↑24 ↓16");
+    act(() => latestHandlers()["run.waiting_user"]({ turn_id, status: "waiting_user" }));
+    expect(useAgentStore.getState().status).not.toBe("streaming");
+  });
+
   it("generates a summary title after the first answer and refreshes the sidebar", async () => {
     const router = createMemoryRouter(
       [{ path: "/", element: <Agent /> }],

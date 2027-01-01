@@ -1,0 +1,19 @@
+{
+  "schema": "thesis-strategy/v1",
+  "input": {
+    "available": "2024-11-01",
+    "cap": 25.0,
+    "cash": 10000,
+    "claim": "Apple Services revenue grew, supported by advertising, the App Store and cloud services.",
+    "end": "2025-04-30",
+    "entry": 5.0,
+    "eps": 6.08,
+    "full": 20.0,
+    "multiple": 40.0,
+    "review_loss": 1.0,
+    "risk": "Lower Greater China iPhone and iPad sales could outweigh Services growth.",
+    "source": "Apple FY2024 Form 10-K \u00b7 Consolidated Statements of Operations \u00b7 Diluted EPS \u00b7 https://s2.q4cdn.com/470004039/files/doc_financials/2024/q4/c87043b9-5d89-4717-9f49-c4f9663d0061.pdf",
+    "start": "2025-01-02",
+    "symbol": "AAPL.US"
+  }
+}

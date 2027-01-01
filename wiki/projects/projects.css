@@ -1,0 +1,97 @@
+.directory {
+  width: min(1180px, 100% - 40px);
+  margin: clamp(36px, 6vw, 86px) auto 64px;
+}
+.intro, .actions, .filters, #categories, .options, .card-head, .author, .card-meta, .chips {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.intro, .filters {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 20px;
+}
+.intro { align-items: end; }
+.directory h1 {
+  font: 600 clamp(44px, 5vw, 66px)/1.1 var(--serif);
+  letter-spacing: -.045em;
+  margin: 0;
+}
+.directory svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.intro svg { width: 1.25em; color: var(--accent); margin-left: .2em; stroke-width: 4; }
+.intro p { margin: 16px 0 0; color: var(--muted); font-size: 1.1rem; }
+.directory :is(button, select, input, .share) {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  font: 500 .92rem/1.4 var(--sans);
+  padding: 9px 13px;
+  cursor: pointer;
+}
+.directory :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.directory input { cursor: text; width: 268px; min-width: 0; padding: 12px 15px; }
+.directory .share { padding: 12px 16px; white-space: nowrap; }
+.directory .share, .directory button[aria-pressed=true] {
+  color: var(--surface);
+  background: var(--ink);
+  border-color: var(--ink);
+}
+.directory :is(button, select, .share):hover { border-color: var(--accent); }
+.filters { margin: 32px 0 24px; }
+#categories, .chips { flex-wrap: wrap; gap: 7px; }
+#categories span { margin-left: .55em; opacity: .74; font-variant-numeric: tabular-nums; }
+#shuffle { padding: 10px; }
+#shuffle svg { display: block; width: 19px; height: 19px; }
+#relation { width: 150px; }
+#relation:valid:not(:has(option:first-child:checked)) { width: auto; max-width: 230px; }
+#cards { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 18px; }
+.directory article {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 21px;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  background: var(--surface);
+  transition: border-color .16s;
+}
+.directory article:hover, .directory article:focus-within { border-color: var(--accent); }
+.card-head { align-items: baseline; justify-content: space-between; }
+.directory h2 { font: 600 1.34rem/1.22 var(--serif); margin: 0; overflow-wrap: anywhere; letter-spacing: -.02em; }
+.directory h2 a::after { content: ""; position: absolute; inset: 0; border-radius: 15px; }
+.card-head small { flex: none; color: var(--muted); font-size: .78rem; }
+.author { margin-top: 12px; gap: 0; font: .84rem var(--mono); }
+.author img { width: 24px; height: 24px; border-radius: 50%; margin-right: 8px; background: var(--surface-2); }
+.author span { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.author span:last-child { color: var(--muted); }
+.directory article p { color: var(--muted); margin: 16px 0 20px; font-size: .98rem; }
+.chips { margin-top: auto; }
+.chips span { color: var(--accent-3); background: color-mix(in srgb,var(--accent-3) 9%,transparent); border-radius: 6px; padding: 2px 8px; font-size: .82rem; font-weight: 500; }
+.card-meta { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 14px; font-size: .82rem; }
+.card-meta a { position: relative; color: var(--muted); padding-left: 10px; border-left: 1px solid var(--line); }
+.card-meta a:hover { text-decoration: underline; }
+.card-meta span { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#status, .note { text-align: center; color: var(--muted); font-size: .9rem; margin-top: 28px; }
+.directory > button:not([hidden]) { display: block; margin: 0 auto; }
+@media (max-width: 1030px) {
+  #cards { grid-template-columns: repeat(2, minmax(0,1fr)); }
+}
+@media (max-width: 700px) {
+  .directory { width: calc(100% - 28px); }
+  #cards { grid-template-columns: minmax(0,1fr); gap: 12px; }
+  .actions, .options { width: 100%; gap: 6px; }
+  .directory input, #relation { flex: 1; min-width: 0; }
+  .directory :is(button, select, input, .share) { padding: 9px; font-size: .86rem; }
+  .directory input { font-size: 1rem; }
+  .filters { margin: 20px 0; gap: 12px; }
+  .directory article { padding: 16px; }
+  .card-meta { font-size: .78rem; gap: 7px; }
+}

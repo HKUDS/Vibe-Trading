@@ -1,3 +1,4 @@
+import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import { connectorDiagnostic } from "@/lib/connectorDiagnostic";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -11,7 +12,7 @@ interface Props {
   onChanged: () => Promise<void>;
 }
 
-const fieldClass = "w-full rounded-md border bg-background px-3 py-2 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20";
+const fieldClass = "min-h-11 min-w-0 max-w-full w-full rounded-md border bg-background px-3 py-2 text-base outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 sm:min-h-0 sm:text-sm";
 type TestResult = { ok: boolean; neutral?: boolean; message: string };
 
 /**
@@ -27,6 +28,7 @@ export function ConnectionCenter({ open, onClose, onChanged }: Props) {
   const [label, setLabel] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<LocalConnection | null>(null);
   const [deleteErrors, setDeleteErrors] = useState<Record<string, Error>>({});
   const [testResults, setTestResults] = useState<Record<string, TestResult>>({});
 
@@ -45,6 +47,7 @@ export function ConnectionCenter({ open, onClose, onChanged }: Props) {
 
   useEffect(() => {
     if (!open) {
+      setRemoving(null);
       generation.current++;
       setTestResults({});
       return;
@@ -181,14 +184,14 @@ export function ConnectionCenter({ open, onClose, onChanged }: Props) {
 
   if (!open) return null;
 
-  return <div className="fixed inset-0 z-[60] flex justify-end bg-black/40" role="presentation">
-    <section className="flex h-full w-full max-w-2xl flex-col border-l bg-background shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="connection-center-title">
-      <header className="flex items-start justify-between border-b p-5">
-        <div><h2 id="connection-center-title" className="text-lg font-semibold">{t("portfolio.connections.title")}</h2><p className="mt-1 text-xs text-muted-foreground">{t("portfolio.connections.subtitle")}</p></div>
-        <button type="button" autoFocus onClick={onClose} className="rounded-md p-2 hover:bg-muted" aria-label={t("portfolio.connections.close")}><X className="h-4 w-4" /></button>
+  return <div className="fixed inset-0 z-[60] flex justify-end bg-black/40 max-md:bottom-auto max-md:top-[var(--phone-top,0px)] max-md:h-[var(--phone-height,100dvh)]" role="presentation">
+    <section data-portfolio-dialog="connections" className="flex h-full min-w-0 w-full max-w-2xl flex-col border-s bg-background shadow-2xl [overflow-wrap:anywhere] [&_label]:min-w-0 max-md:pb-[env(safe-area-inset-bottom)] max-md:pt-[env(safe-area-inset-top)] max-sm:[&_button]:min-h-11" role="dialog" aria-modal="true" aria-labelledby="connection-center-title">
+      <header className="flex items-start justify-between gap-2 border-b p-4 sm:p-5">
+        <div className="min-w-0"><h2 id="connection-center-title" className="text-lg font-semibold">{t("portfolio.connections.title")}</h2><p className="mt-1 text-xs text-muted-foreground">{t("portfolio.connections.subtitle")}</p></div>
+        <button type="button" autoFocus onClick={onClose} className="flex min-w-11 shrink-0 items-center justify-center rounded-md p-2 hover:bg-muted sm:min-w-0" aria-label={t("portfolio.connections.close")}><X className="h-4 w-4" /></button>
       </header>
 
-      <div className="flex-1 space-y-6 overflow-y-auto p-5">
+      <div className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain p-4 sm:p-5">
         {message ? <div className="rounded-md border bg-muted/30 p-3 text-xs break-words">{message}</div> : null}
         {data?.duplicate_ids?.length ? (
           <div role="alert" className="rounded-md border border-danger/30 bg-danger/5 p-3 text-sm text-danger">
@@ -213,7 +216,7 @@ export function ConnectionCenter({ open, onClose, onChanged }: Props) {
 
         <section>
           <div className="flex items-end justify-between"><div><h3 className="font-medium">{t("portfolio.connections.listTitle")}</h3><p className="mt-1 text-xs text-muted-foreground">{t("portfolio.connections.listCount", { count: data?.connections.length ?? 0 })}</p></div><ShieldCheck className="h-5 w-5 text-positive" /></div>
-          <div className="mt-3 space-y-3">{data?.connections.map((connection) => <ConnectionCard key={connection.id} connection={connection} busy={busy} deleteError={deleteErrors[connection.id]} testResult={testResults[connection.id]} onTest={test} onDelete={remove} onSaved={syncConnections} setBusy={setBusy} setMessage={setMessage} />)}{data && !data.connections.length ? <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">{t("portfolio.connections.empty")}</div> : null}</div>
+          <div className="mt-3 space-y-3">{data?.connections.map((connection) => <ConnectionCard key={connection.id} connection={connection} busy={busy} deleteError={deleteErrors[connection.id]} testResult={testResults[connection.id]} onTest={test} onDelete={setRemoving} onSaved={syncConnections} setBusy={setBusy} setMessage={setMessage} />)}{data && !data.connections.length ? <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">{t("portfolio.connections.empty")}</div> : null}</div>
         </section>
 
         <section className="rounded-xl border border-dashed p-4">
@@ -223,10 +226,25 @@ export function ConnectionCenter({ open, onClose, onChanged }: Props) {
         </section>
       </div>
     </section>
+    <ConfirmDialog
+      open={!!removing}
+      title={t("scheduled.confirmDelete")}
+      description={removing ? [removing.label, removing.id].join(" · ") : undefined}
+      confirmLabel={t("portfolio.connections.delete")}
+      cancelLabel={t("layout.cancel")}
+      tone="destructive"
+      initialFocus="cancel"
+      confirmDisabled={busy !== null}
+      onCancel={() => setRemoving(null)}
+      onConfirm={() => {
+        setRemoving(null);
+        if (removing) void remove(removing);
+      }}
+    />
   </div>;
 }
 
-function ConnectionCard({ connection, busy, deleteError, testResult, onTest, onDelete, onSaved, setBusy, setMessage }: { connection: LocalConnection; busy: string | null; deleteError?: Error; testResult?: TestResult; onTest: (connection: LocalConnection) => Promise<void>; onDelete: (connection: LocalConnection) => Promise<void>; onSaved: () => Promise<void>; setBusy: (value: string | null) => void; setMessage: (value: string | null) => void }) {
+function ConnectionCard({ connection, busy, deleteError, testResult, onTest, onDelete, onSaved, setBusy, setMessage }: { connection: LocalConnection; busy: string | null; deleteError?: Error; testResult?: TestResult; onTest: (connection: LocalConnection) => Promise<void>; onDelete: (connection: LocalConnection) => void; onSaved: () => Promise<void>; setBusy: (value: string | null) => void; setMessage: (value: string | null) => void }) {
   const { t } = useTranslation();
   const [values, setValues] = useState<Record<string, string>>({});
   const socketConnection = (connection.connector === "ibkr" && connection.transport === "local_tws")
@@ -288,8 +306,8 @@ function ConnectionCard({ connection, busy, deleteError, testResult, onTest, onD
       setBusy(null);
     }
   }
-  return <article className="rounded-xl border bg-card p-4">
-    <div className="flex items-start justify-between gap-3"><div><div className="font-medium">{connection.label}</div><div className="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground"><span>{connection.connector.toUpperCase()}</span><span>·</span><span>{t("portfolio.connections.profile")} · {connection.environment === "live" ? t("portfolio.env.live") : t("portfolio.env.paper")}</span><span>·</span><span>{connection.transport}</span></div></div><div className="flex flex-col items-end gap-2"><span className="inline-flex items-center gap-1 rounded-full bg-positive/10 px-2 py-1 text-xs text-positive"><ShieldCheck className="h-3 w-3" />{t("portfolio.connections.readOnly")}</span><PortfolioCompatibilityBadge compatibility={connection.portfolio_compatibility} /></div></div>
+  return <article className="min-w-0 rounded-xl border bg-card p-4">
+    <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><div className="font-medium">{connection.label}</div><div className="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground"><span>{connection.connector.toUpperCase()}</span><span>·</span><span>{t("portfolio.connections.profile")} · {connection.environment === "live" ? t("portfolio.env.live") : t("portfolio.env.paper")}</span><span>·</span><span>{connection.transport}</span></div></div><div className="flex flex-col items-end gap-2"><span className="inline-flex items-center gap-1 rounded-full bg-positive/10 px-2 py-1 text-xs text-positive"><ShieldCheck className="h-3 w-3" />{t("portfolio.connections.readOnly")}</span><PortfolioCompatibilityBadge compatibility={connection.portfolio_compatibility} /></div></div>
     {connection.margin_limits_only && <p className="text-sm text-warning">{t("runtime.marginLimitsOnly")}</p>}
     {connection.paper_reads_unverified && <p className="text-sm text-warning">{t("runtime.unverifiedPaperReads")}</p>}
     {connection.onboarding ? <SetupContract onboarding={connection.onboarding} /> : null}
@@ -301,7 +319,7 @@ function ConnectionCard({ connection, busy, deleteError, testResult, onTest, onD
     {(connection.account_selection_required || (socketConnection && !endpointDirty)) ? <AccountSelector key={JSON.stringify(endpoint)} connection={connection} busy={busy} setBusy={setBusy} setMessage={setMessage} onSaved={onSaved} /> : null}
     {connection.credential_fields.length ? <div className="mt-4 grid gap-2 sm:grid-cols-2">{connection.credential_fields.map((field) => <label key={field.name} className="text-xs text-muted-foreground">{field.label}{field.required ? <span className="ml-1 text-danger">*</span> : <span className="ml-1">{t("portfolio.connections.optional")}</span>}{connection.credential_status[field.name] && !values[field.name] ? <span className="ml-1 text-positive">{t("portfolio.connections.credentialSaved")}</span> : null}<input type={field.secret ? "password" : "text"} disabled={busy === `credentials:${connection.id}`} value={values[field.name] ?? ""} onChange={(event) => setValues((current) => ({ ...current, [field.name]: event.target.value }))} className={`mt-1 ${fieldClass}`} placeholder={connection.credential_status[field.name] ? "••••••••" : ""} autoComplete="off" /></label>)}</div> : <p className="mt-3 text-xs text-muted-foreground">{connection.transport === "remote_mcp" ? t("portfolio.connections.oauthNote") : t("portfolio.connections.localNote")}</p>}
     {credentialsDirty && <p className="mt-2 text-xs text-warning">{t("portfolio.connections.saveBeforeTest")}</p>}
-    <div className="mt-4 flex flex-wrap gap-2">{connection.credential_fields.length ? <button type="button" onClick={() => void saveCredentials()} disabled={busy !== null || !credentialsDirty} className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs disabled:opacity-40"><ShieldCheck className="h-3.5 w-3.5" />{t("portfolio.connections.saveVault")}</button> : null}<button type="button" onClick={() => void testConnection()} disabled={credentialsDirty || busy !== null || (socketConnection && !endpointValid)} className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs disabled:opacity-40">{busy === `test:${connection.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <PlugZap className="h-3.5 w-3.5" />}{t("portfolio.connections.test")}</button><button type="button" onClick={() => void onDelete(connection)} disabled={busy === `delete:${connection.id}`} className="ml-auto inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs text-danger hover:bg-danger/10"><Trash2 className="h-3.5 w-3.5" />{t("portfolio.connections.delete")}</button></div>
+    <div className="mt-4 flex flex-wrap gap-2">{connection.credential_fields.length ? <button type="button" onClick={() => void saveCredentials()} disabled={busy !== null || !credentialsDirty} className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs disabled:opacity-40"><ShieldCheck className="h-3.5 w-3.5" />{t("portfolio.connections.saveVault")}</button> : null}<button type="button" onClick={() => void testConnection()} disabled={credentialsDirty || busy !== null || (socketConnection && !endpointValid)} className="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs disabled:opacity-40">{busy === `test:${connection.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <PlugZap className="h-3.5 w-3.5" />}{t("portfolio.connections.test")}</button><button type="button" onClick={() => onDelete(connection)} disabled={busy === `delete:${connection.id}`} className="ml-auto inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs text-danger hover:bg-danger/10"><Trash2 className="h-3.5 w-3.5" />{t("portfolio.connections.delete")}</button></div>
     {deleteError ? <div role="alert" className="mt-3 rounded-md border border-danger/30 bg-danger/5 px-3 py-2 text-xs text-danger break-words">{deleteError instanceof ApiError && deleteError.code === "connection_in_use" ? t("portfolio.connections.deleteInUse") : deleteError.message}</div> : null}
     {testResult && !endpointDirty && !credentialsDirty ? <div role="status" className={`mt-3 rounded-md border px-3 py-2 text-xs ${testResult.neutral ? "border-border bg-muted/40 text-muted-foreground" : testResult.ok ? "border-positive/30 bg-positive/5 text-positive" : "border-danger/30 bg-danger/5 text-danger"}`}>{testResult.message}</div> : null}
     {connection.credentials_configured && !credentialsDirty ? <div className="mt-3 flex items-center gap-1.5 text-xs text-muted-foreground"><ShieldCheck className="h-3.5 w-3.5" />{t("portfolio.connections.configured")}</div> : null}

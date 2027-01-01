@@ -112,19 +112,18 @@ jobs:
         working-directory: desktop/electron
         shell: powershell
         run: |
-          $env:VIBE_TRADING_DESKTOP_ELECTRON_EXECUTABLE = (
-            Resolve-Path 'release\win-unpacked\Vibe-Trading Desktop (Unofficial Community Build).exe'
-          ).Path
+          $package = Get-Content -Raw package.json | ConvertFrom-Json
+          $exe = $package.build.productName + '.exe'
+          $env:VIBE_TRADING_DESKTOP_ELECTRON_EXECUTABLE = (Resolve-Path -LiteralPath (Join-Path 'release\win-unpacked' $exe)).Path
           node scripts/smoke-parent-death.mjs
 
       - name: Verify installer and record checksum
         working-directory: desktop/electron
         shell: powershell
         run: |
-          $installer = Get-ChildItem -LiteralPath release -Filter 'Vibe-Trading-Desktop-Unofficial-*-x64.exe' |
-            Sort-Object LastWriteTime -Descending |
-            Select-Object -First 1
-          if (-not $installer) { throw 'Installer not found' }
+          $package = Get-Content -Raw package.json | ConvertFrom-Json
+          $name = $package.build.artifactName.Replace('${version}', $package.version).Replace('${arch}', 'x64').Replace('${ext}', 'exe')
+          $installer = Get-Item -LiteralPath (Join-Path release $name) -ErrorAction Stop
           $hash = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $($installer.Name)" | Set-Content -LiteralPath release\SHA256SUMS.txt -Encoding ascii
           "### Unsigned Windows packaging check" | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY

@@ -47,7 +47,7 @@ def observations(model, frames, days):
             if pd.notna(rank):
                 ranked.append((int(rank), code))
             marks[code] = float(frames[code].at[prior, "close"])
-        output[day] = {"ranked": [c for _, c in sorted(ranked)], "pool": pool, "marks": marks}
+        output[day] = {"input_through": prior.date().isoformat(), "ranked": [c for _, c in sorted(ranked)], "pool": pool, "marks": marks}
     return output
 
 

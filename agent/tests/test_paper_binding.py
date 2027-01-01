@@ -2215,3 +2215,31 @@ def test_paper_worker_checks_runtime_before_loading_strategy(tmp_path, monkeypat
     (tmp_path / "signal_engine.py").write_text("raise AssertionError('must not run')")
     with pytest.raises(ValueError, match="strategy_runtime_mismatch"):
         _main(None)
+
+
+def test_show_first_session_terms_and_refuse_unverified_rates(run, tmp_path, monkeypatch):
+    from src.tools.paper_account_tool import PaperAccountTool
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    path = tmp_path / "paper" / "paper.db"
+    path.parent.mkdir(exist_ok=True)
+    config = run / "config.json"
+    config.write_text(json.dumps({**json.loads(config.read_text()), "commission_min": 2.5}))
+    with Ledger.open(path) as ledger:
+        opening = prepare(Prices(ledger, _fetch), run, START, metadata=_metadata)
+        # The attached strategy's rates govern the decision, not the empty account's original rates.
+        aid = ledger.create("Strategy", "USD", 1000, START, request_id="create", opening=opening,
+                            fee_overrides={"us": {"commission_min": "4"}})
+    tool = PaperAccountTool()
+    account = json.loads(tool.execute(action="show", account_id=aid))
+    assert not account["fills"] and "strategy_config" not in account
+    terms = account["binding_terms"]
+    assert terms["status"] == "verified" and terms["price_basis"] == "raw"
+    assert terms["rates"]["commission_min"] == "2.5"
+    assert terms["execution_sha256"] and terms["first_session"]
+    with Ledger.open(path) as ledger:
+        ledger.connection.execute("UPDATE strategy_targets SET fee_params='{}'")
+        ledger.connection.commit()
+    assert json.loads(tool.execute(action="show", account_id=aid))["binding_terms"] == {"status": "unverified"}
+    missing = json.loads(tool.execute(action="show", account_id="[redacted]"))
+    assert "paper_account list" in missing["error"]

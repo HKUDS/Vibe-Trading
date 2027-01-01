@@ -135,6 +135,7 @@ body[data-section="home"] .site-nav [data-nav="home"],
 body[data-section="docs"] .site-nav [data-nav="docs"],
 body[data-section="tutorials"] .site-nav [data-nav="tutorials"],
 body[data-section="alpha"] .site-nav [data-nav="alpha"],
+body[data-section="projects"] .site-nav [data-nav="projects"],
 body[data-section="lab"] .site-nav [data-nav="lab"] {
   color: var(--ink);
   text-decoration: underline;
@@ -604,6 +605,10 @@ pre {
   opacity: 0.6;
 }
 
+@media (max-width: 1060px) {
+  .site-nav { gap: 14px; white-space: nowrap; }
+  .site-header__inner { gap: 12px; }
+}
 @media (max-width: 920px) {
   .site-nav {
     gap: 14px;
@@ -622,7 +627,7 @@ pre {
   }
 }
 
-@media (max-width: 680px) {
+@media (max-width: 960px) {
   .site-header__inner {
     min-height: 66px;
     gap: 12px;
@@ -651,7 +656,9 @@ pre {
   .site-nav::-webkit-scrollbar {
     display: none;
   }
+}
 
+@media (max-width: 680px) {
   .brand__text {
     font-size: 1rem;
   }

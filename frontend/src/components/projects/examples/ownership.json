@@ -1,0 +1,23 @@
+{
+  "schema": "ownership/v1",
+  "input": {
+    "instrument": "DEMO",
+    "cik": "1",
+    "as_of": "2026-01-06T12:00:00Z",
+    "filings": [
+      {
+        "accession": "0000000001-26-000001",
+        "published": "2026-01-06T09:00:00Z",
+        "received": "2026-01-06T09:00:00Z",
+        "xml": "<ownershipDocument><documentType>4</documentType><periodOfReport>2026-01-05</periodOfReport><issuer><issuerCik>0000000001</issuerCik><issuerTradingSymbol>DEMO</issuerTradingSymbol></issuer><reportingOwner><reportingOwnerId><rptOwnerCik>2</rptOwnerCik></reportingOwnerId></reportingOwner><nonDerivativeTable><nonDerivativeTransaction><transactionDate><value>2026-01-05</value></transactionDate><transactionCoding><transactionCode>P</transactionCode></transactionCoding><transactionAmounts><transactionShares><value>100</value></transactionShares><transactionPricePerShare><value>10</value></transactionPricePerShare><transactionAcquiredDisposedCode><value>A</value></transactionAcquiredDisposedCode></transactionAmounts></nonDerivativeTransaction><nonDerivativeTransaction><transactionDate><value>2026-01-05</value></transactionDate><transactionCoding><transactionCode>G</transactionCode></transactionCoding><transactionAmounts><transactionShares><value>20</value></transactionShares><transactionPricePerShare><value>10</value></transactionPricePerShare><transactionAcquiredDisposedCode><value>A</value></transactionAcquiredDisposedCode></transactionAmounts></nonDerivativeTransaction><nonDerivativeTransaction><transactionDate><value>2026-01-05</value></transactionDate><transactionCoding><transactionCode>M</transactionCode></transactionCoding><transactionAmounts><transactionShares><value>50</value></transactionShares><transactionPricePerShare><value>10</value></transactionPricePerShare><transactionAcquiredDisposedCode><value>A</value></transactionAcquiredDisposedCode></transactionAmounts></nonDerivativeTransaction><nonDerivativeTransaction><transactionDate><value>2026-01-05</value></transactionDate><transactionCoding><transactionCode>A</transactionCode></transactionCoding><transactionAmounts><transactionShares><value>30</value></transactionShares><transactionPricePerShare><value>10</value></transactionPricePerShare><transactionAcquiredDisposedCode><value>A</value></transactionAcquiredDisposedCode></transactionAmounts></nonDerivativeTransaction></nonDerivativeTable></ownershipDocument>"
+      },
+      {
+        "accession": "0000000001-26-000002",
+        "published": "2026-01-06T11:00:00Z",
+        "received": "2026-01-06T11:00:00Z",
+        "xml": "<ownershipDocument><documentType>4/A</documentType><periodOfReport>2026-01-05</periodOfReport><issuer><issuerCik>0000000001</issuerCik><issuerTradingSymbol>DEMO</issuerTradingSymbol></issuer><reportingOwner><reportingOwnerId><rptOwnerCik>2</rptOwnerCik></reportingOwnerId></reportingOwner><nonDerivativeTable><nonDerivativeTransaction><transactionDate><value>2026-01-05</value></transactionDate><transactionCoding><transactionCode>P</transactionCode></transactionCoding><transactionAmounts><transactionShares><value>90</value></transactionShares><transactionPricePerShare><value>10</value></transactionPricePerShare><transactionAcquiredDisposedCode><value>A</value></transactionAcquiredDisposedCode></transactionAmounts></nonDerivativeTransaction><nonDerivativeTransaction><transactionDate><value>2026-01-05</value></transactionDate><transactionCoding><transactionCode>G</transactionCode></transactionCoding><transactionAmounts><transactionShares><value>20</value></transactionShares><transactionPricePerShare><value>10</value></transactionPricePerShare><transactionAcquiredDisposedCode><value>A</value></transactionAcquiredDisposedCode></transactionAmounts></nonDerivativeTransaction><nonDerivativeTransaction><transactionDate><value>2026-01-05</value></transactionDate><transactionCoding><transactionCode>M</transactionCode></transactionCoding><transactionAmounts><transactionShares><value>50</value></transactionShares><transactionPricePerShare><value>10</value></transactionPricePerShare><transactionAcquiredDisposedCode><value>A</value></transactionAcquiredDisposedCode></transactionAmounts></nonDerivativeTransaction><nonDerivativeTransaction><transactionDate><value>2026-01-05</value></transactionDate><transactionCoding><transactionCode>A</transactionCode></transactionCoding><transactionAmounts><transactionShares><value>30</value></transactionShares><transactionPricePerShare><value>10</value></transactionPricePerShare><transactionAcquiredDisposedCode><value>A</value></transactionAcquiredDisposedCode></transactionAmounts></nonDerivativeTransaction></nonDerivativeTable></ownershipDocument>",
+        "replaces": "0000000001-26-000001"
+      }
+    ]
+  }
+}

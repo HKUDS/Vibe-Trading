@@ -13,13 +13,19 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class ProgressEvent:
-    """Report tool progress with optional unit counts and wall-clock timing."""
+    """Report tool progress with optional unit counts and wall-clock timing.
+
+    ``message`` is prose for people; ``detail`` carries the machine-readable
+    facts a client renders (a symbol, an engine market, a source switch), so
+    nothing has to be parsed back out of a sentence.
+    """
 
     tool: str = ""
     stage: str = ""
     current: Optional[int] = None
     total: Optional[int] = None
     message: str = ""
+    detail: Optional[Dict[str, Any]] = None
     elapsed_s: float = 0.0
     ts: float = field(default_factory=time.time)
 
@@ -35,6 +41,7 @@ class ProgressEvent:
             "current": self.current,
             "total": self.total,
             "message": self.message,
+            **({"detail": dict(self.detail)} if self.detail else {}),
             "elapsed_s": round(self.elapsed_s, 2),
             "ts": self.ts,
         }
@@ -64,6 +71,7 @@ def emit_progress(
     current: Optional[int] = None,
     total: Optional[int] = None,
     message: str = "",
+    detail: Optional[Dict[str, Any]] = None,
 ) -> None:
     """Publish a structured progress event from a tool.
 
@@ -74,6 +82,7 @@ def emit_progress(
         current: Current unit count, if known.
         total: Total unit count, if known.
         message: Free-form human-readable detail.
+        detail: Machine-readable fields for clients (JSON-serializable).
     """
     emit = _get_emitter()
     if emit is None:
@@ -84,6 +93,7 @@ def emit_progress(
             current=current,
             total=total,
             message=message,
+            detail=detail,
         )
         emit(event)
     except Exception:

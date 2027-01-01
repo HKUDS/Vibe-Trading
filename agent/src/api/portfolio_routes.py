@@ -20,6 +20,7 @@ from src.portfolio.config import InvalidPortfolioScope
 from src.portfolio.fx import DISPLAY_RATE_CURRENCIES
 from src.personal.portfolio import can_reconcile_shadow
 from src.portfolio.compatibility import valuation_scope
+from src.portfolio.normalization import listing_symbol
 from src.portfolio.service import PortfolioService
 from src.portfolio.store import RefreshInProgress
 from src.trading.connections import DuplicateConnectionId
@@ -52,6 +53,7 @@ class TranslationRequest(BaseModel):
 
 
 class CombinedJournalRequest(BaseModel, extra="forbid"):
+    account_breakdown: bool = Field(False, strict=True)
     versions: list[str] = Field(min_length=2, max_length=20)
     currency: str
     anchor: str | None = None
@@ -214,6 +216,11 @@ def register_portfolio_routes(app: FastAPI) -> None:
             visible = {k: v for k, v in row.items() if k != "shadow_scope_proof"}
             accounts.append({**visible, "can_reconcile_shadow": eligible})
         view = {**snapshot, "accounts": accounts, **valuation_scope(accounts)}
+        if "positions" in snapshot:
+            view["positions"] = [
+                {**row, "listing_symbol": listing_symbol(row) if row.get("asset_type") in ("stock", "etf") else None}
+                for row in snapshot["positions"]
+            ]
         fx = snapshot.get("fx") or {}
         if fx and (unavailable := unavailable_currencies(snapshot)):
             view["fx"] = {**fx, "unavailable_currencies": unavailable}
@@ -354,6 +361,14 @@ def register_portfolio_routes(app: FastAPI) -> None:
         try:
             imported = service().settings_store.import_store.create(**payload.model_dump())
             return {"status": "ok", "import": imported}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/portfolio/review", dependencies=[Depends(require_auth)])
+    def portfolio_review(payload: dict, response: Response):
+        response.headers["Cache-Control"] = "private, no-store"
+        try:
+            return service().review(payload)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

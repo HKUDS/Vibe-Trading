@@ -343,12 +343,35 @@ def review_job(identifier: str, expected: str | None = None) -> dict:
             elif "replay_sha256" not in current:
                 raise ValueError("Missing source evidence.")
             state["source_check"] = {"status": "verified", "checked_files": count}
+            # A verified child backtest can differ from the parent card in the Lab picker.
+            if "source_card_sha256" in current and source.parent.parent == get_runs_dir().resolve():
+                from src.reports.backtest import directory, version
+
+                try:
+                    child = directory(source.parent.parent, source.parent.name, source.name)
+                    digest, card, _ = version(child, variant=source.name)
+                except (ValueError, OSError):
+                    pass  # Not a navigable report. Don't weaken verification or redirect to its parent.
+                else:
+                    if child == source and card == current["source_card_sha256"]:
+                        state["source_check"]["variant"] = {
+                            "run": source.parent.name, "name": source.name, "sha256": card, "version": digest,
+                        }
         except (KeyError, OSError, TypeError, ValueError, RuntimeError) as exc:
             if expected is not None:
                 if state.get("action") == "replay":
                     raise ValueError("Replay inputs changed or unavailable. Restore the source or rerun the study.") from exc
                 raise ValueError("Source backtest unavailable or changed. Restore it or rerun the study.") from exc
             state["source_check"] = {"status": "unavailable", "checked_files": 0}
+    state.pop("history_observations", None)
+    if check["status"] == "verified" and report.get("history_audit"):
+        from .diagnostics import history_observations
+
+        try:
+            state["history_observations"] = history_observations(job_root(identifier), report)
+        except (KeyError, OSError, TypeError, ValueError):
+            # The original report remains available with its existing checks.
+            pass
     return dict(state, evidence_check=check)
 
 

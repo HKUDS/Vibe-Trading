@@ -302,6 +302,16 @@ def test_cscv_reports_rows_it_trimmed_rather_than_dropping_them_silently():
     assert result.n_observations == (1005 // 8) * 8
 
 
+def test_cscv_averages_tied_ranks_among_finite_strategies():
+    # Two winners share ranks 2 and 3. The constant fourth column has no
+    # Sharpe, so the relative rank is 2.5 / (3 + 1) on every split.
+    data = np.tile([[1, 1, -3, 0], [3, 3, -1, 0]], (4, 1))
+    result = probability_of_backtest_overfitting(data, n_splits=4)
+
+    np.testing.assert_allclose(result.logits, np.full(6, math.log(5 / 3)))
+    assert result.pbo == 0
+
+
 def test_cscv_split_count_is_the_full_combination_set():
     rng = np.random.default_rng(8)
     data = pd.DataFrame(rng.normal(0, 0.01, (480, 4)))

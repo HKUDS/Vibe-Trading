@@ -85,6 +85,7 @@ describe("ConnectionCenter deletion", () => {
       renderCenter(robinhood(""));
       mocked.deleteConnection.mockRejectedValueOnce(new ApiError("Server fallback message", 400, "connection_in_use"));
       fireEvent.click(await screen.findByRole("button", { name: language === "zh-CN" ? "删除" : "Delete" }));
+      fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: i18n.t("portfolio.connections.delete") }));
       expect(await screen.findByRole("alert")).toHaveTextContent(message);
       expect(screen.queryByText("Server fallback message")).not.toBeInTheDocument();
     } finally {
@@ -96,6 +97,7 @@ describe("ConnectionCenter deletion", () => {
     renderCenter(robinhood(""));
     mocked.deleteConnection.mockRejectedValueOnce(new ApiError("Server fallback message", 400, "connection_in_use"));
     fireEvent.click(await screen.findByRole("button", { name: i18n.t("portfolio.connections.delete") }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: i18n.t("portfolio.connections.delete") }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Remove this connection from Account holdings");
     try {
       await act(async () => { await i18n.changeLanguage("zh-CN"); });
@@ -106,11 +108,23 @@ describe("ConnectionCenter deletion", () => {
     }
   });
 
+  it("starts on cancel and Escape leaves the connection intact", async () => {
+    renderCenter(robinhood(""));
+    fireEvent.click(await screen.findByRole("button", { name: i18n.t("portfolio.connections.delete") }));
+    expect(mocked.deleteConnection).not.toHaveBeenCalled();
+    const dialog = screen.getByRole("alertdialog");
+    expect(within(dialog).getByRole("button", { name: i18n.t("layout.cancel") })).toHaveFocus();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(mocked.deleteConnection).not.toHaveBeenCalled();
+  });
+
   it("deletes the connection and refreshes the list", async () => {
     const onChanged = renderCenter(robinhood(""));
     const button = await screen.findByRole("button", { name: i18n.t("portfolio.connections.delete") });
     mocked.getConnections.mockResolvedValue({ status: "ok", connections: [], profiles: [] });
     fireEvent.click(button);
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: i18n.t("portfolio.connections.delete") }));
     await waitFor(() => expect(mocked.deleteConnection).toHaveBeenCalledWith("robinhood-live"));
     expect(await screen.findByText(i18n.t("portfolio.connections.empty"))).toBeInTheDocument();
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
@@ -123,6 +137,7 @@ describe("ConnectionCenter deletion", () => {
     const button = within(label.closest("article")!).getByRole("button", { name: i18n.t("portfolio.connections.delete") });
     mocked.deleteConnection.mockRejectedValueOnce(new Error("remove this connection from the portfolio before deleting it"));
     fireEvent.click(button);
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: i18n.t("portfolio.connections.delete") }));
     const alert = await screen.findByRole("alert");
     const card = alert.closest("article")!;
     expect(within(card).getByText("Robinhood")).toBeInTheDocument();
@@ -131,6 +146,7 @@ describe("ConnectionCenter deletion", () => {
     expect(mocked.getConnections).toHaveBeenCalledTimes(1);
     mocked.getConnections.mockResolvedValue({ status: "ok", connections: [ibkr()], profiles: [] });
     fireEvent.click(within(card).getByRole("button", { name: i18n.t("portfolio.connections.delete") }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: i18n.t("portfolio.connections.delete") }));
     await waitFor(() => expect(mocked.deleteConnection).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
   });

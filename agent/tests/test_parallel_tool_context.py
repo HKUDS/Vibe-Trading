@@ -90,3 +90,34 @@ def test_each_parallel_call_gets_its_own_context_copy() -> None:
     assert seen == {0: ("parent", "call-0"), 1: ("parent", "call-1")}
     assert var.get() == "parent"
     assert set(results) == {0, 1}
+
+
+def test_same_batch_duplicate_read_runs_once_and_answers_both_ids(tmp_path):
+    observed = []
+    probe = _SessionProbe(observed)
+    probe.repeatable = False
+    registry = ToolRegistry(policy=ToolPolicy.from_config(get_env_config()))
+    registry.register(probe)
+    agent = AgentRuntime(registry=registry, llm=SimpleNamespace())
+    agent.memory.run_dir = str(tmp_path)
+    trace = recorder_at(tmp_path)
+    calls = [SimpleNamespace(id=i, name=probe.name, arguments={"i": 0}) for i in ("a", "b")]
+    messages = []
+    try:
+        run_recorded_tools(agent, calls, ContextBuilder, messages, trace, 1)
+    finally:
+        trace.close()
+    assert len(observed) == 1
+    assert [m["tool_call_id"] for m in messages] == ["a", "b"]
+    assert json.loads(messages[-1]["content"])["skipped"]
+
+
+def test_queued_read_does_not_start_after_cancel(tmp_path):
+    observed = []
+    registry = ToolRegistry(policy=ToolPolicy.from_config(get_env_config()))
+    registry.register(_SessionProbe(observed))
+    agent = AgentRuntime(registry=registry, llm=SimpleNamespace())
+    agent.memory.run_dir = str(tmp_path)
+    agent.activity.cancel.set()
+    result, _ = agent.invocation._invoke_tool("session_probe", {"i": 1}, call_id="queued")
+    assert not observed and json.loads(result)["error_code"] == "tool_cancelled"

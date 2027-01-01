@@ -13,7 +13,7 @@ export function ContributionTable({ report, caption }: { report: Contributions; 
   const { t, i18n } = useTranslation();
   const format = new Intl.NumberFormat(i18n.language, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const translated = report.cash_fx != null;
-  return <div className="max-h-80 overflow-auto">
+  return <div role="region" tabIndex={0} aria-label={caption ?? t("portfolio.attribution.net")} className="max-h-80 overflow-auto">
     <table className="w-full whitespace-nowrap text-xs [&_th]:text-end [&_th]:p-2 [&_td]:text-end [&_td]:p-2 [&_tr]:border-b">
       <caption className="pb-1 text-start font-semibold">{caption ?? t("portfolio.attribution.net")} · {report.currency}</caption>
       <thead className="sticky top-0 bg-card text-muted-foreground"><tr>

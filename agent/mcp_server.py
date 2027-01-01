@@ -6,7 +6,7 @@ Zero API key required for HK/US/crypto research markets (yfinance, OKX,
 AKShare are free). Trading connector tools are profile-scoped and require the
 selected connector's own local app or OAuth setup.
 
-Surfaces 81 tools: skills, research goals, strategy discovery,
+Surfaces 77 tools for skills, research goals, strategy discovery,
 backtest/factor/options/pattern
 analysis, deterministic paper matching, market data, fundamentals & capital-flow & news & discovery
 (get_fund_flow / get_dragon_tiger / get_northbound_flow / get_southbound_flow /
@@ -20,11 +20,10 @@ etf_holdings / prediction_market / research_papers), read-only finance math and
 market analytics (quantlib_call / cashflow_performance / orderbook_depth /
 sentiment / technical_indicators / get_fundamentals), read-only
 trading-connector reads, Desk orchestration, trade-journal and shadow-account
-analysis, and research projects (project / project_write). Every exposed tool
-is read-only or research-only except project_write, which writes only the
-research-project store and its disposable regime-evidence cache (adapt and
-refresh_evidence); no order-placing or order-cancelling tool is ever surfaced
-via MCP.
+analysis, portfolio reviews (portfolio_summary), and research projects
+(project / project_write). Project writes include research revisions.
+Paper trades use the local simulation ledger. MCP cannot place or cancel
+live orders.
 
 Usage:
     python mcp_server.py                    # stdio transport (default)
@@ -926,21 +925,32 @@ def backtest(run_dir: str = "", alpha_strategy: dict[str, Any] | None = None) ->
 
 @mcp.tool(annotations={"readOnlyHint": True})
 def paper_account(action: str, account_id: str | None = None, include_hidden: bool = False,
-                  offset: int = 0, limit: int = 20) -> str:
+                  offset: int = 0, limit: int = 20, strategy_ref: str | None = None,
+                  report_sha256: str | None = None) -> str:
     """List local simulated accounts, show one or retrieve paged NAV history.
 
     Args:
-        action: list, show, history, strategies or compare.
+        action: list, show, history, strategies, compare or read-only preview.
         account_id: Required for show, history and compare.
         include_hidden: Include hidden simulations.
         offset: Rows to skip. Follow next_offset for comparisons and oversized history pages.
         limit: Rows per page from 1 to 500. Compare returns up to 10 daily gaps per page.
+        strategy_ref: Saved run for preview, which needs no account.
+        report_sha256: Optional exact run-card digest for preview.
 
     Returns:
         The local account data as JSON.
     """
     from src.tools.paper_account_tool import PaperAccountTool
 
+    if action == "preview":
+        fields = {k: v for k, v in {"account_id": account_id, "strategy_ref": strategy_ref,
+                                   "report_sha256": report_sha256}.items() if v is not None}
+        fields.update({k: v for k, v, default in (("include_hidden", include_hidden, False),
+                      ("offset", offset, 0), ("limit", limit, 20)) if v != default})
+        return PaperAccountTool().execute(action=action, **fields)
+    if strategy_ref is not None or report_sha256 is not None:
+        return PaperAccountTool().execute(action=action, strategy_ref=strategy_ref, report_sha256=report_sha256)
     return PaperAccountTool().execute(action=action, account_id=account_id, include_hidden=include_hidden,
                                       offset=offset, limit=limit)
 
@@ -961,7 +971,12 @@ def paper_trade(action: str, params: dict) -> str:
             source_id and version, optional target, cash and robustness. Track adds label and request_id.
             Switch uses account_id and version. Stop uses account_id.
             Create also accepts positions or a snapshot containing cash and positions, and interval 1D or 5m.
-            Simulate uses simulation with market, account_state, from_date, to_date and orders or strategy_path.
+            Settle takes only account_id. Settled does not imply a fill. Reuse request_id only for
+            create, order, fx, attach, detach and track retries. Simulate takes only simulation with
+            market, account_state {cash: number, positions: []}, from_date, to_date and orders or strategy_path.
+            No saved account needed. Orders are single-day, daily fills at close, caller order_id only for
+            cn_a 5m. For multi-day carry end_state every session or use daily strategy_path. For next-open
+            signals use a daily backtest. Selected trade dates alone cannot verify a continuous period.
             Reconcile uses account_state and result. Neither action writes the ledger.
             Order uses symbol, side, qty and optional limit_price. Cancel uses order_id. Hide uses hidden.
 
@@ -1313,18 +1328,20 @@ def pattern_recognition(run_dir: str) -> str:
 
 
 @mcp.tool
-def read_url(url: str) -> str:
+def read_url(url: str, offset: int = 0, snapshot: str | None = None) -> str:
     """Fetch a web page and convert it to clean Markdown text.
 
     Strips ads, navigation, and styling. Useful for reading API docs,
     financial articles, research reports, and GitHub READMEs.
 
     Args:
-        url: Target URL to read.
+        url: Original public URL, also required on later pages.
+        offset: Character index from next_offset on the previous page.
+        snapshot: Original capture fingerprint required for a continuation.
     """
     from src.tools.web_reader_tool import read_url as _read_url
 
-    return _read_url(url)
+    return _read_url(url, offset=offset, snapshot=snapshot)
 
 
 @mcp.tool
@@ -1518,6 +1535,17 @@ def _project_reply(call: Callable[[], str], name: str) -> str:
 
 
 @mcp.tool
+def portfolio_summary(review: dict, page_cursor: str | None = None) -> str:
+    """Review portfolio coverage, scenarios and evidence without placing orders.
+
+    Args:
+        review: JSON inputs. Use {"example": true} for the offline format.
+        page_cursor: Repeat the same inputs with the returned cursor.
+    """
+    return _get_registry().execute("portfolio_summary", {"review": review, "page_cursor": page_cursor})
+
+
+@mcp.tool
 def project(
     action: str,
     target: str | None = None,
@@ -1555,7 +1583,7 @@ def project(
     evidence is missing or insufficient is never recommended.
 
     Args:
-        action: search, get, compare, export or decay_check.
+        action: search, get, compare, export, decay_check or research (idea ID for thesis history or strategy stages).
         target: What search looks for: projects, ideas (default) or notes.
         id: prj_, idea_ or note_ id (or an alpha_zoo: id) for get, compare, export, decay_check.
         project_id: Limit a search to one project.
@@ -1611,10 +1639,10 @@ def project_write(
     the child's own first bench. refresh_evidence rebuilds the disposable
     per-regime evidence cache from local run artifacts: give exactly one of
     manifest_path or runs, or id to use an idea's linked runs. Nothing here
-    places or cancels an order. Saving ideas and notes is left to the app.
+    places or cancels an order. research files financial-facts/v1 (+as_of), thesis-case/v1 or thesis-review/v1 (case_ref, observations, as_of).
 
     Args:
-        action: adapt or refresh_evidence.
+        action: adapt, refresh_evidence or research (idea id, config with schema and input).
         id: adapt: the parent strategy idea id; refresh_evidence: an idea whose linked runs are used.
         name: adapt: the child's name.
         universe: adapt: the child's universe.
@@ -1627,8 +1655,8 @@ def project_write(
     Returns:
         JSON envelope.
     """
-    if action not in ("adapt", "refresh_evidence"):
-        return json.dumps({"status": "error", "error": "action must be adapt or refresh_evidence"})
+    if action not in ("adapt", "refresh_evidence", "research"):
+        return json.dumps({"status": "error", "error": "Use adapt or refresh_evidence for strategies, or research for an idea"})
     args = {k: v for k, v in locals().items() if v is not None}
     from src.tools.path_utils import FileRoots
     from src.tools.project_tool import ProjectWriteTool
@@ -2446,6 +2474,7 @@ def get_sec_filings(
     offset: int = 0,
     accession_number: str | None = None,
     item: str | None = None,
+    find: str | None = None,
 ) -> str:
     """Fetch U.S. SEC EDGAR filings or reported XBRL financials for a company.
 
@@ -2461,8 +2490,9 @@ def get_sec_filings(
         limit: Maximum filings or metric points, or up to four passages per document page.
         offset: Zero-based index in the filing list or in the selected document's
             passages. Follow paging.next_offset with the same accession and item.
-        accession_number: Select one recent filing and read citable HTML excerpts.
-        item: Within the selected filing, read a specific SEC item such as "1A".
+        accession_number: Select one filing for HTML excerpts or Form 4 transactions.
+        item: Within the selected HTML filing, read a specific SEC item such as "1A".
+        find: Literal text to locate in the selected HTML filing (1–120 characters).
     """
     params: dict[str, Any] = {"ticker": ticker, "limit": limit, "offset": offset}
     if form:
@@ -2473,17 +2503,21 @@ def get_sec_filings(
         params["accession_number"] = accession_number
     if item is not None:
         params["item"] = item
+    if find is not None:
+        params["find"] = find
     registry = _get_registry()
     return registry.execute("get_sec_filings", params)
 
 
 @mcp.tool
-def get_financial_statements(code: str, statement: str = "indicators", period: str = "annual", offset: int = 0) -> str:
+def get_financial_statements(
+    code: str, statement: str = "indicators", period: str = "annual", offset: int = 0,
+    fields: list[str] | None = None,
+) -> str:
     """Fetch a stock's financial statements or key per-period indicators.
 
-    Markets: A-share (.SH/.SZ/.BJ, via Sina), US (.US) and Hong Kong (.HK, via
-    Eastmoney). Reports come back newest-first as flat per-period rows. Use this
-    to read fundamentals before building a valuation or screen.
+    Reports come back newest-first as flat per-period rows. The default
+    returns whole periods. A preview keeps the complete page in the workspace.
 
     Args:
         code: Single symbol with a market suffix (e.g. "600519.SH", "AAPL.US").
@@ -2493,11 +2527,21 @@ def get_financial_statements(code: str, statement: str = "indicators", period: s
             to 0. Periods are returned whole and only as many as fit one
             response — read paging.total and paging.next_offset and call
             again with that offset to continue.
+        fields: Optional exact column names for a preview. Use read_file on
+            _result_file.path for unselected columns.
     """
+    from src.product.result_artifacts import deliver_tool_result
+
     registry = _get_registry()
-    return registry.execute(
-        "get_financial_statements",
-        {"code": code, "statement": statement, "period": period, "offset": offset},
+    params = {"code": code, "statement": statement, "period": period, "offset": offset}
+    if fields:
+        params["fields"] = fields
+    result = registry.execute("get_financial_statements", params)
+    if not fields:
+        return result
+    return deliver_tool_result(
+        result, _calculation_workspace(registry.policy), registry,
+        tool_name="get_financial_statements", arguments=params,
     )
 
 
@@ -2616,6 +2660,7 @@ def get_macro_series(
     start_date: str | None = None,
     end_date: str | None = None,
     limit: int = 2000,
+    vintage_date: str | None = None,
 ) -> str:
     """Fetch a FRED macroeconomic time series from the St. Louis Fed.
 
@@ -2629,6 +2674,7 @@ def get_macro_series(
         series_id: FRED series identifier (e.g. "CPIAUCSL", "UNRATE").
         start_date: Inclusive window start, YYYY-MM-DD. Omit for full history.
         end_date: Inclusive window end, YYYY-MM-DD. Omit for the latest date.
+        vintage_date: FRED real-time date, YYYY-MM-DD. Day precision only.
         limit: Maximum number of most-recent observations to return (max
             5000). A series longer than that is capped and says so in the
             result: truncated, observations_available, and a hint. The shared
@@ -2639,6 +2685,8 @@ def get_macro_series(
         params["start_date"] = start_date
     if end_date:
         params["end_date"] = end_date
+    if vintage_date is not None:
+        params["vintage_date"] = vintage_date
     return _execute_key_gated("get_macro_series", params)
 
 @mcp.tool

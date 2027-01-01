@@ -33,6 +33,14 @@ from src.utils.file_hash import file_sha256
 from src.research_lab.provenance import evidence_json, _file
 
 
+def settlement_lag(schedule, market, as_of):
+    """Find the latest settlement rule effective on the trade date."""
+    effective = max((day for day in schedule if day <= as_of.isoformat()), default=None)
+    if not effective:
+        raise ValueError(f"Missing settlement schedule for {market} on {as_of}")
+    return schedule[effective]
+
+
 class _Sleeve:
     def __init__(self, ledger, root, pin, allocation):
         market, unit, marks, _ = _account(root, pin)
@@ -486,10 +494,7 @@ def shared_replay(trial, runs, reporting, *, ledger=None, through=None, fetch_fx
                 continue
             account = accounts[i]
             schedule = policy.settlement_sessions.get(account.market, {})
-            effective = max((day for day in schedule if day <= current.day.isoformat()), default=None)
-            if not effective:
-                raise ValueError(f"Missing settlement schedule for {account.market} on {current.day}")
-            lag = schedule[effective]
+            lag = settlement_lag(schedule, account.market, current.day)
             stamp, rates = _rates(db, currencies, instant)
             if not rates:
                 raise ValueError(f"Missing or stale common FX rates for {instant.date()}")

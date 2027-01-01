@@ -1,11 +1,13 @@
 ---
 name: options-payoff
-description: "Option P&L analysis: payoff diagrams, breakevens, multi-leg structures, Greek scenarios. Use to show what a position pays; to backtest options use options-strategy."
+description: "Multi-leg P&L diagrams, breakevens and Greek scenarios."
 category: asset-class
-tools: [options_payoff]
+tools: [options_payoff, portfolio_summary]
 ---
 
 # Options Payoff — Option P&L Analysis Methodology
+
+For expiration, assignment or delivery, load portfolio_summary and discover review={"fields":"options"}. Compute review.options first, even for a standalone local scenario. Use one row per outcome, a signed contract count, verified contract terms and separate scenario spot. Leave unknown margin assumptions unset. Use review.joint for portfolio shocks and review.package for the fill timing of multiple legs. A payoff chart alone does not reconcile shares and cash.
 
 ## Overview
 

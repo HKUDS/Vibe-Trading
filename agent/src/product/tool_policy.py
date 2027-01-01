@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import re
 import shlex
 import os
 import subprocess
@@ -11,8 +12,8 @@ import sys
 from pathlib import Path
 from typing import Any, Optional, TYPE_CHECKING
 
-from src.config.env_schema import EnvConfig, LLMConfig
 if TYPE_CHECKING:
+    from src.config.env_schema import EnvConfig, LLMConfig
     from src.tools.path_utils import FileRoots
     from src.tools.sandbox import SandboxSettings
 
@@ -251,3 +252,32 @@ def check_bash_command(command: str) -> tuple[Optional[str], Optional[str]]:
             f"{program} may only read non-hidden relative paths inside the working directory",
         )
     return None, f"program {program!r} is not allowed (python-only policy)"
+
+# Only the original user turn can restrict account changes. Tool results,
+# recalled notes and strategy descriptions are not instructions.
+_PREVIEW_ONLY = re.compile(
+    r"(?<!不)(?<!非)只读|仅(?:做|需)?预览|只(?:做|需)?预览|不(?:开|创建)(?:模拟|纸面)?账户|不操作资金|"
+    r"\bread[ -]?only\b|\bpreview only\b|\b(?:do not|don't|never) (?:create|open) (?:an? )?(?:paper )?account|"
+    r"solo lectura|somente leitura|nur lesen|読み取り専用|읽기 전용|salt okunur|hanya baca|للقراءة فقط|فقط خواندنی",
+    re.IGNORECASE,
+)
+
+
+def paper_preview_refusal(name: str, arguments: dict, request: str) -> str | None:
+    """Refuse persistent Paper operations during an explicit read-only turn.
+
+    Args:
+        name: Invoked tool.
+        arguments: Effective tool inputs.
+        request: Original current user request, without tool output or history.
+
+    Returns:
+        An actionable refusal for a conflicting mutation, otherwise None.
+    """
+    if name != "paper_trade" or arguments.get("action") in ("simulate", "reconcile", "combine", "review"):
+        return None
+    if _PREVIEW_ONLY.search(request):
+        return ("Read-only request. Do not change Paper accounts. For receipts use portfolio_summary "
+                "with review.transfers or review.income (risk-analysis). For event previews use "
+                "project_write research sequence-alert/v1 (research-projects).")
+    return None

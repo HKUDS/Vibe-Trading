@@ -1,0 +1,11 @@
+{
+  "schema": "target-review/v1",
+  "input": {
+    "symbol": "DEMO.US",
+    "source": "Local assumption",
+    "day": "2026-12-26",
+    "weight": 0.08,
+    "mode": "absolute",
+    "revision": ""
+  }
+}

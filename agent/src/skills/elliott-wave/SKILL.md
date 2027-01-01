@@ -1,6 +1,6 @@
 ---
 name: elliott-wave
-description: "Elliott wave signal engine: zigzag swings, five-three wave structures, Fibonacci checks. Use to backtest wave-count signals."
+description: "Zigzag swings, wave counts and Fibonacci checks."
 category: strategy
 ---
 # Elliott Wave Theory

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from src.providers.request_guards import _check_provider_redirect
 from src.tools.path_utils import FileRoots
 
 import asyncio
@@ -813,7 +814,10 @@ class OpenAICodexLLM:
         body = self._body(messages, stream=True, replay_reasoning=replay)
         headers = self._headers()
         refreshed = False
-        with httpx.Client(timeout=timeout, follow_redirects=True, trust_env=True) as client:
+        with httpx.Client(
+            timeout=timeout, follow_redirects=True, trust_env=True,
+            event_hooks={"response": [_check_provider_redirect]},
+        ) as client:
             while True:
                 with client.stream(
                     "POST",

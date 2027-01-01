@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import logging
 import threading
-import time as _time
-import traceback
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional
 
@@ -16,8 +14,6 @@ from src.agent.loop_watchdog import StallWatchdog
 from src.agent.tools import ToolRegistry
 from src.agent.tuning import (
     _llm_timeout_seconds,
-    _mid_turn_nudge_rounds,
-    _override,
     _stall_timeout_seconds,
     _stream_retry_backoff_s,
     _stream_retry_max_delay_s,
@@ -41,11 +37,10 @@ from src.product.resources.hooks import HookDecision
 from src.product.resources.memory import WorkspaceMemory
 from src.product.tool_execution import ToolEnvironment, ToolExecution
 from src.product.tool_invocation import ToolInvocation
-from src.product.tool_loading import DeferredToolRegistry, prepare_registry, request_definitions
+from src.product.tool_loading import DeferredToolRegistry, prepare_registry
 from src.product.tool_replay import ToolReplay
 from src.product.usage import UsageLedger
-from src.product.verification import _verification_ledger
-from src.product.write_directives import WriteTargetState
+from src.product.write_targets import WriteTargetState
 from src.providers.chat import ChatLLM
 from src.providers.response import ProviderStreamError, reported_model_source
 from src.providers.session_context import bind_llm_session_id, reset_llm_session_id
@@ -105,7 +100,6 @@ class AgentRuntime:
         queued_inputs: Optional queue of user messages to deliver between requests.
         system_prompt: Optional host-supplied prompt used in place of the generated prompt.
         local_thread_path: Optional path for a runtime-owned thread with durable items required.
-        pacing_type: Turn pacing class to instantiate for each run.
     """
 
     def __init__(
@@ -122,13 +116,11 @@ class AgentRuntime:
         queued_inputs: Optional[Any] = None,
         system_prompt: str | None = None,
         local_thread_path: Path | None = None,
-        pacing_type: type[TurnPacing] = TurnPacing,
     ) -> None:
         """Compose a turn runtime."""
         self._owns_recorder = thread_recorder is None
         self._system_prompt = system_prompt
         self._local_thread_path = local_thread_path
-        self._pacing_type = pacing_type
         self._conversation = ConversationState(thread_recorder, queued_inputs)
         self.registry = registry if system_prompt is not None else prepare_registry(registry)
         self._hooks = getattr(self.registry, "hooks", None)
@@ -170,8 +162,7 @@ class AgentRuntime:
         self._context_compactor = ContextCompactor(
             llm=self.llm, provider=runtime_snapshot.provider, conversation=self._conversation,
             replay=self.replay, state_summary=lambda: self.memory.to_summary(), should_stop=self._should_stop,
-            threshold_override=lambda: _override("TOKEN_THRESHOLD"),
-            record_usage=self.usage.record, verification_ledger=_verification_ledger,
+            record_usage=self.usage.record,
             timeout_seconds=_llm_timeout_seconds, hook=self._run_hook, emit=self._emit,
         )
         self.delivery = ToolDelivery(self.tool_env, self.replay, self._conversation, self._emit,
@@ -184,33 +175,6 @@ class AgentRuntime:
         bind = getattr(self.registry.get("spawn_agent"), "set_usage_callback", None)
         if callable(bind):
             bind(self.usage.record_subagent)
-
-    def request_backoff(self, streak: int) -> float:
-        """Calculate the retry delay for this host.
-
-        Args:
-            streak: One-based number of consecutive request failures.
-
-        Returns:
-            The capped exponential retry delay in seconds.
-        """
-        return _stream_retry_backoff_s(streak)
-
-    def request_max_delay(self) -> float:
-        """Read this host's retry delay cap.
-
-        Returns:
-            The configured maximum retry delay in seconds.
-        """
-        return _stream_retry_max_delay_s()
-
-    def run_limits(self) -> RunLimits:
-        """Build the kernel limits for this host.
-
-        Returns:
-            The host's iteration limit with the kernel's default partial finish reasons.
-        """
-        return RunLimits(self.max_iterations)
 
     def _should_stop(self) -> bool:
         return self.activity.cancel.is_set() or self.goals.stop_reason is not None
@@ -239,6 +203,8 @@ class AgentRuntime:
         self._session_project_token = None
         try:
             result = self._run_bound(user_message, history, session_id)
+            if result.get("status") == "failed" and result.get("reason"):
+                result["reason"] = redact_text(result["reason"])
             return result
         finally:
             if self._session_project_token is not None:
@@ -293,13 +259,13 @@ class AgentRuntime:
             return state
         turn = None
         try:
-            pacing = self._pacing_type(self._conversation, self._llm_runtime.provider, self.llm, self.max_iterations, self.goals)
+            pacing = TurnPacing(self._conversation, self._llm_runtime.provider, self.llm, self.max_iterations, self.goals)
             steps = IterationSteps(
                 requests=SessionRequest(
                     llm=self.llm, cancel=self.activity.cancel, should_stop=self._should_stop,
                     record_usage=self.usage.record, recover_overflow=self._context_compactor.recover_context_overflow,
-                    timeout_seconds=_llm_timeout_seconds, backoff=self.request_backoff,
-                    max_delay=self.request_max_delay,
+                    timeout_seconds=_llm_timeout_seconds, backoff=_stream_retry_backoff_s,
+                    max_delay=_stream_retry_max_delay_s,
                 ),
                 state=state,
                 activity=self.activity, goals=self.goals, tools=self.tools, compactor=self._context_compactor,
@@ -309,12 +275,12 @@ class AgentRuntime:
             )
             turn = run_loop(
                 state.view,
-                steps.ports(), self.run_limits(), self.activity.cancel, self._emit,
+                steps.ports(), RunLimits(self.max_iterations), self.activity.cancel, self._emit,
             )
         except Exception as exc:
             reason = redact_text(exc)
-            logger.error("AgentRuntime error: %s", redact_text(traceback.format_exc()))
             code = "provider_stream_error" if isinstance(exc, ProviderStreamError) else "agent_loop_error"
+            logger.error("AgentRuntime error: %s", code)
             state.trace.write({"type": "end", "iter": self.activity.iteration, "status": "error",
                                "reason": reason, "iterations": state.iteration})
             state.state_store.mark_failure(state.run_dir, reason)
@@ -326,7 +292,7 @@ class AgentRuntime:
             result = finish_outcome(
                 state, iterations=turn.iterations, activity=self.activity, runtime=self._llm_runtime,
                 max_iterations=self.max_iterations, budget_reason=self.goals.stop_reason,
-                waiting_user=self.delivery.waiting_user is not None, pending_write=self._write_targets.pending,
+                waiting_user=self.delivery.waiting_user is not None,
             )
             usage = turn.usage
         self._conversation.end_turn(self.tool_env, usage)
@@ -352,9 +318,6 @@ class AgentRuntime:
             restore_exposure = getattr(self.registry, "restore_exposure", None)
             if callable(restore_exposure):
                 restore_exposure(self._conversation.thread.loaded_tools)
-        schemas = request_definitions(self.registry)
-        self._context_compactor.update_tool_schemas(schemas)
-        run_started_wall = _time.time()
         state_store = RunStateStore()
         RUNS_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -439,6 +402,7 @@ class AgentRuntime:
             recorded_user = {"role": "user", "content": llm_user_message}
             messages = [{"role": "system", "content": self._system_prompt}, *(history or [recorded_user])]
         self._conversation.turn_messages = messages
+        self._conversation.current_user = recorded_user
         trace.start(
             prompt=user_message,
             message=recorded_user,
@@ -456,7 +420,7 @@ class AgentRuntime:
             {"session_id": session_id, "prompt": user_message, "attempt_id": trace.turn_id},
         )
         if prompt_hook is not None and prompt_hook.denied:
-            reason = prompt_hook.reason or "UserPromptSubmit hook denied the prompt"
+            reason = redact_text(prompt_hook.reason or "UserPromptSubmit hook denied the prompt")
             trace.write({"type": "end", "iter": self.activity.iteration, "status": "failed", "reason": reason})
             state_store.mark_failure(run_dir, reason)
             self._conversation.end_turn(self.tool_env, self.usage.summary["totals"])
@@ -469,17 +433,16 @@ class AgentRuntime:
         self.goals = GoalBudget(self._emit)
         self.goals.start(session_id, active_goal_id)
         self.usage.begin_turn(self.llm, self.goals)
-        mid_turn_nudge_rounds = _mid_turn_nudge_rounds()
 
         # Only completed requests and tool results advance the watchdog.
         stall_timeout = _stall_timeout_seconds()
         self._watchdog.start(trace, run_dir, state_store, stall_timeout)
 
         return TurnState(
-            view=LoopContext(messages, self._llm_runtime, schemas), run_dir=run_dir, trace=trace, context=context,
+            view=LoopContext(messages, self._llm_runtime, None), run_dir=run_dir, trace=trace, context=context,
             user_message=user_message,
-            run_started_wall=run_started_wall, session_id=session_id,
-            mid_turn_nudge_rounds=mid_turn_nudge_rounds, state_store=state_store,
+            session_id=session_id,
+            state_store=state_store,
         )
 
     def _emit(self, event_type: str, data: Dict[str, Any]) -> None:
@@ -498,5 +461,5 @@ class AgentRuntime:
         try:
             return hooks.run(event, payload)
         except Exception as exc:  # pragma: no cover - defensive hook boundary
-            logger.warning("Hook %s failed: %s", event, exc)
-            return HookDecision(event=event, decision="deny" if event == "PreToolUse" else "error", reason=str(exc))
+            logger.warning("Hook %s failed: %s", event, type(exc).__name__)
+            return HookDecision(event=event, decision="deny" if event == "PreToolUse" else "error", reason=redact_text(exc))

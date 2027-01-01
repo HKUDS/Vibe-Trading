@@ -9,7 +9,7 @@ from src.tools.redaction import redact_text
 class AskUserTool(BaseTool):
     name = "ask_user"
     description = "Ask one focused question with 2 to 4 options. An ordinary answer cannot grant permission or approve an order."
-    catalog_summary = "Ask the user one multiple-choice question when a decision cannot be inferred."
+    catalog_summary = "Request a missing decision with multiple choices."
     parameters = {"type": "object", "properties": {"prompt": {"type": "string", "description": "Question shown to the user."}, "options": {"type": "array", "minItems": 2, "maxItems": 4, "items": {"type": "string"}, "description": "Answer choices, 2 to 4."}, "allow_free_text": {"type": "boolean", "description": "Let the user type an answer instead of picking one; default true."}}, "required": ["prompt", "options"], "additionalProperties": False}
     repeatable = False
     is_readonly = False

@@ -1714,7 +1714,7 @@ class InstitutionalHoldingsTool(BaseTool):
         '{"mode": "manager_holdings", "manager": "Berkshire Hathaway", '
         '"quarter": "2026Q1", "include_changes": true}.'
     )
-    catalog_summary = "SEC 13F institutional holdings: a manager's portfolio, who holds a ticker, or top managers; US long equity, quarterly."
+    catalog_summary = "Quarterly SEC 13F portfolios, ticker holders and top managers."
     parameters = {
         "type": "object",
         "properties": {

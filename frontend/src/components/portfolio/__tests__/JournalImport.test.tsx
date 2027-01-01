@@ -61,3 +61,12 @@ it("rejects duplicate flow dates before uploading and preserves signed cash", as
   expect(body.flows).toEqual({ "2025-12-15": "-1.25" });
   expect(body).not.toHaveProperty("source_id");
 });
+
+it("distinguishes a saved journal from a failed refresh", async () => {
+  const { submit, saved } = prepare();
+  vi.mocked(personalApi.list).mockRejectedValueOnce(new Error("private-detail"));
+  submit();
+  expect(await screen.findByRole("alert")).toHaveTextContent("paper.journalRefresh");
+  expect(personalApi.execute).toHaveBeenCalledOnce();
+  expect(saved).not.toHaveBeenCalled();
+});

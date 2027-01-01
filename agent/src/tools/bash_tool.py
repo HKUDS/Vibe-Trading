@@ -16,6 +16,7 @@ from src.tools.tool_errors import status_error
 from src.agent.tools import BaseTool
 from src.data_gateway.guidance import SHELL_DATA_GUIDANCE
 from src.tools._shell_safety import broad_python_kill_error
+from src.tools.research_shell import scoped_settings, shell_environment
 from src.tools.path_utils import is_runtime_path
 from src.tools.sandbox import SandboxSettings, SandboxUnavailableError, sandbox_command
 
@@ -153,7 +154,7 @@ def _shell_description(os_name: str) -> str:
         shell = "This host uses /bin/sh (POSIX). Use POSIX shell syntax; heredocs are supported. "
     return (
         f"Execute a shell command in the working directory. {shell}"
-        "Use for installing packages, running scripts, or inspecting files. "
+        "Use scripts and data in this run only. Attachments (uploads/) are outside this directory. Never search host files or other sessions to debug tools. "
         "Never kill Python processes by name; stop a background_run task with cancel_background."
     )
 
@@ -163,7 +164,7 @@ class BashTool(BaseTool):
 
     name = "bash"
     description = _shell_description(os.name) + SHELL_DATA_GUIDANCE
-    catalog_summary = "Run a shell command in the working directory to install packages, run scripts or inspect files."
+    catalog_summary = "Run shell commands on run files only. No uploads/ access."
     parameters = {
         "type": "object",
         "properties": {
@@ -218,7 +219,10 @@ class BashTool(BaseTool):
                 ensure_ascii=False,
             )
 
-        sandbox = self.sandbox
+        try:
+            sandbox = scoped_settings(self.sandbox, command, cwd)
+        except (OSError, ValueError, RuntimeError) as exc:
+            return status_error(str(exc))
         profile: Path | None = None
         argv: str | list[str] = command
         shell = True
@@ -253,6 +257,7 @@ class BashTool(BaseTool):
                 argv,
                 shell=shell,
                 cwd=cwd,
+                env=shell_environment(sandbox),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,

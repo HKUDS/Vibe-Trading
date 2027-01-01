@@ -26,7 +26,7 @@ function rebuildLegacyActivity(
         id: message.id,
         tool: message.tool || "",
         arguments: message.args ?? {},
-        status: message.status === "running" ? "running" : "ok",
+        status: message.status ?? "ok",
         timestamp: message.timestamp,
       });
       continue;

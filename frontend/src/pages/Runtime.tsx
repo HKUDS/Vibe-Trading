@@ -1,3 +1,4 @@
+import { formatUsd } from "@/lib/formatters";
 import { connectorDiagnostic } from "@/lib/connectorDiagnostic";
 import { BrokerEvidence } from "@/components/portfolio/BrokerEvidence";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -643,10 +644,6 @@ function summarizeLimits(limits: LiveMandateLimits | undefined, t: TFunction): s
       : t("runtime.renewSymbols"));
   }
   return parts.join(" · ") || t("runtime.limitsUnavailable");
-}
-
-function formatUsd(value: number): string {
-  return `$${value.toLocaleString("en-US", { maximumSignificantDigits: 17 })}`;
 }
 
 function formatCountdown(iso: string | undefined, t: TFunction, nowMs: number): string {

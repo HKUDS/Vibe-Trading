@@ -1,3 +1,4 @@
+import { formatBarTime, useBarTimeMode } from "@/lib/barTime";
 import i18n from "@/i18n";
 import type { DrawdownEpisode } from "@/lib/tearsheet";
 
@@ -6,6 +7,7 @@ interface Props {
 }
 
 export function TopDrawdownsPanel({ episodes }: Props) {
+  const timeMode = useBarTimeMode();
   if (episodes.length === 0) {
     return <div className="text-muted-foreground text-sm p-4">{i18n.t("runDetail.noTearsheetData")}</div>;
   }
@@ -28,9 +30,9 @@ export function TopDrawdownsPanel({ episodes }: Props) {
             <tr key={`${ep.peakTime}-${i}`} className="border-b last:border-0 hover:bg-muted/40">
               <td className="py-2 ps-4 pr-4 font-mono tabular-nums text-muted-foreground">{i + 1}</td>
               <td className="py-2 pr-4 font-mono tabular-nums text-danger">{(ep.depth * 100).toFixed(2)}%</td>
-              <td className="py-2 pr-4 font-mono text-xs">{ep.peakTime}</td>
-              <td className="py-2 pr-4 font-mono text-xs">{ep.troughTime}</td>
-              <td className="py-2 pr-4 font-mono text-xs">{ep.recoveryTime ?? i18n.t("runDetail.ddNotRecovered")}</td>
+              <td className="py-2 pr-4 font-mono text-xs">{formatBarTime(ep.peakTime, timeMode)}</td>
+              <td className="py-2 pr-4 font-mono text-xs">{formatBarTime(ep.troughTime, timeMode)}</td>
+              <td className="py-2 pr-4 font-mono text-xs">{ep.recoveryTime ? formatBarTime(ep.recoveryTime, timeMode) : i18n.t("runDetail.ddNotRecovered")}</td>
               <td className="py-2 pr-4 font-mono tabular-nums">
                 {ep.peakToTroughDays != null ? i18n.t("runDetail.ddDays", { count: ep.peakToTroughDays }) : "—"}
               </td>

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -44,13 +44,41 @@ await new Promise((resolve, reject) => {
 });
 
 try {
-  for (const mode of ["disconnect", "terminate", "backend-exit", "missing-ps"]) {
-    const caseDirectory = path.join(directory, mode);
+  if (process.platform === "darwin") {
+    const helper = path.join(desktopRoot, "dist/backend-watchdog-mac");
+    const marker = path.join(directory, "unexpected-start");
+    for (const [owner, command, args] of [
+      [unrelated.pid, "/usr/bin/touch", [marker]],
+      [process.pid, path.join(directory, "missing"), []],
+    ]) {
+      const run = spawnSync(helper, [String(owner), command, ...args], {
+        stdio: ["pipe", "ignore", "pipe", "pipe", "pipe"], timeout: 5000,
+      });
+      assert.ifError(run.error);
+      assert.equal(run.status, 1, "Wrong parent and missing executable must fail closed");
+      assert.equal(run.output[4].length, 0, "No service PID should be published");
+    }
+    await assert.rejects(readFile(marker), { code: "ENOENT" });
+  }
+  const variants = process.platform === "darwin" ? ["node", "mac"] : ["node"];
+  for (const variant of variants) {
+    for (const mode of ["disconnect", "terminate", "backend-exit", "missing-ps"]) {
+      await exercise(variant, mode);
+    }
+  }
+  async function exercise(variant, mode) {
+    const caseDirectory = path.join(directory, variant + "-" + mode);
     await mkdir(caseDirectory);
     const roles = mode === "backend-exit" || mode === "missing-ps"
       ? ["backend", "worker"] : ["backend", "worker", "detached", "grandchild"];
     const captured = [];
-    const watchdog = spawn(process.execPath, [path.join(desktopRoot, "dist/backend-watchdog.js")], {
+    const watchdog = variant === "mac" ? spawn(path.join(desktopRoot, "dist/backend-watchdog-mac"), [
+      String(process.pid), process.execPath, fixture, caseDirectory, "backend", roles.length > 2 ? "detached" : "ordinary",
+    ], {
+      cwd: caseDirectory,
+      env: mode === "missing-ps" ? { ...process.env, PATH: caseDirectory } : process.env,
+      stdio: ["pipe", "ignore", "pipe", "pipe", "pipe"],
+    }) : spawn(process.execPath, [path.join(desktopRoot, "dist/backend-watchdog.js")], {
       cwd: desktopRoot,
       env: {
         ...process.env,
@@ -82,7 +110,10 @@ try {
       }
       assert.equal(new Set(known).size, roles.length);
       if (mode === "backend-exit") await writeFile(path.join(caseDirectory, "exit"), "");
-      else if (mode === "disconnect") watchdog.disconnect();
+      else if (variant === "mac") {
+        if (mode === "disconnect") watchdog.stdin.end();
+        else watchdog.kill("SIGTERM");
+      } else if (mode === "disconnect") watchdog.disconnect();
       else watchdog.send({ type: "terminate-backend" });
       await waitFor(() => watchdog.exitCode !== null, 15_000, "watchdog stayed alive");
       assert.equal(watchdog.exitCode, 0, captured.join(""));
@@ -91,7 +122,7 @@ try {
       treeExited = true;
       known.length = 0;
       assert.equal(alive(unrelated.pid), true, "unrelated process was terminated");
-      console.log(`${mode}: backend tree exited, unrelated process survived`);
+      console.log(`${variant} ${mode}: backend tree exited, unrelated process survived`);
     } finally {
       // If readiness failed partway through, still collect this fixture's own
       // remaining children before removing its records.

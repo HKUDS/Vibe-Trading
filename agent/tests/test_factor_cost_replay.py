@@ -119,3 +119,15 @@ def test_real_alpha_through_bench_api_and_tool_report(monkeypatch, tmp_path, cap
         assert failed["status"] == "error"
         assert failed["error"].startswith("Cost replay failed:")
         assert "cost_replay" not in failed.get("meta", {})
+
+
+def test_daily_locates_precede_cost_and_capacity():
+    first = dict(day="2024-01-02", symbol="A", available=30, rate=0.252)
+    second = dict(day="2024-01-03", symbol="A", available=0, rate=0.05, recalled=True)
+    result = _replay(_panel(4), capital=20000, locates=[first, second])
+    a, b = result["locates"]
+    assert a["requested"] == 100 and a["quantity"] == pytest.approx(30)
+    assert a["fee"] == pytest.approx(3) and b["quantity"] == pytest.approx(0)
+    assert result["borrow"] == pytest.approx(3)
+    with pytest.raises(ValueError, match="Unknown borrow availability"):
+        _replay(_panel(4), locates=[first])

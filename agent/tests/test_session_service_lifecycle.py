@@ -575,12 +575,15 @@ def test_session_task_cancellation_keeps_provider_until_executor_finishes(tmp_pa
     from src.agent.tools import ToolRegistry
 
     entered, release, closed = threading.Event(), threading.Event(), threading.Event()
+    closing, finish_close = asyncio.Event(), asyncio.Event()
     used_after_close: list[bool] = []
 
     class _Client:
         runtime_snapshot = None
 
         async def aclose(self) -> None:
+            closing.set()
+            await finish_close.wait()
             closed.set()
 
     class _Agent:
@@ -626,10 +629,57 @@ def test_session_task_cancellation_keeps_provider_until_executor_finishes(tmp_pa
             assert session.session_id in service._active_loops
         finally:
             release.set()
+            await asyncio.wait_for(closing.wait(), 3)
+            task.cancel()
+            await asyncio.sleep(0)
+            finish_close.set()
             with pytest.raises(asyncio.CancelledError):
                 await task
         assert closed.is_set()
         assert used_after_close == [False]
         assert session.session_id not in service._active_tasks
+
+    asyncio.run(scenario())
+
+
+def test_cancel_during_cold_start_releases_session_before_client_returns(tmp_path, monkeypatch):
+    import threading
+
+    async def scenario():
+        service = _service(tmp_path, monkeypatch)
+        sid = service.create_session(title="cold").session_id
+        loop = asyncio.get_running_loop()
+        started, closed = asyncio.Event(), asyncio.Event()
+        release = threading.Event()
+        calls = []
+
+        class Client:
+            async def aclose(self):
+                calls.append(asyncio.get_running_loop())
+                closed.set()
+
+        def create(*args, **kwargs):
+            loop.call_soon_threadsafe(started.set)
+            assert release.wait(5)
+            return Client()
+
+        monkeypatch.setattr("src.session.model_selection.chat_llm_for_session", create)
+        await service.send_message(sid, "test")
+        task = service._active_tasks[sid]
+        try:
+            await asyncio.wait_for(started.wait(), 3)
+            assert service.cancel_current(sid)
+            done, _ = await asyncio.wait([task], timeout=2)
+            assert task in done and task.cancelled()
+            assert sid not in service._inflight and not closed.is_set()
+            assert service.shutdown(timeout=0) == ["client:opening"]
+            attempt = service.store.get_attempt(sid, service.store.get_session(sid).last_attempt_id)
+            assert attempt.status == AttemptStatus.CANCELLED
+        finally:
+            release.set()
+        await asyncio.wait_for(closed.wait(), 3)
+        await asyncio.gather(*service._factory.closing_clients, return_exceptions=True)
+        assert calls == [loop]
+        assert service.shutdown(timeout=0) == []
 
     asyncio.run(scenario())

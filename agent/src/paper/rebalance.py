@@ -17,13 +17,16 @@ from .ledger import encode, timestamp
 from .prices import instrument_from_row, previous_close
 
 
-def _round(item, qty, lots):
+def _round(item, qty, lots, *, multiple=1):
+    from math import lcm
+
     if item.market == "cn_a":
         minimum, step = _order_grid(item.symbol)
     elif item.market == "hk":
         minimum = step = lots.get(item.symbol, HK_DEFAULT_LOT)
     else:
         minimum = step = 1
+    step = lcm(step, multiple)
     return int(qty // step) * step if qty >= minimum else 0
 
 

@@ -1,0 +1,34 @@
+{
+  "schema": "financial-facts/v1",
+  "as_of": "2025-02-28T12:00:00Z",
+  "input": {
+    "schema_version": "financial-facts/v1",
+    "subject": "DEMO",
+    "sources": [
+      {
+        "id": "annual",
+        "url": "https://example.org/annual",
+        "available_at": "2025-02-28T12:00:00Z",
+        "retrieved_at": "2025-02-28T12:00:00Z",
+        "method": "manual",
+        "excerpt": "Renewal pricing held. Discounts rose."
+      }
+    ],
+    "facts": [
+      {
+        "metric": "revenue",
+        "definition": "GAAP",
+        "scope": "consolidated",
+        "period_kind": "duration",
+        "period_start": "2024-01-01",
+        "period_end": "2024-12-31",
+        "value": 1000,
+        "unit": "thousands",
+        "currency": "USD",
+        "verification_status": "verified",
+        "source_id": "annual",
+        "source_section": "Income statement"
+      }
+    ]
+  }
+}

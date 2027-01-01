@@ -1,3 +1,5 @@
+import type { EquitySample, ObservedBar } from "@/lib/api";
+
 /** Chat message types */
 export type AgentMessageType =
   | "user" | "thinking" | "tool_call" | "tool_result"
@@ -81,8 +83,9 @@ export interface AgentMessage {
   runId?: string;
   deskRunId?: string;
   deskStatus?: DeskRunStatus;
-  metrics?: Record<string, number>;
-  equityCurve?: Array<{ time: string; equity: number | string }>;
+  metrics?: Record<string, number | null>;
+  pineExists?: boolean;
+  equityCurve?: EquitySample[];
   /** Phase label for thinking entries */
   stage?: string;
   /** Shadow Account id if render_shadow_report fired in this turn (RunCompleteCard renders a "View Shadow Report" button). */
@@ -93,8 +96,20 @@ export interface AgentMessage {
   images?: Array<{ path: string; mime_type?: string; alt?: string; download_url?: string }>;
 }
 
+export interface ObservedPrices {
+  bars?: ObservedBar[];
+  dates?: string[];
+  symbol: string;
+  source: string;
+  currency: string | null;
+  start: string;
+  end: string;
+  closes: number[];
+}
+
 /** Tool call tracking entry */
 export interface ToolCallEntry {
+  prices?: ObservedPrices[];
   id: string;
   tool: string;
   arguments: Record<string, string>;

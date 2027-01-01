@@ -159,6 +159,9 @@ def test_fetch_returns_frame_for_us_symbol() -> None:
         out = DataLoader().fetch(["AAPL.US"], "2024-01-01", "2024-01-31")
 
     assert "AAPL.US" in out
+    assert out["AAPL.US"].attrs["timestamp_basis"] == "session_date"
+    assert out["AAPL.US"].attrs["timezone"] == "America/New_York"
+    assert "volume_unit" not in out["AAPL.US"].attrs
     df = out["AAPL.US"]
     assert list(df.columns) == ["open", "high", "low", "close", "volume"]
     assert df.index.name == "trade_date"
@@ -224,3 +227,10 @@ def test_register_decorator_added_sina_to_registry() -> None:
     assert LOADER_REGISTRY.get("sina") is DataLoader
     assert DataLoader.markets == {"us_equity"}
     assert DataLoader.requires_auth is False
+
+
+def test_daily_volume_is_in_shares():
+    from backtest.loaders.sina_loader import DataLoader
+
+    assert DataLoader.volume_units == {"us_equity": "shares"}
+    assert DataLoader.markets == DataLoader.volume_units.keys()

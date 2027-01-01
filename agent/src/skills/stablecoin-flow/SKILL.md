@@ -1,6 +1,6 @@
 ---
 name: stablecoin-flow
-description: "Stablecoin supply and flows: USDT and USDC mints and burns, exchange reserves, velocity and rotation signals. Use for crypto liquidity and timing questions."
+description: "USDT and USDC minting, burns and exchange reserves."
 category: crypto
 tools: [read_url]
 ---

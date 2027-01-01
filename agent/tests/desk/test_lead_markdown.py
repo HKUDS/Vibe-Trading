@@ -939,3 +939,214 @@ def test_render_only_requested_rates_and_recheck_displayed_value():
     # The verifier and mutation replay never round a bad display into a pass.
     assert _registered_metric("[4.99%](#frozen-gain)").unverified_count
     assert not _registered_metric("[5.00%](#frozen-gain)").unverified_count
+
+
+def _daily_observation():
+    return _row("E1", {
+        "NVDA.US": [
+            {"trade_date": "2026-10-03T00:00:00", "close": 98.25},
+            {"trade_date": "2026-10-04T00:00:00", "close": 100.024},
+            {"trade_date": "2026-10-05T00:00:00", "close": 105.026},
+        ],
+        "_provenance": {"NVDA.US": {"source": "yahoo", "quote_currency": "USD",
+                                   "timestamp_basis": "session_date", "adjustment": "split_dividend"}},
+        "_result_file": "private",
+    })
+
+
+@pytest.mark.parametrize("marker", [
+    "[E1:/NVDA.US/2/close]", "{E1:/NVDA.US/2/close}", "`{E1:/NVDA.US/2/close}`",
+    '{E1:["NVDA.US"][2].close}', "`[E1:/NVDA.US/2/close]`",
+])
+def test_market_field_variants_verify_the_same_occurrence(marker):
+    evidence = {"E1": _daily_observation()}
+    text = "📈 NVDA.US 2026-10-05 **105.03 USD** " + marker
+    checked = verify_markdown(text, evidence, presented={"E1": {("NVDA.US", 2, "close")}})
+    assert checked.unverified_count == 0
+    assert checked.paragraphs[0].figures[0].reference == 'E1:["NVDA.US"][2].close'
+    cites = []
+    rendered = render_markdown(checked, labels=_LABELS, chinese=False, citations=cites)
+    assert "`[E1]`" not in rendered
+    position = next(item for item in cites if item["kind"] == "citation")
+    assert rendered.encode("utf-16-le")[position["start"] * 2:position["end"] * 2].decode("utf-16-le") == "[E1]"
+    for wrong in ("105.04", "2026-10-03", "HKD", "XYZ.US"):
+        before = {"105.04": "105.03", "2026-10-03": "2026-10-05", "HKD": "USD", "XYZ.US": "NVDA.US"}[wrong]
+        assert verify_markdown(text.replace(before, wrong, 1), evidence).unverified_count
+    assert verify_markdown(text, evidence, presented={"E1": {("NVDA.US", 1)}}).unverified_count
+
+
+@pytest.mark.parametrize("path", [
+    "/NVDA.US/02/close", "/NVDA.US/-1/close", "/NVDA.US/2/close~", "/NVDA.US/2/unknown",
+    "/_result_file", "/_provenance/NVDA.US/quote_currency", "/NVDA.US/3/close",
+])
+def test_false_pointer_never_falls_back_to_matching_price(path):
+    checked = verify_markdown("105.03 USD [E1:" + path + "] [E1]", {"E1": _daily_observation()})
+    assert checked.unverified_count
+    assert not checked.paragraphs[0].figures[0].reference
+
+
+def test_market_metadata_allows_attribution_without_authorizing_hidden_fields():
+    text = "Yahoo [E1:/_provenance/NVDA.US/source]"
+    evidence = {"E1": _daily_observation()}
+    assert verify_markdown(text, evidence).paragraphs[0].citations == ("E1",)
+    assert verify_markdown(text, evidence, presented={"E1": {("NVDA.US",)}}).unverified_count
+    assert verify_markdown("File [E1:/_result_file]", evidence).unverified_count
+
+
+def test_yahoo_needs_closed_labelled_sessions():
+    from src.desk.close_evidence import close_pairs
+
+    rows = _daily_observation().value
+    data = {**rows, "NVDA.US": rows["NVDA.US"][1:]}
+    args = {"presented": {"E1": {()}}, "cutoffs": {"E1": _WHEN}}
+    assert close_pairs({"E1": ("1D", data)}, **args)["NVDA.US"].dates[1] == _WHEN.date().replace(day=5)
+    assert not close_pairs({"E1": ("5m", data)}, **args)
+    assert not close_pairs({"E1": ("1D", data)}, {"E1": {()}}, cutoffs={"E1": _WHEN.replace(day=5)})
+    meta = dict(data["_provenance"]["NVDA.US"], timestamp_basis="unknown")
+    assert not close_pairs({"E1": ("1D", {**data, "_provenance": {"NVDA.US": meta}})}, **args)
+
+
+def test_daily_change_requires_the_two_cited_adjacent_closes_and_correct_unrounded_calculation():
+    text = """| 交易日 | 收盘价（USD） | 前一交易日收盘价（USD） | 单日变动（USD） | 单日涨跌幅 |
+|---|---|---|---|---|
+| 2026-10-05 | 105.03 `{E1:/NVDA.US/2/close}` | 100.02 `{E1:/NVDA.US/1/close}` | +5.00 | +5.00% |"""
+    def check(report, interval="1D"):
+        return verify_markdown(report, {"E1": _daily_observation()}, presented={"E1": {()}},
+                               market_intervals={"E1": interval})
+
+    assert check(text).unverified_count == 0
+    assert check(text).derived_count == 2
+    assert check(text, "5m").derived_count == 0
+    for old, new in [("2026-10-05", "2026-10-04"), ("/1/", "/0/"), ("105.03", "105.02"), ("USD", "HKD")]:
+        assert check(text.replace(old, new)).derived_count == 0
+    assert check(text.replace("+5.00%", "-5.00%")).unverified_count == 1
+    assert check(text.replace("+5.00 |", "+5.01 |")).unverified_count == 1
+
+
+def test_markdown_emphasis_and_rounding_keep_the_bound_operands():
+    text = "**105.026 USD**[E1:/NVDA.US/2/close] **− 100.024 USD**[E1:/NVDA.US/1/close] **= 5.002 USD ≈ 5.00 USD**"
+    evidence = {"E1": _daily_observation()}
+    assert verify_markdown(text, evidence).derived_count == 2
+    assert verify_markdown(text.replace("5.00 USD", "5.01 USD"), evidence).unverified_count == 1
+    assert verify_markdown(text.replace("5.002 USD", "5.003 USD"), evidence).derived_count == 0
+
+
+def test_historical_fact_in_decision_section_is_not_a_proposal():
+    output = verify_markdown("## Vote\n\n2026-10-05 收盘价 105.03 USD。", {}, decision_sections=["Vote"])
+    assert output.unverified_count == 1 and not output.proposed_count
+
+
+def test_repeated_change_operands_need_an_immediate_unambiguous_cited_pair():
+    text = """100 USD {E1:NVDA.US[0].close} to 105 USD {E1:NVDA.US[1].close}：
+
+- **涨跌额**：105 USD - 100 USD = **5.00 USD**
+- **涨跌幅**：105 ÷ 100 - 1 = **5.00%**"""
+
+    def check(report):
+        return verify_markdown(report, {"E1": _daily_pair()}, presented={"E1": {()}}, market_intervals={"E1": "1D"})
+
+    result = check(text)
+    assert result.derived_count == 2 and result.unverified_count == 0
+    assert check(text.replace("5.00%", "-5.00%")).unverified_count
+    assert check(text.replace("÷ 100", "÷ 101")).derived_count == 1
+    assert check(text.replace("：\n\n", "：\n\n## Another investment\n\n")).derived_count == 0
+    assert check(text.replace("NVDA.US[0]", "NVDA.US[1]")).derived_count == 0
+
+
+def test_fallback_uses_actual_provider_and_requires_verified_grid_for_implicit_baseline():
+    text = """| 日期 | 收盘价 | 单日涨跌幅 |
+|---|---|---|
+| 2026-10-05 | 105.03 {E1:/NVDA.US/2/close} | +5.00% |"""
+    data = _daily_observation().value
+    meta = {"source": "sina", "detected_source": "yahoo", "fallback_used": True,
+            "quote_currency": "USD", "adjustment": "raw"}
+    coverage = {"coverage_verified": True, "sampled": False, "status": "verified", "expected_rows": 3}
+
+    def check(source, grid):
+        record = _row("E1", {**data, "_provenance": {"NVDA.US": source}, "_coverage": {"NVDA.US": grid}})
+        return verify_markdown(text, {"E1": record}, presented={"E1": {()}}, market_intervals={"E1": "1D"})
+
+    assert check(meta, coverage).derived_count == 1
+    assert not check(dict(meta, source="yahoo", detected_source="sina"), coverage).derived_count
+    for invalid in ({}, {"sampled": True}, {"coverage_verified": False}, {"expected_rows": 4}):
+        assert not check(meta, dict(coverage, **invalid) if invalid else {}).derived_count
+
+
+def test_previous_column_cannot_cite_current_close_even_if_number_matches():
+    text = """| 日期 | 收盘价 | 前一日收盘价 | 涨跌幅 |
+|---|---|---|---|
+| 2026-10-06 | 105 {E1:/NVDA.US/1/close} | 105 {E1:/NVDA.US/1/close} | +5.00% |"""
+    checked = verify_markdown(text, {"E1": _daily_pair()}, presented={"E1": {()}}, market_intervals={"E1": "1D"})
+    assert checked.paragraphs[0].figures[1].role == "unverified"
+    assert not checked.derived_count
+
+
+def test_return_equation_reuses_only_exact_operands_from_adjacent_cited_difference():
+    text = """- 价格变动额：
+  **105.026 USD**[E1:/NVDA.US/2/close] **− 100.024 USD**[E1:/NVDA.US/1/close] **= +5.002 USD ≈ +5.00 USD**
+- 涨跌幅：
+  **(105.026 − 100.024) ÷ 100.024 × 100 = +5.0008% ≈ +5.00%**"""
+    evidence = {"E1": _daily_observation()}
+    checked = verify_markdown(text, evidence)
+    assert checked.derived_count == 4 and checked.unverified_count == 0
+    assert checked.paragraphs[0].figures[-1].operands == ('E1:["NVDA.US"][2].close', 'E1:["NVDA.US"][1].close')
+    for old, new in [
+        ("÷ 100.024", "÷ 105.026"), ("× 100", "× 10"), ("+5.0008%", "+5.0010%"),
+        ("(105.026", "(105.025"), ("[E1:/NVDA.US/2", "[E1:/NVDA.US/0"), ("涨跌幅", "其他股票"),
+    ]:
+        assert verify_markdown(text.replace(old, new), evidence).paragraphs[-1].figures[-1].role == "unverified"
+    assert verify_markdown(text, evidence, presented={"E1": {("NVDA.US", 2)}}).unverified_count
+
+
+def test_market_request_window_only_allows_delivered_date_attribution():
+    evidence = {"E1": _row("E1", {"_request_window": {"analysis_start": "2026-10-05", "other": 123}})}
+    text = "Period {E1:_request_window.analysis_start}"
+    assert verify_markdown(text, evidence).paragraphs[0].citations == ("E1",)
+    assert verify_markdown(text, evidence, presented={"E1": {("NVDA.US",)}}).unverified_count
+    assert verify_markdown(text.replace("analysis_start", "other"), evidence).unverified_count
+
+
+def test_dated_calculations_require_preceding_verified_table_and_exact_operands():
+    rows = _daily_observation().value
+    prices = [dict(row, close=price) for row, price in zip(rows["NVDA.US"], [80, 100, 130])]
+    evidence = {"E1": _row("E1", {**rows, "NVDA.US": prices})}
+    table = """| 日期 | 收盘价 | 昨收 | 涨跌幅 |
+|---|---|---|---|
+| 2026-10-04 | 100 {E1:/NVDA.US/1/close} | 80 {E1:/NVDA.US/0/close} | +25% |
+| 2026-10-05 | 130 {E1:/NVDA.US/2/close} | 100 {E1:/NVDA.US/1/close} | +30% |
+
+"""
+    equation = r"- 2026-10-04：\((100-80)/80\times100=25.000\%\)，显示为 **+25.00%**。"
+    comparison = "2026-10-05 的单日涨跌幅为 +30%，高于 2026-10-04 的 +25%；10月5日涨幅约高 5 个百分点。"
+
+    def check(text):
+        return verify_markdown(text, evidence, presented={"E1": {()}}, market_intervals={"E1": "1D"})
+
+    for text, expected in ((equation, 4), (comparison, 5)):
+        valid = check(table + text)
+        assert valid.unverified_count == 0 and valid.derived_count == expected
+        assert check(text).unverified_count
+        assert check(table.replace("80 {E1:", "81 {E1:") + text).unverified_count
+    for old, new in [("10-04", "10-05"), ("/80", "/100"), ("25.000", "24.999"), ("+25.00%", "-25.00%")]:
+        assert check(table + equation.replace(old, new)).unverified_count
+    for old, new in [("高于", "低于"), ("10月5日", "10月4日"), ("5 个", "6 个"), ("30%", "31%")]:
+        assert check(table + comparison.replace(old, new)).unverified_count
+
+    def repeated_read(other):
+        records = {**evidence, "E2": _row("E2", other)}
+        report = table + "2026-10-05 的单日涨幅为 30%，高于 2026-10-04 的 25%，两日涨幅相差约 5 个百分点。"
+        return verify_markdown(report, records, presented={k: {()} for k in records},
+                               market_intervals={k: "1D" for k in records})
+
+    same = {**rows, "NVDA.US": prices[1:]}
+    assert not repeated_read(same).unverified_count
+    assert repeated_read({**same, "NVDA.US": [dict(prices[-1], close=129)]}).unverified_count
+    meta = dict(rows["_provenance"]["NVDA.US"], adjustment="other")
+    assert repeated_read({**same, "_provenance": {"NVDA.US": meta}}).unverified_count
+
+
+def test_percentage_conversion_factor_is_not_an_observation():
+    text = "涨跌幅由涨跌额除以前一交易日收盘价后乘以 100% 得到。"
+    assert not verify_markdown(text, {}).unverified_count
+    assert verify_markdown(text.replace("100%", "101%"), {}).unverified_count
+    assert verify_markdown("当日涨幅是 100%。", {}).unverified_count

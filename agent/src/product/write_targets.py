@@ -1,35 +1,16 @@
-"""Track requested file writes and record the model that produced each file."""
+"""Record the model that produced each file."""
 
 from __future__ import annotations
 
 import json
 import logging
-import re
 from pathlib import Path
 from typing import Any, Mapping
 
-from src.product.tool_results import _TARGET_ACTION_RE, _named_target_paths
 from src.tools._arguments import normalize_tool_run_dir
 from src.tools.path_utils import FileRoots
 
 logger = logging.getLogger(__name__)
-
-# A request for a new file of a kind without naming it ("deliver a new Markdown
-# file"). The kind maps to the suffixes a written file may carry.
-_UNNAMED_FILE_KINDS = {
-    "markdown": (".md", ".markdown"),
-    "md": (".md", ".markdown"),
-    "csv": (".csv",),
-    "json": (".json",),
-    "html": (".html", ".htm"),
-    "text": (".txt",),
-    "txt": (".txt",),
-}
-_UNNAMED_FILE_RE = re.compile(
-    r"(?:\b(?:deliver|write|create|produce|save|generate|make|export)\w*\b|写|生成|输出|保存)"
-    r"[^.。\n]{0,40}?\b(" + "|".join(_UNNAMED_FILE_KINDS) + r")\s*(?:file|文件)",
-    re.IGNORECASE,
-)
 
 
 def record_written_target(
@@ -42,7 +23,7 @@ def record_written_target(
     active_model_id: str | None,
     active_model_source: str,
 ) -> None:
-    """Remember a file written by write_file or edit_file for completion checks.
+    """Remember a file written by write_file or edit_file and record strategy provenance.
 
     Args:
         arguments: Tool arguments containing path or file_path and optionally a run_dir.
@@ -128,96 +109,40 @@ def record_written_target(
         logger.warning("Could not write strategy model provenance: %s", exc)
 
 
-def pending_write_directive(
-    user_message: str, run_started_wall: float, *, written_files: set[str], run_dir: str | None
-) -> str:
-    """Build a reminder when a task asks for file writes and none of its targets is confirmed.
+class WriteTargetState:
+    """Own the per-run set of files written by the model.
 
     Args:
-        user_message: User prompt containing write intent and named target paths.
-        run_started_wall: Run start as a Unix timestamp used to recognize recent writes.
-        written_files: Case-folded target paths already recorded for this run.
-        run_dir: Directory the run's tools write to, if known. Relative targets resolve
-            here rather than in the server's working directory, so a file any tool (bash
-            included) created there counts.
-
-    Returns:
-        A directive listing the named targets, or an empty string when there is
-        no recognized request or any target was recorded or modified since run start.
+        memory: Workspace state supplying the current run directory.
+        runtime: Model settings used for write provenance.
+        model_source: Initial source label for the configured model.
+        registry: Tool registry supplying authorized file roots.
     """
-    targets = (
-        _named_target_paths(user_message) if _TARGET_ACTION_RE.search(user_message or "") else []
-    )
-    if not targets:
-        return _pending_unnamed_file(
-            user_message, run_started_wall, written_files=written_files, run_dir=run_dir
+
+    def __init__(self, memory, runtime, model_source, *, registry) -> None:
+        self.registry = registry
+        self.memory = memory
+        self.runtime = runtime
+        self.active_model_id = runtime.configured_model
+        self.active_model_source = model_source
+        self.written_files: set[str] = set()
+
+    def reset(self) -> None:
+        """Clear the target ledger for a new run."""
+        self.written_files = set()
+
+    def record(self, arguments: Mapping[str, Any]) -> None:
+        """Record a write and its model provenance.
+
+        Args:
+            arguments: Successful write or edit arguments containing a path or file_path.
+        """
+        record_written_target(
+            arguments,
+            written_files=self.written_files,
+            run_dir=self.memory.run_dir,
+            llm_runtime=self.runtime,
+            active_model_id=self.active_model_id,
+            active_model_source=self.active_model_source,
+            roots=self.registry.policy.file_roots,
         )
-    # Bare targets may be siblings of absolute targets named in the same request.
-    base_dirs = [p.parent for p in targets if p.parent != Path(".")]
-    for target in targets:
-        candidates = [target]
-        if not target.is_absolute() and target.parent == Path("."):
-            candidates += [directory / target.name for directory in base_dirs]
-        if run_dir:
-            candidates = [Path(run_dir) / candidate for candidate in candidates]
-        for candidate in candidates:
-            try:
-                key = str(candidate.resolve()).casefold()
-            except (OSError, ValueError):
-                key = str(candidate).casefold()
-            if key in written_files:
-                return ""
-            try:
-                if candidate.exists() and candidate.stat().st_mtime >= run_started_wall:
-                    return ""
-            except OSError:
-                pass
-    return (
-        "[SYSTEM] The following task target file(s) have NOT been written "
-        "yet in this run: " + ", ".join(map(str, targets)) + ". Write them NOW using "
-        "write_file/edit_file (or bash for file operations). If your task "
-        "was to create or update a file, a plain-text answer without the "
-        "file write is a failure."
-    )
-
-
-def _pending_unnamed_file(
-    user_message: str, run_started_wall: float, *, written_files: set[str], run_dir: str | None
-) -> str:
-    """Build a reminder when a task asks for a new file of a kind but names none.
-
-    Only a file written in this run counts: a recorded write_file/edit_file
-    target with the requested suffix, or such a file directly in ``run_dir``
-    modified since the run started. Untouched inputs never satisfy it.
-
-    Args:
-        user_message: User prompt that may request an unnamed file.
-        run_started_wall: Run start as a Unix timestamp.
-        written_files: Case-folded paths recorded as written in this run.
-        run_dir: Directory the run's tools write to, if known.
-
-    Returns:
-        A directive naming the requested kind, or an empty string.
-    """
-    match = _UNNAMED_FILE_RE.search(user_message or "")
-    if match is None:
-        return ""
-    suffixes = _UNNAMED_FILE_KINDS[match.group(1).lower()]
-    if any(path.endswith(suffixes) for path in written_files):
-        return ""
-    if run_dir:
-        try:
-            for candidate in Path(run_dir).iterdir():
-                if (
-                    candidate.suffix.lower() in suffixes
-                    and candidate.is_file()
-                    and candidate.stat().st_mtime >= run_started_wall
-                ):
-                    return ""
-        except OSError:
-            pass
-    return (
-        f"[SYSTEM] The task asks for a {match.group(1)} file and none has been written "
-        "yet in this run. Write it NOW using write_file/edit_file. A plain-text answer "
-        "without the file write is a failure."
-    )

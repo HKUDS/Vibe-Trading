@@ -14,12 +14,12 @@ from src.product.tool_policy import ToolPolicy
 
 from dataclasses import dataclass
 from importlib.util import find_spec
-from typing import List, Optional
+from typing import TYPE_CHECKING, List, Optional
 
-from rich.console import Console
-from rich.table import Table
+if TYPE_CHECKING:
+    from rich.console import Console
 
-from src.config.accessor import get_env_config, reset_env_config
+from src.config.accessor import get_env_config, get_env_value, reset_env_config
 from src.providers.registry import get_provider_capabilities
 
 
@@ -167,6 +167,14 @@ def _check_llm_provider() -> CheckResult:
             critical=True,
         )
 
+    # The desktop must open offline. A base URL ping neither authenticates
+    # the provider nor gates local work. Preserve local config errors above.
+    if get_env_value("VIBE_TRADING_DESKTOP") == "1" or get_env_value("VIBE_TRADING_DESKTOP_SECURE_CREDENTIALS") == "1":
+        return CheckResult(
+            name=f"LLM ({provider})", status="skipped",
+            message="Desktop startup is offline; connectivity checked on use", impact="",
+        )
+
     # Ping the base URL
     try:
         import requests
@@ -204,7 +212,12 @@ def _check_tushare() -> CheckResult:
         )
 
     try:
-        import tushare  # noqa: F401
+        if get_env_value("VIBE_TRADING_DESKTOP") == "1" or get_env_value("VIBE_TRADING_DESKTOP_SECURE_CREDENTIALS") == "1":
+            # Importing the SDK also loads pandas, long before the first query.
+            if find_spec("tushare") is None:
+                raise ImportError("tushare")
+        else:
+            import tushare  # noqa: F401
     except ImportError:
         return CheckResult(
             name="Tushare",
@@ -241,9 +254,8 @@ def _check_content_filter_threshold() -> CheckResult:
 
 def _check_ccxt() -> CheckResult:
     """Check ccxt availability."""
-    try:
-        import ccxt  # noqa: F401
-    except ImportError:
+    # As for AKShare, report installation only. Import exchanges on first use.
+    if find_spec("ccxt") is None:
         return CheckResult(
             name="ccxt",
             status="skipped",
@@ -263,18 +275,16 @@ _STATUS_DISPLAY = {
 }
 
 
-def run_preflight(console: Optional[Console] = None) -> List[CheckResult]:
+def run_preflight(console: Optional[Console] = None, *, plain: bool = False) -> List[CheckResult]:
     """Run all preflight checks and print results.
 
     Args:
         console: Rich console for output. Creates one if not provided.
+        plain: Write line-oriented diagnostics for a headless desktop worker.
 
     Returns:
         List of check results.
     """
-    if console is None:
-        console = Console()
-
     checks = [
         _check_llm_provider,
         _check_tushare,
@@ -286,6 +296,20 @@ def run_preflight(console: Optional[Console] = None) -> List[CheckResult]:
     results: List[CheckResult] = []
     for check_fn in checks:
         results.append(check_fn())
+
+    if plain:
+        for result in results:
+            impact = f" ({result.impact})" if result.impact and result.status in ("error", "not_configured") else ""
+            print(f"Preflight [{result.status}] {result.name}: {result.message}{impact}")
+        if any(r.critical and r.status != "ready" for r in results):
+            print("Critical check failed - configure a working LLM provider. See agent/.env.example")
+        return results
+
+    from rich.console import Console
+    from rich.table import Table
+
+    if console is None:
+        console = Console()
 
     # Build display table
     table = Table(show_header=False, show_edge=False, padding=(0, 1), expand=False)

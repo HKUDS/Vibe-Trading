@@ -229,16 +229,19 @@ def test_agent_loop_sends_replay_before_consuming_its_visibility_lease(
         registry=registry,
         llm=llm,
         memory=WorkspaceMemory(run_dir=str(run_dir)),
-        max_iterations=4,
+        max_iterations=5,
     )
     result = loop.run("Inspect the offline probe markers.")
 
     assert result["status"] == "success"
     assert registry.probe_executions == 1
-    assert len(llm.requests) == 3
+    assert len(llm.requests) == 4
+    assert any("RESULT_PROBE" in m.get("content", "") for m in llm.requests[1] if m["role"] == "tool")
+    assert any(m["content"].startswith("[CLEARED FROM CONTEXT:") for m in llm.requests[2]
+               if m.get("tool_call_id") == "probe-original")
     delivered = next(
         message
-        for message in llm.requests[2]
+        for message in llm.requests[3]
         if message.get("tool_call_id") == "probe-replay"
     )
     assert "RESULT_PROBE" in delivered["content"]
@@ -250,7 +253,7 @@ def test_agent_loop_sends_replay_before_consuming_its_visibility_lease(
     assert sum(event["type"] == "tool_result_replayed" for event in events) == 1
     assert sum(event["type"] == "replay_visibility_consumed" for event in events) == 1
 
-    # The successful third request consumed the one-decision lease. A later
+    # The successful fourth request consumed the one-decision lease. A later
     # ordinary Layer 1 pass can now clear the replay behind KEEP_RECENT tools.
     post_request_trace = recorder_at(run_dir)
     loop._context_compactor._microcompact_and_unblock(llm._last_messages, post_request_trace, 4)
@@ -282,6 +285,9 @@ class _VisibilityLLM:
                 for i in range(KEEP_RECENT)
             )
         elif decision == 2:
+            # Consume the original batch first. Only a later request may lose it.
+            calls = [ToolCallRequest("spacer", "warmup-0", {"i": 99})]
+        elif decision == 3:
             calls = [ToolCallRequest("probe-replay", "probe", {"query": "offline"})]
             calls.extend(
                 ToolCallRequest(f"later-{i}", f"later-{i}", {"i": i})
@@ -299,10 +305,8 @@ class _VisibilityLLM:
                 )
             )
         self.monkeypatch.setattr(
-            __import__("src.agent.tuning", fromlist=["TOKEN_THRESHOLD"]),
-            "TOKEN_THRESHOLD",
-            max(2, int(estimate_tokens(future) * 1.6)),
-            raising=False,
+            "src.session.context_budget.CompactionBudget.micro_at",
+            max(1, int(estimate_tokens(future) * 0.8)),
         )
         return LLMResponse(tool_calls=calls)
 

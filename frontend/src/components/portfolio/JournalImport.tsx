@@ -1,3 +1,4 @@
+import { userError } from "@/lib/presentation/errors";
 import { useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { api, personalApi, type PersonalVersion } from "@/lib/api";
@@ -59,21 +60,25 @@ export function JournalImport({ latest, busy, onBusy, onSaved }: {
     const mode = data.get("mode");
     setError("");
     onBusy(true);
+    let fallback = t("paper.journalRows");
     try {
-      const extra = adjustments(data, entries, t("paper.journalRows"));
+      const extra = adjustments(data, entries, fallback);
       if (uploaded.current?.file !== journal) {
+        fallback = t("agent.uploadFileFailed");
         const upload = await api.uploadFile(journal);
         uploaded.current = { file: journal, path: upload.file_path };
       }
+      fallback = t("analysis.failed");
       const result = await personalApi.execute({
         action: "import", journal_path: uploaded.current.path,
         cash: data.get("cash"), through: data.get("through"), ...extra,
         ...(mode === "extend" || mode === "fork" ? { source_id: latest?.source_id } : {}),
         ...(mode === "fork" ? { reconcile_from: latest?.version } : {}),
       });
-      const rows = await personalApi.list();
+      const rows = await personalApi.list().catch(() => []);
       if (!result.version || !rows.some(row => row.version === result.version)) {
-        throw new Error(t("paper.journalRefresh"));
+        setError(t("paper.journalRefresh"));
+        return;
       }
       form.reset();
       setEntries([]);
@@ -81,7 +86,7 @@ export function JournalImport({ latest, busy, onBusy, onSaved }: {
       if (panel.current) panel.current.open = false;
       onSaved(rows, result.version);
     } catch (e) {
-      setError((e as Error).message);
+      setError(userError(e, fallback));
     } finally {
       onBusy(false);
     }
@@ -90,7 +95,7 @@ export function JournalImport({ latest, busy, onBusy, onSaved }: {
   return <details ref={panel} className="rounded-lg border border-border p-4 text-sm">
     <summary className="cursor-pointer font-medium">{t("portfolio.imports.import")} · {t("paper.file")}</summary>
     <form className="mt-4 space-y-4" onSubmit={submit}>
-      <p className="max-w-3xl text-muted-foreground">{t("paper.journalHint")}</p>
+      <p className="max-w-3xl text-muted-foreground">{t("paper.journalHint")} {t("casebook.trainJournal")}</p>
       <details className="max-w-3xl rounded-md bg-muted/50 px-3 py-2 text-xs">
         <summary className="cursor-pointer font-medium">{t("paper.journalCurrency")}</summary>
         <p className="my-2 leading-relaxed">{t("paper.journalRates")}</p>
