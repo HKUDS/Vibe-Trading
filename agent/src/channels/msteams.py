@@ -17,6 +17,7 @@ import importlib.util
 import json
 import os
 import re
+import socket
 import tempfile
 import threading
 import time
@@ -66,6 +67,177 @@ MSTEAMS_DEFAULT_TRUSTED_SERVICE_URL_HOSTS = [
 # a few KB, and 1 MiB leaves generous headroom without letting a declared
 # Content-Length drive unbounded memory use.
 MSTEAMS_MAX_INBOUND_BODY_BYTES = 1024 * 1024
+# Per-connection socket timeout and overall request-body read deadline so a
+# stalled or slow-trickle unauthenticated client cannot pin a handler thread.
+MSTEAMS_REQUEST_TIMEOUT_S = 10.0
+# Hard cap on concurrent in-flight webhook requests so stalled or burst
+# unauthenticated connections cannot spawn unbounded handler threads.
+MSTEAMS_MAX_CONCURRENT_REQUESTS = 32
+
+_MSTEAMS_OVERLOADED_BODY = b'{"error":"service_unavailable"}'
+_MSTEAMS_OVERLOADED_RESPONSE = (
+    b"HTTP/1.1 503 Service Unavailable\r\n"
+    b"Content-Type: application/json\r\n"
+    + f"Content-Length: {len(_MSTEAMS_OVERLOADED_BODY)}\r\n".encode("ascii")
+    + b"Connection: close\r\n"
+    + b"\r\n"
+    + _MSTEAMS_OVERLOADED_BODY
+)
+
+
+def _graceful_half_close(connection: Any) -> None:
+    """Half-close and non-blockingly drain buffered bytes to send FIN instead of RST."""
+    with suppress(OSError):
+        connection.shutdown(socket.SHUT_WR)
+    with suppress(OSError):
+        connection.setblocking(False)
+        connection.recv(4096)
+
+
+class _DeadlineReader:
+    """Wrap ``rfile`` to enforce one monotonic wall-clock deadline across all reads.
+
+    Covers the HTTP request line, every header line, and the request body so
+    neither a stalled socket nor a slow-trickle (Slowloris) client can keep a
+    handler thread pinned past ``request_timeout_s``.
+    """
+
+    def __init__(self, rfile: Any, connection: Any, deadline: float) -> None:
+        self._rfile = rfile
+        self._connection = connection
+        self.deadline = deadline
+
+    def _apply_remaining_timeout(self) -> None:
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("request read deadline exceeded")
+        if self._connection is not None and hasattr(self._connection, "settimeout"):
+            self._connection.settimeout(remaining)
+
+    def _take_buffered_line_chunk(self, buffered: bytes, size: int, current_len: int) -> bytes:
+        nl = buffered.find(b"\n")
+        take = (nl + 1) if nl != -1 else len(buffered)
+        if size > 0:
+            take = min(take, size - current_len)
+        return self._rfile.read(take)
+
+    def readline(self, size: int = -1) -> bytes:
+        if size == 0:
+            return b""
+        if not hasattr(self._rfile, "peek"):
+            self._apply_remaining_timeout()
+            return self._rfile.readline(size)
+        buf = bytearray()
+        while size < 0 or len(buf) < size:
+            self._apply_remaining_timeout()
+            buffered = self._rfile.peek(1)
+            if not buffered:
+                break
+            chunk = self._take_buffered_line_chunk(buffered, size, len(buf))
+            if not chunk:
+                break
+            buf.extend(chunk)
+            if buf.endswith(b"\n"):
+                break
+        return bytes(buf)
+
+    def read1(self, size: int = -1) -> bytes:
+        self._apply_remaining_timeout()
+        if hasattr(self._rfile, "read1"):
+            return self._rfile.read1(size)
+        return self._rfile.read(size)
+
+    def read_exact(self, length: int) -> bytes:
+        """Read exactly *length* bytes within the shared monotonic read deadline."""
+        if length <= 0:
+            return b"{}"
+        chunks: list[bytes] = []
+        remaining = length
+        while remaining > 0:
+            chunk = self.read1(min(remaining, 65536))
+            if not chunk:
+                raise ValueError(
+                    f"Incomplete request body: expected {length} bytes, got {length - remaining}"
+                )
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        return b"".join(chunks)
+
+    def close(self) -> None:
+        self._rfile.close()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._rfile, name)
+
+
+def _msteams_validate_inbound_headers(headers: Any) -> tuple[int, int | None, str | None]:
+    """Validate framing headers before allocating or reading an inbound webhook body."""
+    if headers.get_all("Transfer-Encoding"):
+        status = 411 if headers.get("Content-Length") is None else 400
+        return 0, status, f"unsupported Transfer-Encoding -> {status}"
+
+    content_lengths = headers.get_all("Content-Length") or []
+    if len(content_lengths) > 1:
+        return 0, 400, "duplicate Content-Length headers"
+
+    raw_length = headers.get("Content-Length")
+    length, length_error = msteams_validate_content_length(raw_length)
+    if length_error is not None:
+        return 0, length_error, f"Content-Length {raw_length!r} -> {length_error}"
+    return length, None, None
+
+
+class _BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer with per-socket timeout and bounded concurrency."""
+
+    daemon_threads = True
+    block_on_close = False
+
+    def __init__(
+        self,
+        server_address: tuple[str, int],
+        RequestHandlerClass: type[BaseHTTPRequestHandler],
+        *,
+        max_concurrent_requests: int = MSTEAMS_MAX_CONCURRENT_REQUESTS,
+        request_timeout_s: float = MSTEAMS_REQUEST_TIMEOUT_S,
+    ) -> None:
+        if max_concurrent_requests < 1:
+            raise ValueError("max_concurrent_requests must be >= 1")
+        if request_timeout_s <= 0:
+            raise ValueError("request_timeout_s must be > 0")
+        self.max_concurrent_requests = max_concurrent_requests
+        self.request_timeout_s = request_timeout_s
+        self._request_semaphore = threading.BoundedSemaphore(max_concurrent_requests)
+        super().__init__(server_address, RequestHandlerClass)
+
+    def _reject_overloaded(self, request: Any) -> None:
+        """Reject an excess connection with 503 without stalling the accept loop."""
+        try:
+            request.settimeout(min(0.2, self.request_timeout_s))
+            request.sendall(_MSTEAMS_OVERLOADED_RESPONSE)
+            _graceful_half_close(request)
+        except OSError:
+            pass
+        finally:
+            self.close_request(request)
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        if not self._request_semaphore.acquire(blocking=False):
+            self._reject_overloaded(request)
+            return
+        try:
+            request.settimeout(self.request_timeout_s)
+            super().process_request(request, client_address)
+        except Exception:
+            self._request_semaphore.release()
+            self.shutdown_request(request)
+            raise
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._request_semaphore.release()
 
 
 def msteams_validate_content_length(raw: str | None) -> tuple[int, int | None]:
@@ -131,6 +303,104 @@ class ConversationRef:
     updated_at: float | None = None
 
 
+_PAYLOAD_READ_FAILED = object()
+
+
+def _make_webhook_handler(
+    channel: MSTeamsChannel, request_timeout_s: float
+) -> type[BaseHTTPRequestHandler]:
+    """Build a bounded HTTP request handler bound to *channel*."""
+
+    class Handler(BaseHTTPRequestHandler):
+        timeout = request_timeout_s
+
+        def setup(self) -> None:
+            super().setup()
+            # One monotonic deadline covers request line, headers, and body
+            # so Slowloris header/line trickles cannot extend past timeout.
+            self._read_deadline = time.monotonic() + request_timeout_s
+            self.rfile = _DeadlineReader(self.rfile, self.connection, self._read_deadline)
+
+        def _send_early_error(self, status_code: int) -> None:
+            """Flush an early error response and half-close cleanly without RST."""
+            self.close_connection = True
+            with suppress(OSError):
+                self.connection.settimeout(min(0.2, request_timeout_s))
+                self.send_response(status_code)
+                self.send_header("Content-Length", "0")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.flush()
+                _graceful_half_close(self.connection)
+
+        def _send_json(self, status_code: int, body: bytes) -> None:
+            with suppress(OSError):
+                self.send_response(status_code)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+
+        def _read_json_payload(self, length: int) -> Any:
+            try:
+                raw = self.rfile.read_exact(length)
+                return json.loads(raw.decode("utf-8"))
+            except TimeoutError:
+                channel.logger.warning("Timed out reading inbound MSTeams request body")
+                self._send_early_error(408)
+                return _PAYLOAD_READ_FAILED
+            except Exception as e:
+                channel.logger.warning("Invalid request body: %s", e)
+                self._send_early_error(400)
+                return _PAYLOAD_READ_FAILED
+
+        def do_POST(self) -> None:
+            if self.path != channel.config.path:
+                self._send_early_error(404)
+                return
+
+            length, header_error, reason = _msteams_validate_inbound_headers(self.headers)
+            if header_error is not None:
+                channel.logger.warning("Rejecting inbound activity: %s", reason)
+                self._send_early_error(header_error)
+                return
+
+            payload = self._read_json_payload(length)
+            if payload is _PAYLOAD_READ_FAILED:
+                return
+
+            # Restore full write timeout for response delivery after read phase.
+            with suppress(OSError):
+                self.connection.settimeout(request_timeout_s)
+
+            auth_header = self.headers.get("Authorization", "")
+            if channel.config.validate_inbound_auth:
+                try:
+                    fut = asyncio.run_coroutine_threadsafe(
+                        channel._validate_inbound_auth(auth_header, payload),
+                        channel._loop,
+                    )
+                    fut.result(timeout=15)
+                except Exception as e:
+                    channel.logger.warning("Inbound auth validation failed: %s", e)
+                    self._send_json(401, b'{"error":"unauthorized"}')
+                    return
+            try:
+                fut = asyncio.run_coroutine_threadsafe(
+                    channel._handle_activity(payload),
+                    channel._loop,
+                )
+                fut.result(timeout=15)
+            except Exception as e:
+                channel.logger.warning("Activity handling failed: %s", e)
+
+            self._send_json(200, b"{}")
+
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+    return Handler
+
+
 class MSTeamsChannel(BaseChannel):
     """Microsoft Teams channel (DM-first MVP)."""
 
@@ -191,75 +461,15 @@ class MSTeamsChannel(BaseChannel):
         self._http = httpx.AsyncClient(timeout=30.0)
         self._running = True
 
-        channel = self
+        request_timeout_s = MSTEAMS_REQUEST_TIMEOUT_S
+        handler_cls = _make_webhook_handler(self, request_timeout_s)
 
-        class Handler(BaseHTTPRequestHandler):
-            def do_POST(self) -> None:
-                if self.path != channel.config.path:
-                    self.send_response(404)
-                    self.end_headers()
-                    return
-
-                # Bound the body before reading it: this runs before the bearer
-                # token can be validated (validation needs the parsed activity),
-                # so an unauthenticated caller controls the declared size.
-                length, length_error = msteams_validate_content_length(
-                    self.headers.get("Content-Length")
-                )
-                if length_error is not None:
-                    channel.logger.warning(
-                        "Rejecting inbound activity: Content-Length %r -> %s",
-                        self.headers.get("Content-Length"),
-                        length_error,
-                    )
-                    self.send_response(length_error)
-                    self.end_headers()
-                    return
-
-                try:
-                    # Bounded by the check above, so a hostile Content-Length
-                    # cannot drive the allocation.
-                    raw = self.rfile.read(length) if length > 0 else b"{}"
-                    payload = json.loads(raw.decode("utf-8"))
-                except Exception as e:
-                    channel.logger.warning("Invalid request body: %s", e)
-                    self.send_response(400)
-                    self.end_headers()
-                    return
-
-                auth_header = self.headers.get("Authorization", "")
-                if channel.config.validate_inbound_auth:
-                    try:
-                        fut = asyncio.run_coroutine_threadsafe(
-                            channel._validate_inbound_auth(auth_header, payload),
-                            channel._loop,
-                        )
-                        fut.result(timeout=15)
-                    except Exception as e:
-                        channel.logger.warning("Inbound auth validation failed: %s", e)
-                        self.send_response(401)
-                        self.send_header("Content-Type", "application/json")
-                        self.end_headers()
-                        self.wfile.write(b'{"error":"unauthorized"}')
-                        return
-                try:
-                    fut = asyncio.run_coroutine_threadsafe(
-                        channel._handle_activity(payload),
-                        channel._loop,
-                    )
-                    fut.result(timeout=15)
-                except Exception as e:
-                    channel.logger.warning("Activity handling failed: %s", e)
-
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(b"{}")
-
-            def log_message(self, format: str, *args: Any) -> None:
-                return
-
-        self._server = ThreadingHTTPServer((self.config.host, self.config.port), Handler)
+        self._server = _BoundedThreadingHTTPServer(
+            (self.config.host, self.config.port),
+            handler_cls,
+            max_concurrent_requests=MSTEAMS_MAX_CONCURRENT_REQUESTS,
+            request_timeout_s=request_timeout_s,
+        )
         self._server_thread = threading.Thread(
             target=self._server.serve_forever,
             name="vibe-trading-msteams",

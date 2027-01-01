@@ -264,6 +264,13 @@ class BaseChannel(ABC):
         if not self.is_allowed(sender_id):
             if is_dm:
                 code = generate_code(self.name, str(sender_id))
+                if code is None:
+                    logger.warning(
+                        "Pairing queue full; dropping pairing request for sender %s in chat %s",
+                        sender_id,
+                        chat_id,
+                    )
+                    return
                 await self.send(
                     OutboundMessage(
                         channel=self.name,

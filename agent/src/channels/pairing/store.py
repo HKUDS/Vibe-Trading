@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 import logging
+import math
+import os
 import secrets
 import string
 import threading
@@ -27,10 +29,39 @@ _LOCK = threading.Lock()
 _ALPHABET = string.ascii_uppercase + string.digits
 _CODE_LENGTH = 8  # e.g. ABCD-EFGH
 _TTL_DEFAULT_S = 600  # 10 minutes
+_MAX_PENDING_CODES = 100
+
+# Stat-keyed read cache guarded by _LOCK: avoids re-opening and re-parsing
+# pairing.json on every inbound is_approved() check when the file has not
+# changed on disk (keyed by path + dev/ino/size/mtime_ns so external writes
+# and test monkeypatches of _store_path() invalidate automatically).
+_CACHE_KEY: tuple[str, int, int, int, int] | None = None
+_CACHE_DATA: dict[str, Any] | None = None
 
 
 def _store_path() -> Path:
     return get_data_dir() / "pairing.json"
+
+
+def _empty_store() -> dict[str, Any]:
+    return {"approved": {}, "pending": {}}
+
+
+def _clone_store(data: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "approved": {ch: set(users) for ch, users in data.get("approved", {}).items()},
+        "pending": {code: dict(info) for code, info in data.get("pending", {}).items()},
+    }
+
+
+def _stat_key(path: Path, st: os.stat_result) -> tuple[str, int, int, int, int]:
+    return (str(path), st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+
+
+def _invalidate_cache() -> None:
+    global _CACHE_KEY, _CACHE_DATA
+    _CACHE_KEY = None
+    _CACHE_DATA = None
 
 
 def _write_text_atomic(path: Path, text: str) -> None:
@@ -40,66 +71,174 @@ def _write_text_atomic(path: Path, text: str) -> None:
     tmp.replace(path)
 
 
+def _normalize_store(raw: Any) -> dict[str, Any] | None:
+    """Validate and normalize raw decoded JSON into the in-memory store shape."""
+    if not isinstance(raw, dict):
+        return None
+    approved_raw = raw.get("approved")
+    approved: dict[str, set[str]] = {}
+    if isinstance(approved_raw, dict):
+        for channel, users in approved_raw.items():
+            if isinstance(users, (list, set, tuple)):
+                approved[str(channel)] = {str(u) for u in users}
+    pending_raw = raw.get("pending")
+    pending: dict[str, dict[str, Any]] = {}
+    if isinstance(pending_raw, dict):
+        for code, info in pending_raw.items():
+            if isinstance(info, dict):
+                pending[str(code)] = dict(info)
+    return {"approved": approved, "pending": pending}
+
+
+def _find_active_code(
+    pending: dict[str, Any], channel: str, sender_id: str, now: float
+) -> str | None:
+    """Return an existing non-expired code for ``(channel, sender_id)``, if any."""
+    for existing_code, info in pending.items():
+        if (
+            info.get("channel") == channel
+            and str(info.get("sender_id")) == sender_id
+            and _expires_at(info) > now
+        ):
+            return existing_code
+    return None
+
+
 def _load() -> dict[str, Any]:
+    """Load the pairing store, serving from stat-validated cache when unchanged.
+
+    Callers MUST hold ``_LOCK`` and MUST NOT mutate the returned structure in
+    place (call :func:`_clone_store` before modifying and saving).
+    """
+    global _CACHE_KEY, _CACHE_DATA
     path = _store_path()
     try:
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
+        st = path.stat()
     except FileNotFoundError:
-        return {"approved": {}, "pending": {}}
-    except (json.JSONDecodeError, OSError):
+        _invalidate_cache()
+        return _empty_store()
+    except OSError:
+        _invalidate_cache()
         logger.warning("Corrupted pairing store, resetting")
-        return {"approved": {}, "pending": {}}
+        return _empty_store()
 
-    # Convert approved lists to str sets for O(1) lookup.
-    for channel, users in data.get("approved", {}).items():
-        data["approved"][channel] = {str(u) for u in users}
+    key = _stat_key(path, st)
+    if _CACHE_KEY == key and _CACHE_DATA is not None:
+        return _CACHE_DATA
+
+    try:
+        with open(path, encoding="utf-8") as f:
+            raw = json.load(f)
+            read_st = os.fstat(f.fileno())
+    except FileNotFoundError:
+        _invalidate_cache()
+        return _empty_store()
+    except (json.JSONDecodeError, OSError):
+        _invalidate_cache()
+        logger.warning("Corrupted pairing store, resetting")
+        return _empty_store()
+
+    data = _normalize_store(raw)
+    if data is None:
+        _invalidate_cache()
+        logger.warning("Corrupted pairing store, resetting")
+        return _empty_store()
+
+    _CACHE_KEY = _stat_key(path, read_st)
+    _CACHE_DATA = data
     return data
 
 
 def _save(data: dict[str, Any]) -> None:
+    global _CACHE_KEY, _CACHE_DATA
     path = _store_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     # Convert sets back to lists for JSON serialization
     payload = {
         "approved": {ch: sorted(list(users)) for ch, users in data.get("approved", {}).items()},
-        "pending": dict(data.get("pending", {})),
+        "pending": {code: dict(info) for code, info in data.get("pending", {}).items()},
     }
-    _write_text_atomic(path, json.dumps(payload, indent=2, ensure_ascii=False))
+    try:
+        _write_text_atomic(path, json.dumps(payload, indent=2, ensure_ascii=False))
+    except Exception:
+        _invalidate_cache()
+        raise
+    try:
+        st = path.stat()
+    except OSError:
+        _invalidate_cache()
+        return
+    _CACHE_KEY = _stat_key(path, st)
+    _CACHE_DATA = _clone_store(data)
 
 
-def _gc_pending(data: dict[str, Any]) -> None:
-    """Remove expired pending entries in-place."""
-    now = time.time()
+def _expires_at(info: dict[str, Any]) -> float:
+    try:
+        ts = float(info.get("expires_at", 0))
+    except (TypeError, ValueError):
+        return 0.0
+    return ts if math.isfinite(ts) else 0.0
+
+
+def _gc_pending(data: dict[str, Any], *, now: float | None = None) -> int:
+    """Remove expired pending entries in-place and return the count removed."""
+    now_ts = time.time() if now is None else now
     pending: dict[str, Any] = data.get("pending", {})
-    expired = [code for code, info in pending.items() if info.get("expires_at", 0) < now]
+    expired = [code for code, info in pending.items() if _expires_at(info) <= now_ts]
     for code in expired:
         del pending[code]
+    return len(expired)
 
 
 def generate_code(
     channel: str,
     sender_id: str,
     ttl: int = _TTL_DEFAULT_S,
-) -> str:
-    """Create a new pairing code for *sender_id* on *channel*.
+) -> str | None:
+    """Return an active pairing code for *sender_id* on *channel*.
 
-    Returns the code (e.g. ``"ABCD-EFGH"``).
+    Reuses an existing non-expired code for ``(channel, sender_id)`` without
+    rewriting ``pairing.json``. When creating a new code, expired entries are
+    pruned first and total pending codes are capped at ``_MAX_PENDING_CODES``;
+    returns ``None`` if the store is still at capacity.
     """
     with _LOCK:
         data = _load()
-        _gc_pending(data)
-        raw = "".join(secrets.choice(_ALPHABET) for _ in range(_CODE_LENGTH))
-        code = f"{raw[:4]}-{raw[4:]}"
+        now = time.time()
+        sid = str(sender_id)
+        pending: dict[str, Any] = data.get("pending", {})
 
-        data.setdefault("pending", {})[code] = {
+        existing_code = _find_active_code(pending, channel, sid, now)
+        if existing_code is not None:
+            return existing_code
+
+        updated = _clone_store(data)
+        _gc_pending(updated, now=now)
+        updated_pending: dict[str, Any] = updated.setdefault("pending", {})
+
+        if len(updated_pending) >= _MAX_PENDING_CODES:
+            logger.warning(
+                "Pending pairing code cap (%d) reached; rejecting new code for %s@%s",
+                _MAX_PENDING_CODES,
+                sid,
+                channel,
+            )
+            return None
+
+        while True:
+            raw = "".join(secrets.choice(_ALPHABET) for _ in range(_CODE_LENGTH))
+            code = f"{raw[:4]}-{raw[4:]}"
+            if code not in updated_pending:
+                break
+
+        updated_pending[code] = {
             "channel": channel,
-            "sender_id": str(sender_id),
-            "created_at": time.time(),
-            "expires_at": time.time() + ttl,
+            "sender_id": sid,
+            "created_at": now,
+            "expires_at": now + ttl,
         }
-        _save(data)
-        logger.info("Generated pairing code %s for %s@%s", code, sender_id, channel)
+        _save(updated)
+        logger.info("Generated pairing code %s for %s@%s", code, sid, channel)
         return code
 
 
@@ -119,18 +258,20 @@ def approve_code(code: str, *, restrict_channel: str | None = None) -> tuple[str
     """
     with _LOCK:
         data = _load()
-        _gc_pending(data)
+        now = time.time()
         pending: dict[str, Any] = data.get("pending", {})
         info = pending.get(code)
-        if info is None:
+        if info is None or _expires_at(info) <= now:
             return None
         if restrict_channel is not None and info.get("channel") != restrict_channel:
             return None
-        del pending[code]
-        channel = info["channel"]
-        sender_id = str(info["sender_id"])
-        data.setdefault("approved", {}).setdefault(channel, set()).add(sender_id)
-        _save(data)
+        updated = _clone_store(data)
+        _gc_pending(updated, now=now)
+        popped = updated.get("pending", {}).pop(code)
+        channel = popped["channel"]
+        sender_id = str(popped["sender_id"])
+        updated.setdefault("approved", {}).setdefault(channel, set()).add(sender_id)
+        _save(updated)
         logger.info("Approved pairing code %s for %s@%s", code, sender_id, channel)
         return channel, sender_id
 
@@ -148,15 +289,17 @@ def deny_code(code: str, *, restrict_channel: str | None = None) -> bool:
     """
     with _LOCK:
         data = _load()
-        _gc_pending(data)
+        now = time.time()
         pending: dict[str, Any] = data.get("pending", {})
         info = pending.get(code)
-        if info is None:
+        if info is None or _expires_at(info) <= now:
             return False
         if restrict_channel is not None and info.get("channel") != restrict_channel:
             return False
-        del pending[code]
-        _save(data)
+        updated = _clone_store(data)
+        _gc_pending(updated, now=now)
+        del updated.get("pending", {})[code]
+        _save(updated)
         logger.info("Denied pairing code %s", code)
         return True
 
@@ -179,11 +322,12 @@ def list_pending(restrict_channel: str | None = None) -> list[dict[str, Any]]:
     """
     with _LOCK:
         data = _load()
-        _gc_pending(data)
+        now = time.time()
         return [
             {"code": code, **info}
             for code, info in data.get("pending", {}).items()
-            if restrict_channel is None or info.get("channel") == restrict_channel
+            if _expires_at(info) > now
+            and (restrict_channel is None or info.get("channel") == restrict_channel)
         ]
 
 
@@ -198,10 +342,13 @@ def revoke(channel: str, sender_id: str) -> bool:
         users = approved.get(channel, set())
         sid = str(sender_id)
         if sid in users:
-            users.discard(sid)
-            if not users:
-                del approved[channel]
-            _save(data)
+            updated = _clone_store(data)
+            updated_approved = updated.get("approved", {})
+            updated_users = updated_approved.get(channel, set())
+            updated_users.discard(sid)
+            if not updated_users:
+                updated_approved.pop(channel, None)
+            _save(updated)
             logger.info("Revoked %s from %s", sid, channel)
             return True
         return False

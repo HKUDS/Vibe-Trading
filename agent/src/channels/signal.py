@@ -742,6 +742,13 @@ class SignalChannel(BaseChannel):
             # dropped.
             if not is_group_message and self.config.dm.enabled:
                 code = generate_code(self.name, str(sender_id))
+                if code is None:
+                    self.logger.warning(
+                        "Pairing queue full; dropping pairing request for sender %s in chat %s",
+                        sender_id,
+                        chat_id,
+                    )
+                    return
                 await self.send(
                     OutboundMessage(
                         channel=self.name,
