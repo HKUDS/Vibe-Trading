@@ -221,3 +221,19 @@ it("sends the selected portfolio and execution assumptions to the sandbox", asyn
     top_n: 1, max_participation: 0.05, slippage_bps: 5, adv_window: 20,
   }));
 });
+
+it("distinguishes a failed catalog from no matches and retains selections on clear", async () => {
+  mock.list.mockRejectedValueOnce(new Error("/private/path")).mockResolvedValueOnce({
+    alphas: [{ id: "alpha101_001", zoo: "alpha101", theme: ["reversal"], universe: ["equity_us"] }], total: 1,
+  });
+  renderAt("/alpha-zoo");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Failed to load alphas");
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Select alpha101_001 for compare" }));
+  const card = screen.getAllByRole("button", { pressed: false }).find(el => el.textContent?.startsWith("1"));
+  expect(card).toBeDefined();
+  fireEvent.change(screen.getByPlaceholderText("Filter by id or nickname…"), { target: { value: "unmatched" } });
+  expect(card!.textContent).toMatch(/^0/);
+  fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  expect(screen.getByRole("checkbox", { name: "Select alpha101_001 for compare" })).toBeChecked();
+});

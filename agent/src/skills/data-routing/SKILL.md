@@ -1,14 +1,20 @@
 ---
 name: data-routing
 category: data-source
-tools: [get_options_chain, history_data, get_fund_flow, get_dragon_tiger, get_northbound_flow, get_margin_trading]
-description: "Which gateway-backed data tool covers a market, field or provider, and how to fall back. Use when the right data tool is unclear; not needed for routine get_market_data calls."
+tools: [get_options_chain, history_data, get_fund_flow, get_dragon_tiger, get_northbound_flow, get_margin_trading, portfolio_summary]
+description: "Gateway coverage, provider choice and data fallbacks."
 ---
 # Data Routing (Router)
 
 The runtime data gateway owns acquisition, source health, queues and cache.
 This skill maps a research need to the existing gateway-backed tool; the model
 must not recreate a separate provider-selection or retry loop.
+
+For dated ticker identity and corporate actions, such as FB→META or a share split, use the existing read-only portfolio history calculation: first `portfolio_summary(review={"fields":"history"})`, then `portfolio_summary(review={"history":...})`. This section can run without an account or snapshot. Preserve sourced listing intervals, stable issuer/security keys, effective dates and raw action terms. State the imported time window rather than inventing an unknown original listing date. It returns dated identity links and source evidence; an ordinary project note alone is not a structured history import. Missing investor fills or open orders cannot establish their adjusted quantities. Never change global symbol authorization or create an account to inspect this history.
+
+For an old macro release cutoff and later revisions, use `get_macro_series` with a vintage date when its key is available. Public official release texts or authorized local observations can also be saved through the existing Projects `macro-vintages/v1` replay; query `project(action=research,query="macro-vintages/v1")` for its full row fields. Select/create a research project and idea, write the sourced observations, then read its selected rows and gaps. FRED's missing key does not prevent saving genuinely obtained official releases. Do not keep searching unrelated series after acquiring the required releases, or substitute an unsaved narrative for the requested versioned record. Preserve headline monthly changes versus employment levels, daily versus intraday precision, and today's collection versus historical publication reconstruction. See global-macro for the workflow.
+
+For a dated theme screen preserve the user's exact comparison: strictly above means `op=gt`, at least means `op=ge`; both exist in `theme/v1`. Verify an apparently absent date with the existing `data-coverage/v1` exchange calendar before calling it missing. A declared exchange closure is not a provider gap. Use the source's actual rows and preserve the earlier screen revision when changing its conditions.
 
 Use `get_market_data`, `get_options_chain`, and the research tools below first.
 `get_market_data` with a task workspace exports the same returned rows to CSV
@@ -61,6 +67,10 @@ server network activity; do not claim external MCP reads share the local cache.
 Account reads and mutations retain their own authorization and order gates.
 
 ## Acquisition planning
+
+Before calling an absent daily row a provider gap, use the existing research `data-coverage/v1` calculation with market, symbol, source, start, end and the observed ISO dates. Its `closed` dates are exchange closures, not missing observations; only expected sessions can be gaps. Count weekdays neither as exchange sessions nor as evidence of a provider failure. Keep unknown calendars unresolved. For a dated theme, preserve the user's exact comparison: strictly above is `op=gt`, at least is `op=ge`; both are supported. Equal outcomes in one price sample do not make the two conditions interchangeable.
+
+Use a company name alone or a ticker alone for symbol search. Mixed strings such as `MSFT Microsoft` or `微软 Microsoft` are not supported by every source and can return no candidates. When the user has already specified the market and share class, precisely resolve the matching market-qualified candidate returned by the search (for example `MSFT.US` for Microsoft US ordinary shares). Preserve genuine remaining ambiguity; do not shrink the candidate limit to hide another listing or silently change its venue.
 
 Resolve bare or ambiguous stock names once before dependent reads, including
 options. Batch canonical symbols with the same exact requested dates and
@@ -122,6 +132,15 @@ per-source skill.
 | fmp | US equities | Yes (`FMP_API_KEY`) | Unrestricted | data-routing |
 | gildata | A-shares (前复权 dailies), HK equities (raw), CN indices | Token + market quotes enabled in Settings; only when the user requests `source="gildata"`, no fallback | Gildata MCP API | data-routing |
 
+## Historical borrow and derivatives
+
+For a short-history request distinguish available shares, the borrow fee and recall notices from short-sale volume or short interest. A current lender inventory does not establish past availability. Check one relevant historical endpoint or the supplied licensed file, then record which required fields remain missing. A provider description alone is not a tradeable observation. Once the actual source requires unavailable authorization, report it without repeating unrelated web searches.
+
+To save a usable local short-cost study load research-projects and use short-cost/v1 on a strategy or factor. Query project(action="research",query="short-cost/v1") for current fields. Keep price, ADV, date and the actual locate/rate evidence. Unknown available and rate remain null. No historical evidence means the simulation is unavailable, and no short permission is inferred for a long-only account.
+
+For dated option bid/ask replay use the existing portfolio_summary review.chain. Query its section fields first. Align the contract identifier, quote time, expiry and both sides. Theoretical values stay separate. Daily stock prices or today's chain cannot substitute for expired option quotes. Preserve a licensed local import as the recovery path when the public source has no matching historical chain.
+
+
 ## Capability → Tool Routing
 
 Pick the tool by the data need. "Market" is the universe the tool covers; "Env key"
@@ -142,7 +161,7 @@ is required only where listed (no key listed = free / no auth).
 | Stock news | `get_stock_news` | A-share, US, HK | — |
 | SEC filings (EDGAR) | `get_sec_filings` | US | — |
 | Financial statements | `get_financial_statements` | A-share, US, HK | — |
-| Options chain | `get_options_chain` | US | — |
+| Current options chain | `get_options_chain` | US | Current observed contracts and bid/ask. A current chain does not provide an expired historical chain. |
 | Stock profile / fundamentals | `get_stock_profile` | US | — |
 | Market screen | `screen_market` | A-share | — |
 | Symbol search | `search_symbol` | A-share, US, HK, Canada, crypto/index/FX | — |

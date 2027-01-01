@@ -50,6 +50,10 @@ try {
   if (!authorized.ok) {
     throw new Error(`Authenticated sessions request returned HTTP ${authorized.status}`);
   }
+  const statusUrl = new URL("system/exit-status", url);
+  assert.equal((await fetch(statusUrl)).status, 401);
+  const status = await fetch(statusUrl, { headers: { Authorization: `Bearer ${apiAuthKey}` } });
+  assert.deepEqual(await status.json(), { live: false, busy: false });
   if (unexpectedExit) throw new Error(unexpectedExit);
 } finally {
   try {

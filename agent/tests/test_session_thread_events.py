@@ -711,3 +711,4 @@ def test_verified_closes_match_in_history_and_event_replay(tmp_path, monkeypatch
     saved = client.get(f"{url}/thread").json()["items"][-2]
     assert saved["observed_prices"] == streamed["observed_prices"]
     assert saved["observed_prices"][0]["closes"] == [6, 7]
+    assert saved["observed_prices"][0]["dates"] == ["2026-01-06", "2026-01-07"]

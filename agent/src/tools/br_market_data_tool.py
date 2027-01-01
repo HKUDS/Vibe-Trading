@@ -91,7 +91,7 @@ class BrMarketDataTool(BaseTool):
         'Example: {"action": "fund", "cnpj": "00.017.024/0001-53", '
         '"start_date": "2025-01-01"}.'
     )
-    catalog_summary = "Query Brazilian official data: B3 quotes, CVM funds and company statements, BCB macro series and Tesouro Direto."
+    catalog_summary = "Brazil B3, CVM, BCB and Tesouro Direto data."
     parameters = {
         "type": "object",
         "properties": {

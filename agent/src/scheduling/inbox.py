@@ -43,6 +43,8 @@ CREATE INDEX IF NOT EXISTS outbox ON tickets(emitted) WHERE state='completed' AN
 CREATE INDEX IF NOT EXISTS budgets ON tickets(rule,created);
 CREATE TABLE IF NOT EXISTS policies(id TEXT PRIMARY KEY, spec TEXT UNIQUE, enabled INTEGER);
 CREATE INDEX IF NOT EXISTS subscriptions ON policies(json_extract(spec,'$.source'),json_extract(spec,'$.topic'),json_extract(spec,'$.symbol')) WHERE enabled=1;
+CREATE TABLE IF NOT EXISTS close_checks(
+ rule TEXT PRIMARY KEY, next_check REAL NOT NULL, status TEXT NOT NULL, day TEXT, change_pct REAL, ticket TEXT);
 CREATE TABLE IF NOT EXISTS signals(id TEXT PRIMARY KEY, body TEXT, received REAL);
 CREATE TABLE IF NOT EXISTS control(id INTEGER PRIMARY KEY, stopping INTEGER);
 """
@@ -139,7 +141,7 @@ class Rule(BaseModel):
             self.source != "local" or self.kind != "agent" or self.operator != "abs_gte" or self.threshold != 1
         ):
             raise ValueError("Unit change signals require a local Agent rule with abs_gte 1")
-        if self.source == "local" and self.topic not in ("return_pct", "drawdown_pct", *PORTFOLIO_TOPICS):
+        if self.source == "local" and self.topic not in ("close_return_pct", "return_pct", "drawdown_pct", *PORTFOLIO_TOPICS):
             raise ValueError("unknown_topic")
         if self.operator == "abs_gte" and self.threshold < 0:
             raise ValueError("invalid_threshold")
@@ -219,7 +221,7 @@ def _folder():
 
 @contextmanager
 def _db(write=False):
-    with open_queue(_folder() / "inbox.db", _SCHEMA, 5) as db:
+    with open_queue(_folder() / "inbox.db", _SCHEMA, 6) as db:
         if write:
             db.execute("BEGIN IMMEDIATE")
         yield db
@@ -324,6 +326,40 @@ def portfolio_subscriptions(topic: str = "portfolio_weight_pp") -> dict[str, boo
         return subscriptions
 
 
+def _decision(db, rule_id, rule, event, now):
+    """Apply the same observation, approval and rolling limits to each source."""
+    end = min(date.today(), date.fromtimestamp(event.observed), event.as_of or date.today())
+    task = dict(
+        kind=rule.kind,
+        objective=rule.objective,
+        symbol=rule.symbol,
+        start=str(end - timedelta(days=rule.days)),
+        end=str(end),
+    )
+    match = {
+        "gte": event.value >= rule.threshold,
+        "lte": event.value <= rule.threshold,
+        "abs_gte": abs(event.value) >= rule.threshold,
+    }[rule.operator]
+    count, last = db.execute(
+        """SELECT count(*),max(created) FROM tickets
+        WHERE rule=? AND created>? AND state!='ignored' AND json_extract(payload,'$.parent') IS NULL""",
+        (rule_id, now - 86400),
+    ).fetchone()
+    state, reason = "ignored", "threshold"
+    if not now - 86400 <= event.observed <= now + 60:
+        reason = "stale"
+    elif match:
+        if count >= rule.daily_limit:
+            reason = "budget"
+        elif last and now - last < rule.cooldown:
+            reason = "cooldown"
+        else:
+            state = "queued" if rule.mode == "auto" else "review"
+            reason = "matched"
+    return task, state, reason
+
+
 def ingest(event: Event, *, internal=False, weight_effects=None):
     """Evaluate one observation and commit its decisions atomically.
 
@@ -368,35 +404,7 @@ def ingest(event: Event, *, internal=False, weight_effects=None):
                 rule = _saved_rule(row["spec"])
             except ValueError:
                 continue
-            end = min(date.today(), date.fromtimestamp(event.observed), event.as_of or date.today())
-            task = dict(
-                kind=rule.kind,
-                objective=rule.objective,
-                symbol=rule.symbol,
-                start=str(end - timedelta(days=rule.days)),
-                end=str(end),
-            )
-            match = {
-                "gte": event.value >= rule.threshold,
-                "lte": event.value <= rule.threshold,
-                "abs_gte": abs(event.value) >= rule.threshold,
-            }[rule.operator]
-            count, last = db.execute(
-                """SELECT count(*),max(created) FROM tickets
-                WHERE rule=? AND created>? AND state!='ignored' AND json_extract(payload,'$.parent') IS NULL""",
-                (row["id"], now - 86400),
-            ).fetchone()
-            state, reason = "ignored", "threshold"
-            if not now - 86400 <= event.observed <= now + 60:
-                reason = "stale"
-            elif match:
-                if count >= rule.daily_limit:
-                    reason = "budget"
-                elif last and now - last < rule.cooldown:
-                    reason = "cooldown"
-                else:
-                    state = "queued" if rule.mode == "auto" else "review"
-                    reason = "matched"
+            task, state, reason = _decision(db, row["id"], rule, event, now)
             if internal and rule.include_weight_effects and weight_effects is not None and state != "ignored":
                 task["weight_effects"] = _checked_effects(weight_effects, event.value)
             ids.append(_insert(db, task, state, reason, event=eid, rule=row["id"]))
@@ -1330,7 +1338,10 @@ def snapshot(view="all", offset=0, limit=30, *, for_chat=False, ticket_id=None):
         db.execute("BEGIN")
         rules = []
         private_rules = set()
-        for row in db.execute("SELECT * FROM policies"):
+        for row in db.execute(
+            """SELECT p.*, c.day, c.change_pct, c.next_check, c.status, c.ticket
+               FROM policies p LEFT JOIN close_checks c ON c.rule=p.id"""
+        ):
             summary = dict(id=row["id"], enabled=bool(row["enabled"]))
             try:
                 policy = _saved_rule(row["spec"])
@@ -1342,6 +1353,8 @@ def snapshot(view="all", offset=0, limit=30, *, for_chat=False, ticket_id=None):
                 private_rules.add(row["id"])
                 rules.append(dict(summary, topic=policy.topic))
             else:
+                if policy.source == "local" and policy.topic == "close_return_pct" and row["status"]:
+                    summary["check"] = {k: row[k] for k in ("day", "change_pct", "next_check", "status", "ticket")}
                 rules.append(dict(summary, **policy.model_dump(exclude_unset=True)))
         groups = {
             "attention": ("failed", "interrupted", "review", "incident", "partial"),

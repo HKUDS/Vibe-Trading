@@ -9,15 +9,12 @@ from src.tools import _arguments
 MOVED_CONSTANTS = [
     "_FORCED_TEXT_TOOL_CALL_RE",
     "_DSML_BAR_TOOL_CALL_RE",
-    "_TARGET_PATH_RE",
-    "_TARGET_ACTION_RE",
 ]
 
 MOVED_FUNCTIONS = [
     "_failure_code",
     "_is_tool_success",
     "_looks_like_tool_call_syntax",
-    "_named_target_paths",
     "_previously_archived",
     "_archive_backtest_result",
 ]

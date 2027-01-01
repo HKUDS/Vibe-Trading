@@ -156,7 +156,7 @@ class AlphaZooTool(BaseTool):
         "action=get_alpha returns one alpha's metadata (no source body); "
         "action=health reports registry load status (loaded / failed / errors)."
     )
-    catalog_summary = "List and inspect bundled Alpha Zoo alphas (metadata only) or check registry health; to score them use alpha_bench."
+    catalog_summary = "Inspect bundled factor metadata and registry health."
     parameters = {
         "type": "object",
         "properties": {

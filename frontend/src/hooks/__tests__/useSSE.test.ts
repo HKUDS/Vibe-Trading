@@ -422,3 +422,143 @@ describe("useSSE — SSE ticket auth (VT-003)", () => {
     expect(MockEventSource.latest.url).toContain("ticket=TICKET-B");
   });
 });
+
+describe("useSSE — mobile resume", () => {
+  it("resumes a suspended stream once from the current thread cursor, keeping deduplication", () => {
+    const received = vi.fn();
+    let cursor = 3;
+    const { result } = renderHook(() => useSSE());
+    act(() => {
+      result.current.connect(() => "/events?cursor=" + cursor, { "item.completed": received });
+      MockEventSource.latest.onopen?.();
+      MockEventSource.latest.emit("item.completed", {}, "item-4");
+    });
+    cursor = 4;
+    const old = MockEventSource.latest;
+    const close = vi.spyOn(old, "close");
+    act(() => {
+      vi.advanceTimersByTime(61_000);
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("pageshow"));
+      old.onerror?.();
+      MockEventSource.latest.emit("item.completed", {}, "item-4");
+      MockEventSource.latest.emit("item.completed", {}, "item-5");
+    });
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(MockEventSource.instances).toHaveLength(2);
+    expect(MockEventSource.latest.url).toBe("/events?cursor=4&Last-Event-ID=item-4");
+    expect(received).toHaveBeenCalledTimes(2);
+  });
+
+  it("retains a healthy stream and leaves an intentionally closed session alone", () => {
+    const { result } = renderHook(() => useSSE());
+    act(() => {
+      result.current.connect("/events", {});
+      vi.advanceTimersByTime(55_000);
+      MockEventSource.latest.emit("heartbeat", {});
+      vi.advanceTimersByTime(20_000);
+      document.dispatchEvent(new Event("visibilitychange"));
+      result.current.disconnect();
+      vi.advanceTimersByTime(90_000);
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(MockEventSource.instances).toHaveLength(1);
+  });
+
+  it("expedites pending backoff on network recovery, minting only one new ticket", async () => {
+    localStorage.setItem("vibe_trading_api_auth_key", "test");
+    const mint = vi.fn().mockResolvedValueOnce(Response.json({ ticket: "first" }))
+      .mockResolvedValueOnce(Response.json({ ticket: "second" }));
+    vi.stubGlobal("fetch", mint);
+    try {
+      const { result } = renderHook(() => useSSE());
+      await act(async () => result.current.connect("/events", {}));
+      await act(async () => {
+        MockEventSource.latest.onerror?.();
+        window.dispatchEvent(new Event("online"));
+        vi.advanceTimersByTime(5_000);
+      });
+      expect(mint).toHaveBeenCalledTimes(2);
+      expect(MockEventSource.latest.url).toBe("/events?ticket=second");
+    } finally {
+      localStorage.removeItem("vibe_trading_api_auth_key");
+    }
+  });
+});
+
+describe("useSSE — transport lifecycle", () => {
+  it("recovers a silent foreground stream without focus and honors a late heartbeat", () => {
+    const { result, unmount } = renderHook(() => useSSE());
+    act(() => {
+      result.current.connect("/events", {});
+      vi.advanceTimersByTime(45_000);
+      MockEventSource.latest.emit("heartbeat", {});
+      vi.advanceTimersByTime(59_999);
+    });
+    expect(MockEventSource.instances).toHaveLength(1);
+    act(() => vi.advanceTimersByTime(1));
+    expect(MockEventSource.instances).toHaveLength(2);
+    const close = vi.spyOn(MockEventSource.latest, "close");
+    unmount();
+    expect(close).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("parks offline with no retries and resumes once even after a short outage", () => {
+    vi.stubGlobal("location", new URL("https://remote.example"));
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    try {
+      const { result } = renderHook(() => useSSE());
+      act(() => {
+        result.current.connect("/events", {});
+        MockEventSource.latest.emit("message.received", {}, "42");
+        online.mockReturnValue(false);
+        window.dispatchEvent(new Event("offline"));
+        vi.advanceTimersByTime(4000);
+      });
+      expect(vi.getTimerCount()).toBe(0);
+      act(() => {
+        online.mockReturnValue(true);
+        window.dispatchEvent(new Event("online"));
+        window.dispatchEvent(new Event("pageshow"));
+      });
+      expect(MockEventSource.instances).toHaveLength(2);
+      expect(MockEventSource.latest.url).toBe("/events?Last-Event-ID=42");
+    } finally { online.mockRestore(); }
+  });
+
+  it("prevents background retry loops and reconnects on visibility", () => {
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    try {
+      const { result } = renderHook(() => useSSE());
+      act(() => {
+        result.current.connect("/events", {});
+        MockEventSource.latest.onerror?.();
+        hidden.mockReturnValue(true);
+        document.dispatchEvent(new Event("visibilitychange"));
+        vi.advanceTimersByTime(120_000);
+      });
+      expect(MockEventSource.instances).toHaveLength(1);
+      expect(vi.getTimerCount()).toBe(0);
+      hidden.mockReturnValue(false);
+      act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+      expect(MockEventSource.instances).toHaveLength(2);
+    } finally { hidden.mockRestore(); }
+  });
+});
+
+it.each(["http://127.0.0.1:8899", "vibe-app://app"])("keeps %s available offline", url => {
+  vi.stubGlobal("location", new URL(url));
+  if (url.startsWith("vibe-app:")) vi.stubGlobal("vibeDesktop", { isDesktop: true });
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  try {
+    const { result } = renderHook(() => useSSE());
+    act(() => {
+      result.current.connect("/events", {});
+      MockEventSource.latest.onopen?.();
+      window.dispatchEvent(new Event("offline"));
+    });
+    expect(result.current.getStatus()).toBe("connected");
+    expect(MockEventSource.instances).toHaveLength(1);
+  } finally { online.mockRestore(); }
+});

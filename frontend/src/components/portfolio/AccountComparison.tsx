@@ -29,7 +29,7 @@ type Account = {
       withdraw_cash?: number; frozen_cash?: number; settling_cash?: number }[];
   } | null;
   exposure: number | null;
-  comparison?: (Pick<Comparison, "opening_basis" | "real_periods" | "paper_periods" | "evidence_break" | "anchor" | "through" | "stopped" | "reason" | "difference_pp" | "attribution" | "deviations" | "executions" | "risk" | "latest_gap"> & {
+  comparison?: (Pick<Comparison, "first_late_decision" | "opening_basis" | "real_periods" | "paper_periods" | "evidence_break" | "anchor" | "through" | "stopped" | "reason" | "difference_pp" | "attribution" | "deviations" | "executions" | "risk" | "latest_gap"> & {
     real: number | null;
     paper: number | null;
   }) | null;
@@ -259,6 +259,7 @@ export function AccountComparison({ snapshotId }: { snapshotId?: string }) {
             {c && <span className="text-xs text-muted-foreground">{c.anchor} → {c.through ?? "—"} {c.stopped && t("settings.channels.stopped")}</span>}
           </div>
           {c && <ShadowEvidence data={c} />}
+          {c?.first_late_decision && <p className="text-warning">{c.first_late_decision} · {t("casebook.late_decision")}</p>}
           {c && c.real != null && c.paper != null && c.difference_pp != null && <>
             <dl className="mt-3 grid grid-cols-2 gap-3 tabular-nums md:grid-cols-3 [&_dt]:text-xs [&_dt]:text-muted-foreground">
               <div><dt>{t("paper.real")}</dt><dd>{shadowFigure(c.real, "return", i18n.language)}</dd></div>

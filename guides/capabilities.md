@@ -28,6 +28,11 @@ The `get_market_data` tool supports **25 market-data sources**. With `source: "a
 Local sources can read bar dates from a `DatetimeIndex`, with or without a
 configured `date_format`; an explicitly mapped date column takes precedence.
 
+Without `date_format`, numeric dates such as `15.01.2024` or `01/15/2024` are
+read in the order the column proves (a field above 12). If no row proves it,
+they are read month-first and a warning is logged; a column containing both
+orders is refused. Set `date_format` (for example `"%d.%m.%Y"`) to be explicit.
+
 **Fallback chains (by IP-ban risk):**
 
 - **A-share** → `tencent` · `eastmoney` · `baostock` · `yahoo` · `akshare` · `tushare` · `local`
@@ -416,7 +421,7 @@ Vibe-Trading/
 ├── agent/                          # Backend (Python)
 │   ├── cli/                        # CLI package — interactive TUI + subcommands
 │   ├── api_server.py               # FastAPI server — runs, sessions, upload, Desk, SSE
-│   ├── mcp_server.py               # MCP server — 76 tools for OpenClaw / Claude Desktop
+│   ├── mcp_server.py               # MCP server — 77 tools for OpenClaw / Claude Desktop
 │   │
 │   ├── src/
 │   │   ├── agent/                  # ReAct agent core

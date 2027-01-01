@@ -1,3 +1,4 @@
+import { apiNetworkAvailable } from "@/lib/apiTransport";
 import {
   createContext,
   forwardRef,
@@ -104,6 +105,7 @@ interface RuntimeContextValue {
   liveStatus: LiveStatus | null;
   statusReadFailed: boolean;
   liveActive: boolean;
+  showControls: boolean;
   liveIsHalted: boolean;
   halting: boolean;
   resuming: boolean;
@@ -140,6 +142,8 @@ export const LiveRuntimePanel = memo(forwardRef<LiveRuntimePanelHandle, Props>(
         if (controller.signal.aborted) return;
         setStatusReadFailed(false);
         setLiveStatus(next);
+        // An event bridges the gap until the next authoritative snapshot.
+        setHasCommittedMandate(false);
         setLiveHalted((current) => (
           current && !haltScopeStillActive(current, next) ? null : current
         ));
@@ -154,13 +158,29 @@ export const LiveRuntimePanel = memo(forwardRef<LiveRuntimePanelHandle, Props>(
     }, []);
 
     useEffect(() => {
-      refreshLiveStatus();
-      const timer = setInterval(() => {
+      // This timer only updates the status display. Keep event handling,
+      // explicit refreshes and server-side mandate checks independent.
+      let timer: number | undefined;
+      const poll = () => {
         if (!currentRead.current) void refreshLiveStatus();
-      }, LIVE_STATUS_POLL_INTERVAL_MS);
+      };
+      const sync = () => {
+        window.clearInterval(timer);
+        if (document.hidden || !apiNetworkAvailable()) return;
+        poll();
+        timer = window.setInterval(poll, LIVE_STATUS_POLL_INTERVAL_MS);
+      };
+      sync();
+      document.addEventListener("visibilitychange", sync);
+      window.addEventListener("online", sync);
+      window.addEventListener("offline", sync);
       return () => {
-        clearInterval(timer);
+        document.removeEventListener("visibilitychange", sync);
+        window.removeEventListener("online", sync);
+        window.removeEventListener("offline", sync);
+        window.clearInterval(timer);
         currentRead.current?.abort();
+        currentRead.current = null;
       };
     }, [refreshLiveStatus]);
 
@@ -228,17 +248,16 @@ export const LiveRuntimePanel = memo(forwardRef<LiveRuntimePanelHandle, Props>(
       }
     }, [resuming, sessionId, t, refreshLiveStatus]);
 
-    const liveStatusActive =
-      liveStatus != null &&
-      (liveStatus.global_halted ||
-        liveStatus.brokers.some((broker) => (
-          broker.auth.oauth_token_present || broker.runner?.alive || broker.mandate != null
-        )));
-    const liveActive =
-      hasLiveItems ||
-      hasCommittedMandate ||
-      liveHalted != null ||
-      liveStatusActive;
+    // A saved credential alone is not an active trading mandate. Keep the
+    // kill switch directly accessible while live or when status goes stale.
+    const activeBroker = liveStatus?.brokers.some(broker =>
+      broker.runner?.alive || broker.halted || (broker.mandate && !broker.mandate.expired)
+    );
+    const liveActive = hasLiveItems || hasCommittedMandate || !!liveHalted ||
+      !!liveStatus?.global_halted || !!activeBroker ||
+      !!liveStatus?.brokers.some(broker => broker.auth.oauth_token_present || broker.mandate);
+    const showControls = hasCommittedMandate || !!liveHalted || !!liveStatus?.global_halted ||
+      !!activeBroker || (liveActive && (statusReadFailed || !liveStatus));
     const liveIsHalted =
       isGlobalLiveHalt(liveHalted) || (liveStatus?.global_halted ?? false);
 
@@ -246,6 +265,7 @@ export const LiveRuntimePanel = memo(forwardRef<LiveRuntimePanelHandle, Props>(
       liveStatus,
       statusReadFailed,
       liveActive,
+      showControls,
       liveIsHalted,
       halting,
       resuming,
@@ -256,6 +276,7 @@ export const LiveRuntimePanel = memo(forwardRef<LiveRuntimePanelHandle, Props>(
       haltLive,
       halting,
       liveActive,
+      showControls,
       liveIsHalted,
       liveStatus,
       statusReadFailed,
@@ -272,18 +293,23 @@ export const LiveRuntimePanel = memo(forwardRef<LiveRuntimePanelHandle, Props>(
   },
 ));
 
-export function LiveRuntimeStatus() {
+export function LiveRuntimeStatus({ idle = false }: { idle?: boolean }) {
   const { t } = useTranslation();
   const runtime = useContext(RuntimeContext);
   if (!runtime) return null;
+  if (idle && (runtime.showControls || runtime.statusReadFailed)) return null;
   if (runtime.statusReadFailed && (runtime.liveActive || runtime.liveStatus)) {
-    return <div role="status" className="flex items-center gap-2 text-xs text-warning">
+    return <div role="status" className="flex flex-wrap items-center gap-2 text-xs text-warning">
       {t("runtime.statusUnavailable")}
       <button type="button" className="underline" onClick={runtime.refreshLiveStatus}>{t("runtime.retry")}</button>
+      {runtime.showControls && <LiveRuntimeControl />}
     </div>;
   }
+  if (!idle && !runtime.showControls) return null;
   return (
     <RunnerStatus
+      idle={idle}
+      controls={<LiveRuntimeControl />}
       status={runtime.liveStatus}
       halted={runtime.liveIsHalted}
       onRefresh={runtime.refreshLiveStatus}
@@ -296,7 +322,7 @@ export function LiveRuntimeControl() {
   const runtime = useContext(RuntimeContext);
   if (!runtime?.liveActive) return null;
   return (
-    <div className="flex items-center gap-2 border-t border-border/60 pt-2">
+    <div className="ms-auto flex flex-wrap items-center gap-2">
       {runtime.liveIsHalted ? (
         <>
           <span className="inline-flex items-center gap-1.5 rounded-lg bg-destructive/10 px-2.5 py-1 text-xs font-medium text-destructive">

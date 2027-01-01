@@ -75,9 +75,11 @@ def resolve_rebalance_dates(
             try:
                 offset_nanos = offset.nanos
             except ValueError:
-                first_bar = cast(pd.Timestamp, dates[0])
-                next_boundary = cast(pd.Timestamp, first_bar + offset)
-                offset_nanos = next_boundary.value - first_bar.value
+                # Measure a full calendar period. A weekly series can start
+                # only two days before the next monthly boundary.
+                boundary = cast(pd.Timestamp, offset.rollforward(dates[0]))
+                next_boundary = cast(pd.Timestamp, boundary + offset)
+                offset_nanos = next_boundary.value - boundary.value
             if 0 < offset_nanos < minimum_spacing:
                 raise ValueError(
                     "rebalance_mask offset alias must not be finer than "

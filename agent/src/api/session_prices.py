@@ -148,13 +148,18 @@ def _series(payload, symbol, stamp):
             return None
         if not low <= min(o, c) <= max(o, c) <= h:
             return None
-        bars.append((when, c))
+        volume = row.get("volume")
+        bars.append({
+            "time": when, "open": o, "high": h, "low": low, "close": c,
+            "volume": volume if type(volume) in (int, float) and math.isfinite(volume) and volume >= 0 else None,
+        })
     if len(bars) < 2:
         return None
     currency = stamp.get("quote_currency")
     return {
         "symbol": symbol, "source": stamp["source"],
-        "start": bars[0][0], "end": bars[-1][0], "closes": [close for _, close in bars],
+        "bars": bars, "dates": [bar["time"] for bar in bars],
+        "start": bars[0]["time"], "end": bars[-1]["time"], "closes": [bar["close"] for bar in bars],
         "currency": currency if isinstance(currency, str) and re.fullmatch("[A-Za-z]{3,5}", currency) else None,
     }
 

@@ -1,6 +1,6 @@
 ---
 name: vnpy-export
-description: "Export a strategy to a runnable vnpy CtaTemplate class for A-shares, futures or crypto. Use when the user wants to run it in vnpy."
+description: "Export a runnable vn.py CtaTemplate strategy."
 category: tool
 ---
 

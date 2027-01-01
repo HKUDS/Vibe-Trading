@@ -292,7 +292,7 @@ class TradingConnectionsTool(BaseTool):
         "List read-only pages of connector profiles. Use profile_ids to look up setup by profile_id or "
         "verification by evidence_for. Repeat the same arguments with next_page_cursor as page_cursor."
     )
-    catalog_summary = "List Paper/live connector profiles, inspect setup and check dated broker evidence without placing orders."
+    catalog_summary = "List Paper/live profiles, setup and broker evidence."
     parameters = {"type": "object", "properties": {
         "profile_id": {"type": "string", "description": "Exact profile ID for setup and declared operations."},
         "evidence_for": {"type": "string", "description": "Exact built-in ID for mappings, public probes and portfolio reads. No proof of trading access."},
@@ -333,7 +333,7 @@ class TradingSelectConnectionTool(BaseTool):
 
     name = "trading_select_connection"
     description = "Select the default trading connector profile for subsequent trading_* tool calls."
-    catalog_summary = "Set the default connector profile for later trading_* calls; changes only the saved selection and places no orders."
+    catalog_summary = "Save the default connector without placing orders."
     parameters = {
         "type": "object",
         "properties": {
@@ -370,7 +370,7 @@ class TradingCheckTool(BaseTool):
 
     name = "trading_check"
     description = "Check connector readiness. Remote MCP checks local authorization only. No orders."
-    catalog_summary = "Read-only connector readiness. Remote MCP checks local authorization only."
+    catalog_summary = "Read-only readiness. Remote MCP checks local authorization only."
     parameters = {
         "type": "object",
         "properties": TRADING_COMMON_PARAMETERS,
@@ -396,7 +396,7 @@ class TradingAccountTool(BaseTool):
 
     name = "trading_account"
     description = "Read account summary from the selected trading connector profile. Read-only."
-    catalog_summary = "Read-only account summary from a trading connector; for holdings use trading_positions, for open orders trading_orders."
+    catalog_summary = "Read broker balances and account summary."
     parameters = TradingCheckTool.parameters
     repeatable = True
     is_readonly = True
@@ -419,7 +419,7 @@ class TradingPositionsTool(BaseTool):
 
     name = "trading_positions"
     description = "Read positions from the selected trading connector profile. Read-only."
-    catalog_summary = "Read-only list of current positions on a trading connector; for balances use trading_account."
+    catalog_summary = "Read current broker holdings."
     parameters = {"type": "object", "properties": {**TRADING_COMMON_PARAMETERS, "page_cursor": PAGE_PARAMETER}, "required": []}
     repeatable = True
     is_readonly = True
@@ -438,7 +438,7 @@ class TradingOrdersTool(BaseTool):
 
     name = "trading_orders"
     description = "Read orders. Robinhood returns broker records without confirmed open status or fills. simulated_pending is a local receipt without a fill or broker submission. Upbit reads broker orders even on Paper. MT5 volume_current is remaining lots. reserved_usd estimates pending exposure. pending_sell_qty is the remaining share count, subject to a fresh position check. Read-only."
-    catalog_summary = "Read broker orders. Robinhood records may include closed orders. Other connectors report open orders."
+    catalog_summary = "Read open orders and, for Robinhood, closed orders."
     parameters = {
         "type": "object",
         "properties": {
@@ -472,7 +472,7 @@ class TradingQuoteTool(BaseTool):
 
     name = "trading_quote"
     description = "Read a quote snapshot from the selected trading connector profile. Read-only."
-    catalog_summary = "Read-only quote snapshot for one symbol from a trading connector; for bars use trading_history."
+    catalog_summary = "Read a single broker quote."
     parameters = {
         "type": "object",
         "properties": {
@@ -509,7 +509,7 @@ class TradingHistoryTool(BaseTool):
 
     name = "trading_history"
     description = "Read historical bars from the selected trading connector profile. Read-only."
-    catalog_summary = "Read-only historical price bars for a symbol from a trading connector; for the latest snapshot use trading_quote."
+    catalog_summary = "Read broker price history."
     parameters = {
         "type": "object",
         "properties": {
@@ -566,7 +566,7 @@ class TradingRehabTool(BaseTool):
 
     name = "trading_rehab"
     description = "Read dividend / split / rights-issue adjustment factors for a symbol from the selected trading connector profile. Read-only."
-    catalog_summary = "Read-only dividend, split and rights-issue adjustment factors for a symbol, used to forward-adjust prices."
+    catalog_summary = "Read dividend, split and rights adjustment factors."
     parameters = {
         "type": "object",
         "properties": {
@@ -600,7 +600,7 @@ class TradingCapitalFlowTool(BaseTool):
 
     name = "trading_capital_flow"
     description = "Read historical capital flow time series (institutional / retail inflow-outflow) for a symbol. period_type: INTRADAY/DAY/WEEK/MONTH. Read-only."
-    catalog_summary = "Read-only capital-flow time series for a symbol; for today's snapshot use trading_capital_distribution."
+    catalog_summary = "Read capital inflows and outflows over time."
     parameters = {
         "type": "object",
         "properties": {
@@ -642,7 +642,7 @@ class TradingCapitalDistributionTool(BaseTool):
     description = (
         "Read today's capital in-flow vs out-flow snapshot (super/big/mid/small buckets) for a symbol. Read-only."
     )
-    catalog_summary = "Read-only snapshot of today's capital inflow vs outflow by order size; for a time series use trading_capital_flow."
+    catalog_summary = "Read today's net capital flows by order size."
     parameters = {
         "type": "object",
         "properties": {
@@ -677,7 +677,7 @@ class TradingHistoryDealsTool(BaseTool):
 
     name = "trading_history_deals"
     description = "Read historical FILL records (executed deals) for shadow-account cost-basis reconstruction. start/end YYYY-MM-DD; max window 360 days. Read-only."
-    catalog_summary = "Read-only executed fill records over a date range, for cost-basis reconstruction; for resting orders use trading_orders."
+    catalog_summary = "Read executed fills by date for cost-basis reconstruction."
     parameters = {
         "type": "object",
         "properties": {
@@ -720,7 +720,7 @@ class TradingAccCashFlowTool(BaseTool):
 
     name = "trading_acc_cash_flow"
     description = "Read account cash-flow movements for a clearing date (YYYY-MM-DD): deposit, withdrawal, FX, settlement, fees. Read-only."
-    catalog_summary = "Read-only account cash-flow movements (deposits, withdrawals, FX, fees) for one clearing date."
+    catalog_summary = "Read deposits, withdrawals, FX and fees by clearing date."
     parameters = {
         "type": "object",
         "properties": {
@@ -758,7 +758,7 @@ class TradingFinancialsTool(BaseTool):
 
     name = "trading_financials"
     description = "Read financial statements (INCOME / BALANCE / CASH_FLOW) for a symbol. Returns structure_list + report_list across N periods. Read-only."
-    catalog_summary = "Read-only financial statements (income, balance, cash flow) for a symbol across several periods."
+    catalog_summary = "Read broker income, balance and cash-flow statements."
     parameters = {
         "type": "object",
         "properties": {
@@ -800,7 +800,7 @@ class TradingEarningsCalendarTool(BaseTool):
 
     name = "trading_earnings_calendar"
     description = "Read upcoming earnings calendar (code, name, EPS/revenue forecast, IV, IV rank) for US / HK. begin/end YYYY-MM-DD. Read-only."
-    catalog_summary = "Read-only upcoming US or HK earnings calendar with forecasts and implied volatility."
+    catalog_summary = "Read US/HK earnings dates, estimates and implied volatility."
     parameters = {
         "type": "object",
         "properties": {
@@ -845,7 +845,7 @@ class TradingPlaceOrderTool(BaseTool):
         "mandate and kill switch. side is 'buy' or 'sell'; give exactly one of "
         "quantity (units) or notional (account-currency amount)."
     )
-    catalog_summary = "Place a buy or sell order. Paper uses a sandbox or local simulation. Live requires a mandate and active risk checks."
+    catalog_summary = "Submit a Paper or live order. Live requires mandate and risk checks."
     parameters = {
         "type": "object",
         "properties": {
@@ -918,7 +918,7 @@ class TradingCancelOrderTool(BaseTool):
         "Request cancellation by broker order id. MT5 only removes pending orders and never closes positions. cancel_state=requested acknowledges submission only. "
         "Check the final broker status before retrying any unknown outcome."
     )
-    catalog_summary = "Order-capable: cancel an open order by id on a trading connector; for eToro close orders use etoro_cancel_close_order."
+    catalog_summary = "Cancel an open broker order by ID."
     parameters = {
         "type": "object",
         "properties": {
@@ -962,7 +962,7 @@ class EtoroSearchInstrumentsTool(BaseTool):
     description = (
         "Search eToro instruments by ticker (BTC, AAPL), free text, or asset class (crypto, stocks, forex). Read-only. Tickers use exact internalSymbolFull lookup; asset-class labels browse via instrumentTypeIds on /market-data/instruments."
     )
-    catalog_summary = "Read-only search of eToro instruments by ticker, text or asset class; to trade one use trading_place_order."
+    catalog_summary = "Read eToro instruments by ticker, text or asset class."
     parameters = {
         "type": "object",
         "properties": {
@@ -1021,7 +1021,7 @@ class EtoroClosePositionTool(BaseTool):
 
     name = "etoro_close_position"
     description = "Close or partially close an open eToro position by position id."
-    catalog_summary = "Order-capable: close all or part of an open eToro position by id; to change its stops use etoro_edit_position_stops."
+    catalog_summary = "Submit a full or partial eToro position close."
     parameters = {
         "type": "object",
         "properties": {
@@ -1072,7 +1072,7 @@ class EtoroCancelCloseOrderTool(BaseTool):
         "Cancel a pending eToro market close order by order id (paper only; "
         "live is fail-closed because this reinstates exposure)."
     )
-    catalog_summary = "Order-capable, paper only: cancel a pending eToro market close order by id; live is fail-closed."
+    catalog_summary = "Paper only. Cancel an eToro market close order."
     parameters = {
         "type": "object",
         "properties": {
@@ -1109,7 +1109,7 @@ class EtoroEditPositionStopsTool(BaseTool):
         "Modify or clear stop-loss/take-profit on an open eToro position "
         "(paper only; live edits are fail-closed until incremental funding can be quantified)."
     )
-    catalog_summary = "Order-capable, paper only: set or clear stop-loss and take-profit on an open eToro position; live is fail-closed."
+    catalog_summary = "Paper only. Set or clear eToro stop-loss and take-profit."
     parameters = {
         "type": "object",
         "properties": {
@@ -1162,7 +1162,7 @@ class EtoroCopyPrecheckTool(BaseTool):
         "Dry-run whether the account can copy an investor with an account-currency amount. "
         "Live accounts only — not supported on demo (paper) profiles."
     )
-    catalog_summary = "Read-only dry run of whether an eToro live account can copy an investor for an amount; to start use etoro_copy_start."
+    catalog_summary = "Check live copy eligibility without placing an order."
     parameters = {
         "type": "object",
         "properties": {
@@ -1205,7 +1205,7 @@ class EtoroCopyStartTool(BaseTool):
         "Start copying an investor or adjust an existing copy allocation. "
         "Live accounts only — not supported on demo (paper) profiles."
     )
-    catalog_summary = "Order-capable, live accounts only: start copying an eToro investor or adjust the allocation; then etoro_copy_poll."
+    catalog_summary = "Live only. Start eToro copy trading or adjust allocation."
     parameters = {
         "type": "object",
         "properties": {
@@ -1256,7 +1256,7 @@ class EtoroCopyPollTool(BaseTool):
         "Poll the outcome of an asynchronous eToro copy operation. "
         "Live accounts only — not supported on demo (paper) profiles."
     )
-    catalog_summary = "Read-only status poll of an asynchronous eToro copy operation by reference id; live accounts only."
+    catalog_summary = "Read live eToro copy operation status by reference."
     parameters = {
         "type": "object",
         "properties": {
@@ -1293,7 +1293,7 @@ class EtoroCopyCloseTool(BaseTool):
         "Close or detach an eToro copy relationship by mirror id. "
         "Live accounts only — not supported on demo (paper) profiles."
     )
-    catalog_summary = "Order-capable, live accounts only: close or detach an eToro copy relationship by mirror id."
+    catalog_summary = "Live only. Close or detach a copy relationship by mirror ID."
     parameters = {
         "type": "object",
         "properties": {

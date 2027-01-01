@@ -1,0 +1,10 @@
+{
+  "schema": "thesis-review/v1",
+  "input": {
+    "case_ref": "THESIS_REVISION",
+    "observations": [
+      "RESTATEMENT_REVISION"
+    ],
+    "as_of": "2025-10-30T12:00:00Z"
+  }
+}

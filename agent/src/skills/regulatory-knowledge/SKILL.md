@@ -1,6 +1,6 @@
 ---
 name: regulatory-knowledge
-description: "Market rules: A-share price limits, ST and delisting, short selling, HK shorting, US pattern-day-trader and circuit breakers, crypto regulation, cross-border tax basics. Use for rule or compliance questions."
+description: "Market rules, ST, price limits, delisting and short sales."
 category: tool
 ---
 

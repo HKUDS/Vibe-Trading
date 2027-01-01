@@ -14,11 +14,13 @@ from decimal import Decimal, DecimalException
 from src.product.identity.normalize import _CANONICAL_SYMBOL_RE
 
 from .close_evidence import close_pairs, close_register, declared_close, linked_close
+from .daily_verification import daily_table, dated_changes
 from .compute import _RATE_METRICS, _backtest_figures
 from .contracts import EvidenceKind, EvidenceRecord
 from .figures import (
     _MISSING, _PRICE_FIELDS, _RATE_SCALES, _YEAR, _Figure, _displayed_figures, _evidence_figure,
-    _market_price_units, _paragraph_figure_matches, _record_path, _unit, _value_at, _visible_field, _window,
+    _exact_path, _market_price_units, _matches_display, _paragraph_figure_matches, _record_path, _unit,
+    _value_at, _visible_field, _window,
 )
 
 _CITATION_IDS = r"E[0-9]+(?:,\s*E[0-9]+)*"
@@ -32,6 +34,8 @@ _RANGE_SEPARATOR = re.compile(r"[ \t]*(?:[–—~]|\bvs\.?|versus)[ \t]*", re.I)
 _FIELD_PAIR_SEPARATOR = re.compile(r"[ \t]*[–—~/][ \t]*")
 _PROPOSED_ROLE = re.compile(r"\{figure:role=proposed\}")
 _FIELD = re.compile(r"\{(E[0-9]+):([^{}\r\n]+)\}")
+_POINTER_REF = re.compile(r"\[(E[0-9]+:/[^\[\]{}\r\n]+)\](?!\()")
+_CODE_REF = re.compile(r"(?<!`)`(\{E[0-9]+:[^{}`\r\n]+\})`(?!`)")
 _FIELD_GROUP = re.compile(r"\{E[0-9]+:[^{}\r\n]+\}")
 _FIELD_GROUP_SEPARATOR = re.compile(r";[ \t]+(?=E[0-9]+:)")
 _HEADING = re.compile(r" {0,3}#{1,6}[ \t]+(.+?)\s*#*\s*$")
@@ -186,6 +190,7 @@ def _blocks(text: str) -> Iterator[str]:
 
 
 def _reference_only(text: str) -> bool:
+    text = _expand_fields(text)
     return not _mask_references(text).strip() and bool(_CITATION.search(text) or _FIELD.search(text))
 
 
@@ -319,6 +324,10 @@ def _citation_ids(match: re.Match[str]) -> list[str]:
 
 
 def _expand_fields(markdown: str) -> str:
+    # Accept the data reader's pointer syntax. Keep source offsets stable
+    # for figure locations and replay mutations, even inside inline code.
+    markdown = _POINTER_REF.sub(r"{\1}", markdown)
+    markdown = _CODE_REF.sub(r" \1 ", markdown)
     # Adjacent explicit field citations sometimes share one brace pair.
     # Preserve source offsets used by the report and the replay harness.
     return _FIELD_GROUP.sub(
@@ -472,13 +481,16 @@ _BASE_SEPARATOR = re.compile(r"[^\S\n]*\)[^\S\n]*[/÷][^\S\n]*")
 def _formula_result(text, claim, left, right, following):
     if left.start <= claim.start < right.end:
         return None
+    # Emphasis surrounding adjacent operands is not multiplication.
     separator = text[left.end:right.start].strip()
+    if "**" in separator:
+        separator = separator.replace("**", "").strip()
     operation = _EXPRESSION_OPERATORS.get(separator)
     if operation is None:
         return None
     if right.end < claim.start:
         tail = text[right.end:claim.start]
-        if operation == "ratio" and _CHANGE_SUFFIX.fullmatch(tail):
+        if operation == "ratio" and _CHANGE_SUFFIX.fullmatch(tail.replace("**", "")):
             return _arithmetic(claim, left, right, "change")
         if operation == "difference" and following is not None and following.end < claim.start:
             if (_BASE_SEPARATOR.fullmatch(text[right.end:following.start])
@@ -519,9 +531,146 @@ def _derivation(text, claim, operands):
     return None
 
 
+def _market_source_path(record, field, presented):
+    """Allow source attribution only, never a numeric operand or a private file path."""
+    if record.source != "get_market_data" or record.kind is not EvidenceKind.OBSERVATION:
+        return ()
+    parts = field[1:].split("/") if field.startswith("/") else _exact_path(field)
+    if (len(parts) == 2 and parts[0] == "_request_window" and parts[1] in {
+        "analysis_start", "analysis_end", "acquisition_start", "acquisition_end", "warmup_start_date",
+    }):
+        window = record.value.get("_request_window") if isinstance(record.value, Mapping) else None
+        if (isinstance(window, Mapping) and window.get(parts[1])
+                and _delivered(record.evidence_id, tuple(parts), presented)):
+            return tuple(parts)
+        return ()
+    if (len(parts) == 3 and parts[0] in {"_coverage", "_provenance"}
+            and all(isinstance(part, str) for part in parts) and isinstance(record.value, Mapping)
+            and ".".join(parts[1:]) in record.value and parts[1] not in record.value):
+        parts = (parts[0], ".".join(parts[1:]))
+    if len(parts) > 3 and parts[0] in {"_coverage", "_provenance"} and all(isinstance(s, str) for s in parts):
+        parts = (parts[0], ".".join(parts[1:-1]), parts[-1])
+    if not all(isinstance(part, str) and part for part in parts):
+        return ()
+    if len(parts) not in (2, 3) or parts[0] not in {"_coverage", "_provenance"}:
+        return ()
+    if not isinstance(record.value, Mapping) or not isinstance(record.value.get(parts[1]), (list, tuple)):
+        return ()
+    value = record.value
+    for index, key in enumerate(parts):
+        if not isinstance(value, Mapping) or key not in value or (index and key.startswith("_")):
+            return ()
+        value = value[key]
+    path = tuple(parts)
+    return path if _delivered(record.evidence_id, path, presented) else ()
+
+
+def _calculation_pair(previous, pairs):
+    """Accept a colon-introduced calculation only after two verified close citations."""
+    if not previous or previous.unverified or not previous.text.endswith((":", "：")):
+        return None
+    fields = [item.reference for item in previous.figures]
+    if len(fields) != 2:
+        return None
+    return next((pair for pair in pairs.values() if set(pair.refs) == set(fields)), None)
+
+
+def _repeated_operands(text, figures, pair):
+    """Identify exact repeated operands in a labelled subtraction or return equation."""
+    if len(figures) < 3 or pair is None:
+        return {}
+    left, right, result = figures[:3]
+    label = text[:left.start].strip(" -*：:\t").replace("**", "").strip()
+    if not re.fullmatch(r"涨跌额|涨跌幅|变动额|价格变动额|change|return|price change", label, re.I):
+        return {}
+    if (left.number, right.number) != pair.prices[::-1]:
+        return {}
+    if any(f.unit not in (None, _unit(pair.currency)) for f in (left, right)):
+        return {}
+    op = text[left.end:right.start].strip()
+    if op in {"/", "÷"} and len(figures) == 4:
+        result = figures[-1]  # The literal one in “current / prior - 1”.
+    tail = text[right.end:result.start].replace("**", "")
+    if not (op in {"-", "−"} and _RESULT_SEPARATOR.fullmatch(tail)
+            or op in {"/", "÷"} and _CHANGE_SUFFIX.fullmatch(tail)):
+        return {}
+    return {left.start: pair.refs[1], right.start: pair.refs[0]}
+
+
+def _return_equations(masked, spans, figures, attached, evidence, presented):
+    """Recheck (A - B) / B × 100 following an explicitly cited subtraction.
+
+    Only the preceding expression in this block can supply the two prices.
+    Require their exact source precision and an identical denominator.
+    """
+    rows = [[] for _ in spans]
+    starts = [start for start, _ in spans]
+    for f in figures:
+        rows[bisect_right(starts, f.start) - 1].append(f)
+    proofs = {}
+    for i, row in enumerate(rows):
+        if len(row) not in (5, 6) or not i or any(f.start in attached for f in row):
+            continue
+        left, right, base, _, rate, *rounded = row
+        start, end = spans[i]
+        if (masked[start:left.start].strip(" -*\t") or masked[row[-1].end:end].strip(" *。\n")
+                or masked[left.start] not in "(（" or masked[right.end - 1] not in ")）"
+                or masked[left.end:right.start].strip() not in {"-", "−"}
+                or masked[right.end:base.start].strip() not in {"/", "÷"}
+                or not re.fullmatch(r"\s*[×*]\s*100\s*=\s*", masked[base.end:rate.start])
+                or rate.unit != "%" or base.number != right.number or base.unit != right.unit):
+            continue
+        source = i - 1
+        if not rows[source] and re.fullmatch(r"[ *-]*(?:涨跌幅|涨幅|return)[：: ]*\s*", masked[slice(*spans[source])], re.I):
+            source -= 1
+        if source < 0 or len(rows[source]) < 3:
+            continue
+        a, b, result = rows[source][:3]
+        if (not a.unit or a.unit != b.unit
+                or masked[a.end:b.start].replace("**", "").strip() not in {"-", "−"}
+                or not _RESULT_SEPARATOR.fullmatch(masked[b.end:result.start])):
+            continue
+        first, second = attached.get(a.start), attached.get(b.start)
+        if not first or not second or first[1] != second[1]:
+            continue
+        key = first[1]
+        record = evidence.get(key)
+        if not record or record.source != "get_market_data" or record.kind is not EvidenceKind.OBSERVATION:
+            continue
+        paths = [_record_path(record.value, m[2].strip()) for m in (first, second)]
+        if (any(len(path) != 3 or path[-1] != "close" or not _delivered(key, path, presented) for path in paths)
+                or paths[0][0] != paths[1][0] or paths[0] == paths[1]):
+            continue
+        values = [_bound_value(record, record.value, path) for path in paths]
+        if any(v is None or v.number <= 0 or v.number != orig.number or v.number != copy.number
+               or copy.unit not in (None, _unit(v.unit)) for v, orig, copy in zip(values, (a, b), (left, right), strict=True)):
+            continue
+        # The first expression must also pass the normal date, symbol and currency checks.
+        offset, stop = spans[source]
+        if any(not _paragraph_figure_matches(
+            masked[offset:stop], replace(f, start=f.start - offset, end=f.end - offset), record, record.value, path,
+            count=False, claims_total=False, field_units=None,
+        ) for f, path in zip((a, b), paths, strict=True)):
+            continue
+        try:
+            if not _arithmetic(result, a, b, "difference"):
+                continue
+            change = _arithmetic(rate, left, right, "change")
+        except DecimalException:
+            continue
+        refs = tuple(f"{key}:{_show_path(path)}" for path in paths)
+        proofs.update({left.start: refs[:1], right.start: refs[1:], base.start: refs[1:]})
+        if change:
+            proofs[rate.start] = refs
+            if (rounded and rounded[0].unit == "%" and _matches_display(rounded[0], change.number, "%")
+                    and re.fullmatch(r"[ *]*(?:≈|，表内列示为|，四舍五入为)[ *]*", masked[rate.end:rounded[0].start])):
+                proofs[rounded[0].start] = refs
+    return proofs
+
+
 def _paragraph(
     markdown: str, evidence: Mapping[str, EvidenceRecord], *,
-    backtest, presented, price_ranges, pairs=None, register=None, decision: bool = False,
+    backtest, presented, price_ranges, pairs=None, register=None, decision: bool = False, market_intervals=None, previous=None, daily=None,
 ) -> MarkdownParagraph:
     markdown = _expand_fields(markdown)
     inline = tuple(_FIELD.finditer(markdown))
@@ -539,10 +688,17 @@ def _paragraph(
     used_fields = set()
     detected = tuple(_displayed_figures(masked))
     attached, paired = _attached_fields(markdown, detected, inline)
+    local_proofs = {} if register or backtest else daily_table(
+        masked, detected, attached, evidence, presented, market_intervals, daily,
+    )
+    if daily and not (inline or citations or declarations or register or backtest or "|" in masked):
+        local_proofs.update(dated_changes(masked, detected, daily, evidence, market_intervals, presented))
     attached_positions = {ref.start() for ref in attached.values()}
     declared, _ = _attached_fields(markdown, detected, declarations)
     edits.update({(start, end): " " for start, end in paired})
     spans = _units(markdown, masked)
+    if not (register or backtest or declarations) and inline and "100" in masked and "|" not in masked:
+        local_proofs.update(_return_equations(masked, spans, detected, attached, evidence, presented))
     starts = [start for start, _ in spans]
     refs = sorted((*citations, *inline), key=lambda match: match.start())
     refs_by_unit = [[] for _ in spans]
@@ -576,12 +732,24 @@ def _paragraph(
                 ref = min(nearby, key=lambda ref: (ref.start() < figure.start, abs(ref.start() - figure.end)))
                 links_by_ref.setdefault(ref.start(), set()).add(key)
 
+    repeated = {}
+    if not (backtest or register or refs or declarations) and (pair := _calculation_pair(previous, pairs)):
+        for start, end in spans:
+            local = [replace(f, start=f.start - start, end=f.end - start) for f in detected if start <= f.start < end]
+            for offset, ref in _repeated_operands(masked[start:end], local, pair).items():
+                repeated[start + offset] = (ref, pair.currency)
+
     for figure in detected:
         unit_index = bisect_right(starts, figure.start) - 1
         unit_start, unit_end = spans[unit_index]
         unit_masked = masked[unit_start:unit_end]
         local_figure = replace(figure, start=figure.start - unit_start, end=figure.end - unit_start)
         marker = attached.get(figure.start)
+        # A percentage conversion factor in a formula is a mathematical
+        # constant. Other amounts, including an actual 100% return, are claims.
+        if (marker is None and figure.start not in backtest and figure.unit == "%" and figure.number == 100
+                and re.search(r"涨跌幅[^。；\n]*除以(?:前一交易日)?收盘价后?乘以\s*$", unit_masked[:local_figure.start])):
+            continue
         row_ids, row_fields = scopes[unit_index]
         preferred = ()
         if _TABLE_ROW.match(unit_masked):
@@ -613,15 +781,27 @@ def _paragraph(
                 continue
         elif not is_backtest and not inline and figure.start not in declared:
             proof = declared_close(markdown, figure, pairs)
+        if figure.start in local_proofs and figure.start not in declared:
+            proof = local_proofs[figure.start]
+            if not proof:
+                units_with_figures.add(unit_index)
+                figures.append(FigureCheck(markdown[figure.start:figure.end], start=figure.start))
+                continue
         if proof:
             for reference in proof:
                 verified_ids[reference.split(":", 1)[0]] = None
-            record_figure(figure, unit_index, proof)
+            record_figure(figure, unit_index, proof, marker)
             observed = len(proof) == 1
             figures.append(FigureCheck(
                 markdown[figure.start:figure.end], proof[0] if observed else None, False,
                 "verified" if observed else "derived-verified", () if observed else proof, figure.start,
             ))
+            continue
+        if figure.start in repeated:
+            ref, currency = repeated[figure.start]
+            record_figure(figure, unit_index, (ref,))
+            figures.append(FigureCheck(markdown[figure.start:figure.end], ref, False, "verified", start=figure.start))
+            operands.setdefault(unit_index, []).append((replace(local_figure, unit=_unit(currency)), (ref,)))
             continue
         if not (is_backtest or decision or marker or figure.start in declared
                 or _measurement(masked, figure, price_ranges, candidates)):
@@ -651,7 +831,12 @@ def _paragraph(
             if operand is not None:
                 operands.setdefault(unit_index, []).append((operand, (reference,)))
         elif marker is None and not is_backtest:
-            pending.append((len(figures), local_figure, unit_index, decision and not sourced))
+            # A dated historical observation is factual even if an adaptive
+            # plan classified the whole section as a decision.
+            historical = re.search(r"\d{4}-\d{2}-\d{2}", unit_masked) and re.search(
+                r"收盘|涨跌幅|涨幅|跌幅|上涨|下跌|\bclosed?\b|closing price", unit_masked, re.I,
+            )
+            pending.append((len(figures), local_figure, unit_index, decision and not sourced and not historical))
         removed = is_backtest and reference is None
         if removed:
             edits[figure.start, figure.end] = ""
@@ -689,7 +874,10 @@ def _paragraph(
             binding = _derivation(unit_text, figure, sorted(local_operands, key=lambda entry: entry[0].start))
             if not binding and prior is not None:
                 displayed, (value, sources) = prior
-                if (
+                if (re.fullmatch(r"[ *]*(?:≈|~=)[ *]*", unit_text[value.end:figure.start])
+                        and figure.unit == value.unit and _matches_display(figure, value.number, value.unit)):
+                    binding = replace(value, start=figure.start, end=figure.end), sources
+                elif (
                     _REPEATED_RESULT.fullmatch(unit_text[value.end:figure.start])
                     and _NEXT_OPERATOR.match(unit_text, figure.end)
                     and (figure.unit is None or _same_dimension(figure, value))
@@ -720,11 +908,14 @@ def _paragraph(
                     root = _record_value(record)
                     path = _record_path(root, field)
                     if path and _delivered(key, path, presented) and _value_at(root, path, missing=_MISSING) is not _MISSING:
-                        field = _show_path(path)
-                        fields.append((key, field))
+                        authorized = {key}
+                    elif path := _market_source_path(record, field, presented):
                         authorized = {key}
                     else:
                         missing.add(key)
+                    if authorized:
+                        field = _show_path(path)
+                        fields.append((key, field))
                 elif record is None:
                     missing.add(key)
                 keys = list(authorized)
@@ -816,6 +1007,7 @@ def verify_markdown(
     has_gaps = False
     blocks = tuple(_blocks(text))
     register = close_register(blocks, pairs)
+    daily = {}
     for block, backtest, decision, in_gaps in _report_layout(blocks, decision_sections):
         if in_gaps:
             has_gaps |= any(
@@ -824,7 +1016,8 @@ def verify_markdown(
             )
         paragraphs.append(_paragraph(
             block, evidence, backtest=backtest, presented=presented, price_ranges=price_ranges,
-            pairs=pairs, register=register, decision=decision,
+            pairs=pairs, register=register, decision=decision, market_intervals=market_intervals,
+            previous=paragraphs[-1] if paragraphs else None, daily=daily,
         ))
     return MarkdownOutput(tuple(paragraphs), has_gaps)
 

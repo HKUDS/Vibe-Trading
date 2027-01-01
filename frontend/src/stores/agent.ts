@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { AgentMessage, DeskRunStatus, ToolCallEntry } from "@/types/agent";
 import type { ThreadView, TurnMeta } from "@/lib/threadItems";
+import type { WrittenOutput } from "@/lib/api";
 
 const SESSION_CACHE_MAX = 5;
 
@@ -46,6 +47,7 @@ export function deriveActivityVerb(tool: string | undefined): ActivityVerb {
 }
 
 export interface AgentMessageMeta {
+  outputs?: WrittenOutput[];
   background?: boolean;
   attachment?: { filename: string };
   attachments?: Array<{ filename: string }>;

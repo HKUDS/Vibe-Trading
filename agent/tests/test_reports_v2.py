@@ -1124,3 +1124,51 @@ def test_catalog_keeps_evaluation_separate_from_observed_bars(client):
     row, = client.get("/api/reports?source=backtest").json()["items"]
     assert row["evaluation_start_date"] == "2025-01-01"
     assert row["observed_period"] == ["2025-01-02", "2025-01-03"]
+
+
+def test_detached_comparison_preserves_original_run_and_each_report(client):
+    from src.product.tool_results import _archive_backtest_result
+    from src.config.accessor import get_env_config
+    from src.tools.path_utils import FileRoots
+    from tests.test_backtest_runs_tool import _write_backtest
+    import hashlib
+
+    roots = FileRoots.from_config(get_env_config().api)
+    root = api_server.RUNS_DIR
+    runs = {"original": 0.0596949, "original_baostock": 0.0606986}
+    for name, value in runs.items():
+        run = root / name
+        _write_backtest(run)
+        (run / "state.json").write_text('{"status":"success"}')
+        metrics = run / "artifacts/metrics.csv"
+        metrics.write_text("final_value,total_return,annual_return,max_drawdown,sharpe,win_rate,trade_count\n"
+                           f"{100 * (1+value)},{value},{value},-0.1,1.25,0.5,2\n")
+        card = json.loads((run / "run_card.json").read_text())
+        card["artifacts"][0]["sha256"] = hashlib.sha256(metrics.read_bytes()).hexdigest()
+        card["metrics"]["total_return"] = value
+        (run / "run_card.json").write_text(json.dumps(card))
+    result = json.dumps({"run_dir": str(root / "original_baostock")})
+    assert not _archive_backtest_result(result, str(root / "original"), roots=roots)
+    assert not (root / "original" / ".archived_backtest.json").exists()
+    for name, value in runs.items():
+        data = client.get(f"/runs/{name}").json()
+        assert data["metrics"]["total_return"] == pytest.approx(value)
+        assert json.loads((root / name / "run_card.json").read_text())["metrics"]["total_return"] == value
+
+
+@pytest.mark.parametrize("changed", ["artifacts/metrics.csv", "run_card.json", ".archived_backtest.json"])
+def test_detached_archive_stops_after_native_rerun_or_invalid_manifest(client, changed):
+    from src.config.accessor import get_env_config
+    from src.product.tool_results import _archive_backtest_result
+    from src.tools.path_utils import FileRoots
+    from tests.test_backtest_runs_tool import _write_backtest
+
+    roots = FileRoots.from_config(get_env_config().api)
+    target = api_server.RUNS_DIR / "mirror"
+    child = api_server.RUNS_DIR / "comparison"
+    _write_backtest(child)
+    result = json.dumps({"run_dir": str(child)})
+    assert _archive_backtest_result(result, str(target), roots=roots)
+    (target / changed).write_text("changed")
+    assert not _archive_backtest_result(result, str(target), roots=roots)
+    assert (target / changed).read_text() == "changed"

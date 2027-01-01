@@ -143,6 +143,16 @@ def _calibrate(blocks, checked, records, presented, decisions, intervals, sample
     pairs = _close_pairs(evidence, presented, intervals, window=window)
     results = {"drift": [], "foreign": []}
 
+    # Cache only earlier tables. A mutated row must build its own proof.
+    daily, before = {}, []
+    for block, backtest, decision, _ in _report_layout(blocks, decisions):
+        before.append(daily.copy())
+        if intervals and "|" in block:
+            _paragraph(
+                block, evidence, backtest=backtest, presented=presented, price_ranges=price_ranges, decision=decision,
+                pairs=pairs, register=close_register(blocks, pairs), market_intervals=intervals, daily=daily,
+            )
+
     def audit(kind, index, figure, replacement, foreign=None):
         source = blocks[index]
         start = figure.start
@@ -154,7 +164,8 @@ def _calibrate(blocks, checked, records, presented, decisions, intervals, sample
         block, backtest, decision, _ = next(islice(_report_layout(mutated, decisions), index, None))
         checked_block = _paragraph(
             block, evidence, backtest=backtest, presented=presented, price_ranges=price_ranges, decision=decision,
-            pairs=pairs, register=close_register(mutated, pairs),
+            pairs=pairs, register=close_register(mutated, pairs), market_intervals=intervals,
+            previous=checked.paragraphs[index - 1] if index else None, daily=before[index].copy(),
         )
         verdict = next((
             check.role for check in checked_block.figures

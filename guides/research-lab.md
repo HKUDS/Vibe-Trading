@@ -1,5 +1,7 @@
 # Research Lab
 
+See [Research revisions and strategy evidence](research-2026-12-26.md) for filing, forecast, factor and Paper workflows with runnable offline examples.
+
 Open **Analysis → Research Lab** (`/research-lab`). The Web UI, CLI, authenticated
 REST API and Agent/MCP `research_lab` tool execute the same persisted jobs.
 For this checkout, activate the project environment with `source .venv/bin/activate`,

@@ -6,11 +6,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { startUnrelatedPythonSentinel } from "./process-sentinel.mjs";
 
-if (process.platform !== "win32") {
-  console.log("Parent-death smoke is Windows-specific; skipped on this platform.");
-  process.exit(0);
-}
-
 const electronPath = process.env.VIBE_TRADING_DESKTOP_ELECTRON_EXECUTABLE
   || (await import("electron")).default;
 
@@ -20,11 +15,15 @@ const readyFile = path.join(testDirectory, "ready.json");
 const userData = path.join(testDirectory, "user-data");
 const output = [];
 const unrelatedPython = await startUnrelatedPythonSentinel();
-const electronMain = spawn(electronPath, [electronRoot, "--disable-gpu"], {
+const args = [electronRoot, "--disable-gpu"];
+if (process.platform === "darwin") args.push("--use-mock-keychain", "--user-data-dir=" + userData);
+const electronMain = spawn(electronPath, args, {
   cwd: electronRoot,
   windowsHide: true,
   env: {
     ...process.env,
+    HOME: testDirectory,
+    VIBE_TRADING_HOME: testDirectory,
     VIBE_TRADING_DESKTOP_LOCALE: "en",
     VIBE_TRADING_DESKTOP_PARENT_DEATH_SMOKE_FILE: readyFile,
     VIBE_TRADING_DESKTOP_TEST_USER_DATA: userData,
@@ -83,7 +82,7 @@ try {
 async function waitForReadyFile(filePath, timeoutMs, child, capturedOutput) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
+    if (child.exitCode !== null || child.signalCode !== null) {
       throw new Error(`Electron main exited before readiness.\n${capturedOutput.join("")}`);
     }
     try {
@@ -124,10 +123,12 @@ async function waitForCondition(predicate, timeoutMs, errorMessage) {
 }
 
 function killOnlyProcess(pid) {
+  if (process.platform !== "win32") return process.kill(pid, "SIGKILL");
   return runTaskkill(["/PID", String(pid), "/F"]);
 }
 
 function killProcessTree(pid) {
+  if (process.platform !== "win32") return process.kill(pid, "SIGKILL");
   return runTaskkill(["/PID", String(pid), "/T", "/F"]);
 }
 

@@ -12,8 +12,10 @@ def serve(app: FastAPI, argv: list[str] | None, *, repo_root: Path) -> int:
     """Start the API server from CLI-style arguments."""
     import argparse
     import subprocess
+    import sys
     import uvicorn
     from src.api.spa import SPAStaticFiles
+    from src.config.accessor import get_env_value
 
     parser = argparse.ArgumentParser(description="Vibe-Trading Server")
     parser.add_argument("--port", type=int, default=8000, help="Listen port (default 8000)")
@@ -65,7 +67,15 @@ def serve(app: FastAPI, argv: list[str] | None, *, repo_root: Path) -> int:
     install_access_log_redaction_filter()
 
     try:
-        uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+        # Desktop serves HTTP and SSE on loopback. Uvicorn's automatic
+        # protocol selection otherwise loads uvloop, two httptools extensions
+        # and the WebSocket server before the first health check on macOS.
+        # This does not change outbound market-data WebSocket clients.
+        desktop = sys.platform == "darwin" and get_env_value("VIBE_TRADING_DESKTOP") == "1"
+        protocols = {}
+        if desktop and _is_loopback_bind_host(args.host):
+            protocols = {"loop": "asyncio", "http": "h11", "ws": "none"}
+        uvicorn.run(app, host=args.host, port=args.port, log_level="info", **protocols)
     finally:
         if vite_proc:
             vite_proc.terminate()

@@ -240,9 +240,7 @@ class DeskRunsTool(DeskTool):
         "List, check status, read the report and evidence, cancel, retry or resume a Desk run. Resume keeps verified completed steps. "
         "The read action wraps report and evidence in external_data. " + _EXTERNAL_DATA_NOTICE
     )
-    catalog_summary = (
-        "List, check status, read report/evidence as external data, cancel, retry or resume a Desk run."
-    )
+    catalog_summary = "Inspect, cancel, retry or resume Desk runs and read reports."
     parameters = {
         "type": "object",
         "properties": {

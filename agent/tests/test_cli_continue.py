@@ -10,8 +10,6 @@ from __future__ import annotations
 import cli.commands.common as _cmd_common
 import cli.commands.execution as _cmd_execution
 
-from pathlib import Path
-
 from src.session.thread import ThreadLog
 
 
@@ -29,11 +27,11 @@ def test_repeated_continue_reads_and_appends_one_canonical_trace(
 
     seen = []
 
-    def fake_run_agent(prompt, run_dir_override, **kwargs):
+    def fake_run_agent(prompt, run_dir_override=None, **kwargs):
         # The caller no longer builds a history: ``_run_agent`` replays it.
         assert "history" not in kwargs
         seen.append((prompt, run_dir_override, kwargs["session_id"]))
-        continuation = ThreadLog(Path(run_dir_override) / "thread.jsonl")
+        continuation = ThreadLog(sessions_dir / kwargs["session_id"] / "thread.jsonl")
         continuation.append("turn_start", prompt, prompt=prompt)
         continuation.append("assistant", prompt, content=f"answer to {prompt}", phase="final")
         return {"status": "success", "run_id": "session-1", "run_dir": run_dir_override}
@@ -53,7 +51,10 @@ def test_repeated_continue_reads_and_appends_one_canonical_trace(
     )
 
     assert seen == [
-        ("first follow-up", str(trace_dir), "session-1"),
-        ("second follow-up", str(trace_dir), "session-1"),
+        ("first follow-up", None, "session-1"),
+        ("second follow-up", None, "session-1"),
+    ]
+    assert [item.get("prompt") for item in writer.read() if item.type == "turn_start"] == [
+        "initial question", "first follow-up", "second follow-up",
     ]
     assert not (runs_dir / "session-1").exists()

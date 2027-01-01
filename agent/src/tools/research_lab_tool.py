@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 from src.tools.tool_errors import status_error
 from src.agent.tools import BaseTool
@@ -11,16 +12,15 @@ from src.agent.tools import BaseTool
 class ResearchLabTool(BaseTool):
     name = "research_lab"
     description = (
-        "Run research-only experiments from saved run artifacts: cost_sensitivity re-executes sealed price inputs; "
-        "walk_forward selects constructor parameters on training data then freezes them for OOS/holdout; "
-        "factor_audit checks formula/warmup contracts; replay verifies persisted task artifacts without an LLM or network. "
+        "Run research-only experiments on saved runs. cost_sensitivity replays sealed prices; capital scenarios need cash_execution. "
+        "walk_forward freezes constructor parameters for OOS/holdout; set history_audit=true for startup, short warm-up and prefix leakage checks. "
+        "factor_audit checks library alpha IDs, not a saved run. replay uses registered cases, not an arbitrary report exporter. "
         "execution advances shared Paper or compares batch and streaming fills. "
-        "Use catalog for available runs, parameters and replay prompts, or show with job_id to recover a report."
+        "Use catalog for runs or show with job_id to read an archive. Optional report_sha256 also requires the original source. "
+        "Without it, archive files are still checked and source_check must remain explicit; compare the returned report digest. "
+        "Link the returned review_url for saved evidence instead of reconstructing source fingerprints."
     )
-    catalog_summary = (
-        "Run research-only experiments on saved backtest runs: cost sensitivity, walk-forward, "
-        "factor audit and artifact replay."
-    )
+    catalog_summary = "Lab jobs, trading costs, leakage, walk-forward and Paper tests."
     is_readonly = False
     repeatable = True
     parameters = {
@@ -32,7 +32,7 @@ class ResearchLabTool(BaseTool):
             },
             "request": {
                 "type": "object",
-                "description": "For run_dir from a project include its report_sha256 as source_card_sha256. costs: run_dir, scenarios[{name,fee_multiplier,extra_slippage_bps,initial_cash?}], optional reporting {base,accounts:[{run_id,report_sha256}],rates:{YYYY-MM-DD:{HKD,CNY}}} in units per USD, optional shared_cash {allocations,fx_spread_bps,settlement_sessions}. execution: symbol, kind (equity/future/call/put), initial_cash, tick, fee_per_unit (0 with US equity fee_periods and optional month_to_date_shares), observations [{at,open,prior_volume,target,decided_at}] with ns timestamps, or bids and asks for depth. Optional rolls, settlement, passive, broker {currency:USD, fills?:[{symbol,at,quantity,price,fee?,order_id?,execution_id?}], orders?, balance?, position?, settlement?}. For shared USD minutes use kind=minute_basket, initial_cash, participation, slippage_bps, impact, fee_periods, bars[{at,open,volume,weights?,decided_at?}]. For US/HK use kind=minute_portfolio with instruments, bars with hkd_per_usd if any HK symbol, fx_spread_bps, actions, optional settlement_sessions and previous {job_id,report_sha256}. Depth accepts route {venue,latency_ns}. For persistent Paper use only paper_id,through,run_dir,source_card_sha256,reporting with shared_cash, optional fetch_fx. walk_forward: run_dir,candidates[{name,parameters}],train_bars,test_bars, optional holdout_bars,max_folds,objective,training. audit: optional alpha_ids. replay: run_dir, optional case_ids,trace_dir. show: job_id and optional report_sha256 from the project to reject a different report. Include accounts_csv (1-based scenario) with the digest for verified consolidated rows, offset starts at 0.",
+                "description": "For run_dir from a project include its report_sha256 as source_card_sha256. costs: run_dir, scenarios[{name,fee_multiplier,extra_slippage_bps,initial_cash?}], optional reporting {base,accounts:[{run_id,report_sha256}],rates:{YYYY-MM-DD:{HKD,CNY}}} in units per USD, optional shared_cash {allocations,fx_spread_bps,settlement_sessions}. execution: symbol, kind (equity/future/call/put), initial_cash, tick, fee_per_unit (0 with US equity fee_periods and optional month_to_date_shares), observations [{at,open,prior_volume,target,decided_at}] with ns timestamps, or bids and asks for depth. Optional rolls, settlement, passive, broker {currency:USD, fills?:[{symbol,at,quantity,price,fee?,order_id?,execution_id?}], orders?, balance?, position?, settlement?}. For shared USD minutes use kind=minute_basket, initial_cash, participation, slippage_bps, impact, fee_periods, bars[{at,open,volume,weights?,decided_at?}]. For US/HK use kind=minute_portfolio with instruments, bars with hkd_per_usd if any HK symbol, fx_spread_bps, actions, optional settlement_sessions and previous {job_id,report_sha256}. Depth accepts route {venue,latency_ns}. For persistent Paper use only paper_id,through,run_dir,source_card_sha256,reporting with shared_cash, optional fetch_fx. walk_forward: run_dir,candidates[{name,parameters}],train_bars,test_bars, optional history_audit (three extra boundary checks),holdout_bars,max_folds,objective,training. audit: optional alpha_ids. replay: run_dir, optional case_ids,trace_dir. show: job_id and optional report_sha256 from the project to reject a different report. Include accounts_csv (1-based scenario) with the digest for verified consolidated rows, offset starts at 0.",
             },
         },
         "required": ["action"],
@@ -66,12 +66,18 @@ class ResearchLabTool(BaseTool):
                 )
                 result["runs"] = result["runs"][:20]
                 result["help"] = "Use catalog with request.case_id to read a task's exact original prompt."
+            identifier = result.get("id")
+            if isinstance(identifier, str) and re.fullmatch(r"[a-f0-9]{32}", identifier):
+                result["review_url"] = "/research-lab?job=" + identifier
             encoded = json.dumps(result, ensure_ascii=False, allow_nan=False)
             if len(encoded) > 9000:
                 identifier = result.get("id")
                 report = result.get("result", result)
                 summary = {key: value for key, value in report.items() if key not in {"rows", "folds", "reports", "trial_evidence"}}
-                result = {key: result[key] for key in ("id", "action", "status", "error", "report_sha256", "report_hash_origin", "evidence_check", "source_check") if key in result}
+                if isinstance(result.get("history_observations"), dict):
+                    summary.pop("history_audit", None)
+                    result["history_observations"] = _history_summary(result["history_observations"])
+                result = {key: result[key] for key in ("id", "action", "status", "error", "review_url", "report_sha256", "report_hash_origin", "evidence_check", "source_check", "history_observations") if key in result}
                 if report.get("kind") == "execution":
                     for mode in ("batch", "incremental"):
                         journal = report[mode]
@@ -115,12 +121,20 @@ class ResearchLabTool(BaseTool):
                     result["report_path"] = str(service.job_root(identifier) / "report.json")
                 encoded = json.dumps(result, ensure_ascii=False, allow_nan=False)
             if len(encoded) > 9000:
-                result = {key: result[key] for key in ("id", "action", "status", "report_path", "report_sha256", "report_hash_origin", "evidence_check", "source_check") if key in result}
+                result = {key: result[key] for key in ("id", "action", "status", "review_url", "report_path", "report_sha256", "report_hash_origin", "evidence_check", "source_check") if key in result}
                 result["omitted"] = "Report exceeds the tool budget. Read the persisted report, or narrow catalog by case_id."
                 encoded = json.dumps(result, ensure_ascii=False, allow_nan=False)
             return encoded
         except (ValueError, OSError, KeyError) as exc:
             return status_error(redact_text(str(exc)))
+
+
+def _history_summary(groups):
+    """Retain measured dates and counts while omitting repeated suffix tables."""
+    fields = ("start", "end", "samples", "max_delta", "different_samples", "tolerance",
+              "first_change", "last_change", "first_flip", "first_availability_change")
+    return {group: {file: {key: values[key] for key in fields if key in values}
+                    for file, values in files.items()} for group, files in groups.items()}
 
 
 def _account_rows(payload):

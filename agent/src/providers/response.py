@@ -259,7 +259,9 @@ def parse_response(ai_message: Any, *, cancelled: bool = False) -> contracts.LLM
         or response_metadata.get("stop_reason")
         or "stop"
     )
-    if response_metadata.get("status") == "incomplete":
+    if response_metadata.get("status") == "failed":
+        raw_finish_reason = "failed"
+    elif response_metadata.get("status") == "incomplete":
         details = response_metadata.get("incomplete_details") or {}
         reason = details.get("reason")
         if reason in contracts.PARTIAL_FINISH_REASONS or reason == "content_filter":

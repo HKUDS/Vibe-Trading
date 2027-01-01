@@ -287,6 +287,7 @@ def test_tool_wide_rows_page_whole_records_with_provenance_and_no_missing_tail(s
         page = json.loads(encoded)["data"]
         assert page["rows"] and not page["sampled"]
         assert page["provenance"]["AAPL.US"][0]["quote_currency"] == "USD"
+        assert page["provenance"]["AAPL.US"][-1]["page_stop"] == len(page["rows"])
         rows.extend(page["rows"])
         pages += 1
         if page["next_offset"] is None:
@@ -588,3 +589,26 @@ def test_spawned_writer_preserves_ownership_and_observes_foreign_cancel(store):
             other.close()
         result.close()
         result.join_thread()
+
+
+def test_panel_history_uses_exact_chunk_even_across_partial_pages(store, monkeypatch):
+    from datetime import datetime, timezone
+    from src.projects.panel_feed import history, _history_rows
+
+    def fetch(symbol, start, end, interval):
+        rows = [dict(symbol=symbol, time=start[:4] + "-01-0" + day, open=1, high=2, low=1, close=2)
+                for day in ("4", "5")]
+        return rows, dict(source=start[:4], quote_currency="USD", volume_unit="shares",
+                          adjustment="raw", coverage_verified=True)
+
+    store.fetcher = fetch
+    job = store.create(codes=["AAPL.US"], start_date="2021-01-01", end_date="2022-01-07", interval="1D")["id"]
+    assert store.run(job)["rows"] == 4
+    monkeypatch.setattr("src.data_gateway.history_store.get_history_store", lambda: store)
+    records = history(job, {"AAPL.US": "apple"}, "published", datetime.now(timezone.utc))
+    assert [r.source for r in records] == ["2021", "2021", "2022", "2022"]
+    page = store.read(job, 1, 2)
+    assert [meta["source"] for _, meta in _history_rows(page)] == ["2021", "2022"]
+    page["provenance"]["AAPL.US"][1]["page_start"] = 0
+    with pytest.raises(ValueError, match="provenance"):
+        list(_history_rows(page))

@@ -229,3 +229,47 @@ def test_directory_pages_break_identical_creation_times_by_account_id(tmp_path, 
         instant = datetime(2026, 12, 1, tzinfo=UTC)
         ids = [ledger.create(str(i), "USD", 100, instant, request_id=str(i)) for i in range(8)]
     assert [row["id"] for i in range(0, 8, 3) for row in read("list", offset=i, limit=3)] == sorted(ids)
+
+
+def test_simulation_never_discards_execution_constraints(tmp_path, monkeypatch):
+    from src.tools.paper_account_tool import PaperTradeTool
+    from src.paper.matching.strategy_api import parse_orders, StrategyOrderError
+    import pytest
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    cfg = dict(account_state={"cash": 100000, "positions": []}, market="us",
+               from_date="2025-03-03", to_date="2025-03-03")
+    order = dict(symbol="SPY.US", side="buy", qty=10)
+    for field, value in [("date", "2025-04-01"), ("execution_price", "open"), ("time_in_force", "MOO"),
+                         ("limit_price", 300), ("timestamp", "09:30")]:
+        constrained = {**order, field: value}
+        with pytest.raises(StrategyOrderError, match=field):
+            parse_orders([constrained], cfg["from_date"])
+        for request in (dict(cfg, orders=[constrained]), {**cfg, "orders": [order], field: value}):
+            result = write(PaperAction(action="simulate", simulation=request))
+            assert result["status"] == "error" and result["code"] == "INVALID_REQUEST"
+            assert field in result["message"] and "next-open" in result["message"]
+            assert not result.get("fills")
+            assert result == json.loads(PaperTradeTool().execute(action="simulate", simulation=request))
+    assert not (tmp_path / "paper" / "paper.db").exists()
+
+
+def test_tool_requires_stable_request_only_for_keyed_actions(tmp_path, monkeypatch):
+    from src.tools.paper_account_tool import PaperTradeTool
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    tool = PaperTradeTool()
+
+    def call(**params):
+        return json.loads(tool.execute(**params))
+
+    params = dict(action="create", label="Demo", base_currency="USD", cash=100, automatic=False)
+    assert call(**params)["status"] == "error"
+    params["request_id"] = "one"
+    aid = call(**params)["id"]
+    assert call(**params)["id"] == aid
+    assert call(**dict(params, cash=200))["status"] == "error"
+    assert call(action="settle", account_id=aid, request_id="one")["status"] == "error"
+    assert call(action="settle", account_id=aid)["status"] == "settled"
+    assert read("show", aid)["fills"] == []
+    assert call(action="cancel", account_id=aid, order_id="unknown")["ok"] is False

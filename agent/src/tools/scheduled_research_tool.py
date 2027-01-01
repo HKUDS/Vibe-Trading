@@ -17,14 +17,12 @@ class ScheduledResearchTool(BaseTool):
 
     name = "scheduled_research"
     description = (
-        "Use reports for published result references and setup for redacted configuration checks. Use notifications for recent delivery status without addresses. Use inbox for cross-session task decisions, worker state and research results. Portfolio tasks expose status only. Use status for Paper, Shadow and thesis automation state, optionally by job_id. Inspect scheduled research and prepare create/cancel proposals. This is "
+        "Use reports for published result references and setup for redacted configuration checks. Use notifications for recent delivery status without addresses. Use inbox for cross-session task decisions, worker state, US daily close alert checks and research results. Portfolio tasks expose status only. Use status for Paper, Shadow and thesis automation state, optionally by job_id. Inspect scheduled research and prepare create/cancel proposals. This is "
         "the only scheduled-research tool and is READ-ONLY: propose_create and "
         "propose_cancel never change jobs. A human must confirm the proposal in "
         "the current surface before it is committed."
     )
-    catalog_summary = (
-        "Check the task inbox, scheduled research and playbooks, or draft changes for human confirmation."
-    )
+    catalog_summary = "Review inbox, schedules and playbooks or draft changes for approval."
     parameters = {
         "type": "object",
         "properties": {

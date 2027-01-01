@@ -444,10 +444,7 @@ class SpawnAgentTool(BaseTool):
         "count toward the research goal's budget. Returns status, the child's final text, "
         "iterations and token usage."
     )
-    catalog_summary = (
-        "Delegate one self-contained read-only sub-task to a child agent and wait for its answer; "
-        "Use run_desk for teams."
-    )
+    catalog_summary = "Delegate one read-only subtask. Use run_desk for teams."
     parameters = {
         "type": "object",
         "properties": {

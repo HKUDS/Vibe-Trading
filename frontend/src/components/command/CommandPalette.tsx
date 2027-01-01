@@ -1,3 +1,4 @@
+import { sessionTitle } from "@/lib/presentation/sessionTitle";
 import { useContentHeight } from "@/hooks/useContentHeight";
 import { useOverlayPresence } from "@/hooks/useOverlayPresence";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -40,6 +41,7 @@ function Palette({ open, onClose }: { open: boolean; onClose: () => void }) {
     ...NAVIGATION_ITEMS.map(item => ({ id: item.to, icon: item.icon, label: t(item.id === "desk" ? "desk.title" : `layout.${item.id}`), to: item.to })),
     { id: "about", icon: Info, label: t("layout.about"), to: "/about" },
   ].filter(page => page.label.toLocaleLowerCase().includes(term) ||
+    (page.to === "/news" && t("desk.modes.news").toLocaleLowerCase().includes(term)) ||
     (term.length > 1 && page.to.slice(1).includes(term)));
   const settingsTitle = t("settings.title");
   const settings = [
@@ -48,9 +50,9 @@ function Palette({ open, onClose }: { open: boolean; onClose: () => void }) {
   const untitled = t("shell.untitled");
   const sessions = useMemo(() => matches.map(session => ({
     icon: MessageSquare, id: `session-${session.session_id}`,
-    label: <SessionRow session={session} title={session.title || untitled} streamingSessionId={streamingSessionId} />,
+    label: <SessionRow session={session} title={sessionTitle(session.title, t("scheduled.listTitle")) || untitled} streamingSessionId={streamingSessionId} />,
     to: `/agent?session=${encodeURIComponent(session.session_id)}`,
-  })), [matches, streamingSessionId, untitled]);
+  })), [matches, streamingSessionId, untitled, t]);
   const count = pages.length + settings.length + sessions.length;
   const groups = [
     { name: t("layout.mainNavigation"), rows: pages, offset: 0 },

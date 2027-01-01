@@ -7,8 +7,6 @@ import re
 import time
 from typing import Any
 
-import httpx
-
 from src.channels.bus.events import DeliveryReceipt, OutboundMessage
 from src.channels.bus.queue import MessageBus
 from src.channels.utils import split_message
@@ -113,6 +111,8 @@ async def send_text(msg: OutboundMessage, config: Any, *, bot=None) -> DeliveryR
         DeliveryFailure: Readiness, rejection or ambiguous delivery.
     """
     from contextlib import AsyncExitStack
+
+    import httpx
 
     if not valid_address(msg.channel, msg.chat_id) or not msg.content.strip() or msg.media:
         raise DeliveryFailure("invalid_target")

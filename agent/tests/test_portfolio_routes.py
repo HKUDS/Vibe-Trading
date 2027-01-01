@@ -279,3 +279,16 @@ def test_total_scope_is_derived_without_modifying_research_capture(monkeypatch):
             assert snapshot["environments"] == ["import"]
             assert snapshot["includes_test_data"] is False
     assert set(capture) == {"accounts"}
+
+
+def test_snapshot_chart_listings_are_derived_without_editing_the_capture(monkeypatch):
+    stock = dict(symbol="AAPL", market="US", currency="USD", asset_type="stock")
+    capture = {"positions": [stock, dict(stock, currency="HKD"), dict(stock, asset_type="contract"),
+                             dict(stock, instrument_id_kind="isin")]}
+    monkeypatch.setattr(portfolio_routes, "PortfolioService", _Service)
+    monkeypatch.setattr(_Service, "latest", lambda self: capture)
+    app = FastAPI()
+    portfolio_routes.register_portfolio_routes(app)
+    rows = TestClient(app).get("/api/portfolio").json()["snapshot"]["positions"]
+    assert [row["listing_symbol"] for row in rows] == ["AAPL.US", None, None, None]
+    assert all("listing_symbol" not in row for row in capture["positions"])

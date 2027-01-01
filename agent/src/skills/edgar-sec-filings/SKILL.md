@@ -1,6 +1,6 @@
 ---
 name: edgar-sec-filings
-description: "US SEC filings through get_sec_filings: 10-K, 10-Q, 8-K, proxies, Form 4 insiders, 13F holders and XBRL metrics, with a framework for reading them. United States only."
+description: "SEC 10-K, 10-Q, 8-K, proxy, Form 4 and 13F research."
 category: flow
 tools: [get_sec_filings]
 ---
@@ -344,3 +344,5 @@ filing_score = {
 - Insider transaction data has a 2-business-day reporting lag; real-time insider data requires paid services
 - 13F data is reported with a 45-day lag after quarter-end; positions may have already changed
 - This framework is for research purposes only and does not constitute investment advice
+
+For Form 4 and 4/A, select the exact recent accession with get_sec_filings, omit item, and inspect ownership and xml_url. Follow next_offset with the same issuer and accession. Preserve unknown amendment links. Use the research-projects ownership/v1 action for a requested project import.

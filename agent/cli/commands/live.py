@@ -25,8 +25,11 @@ def _live_api_call(
     url = f"{_live_api_base()}{path}"
     headers = _api_auth_headers()
     try:
-        if method.upper() == "GET":
+        verb = method.upper()
+        if verb == "GET":
             response = httpx.get(url, headers=headers, timeout=30.0)
+        elif verb == "PUT":
+            response = httpx.put(url, json=body or {}, headers=headers, timeout=30.0)
         else:
             response = httpx.post(url, json=body or {}, headers=headers, timeout=30.0)
         response.raise_for_status()
@@ -368,18 +371,22 @@ def cmd_live_revoke(broker: str) -> int:
 
     removed: list[str] = []
 
-    # OAuth token cache. Prefer the configured cache_dir; fall back to the
-    # canonical per-broker oauth/ subtree.
-    server_config = _live_server_config(key)
-    cache_dir: common.Optional[common.Path] = None
-    auth = getattr(server_config, "auth", None) if server_config is not None else None
-    if auth is not None and getattr(auth, "cache_dir", None):
-        cache_dir = common.Path(auth.cache_dir).expanduser()
-    if cache_dir is None or not cache_dir.exists():
-        cache_dir = base / "oauth"
-    if cache_dir.exists():
-        common.shutil.rmtree(cache_dir, ignore_errors=True)
-        removed.append(f"OAuth token cache ({cache_dir})")
+    # Only the broker's dedicated OAuth directory is disposable. Configuration
+    # can locate credentials, but cannot designate another tree for removal.
+    auth = getattr(_live_server_config(key), "auth", None)
+    configured = getattr(auth, "cache_dir", None)
+    cache_dir = base / "oauth"
+    try:
+        if base.parent.is_symlink() or base.is_symlink() or cache_dir.is_symlink():
+            raise ValueError("linked broker or OAuth directory")
+        if configured and common.Path(configured).expanduser() != cache_dir:
+            raise ValueError(f"expected OAuth cache at {cache_dir}")
+        if cache_dir.exists():
+            common.shutil.rmtree(cache_dir)
+            removed.append(f"OAuth token cache ({cache_dir})")
+    except (OSError, RuntimeError, ValueError) as exc:
+        common.console.print(f"[red]Failed to revoke OAuth cache: {exc}[/red]")
+        return common.EXIT_RUN_FAILED
 
     mandate_path = base / "mandate.json"
     if mandate_path.exists():
