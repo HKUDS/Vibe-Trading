@@ -4554,6 +4554,7 @@
     "autoSource": "자동 라우팅 및 전환",
     "credentialsRequired": "인증 정보 필요",
     "downloaded": "다운로드됨 · 범위 미검증",
+    "jobId": "작업 ID",
     "coverageHint": "가용 행은 샘플링 없이 저장합니다. 거래 달력이나 시간 간격 검증을 통과한 데이터만 완전으로 표시하며 누락된 과거 데이터를 최근 데이터로 대체하지 않습니다."
   },
   "updates": {

@@ -4554,6 +4554,7 @@
     "autoSource": "Otomatis · rute dan cadangan",
     "credentialsRequired": "Memerlukan kredensial",
     "downloaded": "Diunduh · cakupan belum diverifikasi",
+    "jobId": "ID tugas",
     "coverageHint": "Baris yang tersedia disimpan tanpa sampling. Hanya data yang diverifikasi dengan kalender atau kisi waktu ditandai lengkap; riwayat yang hilang tidak diganti data terbaru."
   },
   "updates": {

@@ -4554,6 +4554,7 @@
     "autoSource": "Otomatik yönlendirme ve geçiş",
     "credentialsRequired": "Kimlik bilgileri gerekli",
     "downloaded": "İndirildi · kapsam doğrulanmadı",
+    "jobId": "Görev kimliği",
     "coverageHint": "Mevcut satırlar örnekleme yapılmadan kaydedilir. Yalnızca takvim veya zaman ızgarasıyla doğrulanan veriler tam olarak işaretlenir; eksik geçmiş yakın tarihli verilerle değiştirilmez."
   },
   "updates": {

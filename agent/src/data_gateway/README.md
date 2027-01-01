@@ -402,6 +402,24 @@ support `resume`, `cancel`, `pin` and `rows` (up to 1,000 rows/page). No endpoin
 loads a whole five-year dataset into RAM. The completion manifest is not evidence
 of a backtest result; downstream analysis must consume and validate the rows.
 
+### Backtest a verified Binance perpetual download
+
+Copy the full job ID from Settings → Historical data storage, `history_data`
+status or the authenticated `GET /data/history/jobs` response. In the run's
+`config.json`, set `history_job_id` to that ID and `source` to `binance`.
+Copy the job's exact `codes`, `interval`, `start_date` and `end_date`.
+The Agent/MCP `backtest` tool and `python -m backtest.runner <run_dir>`
+use the same selection. For example, ask the agent to use the completed
+job ID for a BTC-USDT-PERP 1H backtest without fetching new bars.
+
+This path accepts complete Binance USD-M perpetual jobs with 1H or 4H UTC
+bar opens. It verifies chunk hashes, the entire time grid, execution and
+mark prices, and funding settlements. It writes a frozen manifest and CSVs
+under the run directory. The sandbox needs no access to the history catalog.
+A missing or incompatible input stops the run. Do not combine the job with
+another frozen manifest, external benchmark or fundamentals. Stored funding
+fields do not change the engine's funding model or supply maintenance brackets.
+
 ### Reconnection memory and recovery
 
 Public WebSocket connections use one verified TLS context, disable compression

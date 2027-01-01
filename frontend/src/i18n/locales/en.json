@@ -4554,6 +4554,7 @@
     "autoSource": "Auto · route and fail over",
     "credentialsRequired": "Credentials required",
     "downloaded": "Downloaded · coverage unverified",
+    "jobId": "Job ID",
     "coverageHint": "Available rows are saved without sampling. Only calendar/grid-verified datasets are marked complete; missing history is reported, never replaced with recent data."
   },
   "updates": {
