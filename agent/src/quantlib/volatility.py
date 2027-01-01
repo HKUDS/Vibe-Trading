@@ -29,6 +29,7 @@ from collections.abc import Mapping, Sequence
 from numbers import Real
 
 from scipy.integrate import quad
+from scipy.special import expm1
 from src.quantlib.options import _no_arbitrage_bounds, bs_price, normalise_option_type
 
 __all__ = [
@@ -95,25 +96,42 @@ def heston_characteristic_function(
 
     Uses the Albrecher et al. (2007) formulation (Little Heston Trap stable branch).
     """
-    i = 1j
+    w = 1j * u
     x0 = math.log(S0)
-    sigma_sq = sigma_v**2
+    z = w * (1.0 - w)
+    if z == 0:  # phi(0) and phi(-i) are independent of the variance process.
+        return cmath.exp(w * (x0 + (r - q) * T))
 
-    # Continuous branch under risk-neutral measure
-    term = kappa - i * rho * sigma_v * u
-    d = cmath.sqrt(term**2 + sigma_sq * (i * u + u**2))
-    g = (term - d) / (term + d)
+    sigma_sq = sigma_v * sigma_v
+    rho_sigma = rho * sigma_v
+    term = kappa - rho_sigma * w
 
-    exp_neg_dt = cmath.exp(-d * T)
-    one_minus_g_exp = 1.0 - g * exp_neg_dt
-    one_minus_g = 1.0 - g
-
-    C = (r - q) * i * u * T + (kappa * theta / sigma_sq) * (
-        (term - d) * T - 2.0 * cmath.log(one_minus_g_exp / one_minus_g)
+    # Group the quadratic terms in term**2 + sigma_sq * z to avoid
+    # cancellation at high frequencies when rho is close to +/-1.
+    d = cmath.sqrt(
+        kappa * kappa * (1.0 - w)
+        + (kappa - rho_sigma) ** 2 * w
+        + sigma_sq * (1.0 - rho) * (1.0 + rho) * z
     )
-    D = ((term - d) / sigma_sq) * ((1.0 - exp_neg_dt) / one_minus_g_exp)
+    decay = -complex(expm1(-d * T)) / d if d else T
 
-    return cmath.exp(C + D * v0 + i * u * x0)
+    # scaled_root = (term - d) / sigma_sq, x = 1 + (term - d) * decay / 2.
+    # Use (term - d)(term + d) = -sigma_sq * z to avoid subtracting
+    # nearly equal roots. Near u = -i it can be term + d that vanishes.
+    if term.real >= 0:
+        scaled_root = -z / (term + d)
+        x = 1.0 + 0.5 * sigma_sq * scaled_root * decay
+    else:
+        scaled_root = (term - d) / sigma_sq
+        x = cmath.exp(-d * T) - 0.5 * z * decay / scaled_root
+
+    # Factor out x - 1 before dividing the log by sigma_sq. Use the same
+    # rounded x in both parts of the ratio, whose limit at x = 1 is 1.
+    ratio = cmath.log(x) / (x - 1.0) if x != 1.0 else 1.0
+    C = (r - q) * w * T + kappa * theta * scaled_root * (T - decay * ratio)
+    D = -0.5 * z * decay / x
+
+    return cmath.exp(C + D * v0 + w * x0)
 
 
 def heston_price(
