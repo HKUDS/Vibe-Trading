@@ -116,8 +116,9 @@ class WorkspaceService:
         default_root = self.workspace_path.expanduser().resolve()
         if self.default_restrict_to_workspace and not _is_relative_to(resolved, default_root):
             raise WorkspaceScopeError(f"workspace root must stay under {default_root}")
-        restrict = raw.get("restrict_to_workspace", self.default_restrict_to_workspace)
-        return WorkspaceScope(root=str(resolved), restrict_to_workspace=bool(restrict))
+        # A client may tighten the host default but never loosen it.
+        restrict = self.default_restrict_to_workspace or bool(raw.get("restrict_to_workspace"))
+        return WorkspaceScope(root=str(resolved), restrict_to_workspace=restrict)
 
 
 class SimpleHttpRouter:

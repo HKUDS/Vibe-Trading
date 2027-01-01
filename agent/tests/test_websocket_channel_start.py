@@ -102,3 +102,16 @@ def test_websocket_only_buffers_active_streams_and_preserves_turn_metadata(tmp_p
         assert not channel._stream_text_buffers
 
     asyncio.run(run())
+
+
+def test_workspace_scope_client_cannot_loosen_restriction(tmp_path):
+    from src.channelsui.gateway_services import WorkspaceService
+
+    for value in (False, "false", 0, None):
+        locked = WorkspaceService(workspace_path=tmp_path, default_restrict_to_workspace=True)
+        env = {"workspace_scope": {"root": str(tmp_path), "restrict_to_workspace": value}}
+        assert locked.resolve(env).restrict_to_workspace is True
+    open_ = WorkspaceService(workspace_path=tmp_path, default_restrict_to_workspace=False)
+    for value in (True, False):
+        env = {"workspace_scope": {"root": str(tmp_path), "restrict_to_workspace": value}}
+        assert open_.resolve(env).restrict_to_workspace is value
