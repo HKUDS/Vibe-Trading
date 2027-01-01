@@ -75,14 +75,15 @@
 
 ## 📰 뉴스
 
-- **2027-01-01** 📊 **[내려받은 캔들로 바이낸스 무기한 선물을 백테스트하세요](agent/src/data_gateway/README.md#backtest-a-verified-binance-perpetual-download).** 설정 → 과거 데이터 저장에서 완료된 USD-M 무기한 선물 1H 또는 4H 다운로드 작업의 전체 ID를 복사하세요. 에이전트에 ID를 전달해 `BTC-USDT-PERP` 백테스트를 요청하거나 `config.json`에 `history_job_id`와 `"source": "binance"`를 설정하세요. 종목 목록, 봉 주기, 시작일과 종료일이 다운로드 조건과 일치해야 합니다.
-  - **같은 데이터로 다시 실행하기.** 누락된 봉이 있는지 확인하고 체결가, 표시 가격, 펀딩비 정산 기록을 검증한 뒤 실행 폴더에 스냅샷을 저장합니다. 검증에 실패하면 대체 데이터를 받지 않고 중단합니다. 다른 스냅샷, 외부 벤치마크 또는 펀더멘털 데이터와 함께 사용할 수 없습니다.
-  - **시세 출처 확인.** 종목 검색에서 무기한 선물 `BTC-USDT-PERP`와 현물 `BTC-USDT`를 구분합니다. 한 페이지에 여러 공급자의 데이터가 섞여 있어도 리서치 패널로 가져온 각 행에 원래 출처가 남습니다.
-  - **전략 비교.** 손익비와 수익 팩터를 따로 표시합니다. 두 거래에서 각각 100원씩 벌고 한 거래에서 50원을 잃었다면 평균 금액으로 계산한 손익비는 2(100 ÷ 50), 합계로 계산한 수익 팩터는 4(200 ÷ 50)입니다.
-  - **계산 가능한 지표 유지.** 옵션 자산 곡선이 평평해 샤프 지수를 계산할 수 없으면 API는 해당 항목에 `null`을 반환합니다. 기말 자산, 수익률, 거래 횟수는 계속 확인할 수 있습니다.
-  - **포트폴리오 분석.** 이진 탐색으로 현금 흐름이 속하는 기간을 찾습니다. 조합 대칭 교차 검증(CSCV)은 선택된 전략의 순위만 계산합니다. 계층적 자산 배분에서는 군집 병합 정보를 중첩 목록으로 전달할 수 있습니다.
+- **2027-01-01** 📊 **[내려받은 캔들로 바이낸스 무기한 선물을 백테스트하세요](agent/src/data_gateway/README.md#backtest-a-verified-binance-perpetual-download).** 설정 → 과거 데이터 저장에서 완료된 USD-M 무기한 선물 1H 또는 4H 다운로드 작업의 전체 ID를 복사하세요. 에이전트에 ID를 전달해 `BTC-USDT-PERP` 백테스트를 요청하거나 `config.json`에 `history_job_id`와 `"source": "binance"`를 설정하세요. 종목 목록, 봉 주기, 시작일과 종료일이 다운로드 조건과 일치해야 합니다. [#2753](https://github.com/HKUDS/Vibe-Trading/pull/2753)
+  - **같은 데이터로 다시 실행하기.** 누락된 봉이 있는지 확인하고 체결가, 표시 가격, 펀딩비 정산 기록을 검증한 뒤 실행 폴더에 스냅샷을 저장합니다. 검증에 실패하면 대체 데이터를 받지 않고 중단합니다. 다른 스냅샷, 외부 벤치마크 또는 펀더멘털 데이터와 함께 사용할 수 없습니다. [#2660](https://github.com/HKUDS/Vibe-Trading/issues/2660)
+  - **시세 출처 확인.** 종목 검색에서 무기한 선물 `BTC-USDT-PERP`와 현물 `BTC-USDT`를 구분합니다. 한 페이지에 여러 공급자의 데이터가 섞여 있어도 리서치 패널로 가져온 각 행에 원래 출처가 남습니다. [#2661](https://github.com/HKUDS/Vibe-Trading/issues/2661) · [#2719](https://github.com/HKUDS/Vibe-Trading/issues/2719)
+  - **전략 비교.** 손익비와 수익 팩터를 따로 표시합니다. 두 거래에서 각각 100원씩 벌고 한 거래에서 50원을 잃었다면 평균 금액으로 계산한 손익비는 2(100 ÷ 50), 합계로 계산한 수익 팩터는 4(200 ÷ 50)입니다. [#2592](https://github.com/HKUDS/Vibe-Trading/pull/2592) · [#2591](https://github.com/HKUDS/Vibe-Trading/issues/2591)
+  - **계산 가능한 지표 유지.** 옵션 자산 곡선이 평평해 샤프 지수를 계산할 수 없으면 API는 해당 항목에 `null`을 반환합니다. 기말 자산, 수익률, 거래 횟수는 계속 확인할 수 있습니다. [#2587](https://github.com/HKUDS/Vibe-Trading/issues/2587)
+  - **포트폴리오 분석.** 이진 탐색으로 현금 흐름이 속하는 기간을 찾습니다. 조합 대칭 교차 검증(CSCV)은 선택된 전략의 순위만 계산합니다. 계층적 자산 배분에서는 군집 병합 정보를 중첩 목록으로 전달할 수 있습니다. [#2698](https://github.com/HKUDS/Vibe-Trading/pull/2698) · [#2700](https://github.com/HKUDS/Vibe-Trading/pull/2700) · [#2703](https://github.com/HKUDS/Vibe-Trading/pull/2703)
   - **에이전트와 파일.** 에이전트가 질문하면 같은 배치의 남은 도구 호출을 건너뛰고 답변을 기다립니다. 긴 스킬 설명은 도구 출력 한도에 맞춰 페이지로 나눕니다. 파일을 편집하거나 도구 결과를 저장할 때 원래 줄바꿈을 유지합니다.
-  - **연결 및 파일 보호.** Codex 스트리밍 요청은 다른 출처로의 리디렉션을 거부합니다. 연결 해제 시 삭제할 캐시 경로를 먼저 확인하며 CLI는 각 디렉터리 안에서만 실행 기록과 세션을 찾습니다. Bearer 토큰에 ASCII 이외의 문자가 있으면 API가 401을 반환합니다. 채널에서는 루프백 IP 주소를 직접 지정한 경우에만 루프백 예외를 허용합니다.
+    [#2751](https://github.com/HKUDS/Vibe-Trading/pull/2751) · [#2585](https://github.com/HKUDS/Vibe-Trading/issues/2585) · [#2729](https://github.com/HKUDS/Vibe-Trading/issues/2729) · [#2745](https://github.com/HKUDS/Vibe-Trading/pull/2745)
+  - **연결 및 파일 보호.** Codex 스트리밍 요청은 다른 출처로의 리디렉션을 거부합니다. 연결 해제 시 삭제할 캐시 경로를 먼저 확인하며 CLI는 각 디렉터리 안에서만 실행 기록과 세션을 찾습니다. Bearer 토큰에 ASCII 이외의 문자가 있으면 API가 401을 반환합니다. 채널에서는 루프백 IP 주소를 직접 지정한 경우에만 루프백 예외를 허용합니다. [#2624](https://github.com/HKUDS/Vibe-Trading/issues/2624) · [#2625](https://github.com/HKUDS/Vibe-Trading/issues/2625) · [#2680](https://github.com/HKUDS/Vibe-Trading/pull/2680) · [#2632](https://github.com/HKUDS/Vibe-Trading/pull/2632)
 
 - **2026-12-31** ⚡ **에이전트의 처리 과정을 간소화하고 반복 검색과 도구 호출을 줄였습니다.** 시스템 프롬프트와 도구·스킬 목록을 줄이고 작업별 지침은 해당 스킬과 함께 불러옵니다.
   - **중복 검증 감소.** 같은 검색 결과를 식별하고 기업 비교에 필요한 수치가 모이면 답변합니다. 사용자가 교차 검증을 요청하거나 같은 지표의 수치가 출처마다 다르면 다른 자료를 확인합니다.

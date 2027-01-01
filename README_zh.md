@@ -75,14 +75,15 @@
 
 ## 📰 新闻
 
-- **2027-01-01** 📊 **[用已下载的币安永续合约行情回测](agent/src/data_gateway/README.md#backtest-a-verified-binance-perpetual-download)。** 在「设置 → 历史数据存储」中，复制已完成的币安 USD-M 永续合约 1H 或 4H 下载任务的完整 ID。把 ID 发给 Agent，请它用这份数据回测 `BTC-USDT-PERP`。也可以在 `config.json` 中填写 `history_job_id` 和 `"source": "binance"`。合约列表、K 线周期和起止日期须与下载任务一致。
-  - **用同一份行情复跑。** 回测会检查 K 线是否齐全，核验执行价、标记价和资金费结算记录，并在本次运行目录中保存快照。校验失败时停止运行，不会重新联网取数替换。该任务需单独使用，不能同时指定其他快照、外部基准或基本面数据。
-  - **追溯行情来源。** 搜索合约时，系统会区分永续合约 `BTC-USDT-PERP` 和现货 `BTC-USDT`。同一页历史数据来自多家供应商时，导入研究面板的每一行都保留自己的来源。
-  - **看懂策略对比。** 盈亏比和盈利因子现在分开显示。假设两笔交易各赚 100 元，一笔亏 50 元。按单笔平均盈亏计算，盈亏比为 2（100 ÷ 50）。按累计盈亏计算，盈利因子为 4（200 ÷ 50）。
-  - **保留可用的回测指标。** 期权净值曲线走平时，夏普比率可能无法计算。API 会为该字段返回 `null`，期末资产、收益率和交易次数仍可查看。
-  - **组合分析。** 绩效分析用二分查找匹配现金流所属区间。组合对称交叉验证（CSCV）只计算入选策略的排名。层次聚类配置支持用嵌套列表传入聚类合并记录。
+- **2027-01-01** 📊 **[用已下载的币安永续合约行情回测](agent/src/data_gateway/README.md#backtest-a-verified-binance-perpetual-download)。** 在「设置 → 历史数据存储」中，复制已完成的币安 USD-M 永续合约 1H 或 4H 下载任务的完整 ID。把 ID 发给 Agent，请它用这份数据回测 `BTC-USDT-PERP`。也可以在 `config.json` 中填写 `history_job_id` 和 `"source": "binance"`。合约列表、K 线周期和起止日期须与下载任务一致。 [#2753](https://github.com/HKUDS/Vibe-Trading/pull/2753)
+  - **用同一份行情复跑。** 回测会检查 K 线是否齐全，核验执行价、标记价和资金费结算记录，并在本次运行目录中保存快照。校验失败时停止运行，不会重新联网取数替换。该任务需单独使用，不能同时指定其他快照、外部基准或基本面数据。 [#2660](https://github.com/HKUDS/Vibe-Trading/issues/2660)
+  - **追溯行情来源。** 搜索合约时，系统会区分永续合约 `BTC-USDT-PERP` 和现货 `BTC-USDT`。同一页历史数据来自多家供应商时，导入研究面板的每一行都保留自己的来源。 [#2661](https://github.com/HKUDS/Vibe-Trading/issues/2661) · [#2719](https://github.com/HKUDS/Vibe-Trading/issues/2719)
+  - **看懂策略对比。** 盈亏比和盈利因子现在分开显示。假设两笔交易各赚 100 元，一笔亏 50 元。按单笔平均盈亏计算，盈亏比为 2（100 ÷ 50）。按累计盈亏计算，盈利因子为 4（200 ÷ 50）。 [#2592](https://github.com/HKUDS/Vibe-Trading/pull/2592) · [#2591](https://github.com/HKUDS/Vibe-Trading/issues/2591)
+  - **保留可用的回测指标。** 期权净值曲线走平时，夏普比率可能无法计算。API 会为该字段返回 `null`，期末资产、收益率和交易次数仍可查看。 [#2587](https://github.com/HKUDS/Vibe-Trading/issues/2587)
+  - **组合分析。** 绩效分析用二分查找匹配现金流所属区间。组合对称交叉验证（CSCV）只计算入选策略的排名。层次聚类配置支持用嵌套列表传入聚类合并记录。 [#2698](https://github.com/HKUDS/Vibe-Trading/pull/2698) · [#2700](https://github.com/HKUDS/Vibe-Trading/pull/2700) · [#2703](https://github.com/HKUDS/Vibe-Trading/pull/2703)
   - **Agent 与文件处理。** Agent 提问后会跳过同一批次的剩余工具调用，等你回答后再决定下一步。长技能说明按工具的返回长度限制分页。编辑工作区文件和保存工具结果时保留原始换行符。
-  - **连接与本地文件保护。** Codex 流式请求拒绝跨源重定向。撤销连接前先校验待清理的缓存路径，CLI 查询运行记录和会话时限定在各自目录内。Bearer 令牌含非 ASCII 字符时，API 返回 401。消息渠道的本机回环例外仅接受直接填写的回环 IP 地址。
+    [#2751](https://github.com/HKUDS/Vibe-Trading/pull/2751) · [#2585](https://github.com/HKUDS/Vibe-Trading/issues/2585) · [#2729](https://github.com/HKUDS/Vibe-Trading/issues/2729) · [#2745](https://github.com/HKUDS/Vibe-Trading/pull/2745)
+  - **连接与本地文件保护。** Codex 流式请求拒绝跨源重定向。撤销连接前先校验待清理的缓存路径，CLI 查询运行记录和会话时限定在各自目录内。Bearer 令牌含非 ASCII 字符时，API 返回 401。消息渠道的本机回环例外仅接受直接填写的回环 IP 地址。 [#2624](https://github.com/HKUDS/Vibe-Trading/issues/2624) · [#2625](https://github.com/HKUDS/Vibe-Trading/issues/2625) · [#2680](https://github.com/HKUDS/Vibe-Trading/pull/2680) · [#2632](https://github.com/HKUDS/Vibe-Trading/pull/2632)
 
 - **2026-12-31** ⚡ **精简 Agent 研究流程，减少重复搜索和工具调用。** 缩短了系统提示词和工具、技能目录。各类研究任务的操作说明移入对应技能，按需加载。
   - **减少反复核验。** 即使换了搜索词，Agent 也能识别重复结果。对比多家公司时，所需指标齐全后即可作答。用户要求交叉核验或同一指标的数据有冲突时，再查其他来源。
