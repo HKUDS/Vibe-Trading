@@ -103,7 +103,10 @@ def build_llm(
     if snapshot.backend == "copilot":
         from src.providers.copilot_auth import CopilotSDKLLM
 
-        return CopilotSDKLLM(model=name, timeout=options.timeout_seconds, token=snapshot.api_key)
+        return CopilotSDKLLM(
+            model=name, timeout=options.timeout_seconds, token=snapshot.api_key,
+            max_tokens=options.langchain_max_tokens or None,
+        )
 
     if snapshot.backend == "claude_cli":
         from src.providers.claude_cli import ClaudeCliLLM
