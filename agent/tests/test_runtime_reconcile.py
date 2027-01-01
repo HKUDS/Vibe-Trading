@@ -13,6 +13,7 @@ asserts the load-bearing invariants:
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -290,7 +291,30 @@ def test_clean_reconcile_persists_broker_truth_roundtrip(live_runtime: Path) -> 
     assert loaded["broker"] == "robinhood"
     assert loaded["schema_version"] == 1
     # No stray temp file left behind by the atomic replace.
-    assert not (path.parent / ".runtime_state.json.tmp").exists()
+    assert list(path.parent.glob(".runtime_state.json*")) == []
+
+
+def test_overlapping_reconciles_do_not_share_a_temp_file(
+    live_runtime: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second reconcile finishing before the first publishes must not break it."""
+    real_replace = os.replace
+    published: list[dict[str, Any]] = []
+    path = paths.broker_dir("robinhood") / "runtime_state.json"
+
+    def interleave(src: Any, dst: Any, **kwargs: Any) -> None:
+        monkeypatch.setattr(os, "replace", real_replace)
+        assert reconcile("robinhood", *_readers(balance={"cash_usd": 2.0})).state_persisted is True
+        published.append(json.loads(path.read_text(encoding="utf-8"))["balance"])
+        real_replace(src, dst, **kwargs)
+
+    monkeypatch.setattr(os, "replace", interleave)
+    report = reconcile("robinhood", *_readers(balance={"cash_usd": 1.0}))
+
+    assert report.state_persisted is True
+    assert published == [{"cash_usd": 2.0}]
+    assert json.loads(path.read_text(encoding="utf-8"))["balance"] == {"cash_usd": 1.0}
+    assert list(path.parent.glob(".runtime_state.json*")) == []
 
 
 def test_unsafe_reconcile_does_not_advance_state(live_runtime: Path) -> None:

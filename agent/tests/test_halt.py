@@ -6,6 +6,7 @@ state — so these tests exercise it purely through the filesystem.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -105,6 +106,37 @@ def test_trip_is_idempotent_latest_wins(live_runtime: Path) -> None:
     assert meta is not None
     assert meta["by"] == "frontend"
     assert meta["reason"] == "second"
+
+
+def test_failed_trip_keeps_existing_halt_and_leaves_no_temp_file(
+    live_runtime: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A trip that cannot publish reports why, keeps the prior halt and cleans up."""
+    path = halt.trip_halt(by="cli", reason="first")
+
+    def fail_replace(src: object, dst: object, **kwargs: object) -> None:
+        raise PermissionError("sentinel is locked")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", fail_replace)
+        with pytest.raises(PermissionError, match="sentinel is locked"):
+            halt.trip_halt(by="frontend", reason="second")
+
+    assert halt.halt_flag_set() is True
+    assert halt.read_halt()["reason"] == "first"
+    assert list(path.parent.glob(".HALT*.tmp")) == []
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+@pytest.mark.parametrize("broker", [None, "robinhood"])
+def test_sentinel_is_private(live_runtime: Path, broker: str | None) -> None:
+    """The sentinel is 0600 even under a permissive umask."""
+    previous = os.umask(0)
+    try:
+        path = halt.trip_halt(by="cli", reason="stop", broker=broker)
+    finally:
+        os.umask(previous)
+    assert path.stat().st_mode & 0o777 == 0o600
 
 
 # --- Preemptive halt action hook (SPEC §7.5 component 6) ------------------

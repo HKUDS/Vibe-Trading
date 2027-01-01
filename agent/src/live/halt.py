@@ -30,7 +30,8 @@ from __future__ import annotations
 import json
 import logging
 import os
-from contextlib import contextmanager
+import tempfile
+from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -103,10 +104,11 @@ def halt_version(path: Path) -> tuple[int, ...]:
 def trip_halt(by: str, reason: str, broker: str | None = None) -> Path:
     """Trip the kill switch by writing a sentinel file.
 
-    Writing is atomic (same-directory temp file + ``os.replace``) so a partial
-    write can never leave a corrupt sentinel that a concurrent
-    :func:`halt_flag_set` would misread. Tripping is idempotent: a fresh sentinel
-    overwrites any prior one, recording the latest trip metadata.
+    Writing is atomic (unique same-directory 0600 temp file + ``os.replace``) so
+    a partial write can never leave a corrupt sentinel that a concurrent
+    :func:`halt_flag_set` would misread. A failed write removes its temp file and
+    leaves any existing sentinel in place. Tripping is idempotent: a fresh
+    sentinel overwrites any prior one, recording the latest trip metadata.
 
     Args:
         by: Trip source — one of ``"cli"``, ``"frontend"``, ``"file"``. An
@@ -127,10 +129,17 @@ def trip_halt(by: str, reason: str, broker: str | None = None) -> Path:
         "reason": reason,
     }
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    tmp = path.with_name(f".{path.name}.tmp")
     with _halt_lock(path):
-        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(path)
+        fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                stream.write(json.dumps(payload, ensure_ascii=False))
+            os.replace(tmp, path)
+        except BaseException:
+            # Cleanup must never hide why the kill switch failed to trip.
+            with suppress(OSError):
+                os.unlink(tmp)
+            raise
     logger.warning(
         "live kill switch tripped (broker=%s, by=%s): %s",
         broker or "*",
