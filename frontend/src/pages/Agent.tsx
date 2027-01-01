@@ -2032,7 +2032,7 @@ export function Agent() {
       </div>
 
       {phoneLayout && showWelcome && <div className="flex-1 overflow-auto"><PhoneWelcome newChat={!sessionId} onExample={fillComposer} /></div>}
-      <div className={showWelcome && !phoneLayout ? "welcome-start flex-1 overflow-auto px-4 pb-8" : "shrink-0"}>
+      <div className={showWelcome && !phoneLayout ? "welcome-start flex-1 overflow-auto px-4" : "shrink-0"}>
       <WelcomeScreen showWelcome={showWelcome && !phoneLayout} onExample={fillComposer}>
       <div
         data-agent-composer

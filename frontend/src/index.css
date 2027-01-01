@@ -390,7 +390,7 @@
 }
 
 /* Container queries on the market panel create a stacking context below this menu. */
-.composer-surface:has(.overlay-menu, [role="listbox"], .liquid-glass-panel[role="status"]) { z-index: 10; }
+.composer-surface:has([data-idle-connector] [role="region"], .overlay-menu, [role="listbox"], .liquid-glass-panel[role="status"]) { z-index: 10; }
 .overlay-menu.liquid-glass-panel { --glass-alpha: .99; }
 
 /* The same hinge for native disclosures and controlled menus. */
@@ -521,11 +521,21 @@
 .recent-work a:not(:last-child) { border-inline-start: 1px solid hsl(var(--border)); padding-inline-start: .8rem; }
 .recent-work a:last-child { margin-inline-start: auto; }
 /* Keep the empty composer distinct from the in-conversation toolbar. */
-.welcome-start { padding-top: max(1rem, calc(50svh - 15.75rem)); }
+.welcome-start { display:flex; flex-direction:column; padding-block: .75rem; }
+.welcome-start > .research-desk { flex:none; margin-block:auto; }
+.research-desk .composer-row:has([data-idle-connector]) > div:first-child { margin-inline-end:0; }
+.research-desk [data-idle-connector] { margin-inline-end:auto; }
+.research-desk [data-idle-connector] > [role=region] { top:100%; bottom:auto; margin-block:.5rem 0; }
+@media (max-height: 760px) {
+  .welcome-start .desk-heading { margin-block:.25rem 1rem; }
+  .welcome-start .market-pulse { margin-top:1rem; padding-top:.5rem; }
+  .welcome-start .pulse-board { gap:.4rem; margin-top:.25rem; }
+  .welcome-start .recent-work { margin-block:1rem 0; padding-top:.75rem; }
+}
 .desk-featured { display:flex; flex-wrap:wrap; gap: .5rem 1.5rem; padding: .25rem .6rem 1rem; }
 .desk-category { display:none; }
 @media (max-width: 767px) {
-  .welcome-start { padding-top: clamp(.5rem, calc(20svh - 8rem), 3rem); }
+  .welcome-start { padding-block: .5rem; }
 }
 .research-desk { container-type: inline-size; }
 .desk-heading { margin-block: .75rem clamp(1.25rem, 3cqi, 1.875rem); text-align: center; }
@@ -555,17 +565,11 @@
 @media (min-width:768px) {
   .research-desk .composer-row textarea { font-size:.925rem; }
   .research-desk .composer-row { gap:.35rem; }
-  .research-desk .composer-surface > [data-idle-connector=true] { min-height:2.25rem; }
 }
 @media (max-width:767px) {
   .research-desk .composer-row textarea { min-height:3.85rem; }
 }
-.research-desk .composer-surface > [data-idle-connector=true] {
-  position: absolute; inset-inline-start: 3.35rem; bottom: .5rem; min-height: 2.25rem;
-  max-width: calc(100% - 7.6rem); margin: 0; align-items: center;
-}
-.research-desk [data-idle-connector=true] > button { min-width:0; flex-wrap:nowrap; padding-inline:.35rem; }
-.research-desk [data-idle-connector=true] > button svg { flex:none; }
+
 .research-desk .task-launchers {
   display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem;
 }
@@ -597,25 +601,16 @@
 }
 @container (width < 30rem) {
   .research-desk .composer-surface.composer-surface { padding: .65rem; }
-  .research-desk .composer-surface > [data-idle-connector=true] { bottom: .65rem; min-height: 2.75rem; }
 }
 
 .welcome-model { max-width:min(15rem,46%); min-width:0; }
 .research-desk .composer-row .composer-send:disabled { background:hsl(var(--foreground) / .32); color:hsl(var(--background)); opacity:1; }
 @container (width < 36rem) {
-  .research-desk .composer-surface > [data-idle-connector=true] { max-width:calc(100% - 10.5rem - 42%); }
-  .research-desk [data-idle-connector=true] > button > span:nth-of-type(2) { display:none; }
-  .research-desk [data-idle-connector=true] > button { gap:.25rem; padding-inline:.2rem; }
-  .research-desk [data-idle-connector=true] .connector-label { display:none; }
-  .research-desk [data-idle-connector=true] .connector-short { display:inline; }
   .welcome-model { max-width:42%; }
   .welcome-model > .model-trigger { padding-inline:.25rem; }
 }
 
 @container (width < 26rem) {
-  .research-desk [data-idle-connector=true] > button > span:first-of-type { display:none; }
-  .research-desk [data-idle-connector=true] > button { justify-content:center; min-width:2.75rem; }
-  .research-desk .composer-surface > [data-idle-connector=true] { max-width:2.75rem; inset-inline-start:3.6rem; }
   .welcome-model { max-width:calc(100% - 12.25rem); }
 }
 

@@ -72,9 +72,7 @@ export function WelcomeScreen({ onExample, showWelcome = true, children }: Props
       {showWelcome && <>
         <Suggestions selected={selected} onExample={fillExample} />
         {online && (!window.vibeDesktop || !historyPending) && <MarketPulse overview onAsk={fillExample} />}
-        <div className="mt-10">
-          <RecentWork />
-        </div>
+        <RecentWork />
       </>}
     </div>
   );

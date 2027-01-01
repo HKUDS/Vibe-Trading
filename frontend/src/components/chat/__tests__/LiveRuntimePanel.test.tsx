@@ -32,7 +32,7 @@ it("marks a failed poll stale, keeps the halt button and recovers on retry", asy
   vi.spyOn(api, "getLiveStatus")
     .mockRejectedValueOnce(new Error("offline"))
     .mockResolvedValue({ global_halted: true, brokers: [] });
-  render(<LiveRuntimePanel sessionId="a" hasLiveItems><LiveRuntimeStatus /><LiveRuntimeControl /></LiveRuntimePanel>);
+  render(<LiveRuntimePanel sessionId="a" hasLiveItems><LiveRuntimeStatus /></LiveRuntimePanel>);
   expect(await screen.findByText("runtime.statusUnavailable")).toBeInTheDocument();
   expect(screen.getByText("agent.haltConnector")).toBeInTheDocument();
   fireEvent.click(screen.getByText("runtime.retry"));
@@ -62,4 +62,35 @@ it("pauses hidden display polling and picks up a halt on return", async () => {
     hidden.mockRestore();
     vi.useRealTimers();
   }
+});
+
+it("keeps authorization quiet until a runner is live, then exposes one stop action", async () => {
+  const entry = { auth: { broker: "ibkr", is_live_broker: true, oauth_token_present: true },
+    runner: { alive: false }, halted: false };
+  const ref = createRef<LiveRuntimePanelHandle>();
+  const read = vi.spyOn(api, "getLiveStatus").mockResolvedValue({ global_halted: false, brokers: [entry] });
+  render(<LiveRuntimePanel ref={ref} sessionId={null} hasLiveItems={false}>
+    <LiveRuntimeStatus /><LiveRuntimeStatus idle />
+  </LiveRuntimePanel>);
+  const trigger = await screen.findByRole("button", { name: /connector runtime/i });
+  expect(trigger).toHaveTextContent("");
+  expect(screen.queryByText("agent.haltConnector")).toBeNull();
+  fireEvent.click(trigger);
+  expect(screen.getByText("agent.haltConnector")).toBeVisible();
+  read.mockResolvedValue({ global_halted: false, brokers: [{ ...entry, runner: { alive: true } }] });
+  await act(async () => ref.current?.resetSession());
+  expect(screen.getByText("agent.haltConnector")).toBeVisible();
+  expect(screen.getByRole("button", { name: /connector runtime/i })).toHaveTextContent(/running/i);
+});
+
+it.each([false, true])("respects mandate expiry without requiring a running process (expired=%s)", async expired => {
+  vi.spyOn(api, "getLiveStatus").mockResolvedValue({ global_halted: false, brokers: [{
+    auth: { broker: "ibkr", is_live_broker: true, oauth_token_present: true },
+    runner: { alive: false }, mandate: { expired }, halted: false,
+  }] });
+  render(<LiveRuntimePanel sessionId={null} hasLiveItems={false}>
+    <LiveRuntimeStatus /><LiveRuntimeStatus idle />
+  </LiveRuntimePanel>);
+  await screen.findByRole("button", { name: /connector runtime/i });
+  expect(!!screen.queryByText("agent.haltConnector")).toBe(!expired);
 });
