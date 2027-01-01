@@ -73,7 +73,8 @@ def test_history_scan_runs_off_the_api_loop(monkeypatch):
     calls = []
 
     class Store:
-        def list_sessions(self, *, limit):
+        def list_sessions(self, *, limit, archived, offset):
+            assert not archived and offset == 0
             calls.append((limit, threading.get_ident()))
             return []
 

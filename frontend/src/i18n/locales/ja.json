@@ -1751,6 +1751,10 @@
     }
   },
   "settings": {
+    "archivedChats": "アーカイブ済みのチャット",
+    "noArchivedChats": "アーカイブ済みのチャットはありません。",
+    "chatArchived": "アーカイブしました。「設定」の「アーカイブ済みのチャット」で確認できます。",
+    "archiveError": "アーカイブを更新できませんでした。もう一度お試しください。",
     "noMatches": "一致する設定がありません",
     "findSetting": "設定を検索",
     "title": "設定",

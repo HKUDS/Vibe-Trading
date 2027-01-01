@@ -13,6 +13,7 @@ interface SessionListState {
   refresh: () => Promise<void>;
   upsert: (session: SessionItem) => void;
   rename: (sid: string, title: string) => Promise<void>;
+  archive: (sid: string, archived: boolean) => Promise<void>;
   remove: (sid: string) => Promise<void>;
   has: (sid: string) => boolean;
   reset: () => void;
@@ -82,6 +83,12 @@ export const useSessionsStore = create<SessionListState>((set, get) => {
         sessions: s.sessions.map((item) => item.session_id === sid ? { ...item, title } : item),
       }));
       supersedeInFlight();
+    },
+
+    archive: async (sid, archived) => {
+      await api.archiveChat(sid, archived);
+      if (archived) set(s => ({ sessions: s.sessions.filter(item => item.session_id !== sid) }));
+      await get().refresh();
     },
 
     remove: async (sid) => {

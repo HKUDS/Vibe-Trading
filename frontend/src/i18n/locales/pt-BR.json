@@ -1757,6 +1757,10 @@
     }
   },
   "settings": {
+    "archivedChats": "Conversas arquivadas",
+    "noArchivedChats": "Nenhuma conversa arquivada.",
+    "chatArchived": "Conversa arquivada. Veja em Configurações → Conversas arquivadas.",
+    "archiveError": "Não foi possível atualizar as conversas arquivadas. Tente novamente.",
     "noMatches": "Nenhuma configuração encontrada",
     "findSetting": "Buscar configuração",
     "title": "Configurações",

@@ -1757,6 +1757,10 @@
     }
   },
   "settings": {
+    "archivedChats": "Archived chats",
+    "noArchivedChats": "No archived chats yet.",
+    "chatArchived": "Chat archived. Find it in Settings → Archived chats.",
+    "archiveError": "Couldn’t update archived chats. Please try again.",
     "noMatches": "No matching settings",
     "findSetting": "Find a setting",
     "title": "Settings",

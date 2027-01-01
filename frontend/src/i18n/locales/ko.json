@@ -1751,6 +1751,10 @@
     }
   },
   "settings": {
+    "archivedChats": "보관된 채팅",
+    "noArchivedChats": "보관된 채팅이 없습니다.",
+    "chatArchived": "설정의 보관된 채팅에서 확인할 수 있습니다.",
+    "archiveError": "보관된 채팅을 업데이트할 수 없습니다. 다시 시도하세요.",
     "noMatches": "일치하는 설정이 없습니다",
     "findSetting": "설정 검색",
     "title": "설정",

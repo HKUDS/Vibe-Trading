@@ -1757,6 +1757,10 @@
     }
   },
   "settings": {
+    "archivedChats": "Archivierte Chats",
+    "noArchivedChats": "Keine archivierten Chats.",
+    "chatArchived": "Chat archiviert. Du findest ihn unter Einstellungen → Archivierte Chats.",
+    "archiveError": "Archivierte Chats konnten nicht aktualisiert werden. Versuche es erneut.",
     "noMatches": "Keine passenden Einstellungen",
     "findSetting": "Einstellung suchen",
     "title": "Einstellungen",

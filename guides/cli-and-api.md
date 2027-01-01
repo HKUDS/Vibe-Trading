@@ -279,6 +279,21 @@ single-use tickets from `POST /auth/sse-ticket`. A `sessions.changed`
 event on connect, reconnect or a list change tells the client to re-read
 `GET /sessions`. The notification carries no titles or conversation data.
 
+### Archive a chat
+
+Choose **… → Archive** in the sidebar. Open **Settings → Archived chats**
+to read a conversation or restore it to the sidebar. Archived chats remain
+searchable. Archiving does not delete messages or stop scheduled jobs.
+Wait for running and queued turns to finish before archiving.
+
+Desktop and Web clients on the same server share archive changes.
+Use `GET /sessions?archived=true&limit=50&offset=0` to page through archived
+chats and `PUT /sessions/{session_id}/archive?archived=true` to archive
+one. Set `archived=false` to restore it. For offline use, close the service
+before running `vibe-trading sessions archive ID` or
+`vibe-trading sessions restore ID`. List archived chats with
+`vibe-trading sessions archived`.
+
 ### Connect Desktop
 
 If a server is already running, launch Desktop with `--choose-workspace`

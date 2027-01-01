@@ -293,12 +293,14 @@ async def _session_list_changes(bus):
 def register_session_reads(app: FastAPI, host) -> None:
     """Register reads with the host authentication dependencies."""
     @app.get("/sessions", response_model=List[SessionResponse], dependencies=[Depends(host.require_auth)])
-    async def list_sessions(limit: int = Query(50, ge=1, le=200)):
+    async def list_sessions(
+        limit: int = Query(50, ge=1, le=200), archived: bool = False, offset: int = Query(0, ge=0)
+    ):
         """List sessions."""
         svc = session_service(host)
         # The limit is applied after reading and sorting every session.json.
         # Keep the singleton lookup above on the loop, but not the disk scan.
-        sessions = await asyncio.to_thread(svc.list_sessions, limit=limit)
+        sessions = await asyncio.to_thread(svc.list_sessions, limit=limit, archived=archived, offset=offset)
         return [SessionResponse.model_validate(session) for session in sessions]
 
     @app.get("/sessions/list/changes", dependencies=[Depends(host.require_event_stream_auth)])

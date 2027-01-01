@@ -1757,6 +1757,10 @@
     }
   },
   "settings": {
+    "archivedChats": "Obrolan diarsipkan",
+    "noArchivedChats": "Belum ada obrolan yang diarsipkan.",
+    "chatArchived": "Obrolan diarsipkan. Lihat di Pengaturan → Obrolan diarsipkan.",
+    "archiveError": "Gagal memperbarui arsip obrolan. Coba lagi.",
     "noMatches": "Tidak ada pengaturan yang cocok",
     "findSetting": "Cari pengaturan",
     "title": "Pengaturan",

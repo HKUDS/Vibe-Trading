@@ -3,7 +3,7 @@ import { userError } from "@/lib/presentation/errors";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
-import { Ellipsis, Pencil, Trash2 } from "lucide-react";
+import { Archive, Ellipsis, Pencil, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { useSessionsStore } from "@/stores/sessions";
 import { cn } from "@/lib/utils";
@@ -19,6 +19,20 @@ export const SessionList = memo(function SessionList({ sessions, activeSessionId
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [renameTarget, setRenameTarget] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
+
+  const archiveSession = async (sid: string) => {
+    if (pendingSessionActions.current.has(sid)) return;
+    pendingSessionActions.current.add(sid);
+    try {
+      await useSessionsStore.getState().archive(sid, true);
+      setMenuTarget(null);
+      toast.success(t("settings.chatArchived"));
+    } catch {
+      toast.error(t("settings.archiveError"));
+    } finally {
+      pendingSessionActions.current.delete(sid);
+    }
+  };
 
   const deleteSession = async (sid: string) => {
     if (pendingSessionActions.current.has(sid)) return;
@@ -179,6 +193,8 @@ export const SessionList = memo(function SessionList({ sessions, activeSessionId
                     </> : <>
                       <button type="button" onClick={() => { setMenuTarget(null); setRenameTarget(s.session_id); setRenameValue(s.title ? displayTitle : ""); }}
                         className="flex min-h-11 items-center gap-2 rounded-md px-3 text-xs hover:bg-muted"><Pencil className="h-3.5 w-3.5" />{t("layout.rename")}</button>
+                      <button type="button" disabled={streamingSessionId === s.session_id} onClick={() => void archiveSession(s.session_id)}
+                        className="flex min-h-11 items-center gap-2 rounded-md px-3 text-xs hover:bg-muted disabled:opacity-50"><Archive className="h-3.5 w-3.5" />{t("projects.archive")}</button>
                       <button type="button" onClick={event => { event.currentTarget.focus({ preventScroll: true }); setDeleteTarget(s.session_id); }}
                         className="flex min-h-11 items-center gap-2 rounded-md px-3 text-xs text-danger hover:bg-danger/10"><Trash2 className="h-3.5 w-3.5" />{t("layout.delete")}</button>
                     </>}

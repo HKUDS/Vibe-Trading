@@ -1717,6 +1717,10 @@
     }
   },
   "settings": {
+    "archivedChats": "Arşivlenmiş sohbetler",
+    "noArchivedChats": "Henüz arşivlenmiş sohbet yok.",
+    "chatArchived": "Sohbet arşivlendi. Ayarlar → Arşivlenmiş sohbetler bölümünde bulabilirsiniz.",
+    "archiveError": "Arşivlenmiş sohbetler güncellenemedi. Tekrar deneyin.",
     "noMatches": "Eşleşen ayar bulunamadı",
     "findSetting": "Ayar ara",
     "title": "Ayarlar",
