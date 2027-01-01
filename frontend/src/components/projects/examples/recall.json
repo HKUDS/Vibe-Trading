@@ -1,0 +1,12 @@
+{
+  "schema": "claim-recall/v1",
+  "input": {
+    "instrument": "DEMO",
+    "as_of": "2026-01-06T12:00:00Z",
+    "metric": "eps",
+    "scope": "consolidated",
+    "definition": "Diluted",
+    "currency": "USD",
+    "query": "EPS"
+  }
+}

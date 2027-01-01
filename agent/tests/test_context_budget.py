@@ -33,7 +33,6 @@ from src.session.context_budget import (
     resolve_window,
 )
 from src.agent.runtime import AgentRuntime
-import src.agent.tuning as tuning_mod
 from src.agent.tools import BaseTool, ToolRegistry
 from tests.recording_helpers import records_at
 from src.config.accessor import reset_env_config
@@ -300,7 +299,7 @@ def test_twelve_company_comparison_keeps_every_filing(tmp_path, monkeypatch, pro
 def test_the_old_fixed_threshold_evicts_the_same_run(tmp_path, monkeypatch) -> None:
     """Mutation side: the pre-fix 40K estimate clears filings mid-comparison."""
 
-    monkeypatch.setattr(tuning_mod, "TOKEN_THRESHOLD", 40_000, raising=False)
+    monkeypatch.setattr(cb.CompactionBudget, "micro_at", 20_000)
     _, _, _, _, trace = _run(tmp_path, monkeypatch, provider="openai-codex", model="openai-codex/gpt-6-sol")
     assert [e for e in trace if e.get("type") == "microcompact_cleared"]
 

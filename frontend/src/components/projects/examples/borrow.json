@@ -1,0 +1,49 @@
+{
+  "schema": "short-cost/v1",
+  "input": {
+    "symbol": "DEMO.US",
+    "currency": "USD",
+    "source": "Synthetic",
+    "capital": 100000,
+    "periods": 252,
+    "participation": 0.1,
+    "days": [
+      {
+        "day": "2026-01-05",
+        "price": 100,
+        "target": 100,
+        "available": 30,
+        "rate": 0.05,
+        "recalled": false,
+        "adv": 1000000.0
+      },
+      {
+        "day": "2026-01-06",
+        "price": 100,
+        "target": 100,
+        "available": 40,
+        "rate": 0.12,
+        "recalled": false,
+        "adv": 1000000.0
+      },
+      {
+        "day": "2026-01-07",
+        "price": 100,
+        "target": 100,
+        "available": 0,
+        "rate": 0,
+        "recalled": true,
+        "adv": 1000000.0
+      },
+      {
+        "day": "2026-01-08",
+        "price": 100,
+        "target": 100,
+        "available": null,
+        "rate": null,
+        "recalled": false,
+        "adv": 1000000.0
+      }
+    ]
+  }
+}

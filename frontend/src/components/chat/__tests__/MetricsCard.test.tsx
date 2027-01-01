@@ -93,3 +93,9 @@ describe("MetricsCard", () => {
     expect(el.className).toContain("text-danger");
   });
 });
+
+it("retains a zero return when the risk ratio is undefined", () => {
+  render(<MetricsCard metrics={{ sharpe: null, total_return: 0 }} />);
+  expect(screen.getByText("0.00%")).toBeInTheDocument();
+  expect(screen.queryByText(/Sharpe/i)).toBeNull();
+});

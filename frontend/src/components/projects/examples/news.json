@@ -1,0 +1,29 @@
+{
+  "schema": "news-editions/v1",
+  "input": {
+    "instrument": "DEMO",
+    "source": "Synthetic news",
+    "event": "update",
+    "editions": [
+      {
+        "version": "v1",
+        "status": "initial",
+        "published": "2026-01-06T09:00:00Z",
+        "received": "2026-01-06T09:00:00Z",
+        "excerpt": "Opened"
+      },
+      {
+        "version": "v2",
+        "status": "update",
+        "published": "2026-01-06T11:00:00Z",
+        "received": "2026-01-06T11:05:00Z",
+        "excerpt": "Delayed"
+      }
+    ],
+    "cutoffs": [
+      "2026-01-06T10:00:00Z",
+      "2026-01-06T11:03:00Z",
+      "2026-01-06T11:06:00Z"
+    ]
+  }
+}

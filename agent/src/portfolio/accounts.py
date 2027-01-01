@@ -252,6 +252,7 @@ def _comparisons(db, records, history, limit):
                         "real": last.get("real"),
                         "paper": last.get("paper"),
                         "difference_pp": report["difference_pp"],
+                        **({"first_late_decision": report["first_late_decision"]} if "first_late_decision" in report else {}),
                         **{k: report[k] for k in ("real_periods", "paper_periods") if k in report},
                         "deviations": report.get("deviations"),
                         "executions": report.get("executions"),

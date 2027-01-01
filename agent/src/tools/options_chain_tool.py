@@ -38,7 +38,7 @@ class OptionsChainTool(BaseTool):
         "gateway retrieval time, not market quote time. "
         'Example after identity resolution: get_options_chain(ticker="AAPL.US").'
     )
-    catalog_summary = "US listed options chain for one expiration: bid/ask, volume, open interest, IV; to price one option use options_pricing."
+    catalog_summary = "US option quotes, volume, open interest and IV by expiry."
     parameters = {
         "type": "object",
         "properties": {

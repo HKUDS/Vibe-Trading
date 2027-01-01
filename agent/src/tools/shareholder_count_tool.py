@@ -63,10 +63,7 @@ class ShareholderCountTool(BaseTool):
         "the newest row. Markets: China A-shares only (.SH / .SZ / .BJ). Example: {\"code\": "
         "\"600519.SH\"}."
     )
-    catalog_summary = (
-        "Fetch A-share shareholder-account counts per disclosed period with period-over-period "
-        "change; China A-shares only."
-    )
+    catalog_summary = "A-share shareholder counts and changes by period."
     parameters = {
         "type": "object",
         "properties": {

@@ -184,7 +184,7 @@ Use `load_skill(name)` to access full methodology docs with code templates.
 ### Research projects
 A research project keeps ideas (hypotheses, strategies, factors), versioned notes and the runs behind them across sessions, under `~/.vibe-trading/projects/`. Over MCP, `project` searches ideas with their per-regime evidence (evidence-gated by default: a strategy with missing or insufficient regime evidence is never recommended), reads notes and compares or exports their revisions; `project_write` only adapts a stored strategy or rebuilds its evidence from local runs. Projects, ideas and notes are created from the Web UI (`/projects`), the `vibe-trading project` CLI or a chat session. Load the `research-projects` skill for the workflow.
 
-## Available MCP Tools (76)
+## Available MCP Tools (77)
 
 | Tool | Description | API Key |
 |------|-------------|---------|
@@ -236,6 +236,7 @@ A research project keeps ideas (hypotheses, strategies, factors), versioned note
 | `write_file` | Write files (config, strategy code) | None |
 | `read_file` | Read file contents, or one JSON value by RFC 6901 pointer | None |
 | `read_run_artifact` | Structured run-artifact reads (rows / downsample / meta) | None |
+| `portfolio_summary` | Review pinned holdings, research, costs and supplied execution evidence without placing orders | Local data |
 | `list_backtest_runs` | Discover earlier backtest runs (paged, per session or all) and their `run_dir`s | None |
 | `project` | Read research projects: evidence-gated idea search, per-regime evidence, versioned notes (search / get / compare / export / decay_check) | None |
 | `project_write` | Adapt a stored strategy or rebuild its regime-evidence cache (`adapt` / `refresh_evidence` only); writes only the research-project store, never an order | None |

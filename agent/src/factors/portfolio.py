@@ -68,6 +68,11 @@ def factor_versions(ids):
     return versions
 
 
+def top_weights(score, top_n):
+    """Allocate equal slots in stable input order and leave unfilled slots in cash."""
+    return score.rank(axis=1,ascending=False,method="first").le(top_n).astype(float)/top_n
+
+
 def compute_portfolio(data_map, recipe, top_n, window, *, allow_empty=False, diagnostics=True):
     """Turn complete observations into next-session long-only targets.
 
@@ -150,8 +155,7 @@ def compute_portfolio(data_map, recipe, top_n, window, *, allow_empty=False, dia
     for values in raw.values():
         score = score.where(values.notna())
     # No reweighting around missing inputs, deterministic ties by canonical symbol.
-    rank = score.rank(axis=1, ascending=False, method="first")
-    selected = rank.le(top_n).astype(float) / top_n
+    selected = top_weights(score,top_n)
     if not allow_empty and not selected.any().any():
         raise ValueError("No eligible scores. Supply more history or check cross-sectional variation.")
     return {code: selected[code] for code in frames}, score, result.weights, raw, result.diagnostics.get("correlation")

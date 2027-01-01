@@ -1,3 +1,7 @@
+import { deskPage } from "@/components/desk/ui";
+import { reportNumber } from "@/lib/tearsheet";
+import { useSearchParams } from "react-router";
+import { userError } from "@/lib/presentation/errors";
 import { ResearchObject } from "@/components/ui/ResearchObject";
 import i18n from '@/i18n';
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -5,7 +9,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { GitCompare, ArrowLeftRight } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { api, type RunListItem, type RunData, type EquityPoint } from "@/lib/api";
+import { api, type RunDetailParams, type RunListItem, type RunData, type EquityPoint } from "@/lib/api";
 import { useChartLifecycle } from "@/hooks/useChartLifecycle";
 import { crosshairTooltip, getChartTheme } from "@/lib/chart-theme";
 import { escapeHtml } from "@/lib/escapeHtml";
@@ -13,9 +17,24 @@ import { compareEquity, windowChange, type PairedEquity } from "@/lib/compareEqu
 import { formatBarTime, useBarTimeMode } from "@/lib/barTime";
 import { SkeletonChart, SkeletonMetrics } from "@/components/common/Skeleton";
 
+type CompareMetricLabelKey =
+  | "compare.totalReturn"
+  | "compare.annualizedReturn"
+  | "compare.sharpeRatio"
+  | "compare.calmarRatio"
+  | "compare.sortinoRatio"
+  | "compare.maxDrawdown"
+  | "compare.volatility"
+  | "compare.winRate"
+  | "compare.profitFactor"
+  | "compare.profitLossRatio"
+  | "compare.trades"
+  | "compare.maxConsecLosses"
+  | "compare.avgHoldingPeriod";
+
 interface MetricDef {
   key: string;
-  label: string;
+  labelKey: CompareMetricLabelKey;
   type: "pct" | "num" | "int" | "days";
   higherIsBetter: boolean;
 }
@@ -71,19 +90,20 @@ function runLabel(r: RunListItem): string {
 }
 
 const METRICS: MetricDef[] = [
-  { key: "total_return",           label: i18n.t("compare.totalReturn"),         type: "pct", higherIsBetter: true },
-  { key: "annualized_return",      label: i18n.t("compare.annualizedReturn"),    type: "pct", higherIsBetter: true },
-  { key: "sharpe",                 label: i18n.t("compare.sharpeRatio"),         type: "num", higherIsBetter: true },
-  { key: "calmar_ratio",           label: i18n.t("compare.calmarRatio"),         type: "num", higherIsBetter: true },
-  { key: "sortino_ratio",          label: i18n.t("compare.sortinoRatio"),        type: "num", higherIsBetter: true },
+  { key: "total_return",           labelKey: "compare.totalReturn",      type: "pct", higherIsBetter: true },
+  { key: "annualized_return",      labelKey: "compare.annualizedReturn", type: "pct", higherIsBetter: true },
+  { key: "sharpe",                 labelKey: "compare.sharpeRatio",      type: "num", higherIsBetter: true },
+  { key: "calmar_ratio",           labelKey: "compare.calmarRatio",      type: "num", higherIsBetter: true },
+  { key: "sortino_ratio",          labelKey: "compare.sortinoRatio",     type: "num", higherIsBetter: true },
   // Backtest artifacts store drawdown as a signed loss, not its magnitude.
-  { key: "max_drawdown",           label: i18n.t("compare.maxDrawdown"),         type: "pct", higherIsBetter: true },
-  { key: "volatility",             label: i18n.t("compare.volatility"),           type: "pct", higherIsBetter: false },
-  { key: "win_rate",               label: i18n.t("compare.winRate"),             type: "pct", higherIsBetter: true },
-  { key: "profit_factor",          label: i18n.t("compare.profitFactor"),        type: "num", higherIsBetter: true },
-  { key: "trade_count",            label: i18n.t("compare.trades"),               type: "int", higherIsBetter: true },
-  { key: "max_consecutive_losses", label: i18n.t("compare.maxConsecLosses"),   type: "int", higherIsBetter: false },
-  { key: "avg_holding_period",     label: i18n.t("compare.avgHoldingPeriod"),   type: "days", higherIsBetter: false },
+  { key: "max_drawdown",           labelKey: "compare.maxDrawdown",      type: "pct", higherIsBetter: true },
+  { key: "volatility",             labelKey: "compare.volatility",       type: "pct", higherIsBetter: false },
+  { key: "win_rate",               labelKey: "compare.winRate",          type: "pct", higherIsBetter: true },
+  { key: "profit_factor",          labelKey: "compare.profitFactor",     type: "num", higherIsBetter: true },
+  { key: "profit_loss_ratio",      labelKey: "compare.profitLossRatio",  type: "num", higherIsBetter: true },
+  { key: "trade_count",            labelKey: "compare.trades",           type: "int", higherIsBetter: true },
+  { key: "max_consecutive_losses", labelKey: "compare.maxConsecLosses",  type: "int", higherIsBetter: false },
+  { key: "avg_holding_period",     labelKey: "compare.avgHoldingPeriod", type: "days", higherIsBetter: false },
 ];
 
 // Also accept backend aliases
@@ -91,7 +111,6 @@ const METRIC_ALIASES: Record<string, string> = {
   annual_return: "annualized_return",
   calmar: "calmar_ratio",
   sortino: "sortino_ratio",
-  profit_loss_ratio: "profit_factor",
   max_consec_loss: "max_consecutive_losses",
   max_consecutive_loss: "max_consecutive_losses",
   avg_hold_days: "avg_holding_period",
@@ -101,10 +120,10 @@ const METRIC_ALIASES: Record<string, string> = {
 
 function resolveMetric(metrics: Record<string, number | null | undefined> | null, key: string): number | undefined {
   if (!metrics) return undefined;
-  if (metrics[key] !== undefined) return metrics[key] ?? undefined;
+  if (metrics[key] !== undefined) return reportNumber(metrics[key]) ?? undefined;
   // Check if any alias maps to this key
   for (const [alias, canonical] of Object.entries(METRIC_ALIASES)) {
-    if (canonical === key && metrics[alias] !== undefined) return metrics[alias] ?? undefined;
+    if (canonical === key && metrics[alias] !== undefined) return reportNumber(metrics[alias]) ?? undefined;
   }
   return undefined;
 }
@@ -233,16 +252,16 @@ function SharedWindow({ pairs }: { pairs: PairedEquity[] }) {
   </section>;
 }
 
-function useComparedRun(runId: string) {
-  const [data, setData] = useState<Record<string, number> | null>(null);
-  const [curve, setCurve] = useState<EquityPoint[]>([]);
+const emptyCurve: EquityPoint[] = [];
+
+function useComparedRun(runId: string, scope?: RunDetailParams) {
+  const [report, setReport] = useState<{ data: Record<string, number | null> | null; curve: EquityPoint[] }>();
   const [loading, setLoading] = useState(false);
   const requestGeneration = useRef(0);
 
   useEffect(() => {
     const generation = ++requestGeneration.current;
-    setData(null);
-    setCurve([]);
+    setReport(undefined);
 
     if (!runId) {
       setLoading(false);
@@ -250,16 +269,18 @@ function useComparedRun(runId: string) {
     }
 
     setLoading(true);
-    api.getRun(runId).then((d: RunData) => {
+    api.getRun(runId, scope).then((d: RunData) => {
       if (requestGeneration.current === generation) {
-        setData(d.metrics || null);
-        setCurve(d.equity_curve || []);
+        const metrics = d.metrics ?? null;
+        const curve = d.equity_curve ?? [];
+        setReport({
+          data: METRICS.some(({ key }) => resolveMetric(metrics, key) !== undefined) ? metrics : null,
+          curve: curve.some(point => point.time?.trim() && reportNumber(point.equity) !== null) ? curve : [],
+        });
       }
     }).catch((error) => {
       if (requestGeneration.current === generation) {
-        setData(null);
-        setCurve([]);
-        toast.error(error instanceof Error ? error.message : i18n.t("compare.loadError"));
+        toast.error(userError(error, i18n.t("compare.loadError")));
       }
     }).finally(() => {
       if (requestGeneration.current === generation) setLoading(false);
@@ -268,38 +289,70 @@ function useComparedRun(runId: string) {
     return () => {
       if (requestGeneration.current === generation) requestGeneration.current += 1;
     };
-  }, [runId]);
+  }, [runId, scope]);
 
-  return { data, curve, loading };
+  const data = report?.data ?? null;
+  const curve = report?.curve ?? emptyCurve;
+  return { data, curve, loading, missing: !!report && !data && !curve.length };
 }
 
 export function Compare() {
+  const [params] = useSearchParams();
+  const id = params.get("baseline") ?? "";
+  const baseline = /^[a-zA-Z0-9_-][a-zA-Z0-9._-]*$/.test(id) ? id : "";
+  const scope = useMemo(() => ({
+    version: params.get("version") ?? undefined,
+    report_sha256: params.get("report_sha256") ?? undefined,
+  }), [params]);
+  return <Comparison key={params.toString()} baseline={baseline} scope={scope} />;
+}
+
+function Comparison({ baseline, scope }: { baseline: string; scope: RunDetailParams }) {
   const { t } = useTranslation();
   const [runs, setRuns] = useState<RunListItem[]>([]);
-  const [leftId, setLeftId] = useState("");
+  const [leftId, setLeftId] = useState(baseline);
   const [rightId, setRightId] = useState("");
-  const { data: leftData, curve: leftCurve, loading: leftLoading } = useComparedRun(leftId);
-  const { data: rightData, curve: rightCurve, loading: rightLoading } = useComparedRun(rightId);
+  const { data: leftData, curve: leftCurve, loading: leftLoading, missing: leftMissing } = useComparedRun(leftId, leftId === baseline ? scope : undefined);
+  const { data: rightData, curve: rightCurve, loading: rightLoading, missing: rightMissing } = useComparedRun(rightId, rightId === baseline ? scope : undefined);
   const [rebase, setRebase] = useState(true);
   const chart = useMemo(() => compareEquity(leftCurve, rightCurve, rebase), [leftCurve, rightCurve, rebase]);
 
   useEffect(() => {
+    let active = true;
     api.listRuns().then((items) => {
-      setRuns(Array.isArray(items) ? items : []);
-      if (items.length >= 2) { setLeftId(items[1].run_id); setRightId(items[0].run_id); }
-      else if (items.length === 1) { setLeftId(items[0].run_id); }
+      if (!active || !Array.isArray(items)) return;
+      setRuns(items);
+      // Prefer measured results, but keep legacy reports with no summary selectable.
+      const complete = items.filter(run => ["success", "completed", "complete", "done"].includes(run.status));
+      const measured = complete.filter(run => Number.isFinite(run.total_return) || Number.isFinite(run.sharpe));
+      if (baseline) {
+        const other = (run: RunListItem) => run.run_id !== baseline;
+        setRightId((measured.find(other) ?? complete.find(other))?.run_id ?? "");
+        return;
+      }
+      const defaults = measured.length >= 2 ? measured : complete;
+      if (defaults.length) setLeftId((defaults[1] ?? defaults[0]).run_id);
+      if (defaults.length >= 2) setRightId(defaults[0].run_id);
     }).catch((error) => {
-      toast.error(error instanceof Error ? error.message : i18n.t("compare.loadError"));
+      if (active) toast.error(userError(error, i18n.t("compare.loadError")));
     });
-  }, []);
+    return () => { active = false; };
+  }, [baseline]);
 
+  const choices = <>
+    <option value="">{t("compare.select")}</option>
+    {baseline && !runs.some(r => r.run_id === baseline) && <option value={baseline}>{baseline}</option>}
+    {runs.map(r => <option key={r.run_id} value={r.run_id}>{runLabel(r)} ({r.status})</option>)}
+  </>;
   const leftRun = runs.find((r) => r.run_id === leftId);
   const rightRun = runs.find((r) => r.run_id === rightId);
   const loading = leftLoading || rightLoading;
-  const hasData = Boolean(leftData || rightData);
+  const hasData = Boolean(leftData || rightData || leftCurve.length || rightCurve.length);
+  const partial = (leftData || leftCurve.length > 0) && (rightData || rightCurve.length > 0)
+    && (!leftData || !rightData || !leftCurve.length || !rightCurve.length);
 
   return (
-    <div className="mx-auto max-w-5xl p-8 space-y-6">
+    <div className={deskPage}>
       <h1 className="flex items-center gap-2 text-2xl font-semibold">
         <GitCompare className="h-5 w-5" aria-hidden="true" /> {t("compare.title")}
       </h1>
@@ -307,11 +360,11 @@ export function Compare() {
       {/* Selectors */}
       <div className="flex flex-col gap-2 sm:flex-row sm:gap-4 sm:items-end rounded-xl border border-border/60 bg-card p-4 shadow-sm">
         <div className="min-w-0 flex-1">
-          <label className="text-xs text-muted-foreground block mb-1">{i18n.t("compare.baseline")}</label>
-          <select value={leftId} onChange={(e) => setLeftId(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-border/60 bg-background text-sm focus:outline-none focus:ring-2 focus:ring-primary/30" title={leftRun?.prompt || leftId}>
-            <option value="">{i18n.t("compare.select")}</option>
-            {runs.map((r) => <option key={r.run_id} value={r.run_id}>{runLabel(r)} ({r.status})</option>)}
+          <label htmlFor="compare-left" className="text-xs text-muted-foreground block mb-1">{i18n.t("compare.baseline")}</label>
+          <select id="compare-left" value={leftId} onChange={(e) => setLeftId(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-border/60 bg-background text-sm focus:outline-none focus:ring-2 focus:ring-primary/30" title={leftRun?.prompt || leftId}>
+            {choices}
           </select>
+          {leftMissing && <p role="status" className="mt-1 text-sm text-muted-foreground">{t("compare.noResults")}</p>}
         </div>
         <button
           type="button"
@@ -323,13 +376,15 @@ export function Compare() {
           <span className="sr-only">{i18n.t("compare.swapRuns")}</span>
         </button>
         <div className="min-w-0 flex-1">
-          <label className="text-xs text-muted-foreground block mb-1">{i18n.t("compare.compare")}</label>
-          <select value={rightId} onChange={(e) => setRightId(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-border/60 bg-background text-sm focus:outline-none focus:ring-2 focus:ring-primary/30" title={rightRun?.prompt || rightId}>
-            <option value="">{i18n.t("compare.select")}</option>
-            {runs.map((r) => <option key={r.run_id} value={r.run_id}>{runLabel(r)} ({r.status})</option>)}
+          <label htmlFor="compare-right" className="text-xs text-muted-foreground block mb-1">{i18n.t("compare.compare")}</label>
+          <select id="compare-right" value={rightId} onChange={(e) => setRightId(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-border/60 bg-background text-sm focus:outline-none focus:ring-2 focus:ring-primary/30" title={rightRun?.prompt || rightId}>
+            {choices}
           </select>
+          {rightMissing && <p role="status" className="mt-1 text-sm text-muted-foreground">{t("compare.noResults")}</p>}
         </div>
       </div>
+
+      {partial && <p role="status" className="text-sm text-muted-foreground">{t("compare.partialResults")}</p>}
 
       {/* Loading state — show skeletons while a selected run's data is in flight */}
       {loading && !hasData && (
@@ -394,7 +449,7 @@ export function Compare() {
               </tr>
             </thead>
             <tbody>
-              {METRICS.map(({ key, label, type, higherIsBetter }) => {
+              {METRICS.map(({ key, labelKey, type, higherIsBetter }) => {
                 const lv = resolveMetric(leftData, key);
                 const rv = resolveMetric(rightData, key);
                 const diff = diffClass(lv, rv, higherIsBetter);
@@ -409,7 +464,7 @@ export function Compare() {
                 const rightWins = diff.verdict === "better";
                 return (
                   <tr key={key} className="border-b last:border-0 hover:bg-muted/40">
-                    <td className="px-4 py-2.5 font-medium">{label}</td>
+                    <td className="px-4 py-2.5 font-medium">{t(labelKey)}</td>
                     <td className="relative px-4 py-2.5 text-right font-mono tabular-nums">
                       {shareL > 0 && (
                         <span
@@ -450,7 +505,7 @@ export function Compare() {
         </div>
       )}
 
-      {!hasData && !loading && (
+      {!hasData && !loading && !leftId && !rightId && (
         <div className="text-center py-16 text-muted-foreground">
           <ResearchObject shape="compare" />
           <p className="text-sm">{i18n.t("compare.selectTwoRuns")}</p>

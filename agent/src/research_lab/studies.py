@@ -43,7 +43,13 @@ def cost_sensitivity(request: CostRequest, root: Path, progress: Progress) -> di
     if not config.get("cash_execution") and (
         request.reporting or any(s.initial_cash is not None for s in request.scenarios)
     ):
-        raise ValueError("Capacity scenarios require a daily cash portfolio with volume constraints")
+        raise ValueError(
+            "Capacity scenarios require a daily cash portfolio with volume constraints. "
+            "This saved report has no cash_execution policy; keep it unchanged. "
+            "Choose an existing native daily cash report, or prepare a separate report "
+            "with verified raw daily bars, volume units and the original market's fee and lot rules. "
+            "Do not rename the instrument or substitute a different market's minute execution model."
+        )
     baseline = {}
     if config.get("cash_execution"):
         card_bytes = (source / "run_card.json").read_bytes()
@@ -73,6 +79,9 @@ def cost_sensitivity(request: CostRequest, root: Path, progress: Progress) -> di
             trial_evidence[name] = measured["evidence"]
         row = {**scenario.model_dump(exclude_none=True), **measured["metrics"], "run_dir": measured["run_dir"]}
         if measured.get("execution"):
+            from .diagnostics import capacity
+            if "evidence" in measured:
+                row["capacity"] = capacity(root / "trials" / name, measured["evidence"]["card_sha256"])
             row.update(initial_cash=settings["initial_cash"], execution=measured["execution"])
             if all(settings[k] == config.get(k, default) for k, default in (
                 ("initial_cash", None), ("execution_cost_multiplier", 1), ("extra_slippage_bps", 0)
@@ -125,6 +134,18 @@ def cost_sensitivity(request: CostRequest, root: Path, progress: Progress) -> di
     }
 
 
+def fold_boundaries(size, train, test, holdout):
+    """Keep the final holdout outside every selection window."""
+    limit = size - holdout
+    if limit < train + test:
+        raise ValueError("snapshot has too few bars for training, testing and the reserved holdout: "
+                         f"available evaluation dates={size}; requested {train}+{test}+{holdout}="
+                         f"{train+test+holdout}. Keep all three windows inside the evaluation calendar; "
+                         "acquisition warm-up does not add evaluated dates. history_audit checks the full "
+                         "non-holdout calendar independently of the chosen fold's test length.")
+    return limit, list(range(train, limit - test + 1, test))
+
+
 def walk_forward(request: WalkForwardRequest, root: Path, progress: Progress) -> dict:
     """Select parameters on training data only, then execute frozen OOS folds.
 
@@ -150,10 +171,7 @@ def walk_forward(request: WalkForwardRequest, root: Path, progress: Progress) ->
     input_hash = file_sha256(manifest)
     if config.get("engine", "daily") != "daily":
         raise ValueError("walk-forward parameter selection currently requires a daily/bar execution engine")
-    limit = len(calendar) - request.holdout_bars
-    if limit < request.train_bars + request.test_bars:
-        raise ValueError("snapshot has too few bars for training, testing and the reserved holdout")
-    boundaries = list(range(request.train_bars, limit - request.test_bars + 1, request.test_bars))
+    limit, boundaries = fold_boundaries(len(calendar), request.train_bars, request.test_bars, request.holdout_bars)
     boundaries = boundaries[: request.max_folds]
     sealed = {
         "request": request.model_dump(),
@@ -268,11 +286,16 @@ def walk_forward(request: WalkForwardRequest, root: Path, progress: Progress) ->
     if request.holdout_bars:
         holdout_result, holdout_returns = fit_and_test(len(folds) + 1, limit, len(calendar), True)
         holdout_result["total_return"] = float((1 + holdout_returns).prod() - 1)
+    diagnostics = {}
+    if request.history_audit:
+        from .diagnostics import audit
+        diagnostics["history_audit"] = audit(root, config, manifest, calendar[:limit], input_hash, trial_evidence, progress)
     combined = pd.concat(test_returns)
     equity = float(config.get("initial_cash", 1_000_000)) * (1 + combined).cumprod()
     pd.DataFrame({"return": combined, "equity": equity}).to_csv(root / "oos_equity.csv")
     return {
         "kind": "walk_forward",
+        **diagnostics,
         **({"trial_evidence": trial_evidence} if trial_evidence else {}),
         "mode": "locked" if request.holdout_bars else "strict",
         "plan_sha256": seal,

@@ -56,7 +56,7 @@ class AnalyzeImageTool(BaseTool):
         'Example: {"path": "~/.vibe-trading/uploads/weixin/abc.jpg", '
         '"question": "Interpret the trend in this candlestick chart"}.'
     )
-    catalog_summary = "Answer a question about a local chart, screenshot or photo with a vision model; read_document only OCRs text."
+    catalog_summary = "Visual analysis of charts, screenshots or photos."
     parameters = {
         "type": "object",
         "properties": {

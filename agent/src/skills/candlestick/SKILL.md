@@ -1,6 +1,6 @@
 ---
 name: candlestick
-description: "Signal engine for 13 directional candlestick patterns with a composite score. Use to backtest candlestick signals."
+description: "Composite signals from 13 directional candle patterns."
 category: strategy
 ---
 # Candlestick Pattern Recognition

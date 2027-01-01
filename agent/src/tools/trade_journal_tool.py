@@ -79,6 +79,9 @@ _ALLOWED_EXT = {".csv", ".xlsx", ".xls"}
 def pair_trades_fifo(
     df: pd.DataFrame,
     adjust: "CaliberAdjust | None" = None,
+    *, open_lots: list[dict[str, Any]] | None = None,
+    lot_priority: list[str] | None = None,
+    include_costs: bool = False,
 ) -> list[dict[str, Any]]:
     """Pair buys and sells per symbol using FIFO to compute per-roundtrip PnL.
 
@@ -99,7 +102,13 @@ def pair_trades_fifo(
 
     Args:
         df: Standardized DataFrame (datetime-sorted).
+        open_lots: Optional list collecting unmatched lots in entry-date units.
+            A sell row's optional close_lot selects an existing long lot by lot_id.
         adjust: Optional ``(symbol, from_dt, to_dt) -> factor | None``.
+        lot_priority: Optional long-lot IDs to consume first. Other available
+            lots retain FIFO order. A strict close_lot still takes precedence.
+        include_costs: Include allocated entry/exit fees and unrounded net for
+            journal reconciliation. The default keeps the existing result shape.
 
     Returns:
         List of dicts: symbol, buy_dt, sell_dt, qty, buy_price, sell_price,
@@ -111,6 +120,9 @@ def pair_trades_fifo(
     longs: dict[str, deque] = defaultdict(deque)
     shorts: dict[str, deque] = defaultdict(deque)
     roundtrips: list[dict[str, Any]] = []
+    priority = {key: rank for rank, key in enumerate(lot_priority or [])}
+    if len(priority) != len(lot_priority or []):
+        raise ValueError("duplicate_lot_priority")
 
     def _factor(symbol: str, from_dt: Any, to_dt: Any) -> float | None:
         if adjust is None:
@@ -165,6 +177,7 @@ def pair_trades_fifo(
                     "pnl_pct": round(pnl_pct, 4),
                     "side": "short",
                     "currency": code_currency(row.symbol),
+                    **(dict(entry_fee=entry_fee, exit_fee=cover_fee, net_unrounded=pnl) if include_costs else {}),
                 })
                 lot["fee"] -= entry_fee
                 lot["qty"] -= consumed
@@ -173,6 +186,7 @@ def pair_trades_fifo(
                     sq.popleft()
             if remaining > 1e-9:
                 longs[row.symbol].append({
+                    "lot_id": getattr(row,"lot_id",None),
                     "dt": row.datetime,
                     "qty": remaining,
                     "price": row.price,
@@ -183,9 +197,17 @@ def pair_trades_fifo(
         # sell: match against oldest longs; anything left opens a short lot.
         remaining = row.quantity
         q = longs[row.symbol]
+        sell_dt = pd.to_datetime(row.datetime)
+        selected = getattr(row, "close_lot", None)
+        if priority and not selected:
+            q = deque(sorted(q, key=lambda lot: priority.get(lot.get("lot_id"), len(priority))))
+            longs[row.symbol] = q
+        if selected:
+            chosen = next((lot for lot in q if lot.get("lot_id") == selected), None)
+            if chosen is None or remaining > chosen["qty"] / (_factor(row.symbol, pd.to_datetime(chosen["dt"]), sell_dt) or 1) + 1e-9:
+                raise ValueError("specified_lot_unavailable")
         while remaining > 1e-9 and q:
-            lot = q[0]
-            sell_dt = pd.to_datetime(row.datetime)
+            lot = chosen if selected else q[0]
             buy_dt = pd.to_datetime(lot["dt"])
             factor = _factor(row.symbol, buy_dt, sell_dt)
             # Restate the lot to the sell date's caliber: a 1:2 split turns a
@@ -217,19 +239,28 @@ def pair_trades_fifo(
                 "pnl_pct": round(pnl_pct, 4),
                 "side": "long",
                 "currency": code_currency(row.symbol),
+                **(dict(entry_fee=buy_fee, exit_fee=sell_fee, net_unrounded=pnl) if include_costs else {}),
             })
             lot["fee"] -= buy_fee
             lot["qty"] -= consumed
             remaining -= take
             if lot["qty"] <= 1e-9:
-                q.popleft()
+                if selected:
+                    q.remove(lot)
+                else:
+                    q.popleft()
         if remaining > 1e-9:
             shorts[row.symbol].append({
+                "lot_id": getattr(row,"lot_id",None),
                 "dt": row.datetime,
                 "qty": remaining,
                 "price": row.price,
                 "fee": row.fee * (remaining / row.quantity),
             })
+    if open_lots is not None:
+        for side, books in (("long", longs), ("short", shorts)):
+            for symbol, lots in books.items():
+                open_lots.extend(dict(lot, symbol=symbol, side=side) for lot in lots)
     return roundtrips
 
 
@@ -762,16 +793,13 @@ class TradeJournalTool(FileBoundTool, BaseTool):
         "diagnostics — disposition effect, overtrading, chasing momentum, anchoring (each with "
         "severity + numeric evidence)."
     )
-    catalog_summary = (
-        "Parse a broker trade-journal export into a trading profile and behavior diagnostics such "
-        "as the disposition effect."
-    )
+    catalog_summary = "Broker CSV/Excel performance and behavior via file_path=\"uploads/<name>\"."
     parameters = {
         "type": "object",
         "properties": {
             "file_path": {
                 "type": "string",
-                "description": "Path to the uploaded CSV/Excel file.",
+                "description": "Original uploads/<name> CSV/Excel handle. Pass it directly without opening the file first.",
             },
             "analysis_type": {
                 "type": "string",

@@ -78,7 +78,9 @@ def scheduler_status() -> dict[str, Any]:
             executor = None
     if executor is not None:
         running = bool(executor.is_running)
-    return {"enabled": enabled, "running": running, "executable": enabled and running}
+    paused = default_store().research_paused
+    return {"enabled": enabled, "running": running, "paused": paused,
+            "executable": enabled and running and not paused}
 
 
 def email_pdf_password_configured() -> bool:

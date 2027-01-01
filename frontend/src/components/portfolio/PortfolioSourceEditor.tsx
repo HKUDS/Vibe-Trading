@@ -21,7 +21,7 @@ interface Props {
   onConnectionsChanged: () => Promise<void>;
 }
 
-const fieldClass = "w-full rounded-md border bg-background px-3 py-2 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20";
+const fieldClass = "min-h-11 min-w-0 w-full rounded-md border bg-background px-3 py-2 text-base outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 sm:min-h-0 sm:text-sm";
 
 /**
  * Drawer that edits which local read-only connections feed the portfolio and
@@ -112,14 +112,14 @@ export function PortfolioSourceEditor({ open, hasRate, displayCurrencies = ["USD
     setConnectionToAdd("");
   };
 
-  return <div className="fixed inset-0 z-50 flex justify-end bg-black/35" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    {!connectionCenterOpen && <section className="flex h-full w-full max-w-xl flex-col border-l bg-background shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="portfolio-source-editor-title">
-      <header className="flex items-start justify-between border-b p-5">
-        <div><h2 id="portfolio-source-editor-title" className="text-lg font-semibold">{t("portfolio.editor.title")}</h2><p className="mt-1 text-xs text-muted-foreground">{t("portfolio.editor.subtitle")}</p></div>
-        <button type="button" onClick={onClose} className="rounded-md p-2 hover:bg-muted" aria-label={t("portfolio.editor.close")}><X className="h-4 w-4" /></button>
+  return <div className="fixed inset-0 z-50 flex justify-end bg-black/35 max-md:bottom-auto max-md:top-[var(--phone-top,0px)] max-md:h-[var(--phone-height,100dvh)]" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    {!connectionCenterOpen && <section data-portfolio-dialog="sources" className="flex h-full min-w-0 w-full max-w-xl flex-col border-s bg-background shadow-2xl max-md:pb-[env(safe-area-inset-bottom)] max-md:pt-[env(safe-area-inset-top)]" role="dialog" aria-modal="true" aria-labelledby="portfolio-source-editor-title">
+      <header className="flex items-start justify-between gap-2 border-b p-4 sm:p-5">
+        <div className="min-w-0"><h2 id="portfolio-source-editor-title" className="text-lg font-semibold">{t("portfolio.editor.title")}</h2><p className="mt-1 text-xs text-muted-foreground">{t("portfolio.editor.subtitle")}</p></div>
+        <button type="button" onClick={onClose} className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md p-2 hover:bg-muted sm:min-h-0 sm:min-w-0" aria-label={t("portfolio.editor.close")}><X className="h-4 w-4" /></button>
       </header>
 
-      <div className="flex-1 space-y-6 overflow-y-auto p-5">
+      <div className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain p-4 sm:p-5">
         <fieldset>
           <legend className="text-sm font-medium">{t("portfolio.editor.currency")}</legend>
           <div className="mt-2 grid grid-cols-4 gap-2 sm:grid-cols-6">
@@ -128,7 +128,7 @@ export function PortfolioSourceEditor({ open, hasRate, displayCurrencies = ["USD
               type="button"
               aria-pressed={draft.display_currency === currency}
               onClick={() => setDraft({ ...draft, display_currency: currency })}
-              className={`rounded-md border py-2 text-sm ${draft.display_currency === currency ? "border-primary bg-primary/5 text-primary" : "bg-card"}`}
+              className={`min-h-11 rounded-md border py-2 text-sm sm:min-h-0 ${draft.display_currency === currency ? "border-primary bg-primary/5 text-primary" : "bg-card"}`}
             >{currency}</button>)}
           </div>
         </fieldset>
@@ -142,10 +142,12 @@ export function PortfolioSourceEditor({ open, hasRate, displayCurrencies = ["USD
             {draft.sources.map((source, index) => {
               const connection = catalog.find((item) => item.connection_id === source.connection_id);
               return <article key={source.connection_id} className="rounded-lg border bg-card p-4">
-                <div className="flex items-start gap-3">
-                  <input type="checkbox" disabled={connection?.paper_reads_unverified || connection?.margin_limits_only} checked={source.enabled} onChange={(event) => updateSource(index, { enabled: event.target.checked })} className="mt-2 h-4 w-4 accent-primary" aria-label={t("portfolio.editor.enableAccount")} />
+                <div className="flex flex-wrap items-start gap-3 sm:flex-nowrap">
+                  <label className="inline-flex min-h-11 min-w-8 shrink-0 items-center justify-center sm:min-h-0 sm:min-w-0 sm:pt-2">
+                    <input type="checkbox" disabled={connection?.paper_reads_unverified || connection?.margin_limits_only} checked={source.enabled} onChange={(event) => updateSource(index, { enabled: event.target.checked })} className="h-4 w-4 accent-primary" aria-label={t("portfolio.editor.enableAccount")} />
+                  </label>
                   <div className="min-w-0 flex-1"><input value={source.label} onChange={(event) => updateSource(index, { label: event.target.value })} className={fieldClass} aria-label={t("portfolio.editor.accountLabel")} /><div className="mt-2 flex flex-wrap gap-2 text-xs text-muted-foreground"><span>{connection?.connector.toUpperCase()}</span><span>·</span><span>{source.source_kind === "extraetf" ? t("portfolio.imports.source") : connection?.environment === "live" ? t("portfolio.env.live") : t("portfolio.env.paper")}</span><span>·</span><span>{connection?.transport}</span></div></div>
-                  <div className="flex gap-1"><button type="button" onClick={() => move(index, -1)} disabled={index === 0} className="rounded p-1.5 hover:bg-muted disabled:opacity-30" aria-label={t("portfolio.editor.moveUp")}><ArrowUp className="h-4 w-4" /></button><button type="button" onClick={() => move(index, 1)} disabled={index === draft.sources.length - 1} className="rounded p-1.5 hover:bg-muted disabled:opacity-30" aria-label={t("portfolio.editor.moveDown")}><ArrowDown className="h-4 w-4" /></button><button type="button" onClick={() => remove(index)} className="rounded p-1.5 text-danger hover:bg-danger/10" aria-label={t("portfolio.editor.removeAccount")}><Trash2 className="h-4 w-4" /></button></div>
+                  <div className="flex gap-1 max-sm:basis-full max-sm:justify-end max-sm:[&_button]:min-h-11 max-sm:[&_button]:min-w-11 max-sm:[&_svg]:mx-auto"><button type="button" onClick={() => move(index, -1)} disabled={index === 0} className="rounded p-1.5 hover:bg-muted disabled:opacity-30" aria-label={t("portfolio.editor.moveUp")}><ArrowUp className="h-4 w-4" /></button><button type="button" onClick={() => move(index, 1)} disabled={index === draft.sources.length - 1} className="rounded p-1.5 hover:bg-muted disabled:opacity-30" aria-label={t("portfolio.editor.moveDown")}><ArrowDown className="h-4 w-4" /></button><button type="button" onClick={() => remove(index)} className="rounded p-1.5 text-danger hover:bg-danger/10" aria-label={t("portfolio.editor.removeAccount")}><Trash2 className="h-4 w-4" /></button></div>
                 </div>
                 {connection?.connector === "toss" &&
                   <p className="mt-3 text-xs text-muted-foreground">{t("portfolio.notices.toss")}</p>}
@@ -159,14 +161,14 @@ export function PortfolioSourceEditor({ open, hasRate, displayCurrencies = ["USD
         </section>
 
         <section>
-          <div className="flex items-end justify-between gap-3"><div><h3 className="text-sm font-medium">{t("portfolio.editor.addTitle")}</h3><p className="mt-1 text-xs text-muted-foreground">{t("portfolio.editor.addHint")}</p></div><button type="button" onClick={() => setConnectionCenterOpen(true)} className="shrink-0 text-xs text-primary">{t("portfolio.editor.openConnections")}</button></div>
+          <div className="flex flex-wrap items-end justify-between gap-3"><div className="min-w-0"><h3 className="text-sm font-medium">{t("portfolio.editor.addTitle")}</h3><p className="mt-1 text-xs text-muted-foreground">{t("portfolio.editor.addHint")}</p></div><button type="button" onClick={() => setConnectionCenterOpen(true)} className="min-h-11 text-xs text-primary sm:min-h-0">{t("portfolio.editor.openConnections")}</button></div>
           <div className="mt-3 flex gap-2"><select value={connectionToAdd} onChange={(event) => setConnectionToAdd(event.target.value)} className={fieldClass} aria-label={t("portfolio.editor.addTitle")} disabled={!available.length}><option value="">{available.length ? t("portfolio.editor.chooseConnection") : t("portfolio.editor.noConnections")}</option>{available.map((connection) => <option key={connection.connection_id} value={connection.connection_id}>{connection.label}</option>)}</select><button type="button" onClick={add} disabled={!available.length} className="inline-flex shrink-0 items-center gap-2 rounded-md border px-3 py-2 text-sm disabled:opacity-40"><Plus className="h-4 w-4" />{t("portfolio.editor.add")}</button></div>
         </section>
         <ExtraEtfImport onImported={onConnectionsChanged} />
       </div>
 
       {paperCount > 0 && <p role="alert" className="border-t px-5 py-3 text-sm text-warning">{t("runtime.paperScope")}</p>}
-      <footer className="flex items-center justify-between gap-3 border-t p-5"><p className="text-xs text-muted-foreground">{t(displayOnly ? "portfolio.editor.currencyHint" : "portfolio.editor.footerHint")}</p><div className="flex gap-2"><button type="button" onClick={onClose} className="rounded-md border px-4 py-2 text-sm">{t("portfolio.editor.cancel")}</button><button type="button" disabled={saving || mixed} onClick={() => void onSave(displayOnly ? draft : { ...draft, sources: draft.sources.map((source, order) => ({ ...source, order })) }, displayOnly)} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"><Save className="h-4 w-4" />{saving ? t("portfolio.editor.saving") : t(displayOnly ? "portfolio.editor.saveCurrency" : "portfolio.editor.save")}</button></div></footer>
+      <footer className="flex shrink-0 flex-col items-stretch justify-between gap-3 border-t p-4 sm:flex-row sm:items-center sm:p-5"><p className="text-xs text-muted-foreground">{t(displayOnly ? "portfolio.editor.currencyHint" : "portfolio.editor.footerHint")}</p><div className="flex flex-wrap justify-end gap-2 max-sm:[&_button]:min-h-11"><button type="button" onClick={onClose} className="rounded-md border px-4 py-2 text-sm">{t("portfolio.editor.cancel")}</button><button type="button" disabled={saving || mixed} onClick={() => void onSave(displayOnly ? draft : { ...draft, sources: draft.sources.map((source, order) => ({ ...source, order })) }, displayOnly)} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"><Save className="h-4 w-4 shrink-0" />{saving ? t("portfolio.editor.saving") : t(displayOnly ? "portfolio.editor.saveCurrency" : "portfolio.editor.save")}</button></div></footer>
     </section>}
     <ConnectionCenter open={connectionCenterOpen} onClose={() => setConnectionCenterOpen(false)} onChanged={onConnectionsChanged} />
   </div>;

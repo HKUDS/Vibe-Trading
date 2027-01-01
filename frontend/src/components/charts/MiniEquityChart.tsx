@@ -1,10 +1,12 @@
 import { reportNumber } from "@/lib/tearsheet";
+import type { EquitySample } from "@/lib/api";
+import i18n from "@/i18n";
 import { useRef } from "react";
 import { useChartLifecycle } from "@/hooks/useChartLifecycle";
 import { getChartTheme } from "@/lib/chart-theme";
 
 interface Props {
-  data: Array<{ time: string; equity: number | string | null }>;
+  data: EquitySample[];
   height?: number;
   currency?: string;
 }
@@ -16,12 +18,15 @@ export function MiniEquityChart({ data, height = 80, currency }: Props) {
     const t = getChartTheme();
 
     const values = data.map(d => reportNumber(d.equity));
+    const benchmark = data.map(d => reportNumber(d.benchmark_equity));
+    const showBenchmark = benchmark.some(value => value !== null);
     const gaps = values.includes(null);
     const color = gaps ? t.textColor : Number(values[values.length - 1]) >= Number(values[0]) ? t.upColor : t.downColor;
 
     return {
       backgroundColor: "transparent",
-      grid: { left: 0, right: 0, top: gaps ? 5 : 0, bottom: gaps ? 5 : 0 },
+      legend: showBenchmark ? { top: 0, padding: 0, textStyle: { color: t.textColor }, selectedMode: false } : undefined,
+      grid: { left: 0, right: 0, top: showBenchmark ? 23 : gaps ? 5 : 0, bottom: gaps || showBenchmark ? 5 : 0 },
       tooltip: currency ? {
         trigger: "axis", confine: true, renderMode: "richText",
         backgroundColor: t.tooltipBg, textStyle: { color: t.textColor },
@@ -31,7 +36,7 @@ export function MiniEquityChart({ data, height = 80, currency }: Props) {
       xAxis: { type: "category", data: data.map(d => d.time), show: false },
       yAxis: { type: "value", show: false, scale: true },
       series: [{
-        type: "line", data: values, connectNulls: false, smooth: false,
+        name: i18n.t("reports.equity"), type: "line", data: values, connectNulls: false, smooth: false,
         symbol: gaps ? "circle" : "none", showAllSymbol: gaps, symbolSize: gaps ? 7 : 4, itemStyle: { color },
         lineStyle: { color, width: gaps ? 2 : 1.5 },
         areaStyle: {
@@ -39,7 +44,11 @@ export function MiniEquityChart({ data, height = 80, currency }: Props) {
             colorStops: [{ offset: 0, color: color + "30" }, { offset: 1, color: color + "05" }],
           },
         },
-      }],
+      }, ...(showBenchmark ? [{
+        name: i18n.t("runDetail.attrBenchmark"), type: "line" as const, data: benchmark, connectNulls: false,
+        showSymbol: benchmark.includes(null), showAllSymbol: true, symbolSize: 5,
+        itemStyle: { color: t.textColor }, lineStyle: { type: "dashed" as const, width: 1.5 },
+      }] : [])],
     };
   }, [data, currency], false);
 

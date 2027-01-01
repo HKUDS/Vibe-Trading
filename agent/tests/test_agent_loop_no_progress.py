@@ -154,6 +154,25 @@ def test_old_metrics_do_not_turn_no_progress_into_success(tmp_path):
     assert "no_progress" in result["reason"]
 
 
+def test_rephrased_search_keeps_hits_and_marks_only_full_repeats(tmp_path):
+    from src.product.context import ContextBuilder
+
+    hits = [{"url": "https://example.test", "snippet": "annual report"}]
+    tool = DiscoveryTool([json.dumps({"query": q, "results": hits}) for q in ("one", "two")])
+    tool.name = "web_search"
+    tool.parameters = {"type": "object", "properties": {"query": {"type": "string"}}}
+    loop, _, run_dir = build_loop(tmp_path, tool, DiscoveryLLM())
+    trace = recorder_at(run_dir)
+    messages = []
+    for i, query in enumerate(("one", "two")):
+        call = SimpleNamespace(id=str(i), name=tool.name, arguments={"query": query})
+        run_recorded_tools(loop, [call], ContextBuilder, messages, trace, i)
+        payload = json.loads(messages[-1]["content"])
+        assert payload["results"] == hits
+        assert ("already appeared" in payload.get("note", "")) == (i == 1)
+    trace.close()
+
+
 def test_successful_repair_allows_a_previously_failed_read(tmp_path):
     from src.product.context import ContextBuilder
 

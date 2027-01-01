@@ -1,6 +1,6 @@
 ---
 name: cross-market-strategy
-description: "How to write signal_engine.py for a portfolio spanning markets (A-shares with crypto, equities with FX). Use when one strategy trades more than one market."
+description: "One signal engine across markets and asset classes."
 category: strategy
 ---
 

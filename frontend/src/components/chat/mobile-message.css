@@ -1,0 +1,235 @@
+.phone-shell [data-message-kind] { min-width: 0; overflow-wrap: anywhere; }
+.phone-shell [data-message-kind]:is([data-message-kind="answer"], [data-message-kind="error"], [data-message-kind="fallback"]) {
+  display: block;
+}
+
+.phone-shell [data-message-kind] > [aria-hidden="true"] { display: none; }
+.phone-shell [data-message-kind="answer"] > div { width: 100%; }
+
+.phone-shell [data-message-prose] {
+  font-size: 16px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.phone-shell [data-message-prose] :is(p, li) {
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 1.7;
+}
+
+.phone-shell [data-message-prose] p { margin-block: 0 .9em; }
+.phone-shell [data-message-prose] > :last-child { margin-bottom: 0; }
+.phone-shell [data-message-prose] :is(h1, h2, h3, h4) {
+  margin-block: 1.25em .5em;
+  font-weight: 600;
+  letter-spacing: -.01em;
+  line-height: 1.35;
+  text-wrap: balance;
+}
+.phone-shell [data-message-prose] > :first-child { margin-top: 0; }
+.phone-shell [data-message-prose] h1 { font-size: 1.28rem; }
+.phone-shell [data-message-prose] h2 { font-size: 1.13rem; }
+.phone-shell [data-message-prose] h3 { font-size: 1.05rem; }
+.phone-shell [data-message-prose] :is(ul, ol) { padding-inline-start: 1.35em; }
+.phone-shell [data-message-prose] li { margin-block: .3em; }
+.phone-shell [data-message-prose] blockquote {
+  margin-inline: 0;
+  border-inline-start-width: 1px;
+  padding-inline-start: 12px;
+}
+
+.phone-shell [data-message-table] {
+  margin-block: 1rem;
+  border-block: 1px solid var(--phone-line);
+  scrollbar-width: thin;
+  scrollbar-color: hsl(var(--muted-foreground) / .35) transparent;
+}
+.phone-shell [data-message-table] table {
+  margin: 0;
+  width: 100%;
+  min-width: max-content;
+  border: 0;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+.phone-shell [data-message-table] :is(th, td) {
+  padding: 11px 12px;
+  border: 0;
+  vertical-align: top;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.phone-shell [data-message-table] th {
+  color: hsl(var(--muted-foreground));
+  font-weight: 500;
+  background: hsl(var(--foreground) / .04);
+}
+.phone-shell [data-message-table] td { border-top: 1px solid var(--phone-line); }
+.phone-shell [data-message-table] :is(th, td):first-child {
+  position: sticky;
+  inset-inline-start: 0;
+  max-width: min(36vw, 11rem);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  background: var(--phone-paper);
+  border-inline-end: 1px solid var(--phone-line);
+}
+.phone-shell [data-message-table] th:first-child {
+  background: color-mix(in srgb, hsl(var(--foreground)) 4%, var(--phone-paper));
+}
+.phone-shell [data-message-prose] pre {
+  max-width: 100%;
+  margin-block: 1rem;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  border-radius: 12px;
+  padding: 14px;
+  font-size: 13px;
+  line-height: 1.65;
+  scrollbar-width: thin;
+}
+.phone-shell [data-message-prose] pre:focus-visible {
+  outline: 2px solid hsl(var(--primary) / .45);
+  outline-offset: 3px;
+}
+.phone-shell [data-message-prose] :not(pre) > code {
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+}
+.phone-shell [data-message-prose] .katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  padding-block: 4px;
+}
+.phone-shell [data-message-prose] :is(p, li) > .katex {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  vertical-align: middle;
+}
+
+.phone-shell [data-message-kind="commentary"] { gap: 0; }
+.phone-shell [data-message-kind="commentary"] > div:last-child {
+  border-inline-start-width: 1px;
+  padding-inline-start: 12px;
+}
+.phone-shell [data-message-kind="commentary"] [data-message-prose] :is(p, li) {
+  font-size: 14px;
+  line-height: 1.65;
+}
+.phone-shell [data-message-kind="user"] > div {
+  max-width: 92%;
+}
+.phone-shell [data-message-kind="user"] > div > div[dir] {
+  background: hsl(var(--foreground) / .055);
+  padding: 12px 15px;
+  padding-inline-end: 44px;
+  border-radius: 16px;
+  line-height: 1.6;
+}
+.phone-shell [data-message-kind="user"] [data-message-copy] {
+  min-width: 44px;
+  min-height: 44px;
+  inset-inline-end: 2px;
+  top: 2px;
+  background: transparent;
+  opacity: 1;
+}
+
+.phone-shell [data-message-actions] { display: flex; justify-content: flex-start; margin: 0; margin-inline-start: -11px; }
+.phone-shell [data-message-menu] { position: relative; }
+.phone-shell [data-message-menu] summary {
+  display: flex;
+  min-height: 44px;
+  width: 44px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  list-style: none;
+  color: hsl(var(--muted-foreground));
+  cursor: pointer;
+}
+.phone-shell [data-message-menu] summary::-webkit-details-marker { display: none; }
+.phone-shell [data-message-menu] summary:is(:hover, :active),
+.phone-shell [data-message-menu][open] summary { background: hsl(var(--muted) / .65); }
+.phone-shell [data-message-menu] :is(summary, button):focus-visible {
+  outline: 2px solid hsl(var(--primary) / .5);
+  outline-offset: 2px;
+}
+.phone-shell [data-message-menu-panel] {
+  position: absolute;
+  inset-inline-start: 11px;
+  bottom: calc(100% + 4px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  z-index: 25;
+  width: 232px;
+  max-width: calc(100vw - 32px);
+  border: 1px solid hsl(var(--border));
+  border-radius: 12px;
+  padding: 5px;
+  background: hsl(var(--popover));
+  color: hsl(var(--foreground));
+}
+.phone-shell [data-message-menu][data-below] [data-message-menu-panel] {
+  bottom: auto;
+  top: calc(100% + 4px);
+}
+.phone-shell [data-message-menu-panel] button {
+  display: flex;
+  width: 100%;
+  min-height: 44px;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 14px;
+  text-align: start;
+}
+.phone-shell [data-message-menu-panel] button:is(:hover, :active) { background: hsl(var(--muted)); }
+.phone-shell [data-message-duration] {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin: 4px 10px;
+  border-top: 1px solid hsl(var(--border));
+  padding-block: 10px 5px;
+  font-size: 12px;
+  color: hsl(var(--muted-foreground));
+}
+.phone-shell [data-message-duration] bdi { font-variant-numeric: tabular-nums; }
+
+.phone-shell [data-queued-message] {
+  position: relative;
+  max-width: 94%;
+  padding-inline-end: 50px;
+  border-radius: 16px;
+}
+.phone-shell [data-queued-state] { justify-content: flex-start; }
+.phone-shell [data-queued-delivering] { padding-inline-end: 16px; }
+.phone-shell [data-queued-state] button {
+  position: absolute;
+  inset-inline-end: 3px;
+  top: 50%;
+  min-width: 44px;
+  min-height: 44px;
+  transform: translateY(-50%);
+}
+.phone-shell [data-queued-message] > p { margin: 0; font-size: 15px; }
+
+.phone-shell [data-runtime-short-label] {
+  display: inline;
+  font-size: 12px;
+  font-weight: 500;
+}
+.phone-shell [data-runtime-toggle] { text-align: start; }
+.phone-shell [data-runner-status] [role="region"] { overflow-wrap: anywhere; }
+.phone-shell [data-runner-status] [role="region"] :is(button, input, select) { min-height: 44px; }
+.phone-shell [data-runner-status] [role="region"] :is(input, select) { font-size: 16px; }

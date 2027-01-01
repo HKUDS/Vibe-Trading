@@ -10,6 +10,8 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
+import pytest
+
 from src.scheduled_research.executor import ScheduledResearchExecutor
 from src.scheduled_research.models import DeliveryStatus, ScheduledResearchJob
 from src.scheduled_research.store import ScheduledResearchJobStore
@@ -53,9 +55,11 @@ def test_a_removed_listener_stops_hearing_events() -> None:
     assert seen == ["item.delta"]
 
 
-def test_a_requested_sweep_delivers_without_waiting_for_a_tick(tmp_path: Path) -> None:
+@pytest.mark.parametrize("paused", [False, True])
+def test_a_requested_sweep_delivers_without_waiting_for_a_tick(paused, tmp_path: Path) -> None:
     """The whole point: the briefing goes out when the run ends, not later."""
     store = ScheduledResearchJobStore(tmp_path / "jobs.json")
+    store.set_research_paused(paused)
     job = _job(delivery_channel="telegram", delivery_target="chat-1")
     job.delivery.status = DeliveryStatus.PENDING
     job.delivery.session_id = "s1"

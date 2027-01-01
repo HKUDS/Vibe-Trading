@@ -43,6 +43,8 @@ def test_tool_selects_exact_filing_and_reads_body_in_order(index):
         )
     fetch.assert_called_once_with(URL)
     assert result["ok"]
+    assert ACCESSION in result["project_hint"] and "financial-facts/v1" in result["project_hint"]
+    assert "AAPL.US" in result["material_hint"] and "filing-section/v1" in result["material_hint"]
     assert result["data"] == {
         "ticker": "AAPL",
         "cik": "0000320193",
@@ -396,3 +398,29 @@ def test_an_ordinary_signatures_subsection_stays_in_the_item():
         "The board adopted a policy.",
         "Electronic signatures are accepted on all forms.",
     ]
+
+
+def test_literal_passage_search_keeps_unfiltered_offsets_and_page_limit():
+    html = "<p>Sales by segment, USD millions.</p>" + "".join(
+        f"<tr><td>Intelligent Cloud</td><td>{i},010</td></tr>" for i in range(6)
+    )
+    first = extract_excerpts(html, find="intelligent CLOUD")
+    assert first["paging"]["total"] == 6 and len(first["excerpts"]) == 4
+    last = extract_excerpts(html, find="Cloud", offset=first["paging"]["next_offset"])
+    assert [e["source_offset"] for e in last["excerpts"]] == [5, 6]
+    context = extract_excerpts(html, offset=5)
+    assert context["excerpts"][0]["text"] == last["excerpts"][0]["text"]
+    assert "source_offset" not in context["excerpts"][0]
+    assert not extract_excerpts(html, find=".*")["excerpts"]
+
+
+def test_find_keeps_indexed_accession_and_reports_no_matches(index, monkeypatch):
+    monkeypatch.setattr(tool, "get_primary_document", lambda *_: HTML)
+    selected = dict(ticker="AAPL", accession_number=ACCESSION, item="1A")
+    result = json.loads(tool.SecFilingsTool().execute(**selected, find="shipment"))
+    assert result["ok"] and result["data"]["filing"]["accession_number"] == ACCESSION
+    assert len(result["data"]["excerpts"]) == 1
+    assert result["data"]["excerpts"][0]["text"] == "A delayed shipment affected operating revenue."
+    absent = json.loads(tool.SecFilingsTool().execute(**selected, find="missing topic"))
+    assert absent["ok"] and not absent["data"]["excerpts"] and absent["paging"]["total"] == 0
+    assert "error" in json.loads(tool.SecFilingsTool().execute(ticker="AAPL", find="shipment"))

@@ -1,6 +1,6 @@
 ---
 name: chanlun
-description: "Chan theory signal engine on the czsc library: fractals, strokes, pivots and the three classes of buy and sell points. Use to backtest Chan-theory signals."
+description: "Chan theory signals with czsc fractals, strokes and pivots."
 category: strategy
 ---
 # 缠论形态识别

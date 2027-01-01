@@ -66,11 +66,11 @@ def test_summary_budget_cancellation_prevents_more_summaries_and_agent_call(tmp_
 
     agent, llm = _agent(tmp_path, monitor)
 
-    def compact(messages, run_dir, trace, iteration, current_iter):
+    def compact(messages, run_dir, trace, iteration, current_iter, *, session_id):
         messages[:] = _messages()
         agent._context_compactor.auto_compact(messages, run_dir, trace, iteration=current_iter)
 
-    monkeypatch.setattr(agent._context_compactor, "_compact_to_budget", compact)
+    monkeypatch.setattr(agent._context_compactor, "compact_if_needed", compact)
     result = agent.run("Summarize the earlier work.")
     assert result["status"] == "cancelled"
     assert llm.chat.call_count == 1
@@ -96,11 +96,11 @@ def test_summary_usage_obeys_goal_budget_without_stopping_funded_work(
     )
     agent, llm = _agent(tmp_path)
 
-    def compact(messages, run_dir, trace, iteration, current_iter):
+    def compact(messages, run_dir, trace, iteration, current_iter, *, session_id):
         messages[:] = _messages()
         agent._context_compactor.auto_compact(messages, run_dir, trace, iteration=current_iter)
 
-    monkeypatch.setattr(agent._context_compactor, "_compact_to_budget", compact)
+    monkeypatch.setattr(agent._context_compactor, "compact_if_needed", compact)
     result = agent.run("Summarize the earlier work.", session_id="summary-cost")
     assert result["status"] == status
     assert llm.chat.call_count == summary_calls
