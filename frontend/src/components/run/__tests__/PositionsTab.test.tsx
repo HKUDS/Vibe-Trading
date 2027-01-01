@@ -199,6 +199,16 @@ describe("PositionsTab", () => {
     expect(seriesTypes()).toContain("treemap");
   });
 
+  it("groups compact crypto pairs with separated pairs without offering industry lookup", () => {
+    const rows = [
+      { timestamp: "2026-04-01", BTCUSDT: "0.4", OPUSDT: "0.3", "ETH/USDC": "0.3" },
+    ];
+    render(<PositionsTab run={makeRun(rows)} />);
+
+    expect(barCategoryAxes().flat()).toEqual(["Crypto"]);
+    expect(screen.queryByRole("button", { name: "Resolve industries" })).not.toBeInTheDocument();
+  });
+
   it("hides the resolve button for a crypto-only payload", () => {
     const cryptoRows = [
       { timestamp: "2024-01-01", "BTC-USDT": "0.6", "ETH-USDT": "0.4" },
@@ -210,12 +220,10 @@ describe("PositionsTab", () => {
   });
 
   it("shows the resolve button for a symbol the frontend classifier cannot place", () => {
-    // "BTCUSDT" has no exchange suffix / quote pair the frontend recognises, so
-    // it classifies as "other"; the backend defaults unknowns to a_share, so the
-    // button must still be offered.
+    // Unknown symbols may still resolve as A-shares on the backend.
     const unknownRows = [
-      { timestamp: "2024-01-01", BTCUSDT: "0.6" },
-      { timestamp: "2024-01-02", BTCUSDT: "0.5" },
+      { timestamp: "2024-01-01", "UNKNOWN.ASSET": "0.6" },
+      { timestamp: "2024-01-02", "UNKNOWN.ASSET": "0.5" },
     ];
     render(<PositionsTab run={makeRun(unknownRows)} />);
 
