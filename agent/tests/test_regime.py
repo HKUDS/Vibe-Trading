@@ -131,6 +131,20 @@ class TestFusedEpisodes:
 
 
 class TestAlignedReturns:
+    def test_python_date_index_aligns_in_chronological_order(self) -> None:
+        days = pd.date_range("2024-01-01", periods=3)
+        prices = pd.DataFrame(
+            {"close": [90.0, 120.0, 100.0]},
+            index=pd.Index(days[::-1].date, name="trade_date"),
+        )
+        other = pd.DataFrame({"close": [10.0, 11.0, 12.0]}, index=days)
+        aligned = _aligned_returns({"A": prices, "B": other})
+        assert aligned.index.equals(days[1:])
+        assert aligned["A"].tolist() == pytest.approx([0.2, -0.25])
+        pd.testing.assert_index_equal(
+            prices.index, pd.Index(days[::-1].date, name="trade_date")
+        )
+
     def test_does_not_forward_fill_missing_prices(self):
         # Under pandas>=2,<3 a bare pct_change() forward-fills NaN closes,
         # manufacturing 0% returns; fill_method=None must keep them NaN so

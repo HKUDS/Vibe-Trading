@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import math
 import re
+from datetime import date
 from typing import Dict, Literal
 
 import pandas as pd
@@ -171,6 +172,18 @@ def _close_series(code: str, df: pd.DataFrame) -> pd.Series:
         raise ValueError(
             f"No trade_date index/column for price series '{code}'"
         )
+    # Both analysis paths align on exchange-local dates. Parse daily labels
+    # before sorting, leaving timezone-aware indexes in their original zone.
+    if not isinstance(ts.index, pd.DatetimeIndex):
+        try:
+            dates = pd.DatetimeIndex(
+                [date.fromisoformat(str(day)) for day in ts.index], name=ts.index.name
+            )
+        except ValueError as exc:
+            raise ValueError(f"Invalid trade_date for '{code}'") from exc
+        ts = ts.set_axis(dates)
+    if ts.index.hasnans:
+        raise ValueError(f"Missing trade_date for '{code}'")
     return ts.sort_index()
 
 
