@@ -87,7 +87,10 @@ not a persistent market-data cache.
 `llm_usage.json` includes provider-reported compaction, cancelled-response and
 failed-stream usage. An identical usage trailer after the finish frame counts
 only once. Auxiliary calls carry a `purpose`. The `call_index` field distinguishes
-several calls in one iteration. Unavailable usage is emitted explicitly rather
+several calls in one iteration. Each `run.usage` event also carries a monotonic
+`usage_seq`; child events omit the parent `call_index` and receive the parent
+ledger's sequence so live consumers can count distinct child calls without
+treating them as parent calls. Unavailable usage is emitted explicitly rather
 than reported as zero. A goal's token budget stops further model/tool work once
 reported usage reaches the limit; the last in-flight response can exceed it.
 `LANGCHAIN_MAX_TOKENS` remains an optional output cap and is forwarded by both

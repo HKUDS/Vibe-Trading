@@ -81,6 +81,21 @@ describe("useLlmUsageCounter", () => {
     expect(result.current.calls).toBe(3);
   });
 
+  it("counts distinct child events once across replay and reconnect event IDs", () => {
+    const { result } = renderHook(() => useLlmUsageCounter());
+    const first = { ...DELTA_1, purpose: "subagent", usage_seq: 2, _sseEventId: "evt-1" };
+    const second = { ...DELTA_2, purpose: "subagent", usage_seq: 3, _sseEventId: "evt-2" };
+
+    act(() => result.current.record("A", 4, first));
+    act(() => result.current.record("A", 4, second));
+    act(() => result.current.record("A", 4, { ...first, _sseEventId: "evt-reconnect-1" }));
+    act(() => result.current.record("A", 4, { ...second, _sseEventId: "evt-reconnect-2" }));
+
+    expect(result.current.input).toBe(300);
+    expect(result.current.output).toBe(130);
+    expect(result.current.calls).toBe(2);
+  });
+
   it("accumulates two records flushed in one batch without re-render", () => {
     const { result } = renderHook(() => useLlmUsageCounter());
 

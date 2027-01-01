@@ -355,6 +355,35 @@ def test_parent_run_usage_artifact_includes_child_provider_calls(run_root: Path)
     assert "call_index" not in child_events[0]
 
 
+def test_multi_call_child_usage_events_carry_distinct_parent_sequences(run_root: Path) -> None:
+    child_llm = ScriptedLLM(
+        [call("probe_read", "child-c1", symbol="X", n=1), answer("Child done.")]
+    )
+    registry = parent_registry(child_llm, RecordingTool("probe_read"))
+    loop, _, events = run_parent(
+        registry,
+        [call("spawn_agent", "spawn", task="Inspect then answer."), answer("Parent done.")],
+        run_root,
+    )
+
+    result = loop.run("Delegate two provider calls.")
+
+    assert result["status"] == "success"
+    child_events = [
+        data for name, data in events
+        if name == "item.delta" and data.get("kind") == "run.usage" and data.get("purpose") == "subagent"
+    ]
+    assert len(child_events) == 2
+    assert all("call_index" not in event for event in child_events)
+    sequences = [event["usage_seq"] for event in child_events]
+    assert len(set(sequences)) == 2
+    all_sequences = [
+        data["usage_seq"] for name, data in events
+        if name == "item.delta" and data.get("kind") == "run.usage"
+    ]
+    assert len(all_sequences) == len(set(all_sequences))
+
+
 def test_parent_loop_charges_child_usage_to_the_active_goal_once(run_root: Path, goal_db) -> None:
     from src.goal import GoalStore
 
