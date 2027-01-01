@@ -8,6 +8,7 @@ from src.product.tool_policy import ToolPolicy
 from tests.provider_helpers import chat_with_adapter
 
 import json
+import shlex
 import sys
 from types import SimpleNamespace
 
@@ -159,7 +160,7 @@ def test_shared_execution_rewrites_allowed_python(tmp_path, shared_policy) -> No
     _call(agent, "bash", {"command": "python report.py"}, tmp_path)
 
     assert len(tool.calls) == 1
-    assert tool.calls[0]["command"].startswith(sys.executable)
+    assert shlex.split(tool.calls[0]["command"]) == [sys.executable, "report.py"]
 
 
 def test_shared_execution_fail_closed_for_a_directly_denied_tool(tmp_path, shared_policy) -> None:

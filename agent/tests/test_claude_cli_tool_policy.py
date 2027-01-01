@@ -6,7 +6,10 @@ from src.product.tool_policy import ToolPolicy
 from src.config.accessor import get_env_config
 
 
+import json
+import os
 import shlex
+import subprocess
 import sys
 
 import pytest
@@ -245,3 +248,67 @@ def test_repeated_policy_violations_raise(fake_cli) -> None:
         claude_cli.ClaudeCliLLM(policy=ToolPolicy.from_config(get_env_config()), tools=[tool("bash")]).invoke(
             [{"role": "user", "content": "x"}]
         )
+
+
+# --- cmd.exe ------------------------------------------------------------------
+
+windows_only = pytest.mark.skipif(os.name != "nt", reason="commands run through cmd.exe")
+_SHOW_ARGS = "import json, sys; print(json.dumps(sys.argv[1:]))"
+
+
+@windows_only
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("python show.py plain --window 30", ["plain", "--window", "30"]),
+        (r"python sub\show.py x", ["x"]),
+        ('python show.py "a&echo INJECTED"', ["a&echo INJECTED"]),
+        ("python show.py 'a|b' 'c>d' '(e)' 'f^g'", ["a|b", "c>d", "(e)", "f^g"]),
+        (r'python show.py "x=\" & echo INJECTED & rem "', ['x=" & echo INJECTED & rem ']),
+        (r"""python show.py 'say "hi"' 'tail\' 'q\"&echo INJECTED'""", ['say "hi"', "tail\\", 'q\\"&echo INJECTED']),
+        ('python show.py "" "100%"', ["", "100%"]),
+    ],
+)
+def test_cmd_receives_exactly_the_screened_arguments(tmp_path, command, expected) -> None:
+    (tmp_path / "sub").mkdir()
+    for script in (tmp_path / "show.py", tmp_path / "sub" / "show.py"):
+        script.write_text(_SHOW_ARGS, encoding="utf-8")
+
+    rewritten, reason = tool_policy.check_bash_command(command)
+    assert reason is None
+    # The registry screens the provider's rewritten command again.
+    assert tool_policy.check_bash_command(rewritten) == (rewritten, None)
+
+    result = subprocess.run(rewritten, shell=True, cwd=tmp_path, capture_output=True, text=True, timeout=30)
+    assert json.loads(result.stdout) == expected
+
+
+@windows_only
+@pytest.mark.parametrize(
+    "command",
+    [
+        r"python C:\tmp\evil.py",
+        "python C:/tmp/evil.py",
+        "python C:evil.py",
+        r"python \tmp\evil.py",
+        r"python ..\escape.py",
+        "cat C:/tmp/secret.txt",
+        r"cat agent\.env",
+        'python show.py "%CMDCMDLINE:~0,1%&whoami"',
+        "python show.py %PATH%",
+    ],
+)
+def test_python_only_policy_blocks_windows_escapes(command) -> None:
+    rewritten, reason = tool_policy.check_bash_command(command)
+    assert rewritten is None
+    assert reason
+
+
+@windows_only
+@pytest.mark.parametrize(
+    "tail", ["show.py & whoami", "-m pip install x", r"C:\tmp\evil.py", r"..\escape.py", '-c "1" | more', '-c "1"" & whoami']
+)
+def test_interpreter_path_does_not_skip_screening(tail) -> None:
+    rewritten, reason = tool_policy.check_bash_command(f'"{sys.executable}" {tail}')
+    assert rewritten is None
+    assert reason
