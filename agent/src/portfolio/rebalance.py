@@ -47,7 +47,7 @@ def _check_accounts(snapshot):
     return total
 
 
-def propose_rebalance(snapshot: dict[str, Any], target_weights: dict[str, Any]) -> dict[str, Any]:
+def propose_rebalance(snapshot: dict[str, Any], target_weights: dict[str, Any], *, candidates=()) -> dict[str, Any]:
     """Compare a complete, dated snapshot with user-supplied allocation fractions.
 
     Args:
@@ -73,6 +73,10 @@ def propose_rebalance(snapshot: dict[str, Any], target_weights: dict[str, Any]) 
         raise ValueError("rebalancing requires every included asset to be identified and priced")
     equity = _check_accounts(snapshot)
     current = {row["canonical_id"]: _amount(row["market_value_usd"]) for row in snapshot["combined_holdings"]}
+    for row in candidates:
+        if row["gaps"] or row["unit_usd"] <= 0 or row["id"] in current and current[row["id"]]:
+            raise ValueError("invalid candidate evidence")
+        current[row["id"]] = Decimal(0)
     current["CASH"] = _amount(valuation["cash_usd"])
     if any(value < 0 for value in current.values()):
         raise ValueError("allocation proposals currently support long-only holdings")

@@ -1,3 +1,6 @@
+import { ArchivedChats } from "@/components/settings/ArchivedChats";
+import { NewsSettings } from "@/components/chat/NewsPlayer";
+import { SettingsSearch } from "@/components/settings/SettingsSearch";
 import { SetupGuide } from "@/components/settings/SetupGuide";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Database, KeyRound, Loader2, RefreshCw, RotateCcw, Save, Server, SlidersHorizontal } from "lucide-react";
@@ -9,6 +12,7 @@ import { ChannelSettings } from "@/components/settings/ChannelSettings";
 import { CustomProviderManager } from "@/components/settings/CustomProviderManager";
 import { ModelPicker } from "@/components/settings/ModelPicker";
 import { HistoryStorageSettings } from "@/components/settings/HistoryStorageSettings";
+import { IndexRefreshToggle } from "@/components/IndexRefreshToggle";
 import { TimeDisplaySettings } from "@/components/settings/TimeDisplaySettings";
 import { SourcePrioritySettings } from "@/components/settings/SourcePrioritySettings";
 import { api, gildataFeatures, type GildataFeature, isAuthRequiredError, type DataSourceSettings, type LLMProviderOption, type LLMSettings } from "@/lib/api";
@@ -228,14 +232,14 @@ export function Settings() {
       const endpoint = (url?: string) => (url?.trim() || selectedProvider?.default_base_url || "").replace(/\/+$/, "");
       // Desktop sends secrets over IPC only. Drop the old in-process key
       // before applying a new URL, then restart with its encrypted replacement.
-      const replaceEndpoint = isDesktop && !!apiKey.trim() && endpoint(form.base_url) !== endpoint(savedBase);
+      const replaceEndpoint = !!desktop?.setCredential && !!apiKey.trim() && endpoint(form.base_url) !== endpoint(savedBase);
       const updated = await api.updateLLMSettings({
         ...form,
         reasoning_effort: unsupportedEffort ? "" : form.reasoning_effort,
-        api_key: isDesktop ? undefined : apiKey.trim() || undefined,
+        api_key: desktop?.setCredential ? undefined : apiKey.trim() || undefined,
         clear_api_key: clearApiKey || replaceEndpoint,
       });
-      if (desktop && selectedProvider?.api_key_env && (apiKey.trim() || clearApiKey)) {
+      if (desktop?.setCredential && selectedProvider?.api_key_env && (apiKey.trim() || clearApiKey)) {
         if (selectedProvider.backend === "anthropic" && (clearApiKey || replaceEndpoint)) {
           await desktop.setCredential("ANTHROPIC_AUTH_TOKEN", null);
         }
@@ -250,7 +254,7 @@ export function Settings() {
       setApiKey("");
       setClearApiKey(false);
       toast.success(t("settings.llmSettingsSaved"));
-      if (desktop && selectedProvider?.api_key_env && (apiKey.trim() || clearApiKey)) {
+      if (desktop?.setCredential && selectedProvider?.api_key_env && (apiKey.trim() || clearApiKey)) {
         toast.info(t("settings.desktopCredentialRestarting"));
         await desktop.restartBackend();
       }
@@ -271,19 +275,19 @@ export function Settings() {
     try {
       const desktop = window.vibeDesktop;
       const updated = await api.updateDataSourceSettings({
-        tushare_token: isDesktop ? undefined : tushareToken.trim() || undefined,
-        clear_tushare_token: isDesktop ? false : clearTushareToken,
+        tushare_token: desktop?.setCredential ? undefined : tushareToken.trim() || undefined,
+        clear_tushare_token: desktop?.setCredential ? false : clearTushareToken,
         gildata_features: features,
-        gildata_token: isDesktop ? undefined : gildataToken.trim() || undefined,
-        clear_gildata_token: isDesktop ? false : clearGildataToken,
+        gildata_token: desktop?.setCredential ? undefined : gildataToken.trim() || undefined,
+        clear_gildata_token: desktop?.setCredential ? false : clearGildataToken,
       });
-      if (desktop && (tushareToken.trim() || clearTushareToken)) {
+      if (desktop?.setCredential && (tushareToken.trim() || clearTushareToken)) {
         await desktop.setCredential(
           "TUSHARE_TOKEN",
           clearTushareToken ? null : tushareToken.trim(),
         );
       }
-      if (desktop && (gildataToken.trim() || clearGildataToken)) {
+      if (desktop?.setCredential && (gildataToken.trim() || clearGildataToken)) {
         await desktop.setCredential(
           "GILDATA_TOKEN",
           clearGildataToken ? null : gildataToken.trim(),
@@ -296,7 +300,7 @@ export function Settings() {
       setGildataToken("");
       setClearGildataToken(false);
       toast.success(t("settings.dataSourceSettingsSaved"));
-      if (desktop && (tushareToken.trim() || clearTushareToken || gildataToken.trim() || clearGildataToken)) {
+      if (desktop?.setCredential && (tushareToken.trim() || clearTushareToken || gildataToken.trim() || clearGildataToken)) {
         toast.info(t("settings.desktopCredentialRestarting"));
         await desktop.restartBackend();
       }
@@ -322,7 +326,7 @@ export function Settings() {
       </div>
       <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto]">
         <label className="grid gap-2">
-          <span className={labelClass}>{t("settings.serverApiKey")}</span>
+          <span data-setting-label className={labelClass}>{t("settings.serverApiKey")}</span>
           <input
             type="password"
             value={localApiKey}
@@ -385,12 +389,14 @@ export function Settings() {
     : t("settings.keepCurrentToken");
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6 p-6">
+    <div data-settings className="mx-auto max-w-5xl space-y-6 p-6">
       <div className="space-y-2">
         <h1 className="text-2xl font-semibold tracking-tight">{t("settings.title")}</h1>
         <p className="max-w-3xl text-sm text-muted-foreground">{t("settings.subtitle")}</p>
+        <SettingsSearch />
       </div>
 
+      <ArchivedChats />
       <SetupGuide revision={revision} />
       {!isDesktop && localApiAccessSection}
       <section id="model" className="scroll-mt-6 space-y-6">
@@ -411,7 +417,7 @@ export function Settings() {
 
           <div className="grid gap-4">
             <label className="grid gap-2">
-              <span className={labelClass}>{t("settings.provider")}</span>
+              <span data-setting-label className={labelClass}>{t("settings.provider")}</span>
               <select
                 value={form.provider}
                 onChange={(event) => onProviderChange(event.target.value)}
@@ -429,7 +435,7 @@ export function Settings() {
             </label>
 
             <label className="grid gap-2">
-              <span className={labelClass}>{t("settings.model")}</span>
+              <span data-setting-label className={labelClass}>{t("settings.model")}</span>
               <div className="flex flex-wrap gap-2">
                 <ModelPicker
                   value={form.model_name}
@@ -466,7 +472,7 @@ export function Settings() {
             </label>
 
             <label className="grid gap-2">
-              <span className={labelClass}>{t("settings.baseUrl")}</span>
+              <span data-setting-label className={labelClass}>{t("settings.baseUrl")}</span>
               <input
                 value={form.base_url}
                 onChange={(event) => {
@@ -490,7 +496,7 @@ export function Settings() {
             </label>
 
             <label className="grid gap-2">
-              <span className={labelClass}>
+              <span data-setting-label className={labelClass}>
                 {usesManagedAuth
                   ? t("settings.authentication", { defaultValue: "Authentication" })
                   : t("settings.apiKey", { defaultValue: "API key" })}
@@ -539,7 +545,7 @@ export function Settings() {
 
           <div className="grid gap-4">
             <label className="grid gap-2">
-              <span className={labelClass}>{t("settings.temperature")}</span>
+              <span data-setting-label className={labelClass}>{t("settings.temperature")}</span>
               <input
                 type="number"
                 min={0}
@@ -553,7 +559,7 @@ export function Settings() {
             </label>
 
             <label className="grid gap-2">
-              <span className={labelClass}>{t("settings.timeoutSeconds")}</span>
+              <span data-setting-label className={labelClass}>{t("settings.timeoutSeconds")}</span>
               <input
                 type="number"
                 min={1}
@@ -566,7 +572,7 @@ export function Settings() {
             </label>
 
             <label className="grid gap-2">
-              <span className={labelClass}>{t("settings.maxRetries")}</span>
+              <span data-setting-label className={labelClass}>{t("settings.maxRetries")}</span>
               <input
                 type="number"
                 min={0}
@@ -579,7 +585,7 @@ export function Settings() {
             </label>
 
             <label className="grid gap-2">
-              <span className={labelClass}>{t("settings.reasoningEffort")}</span>
+              <span data-setting-label className={labelClass}>{t("settings.reasoningEffort")}</span>
               <select
                 value={unsupportedEffort ? "" : form.reasoning_effort}
                 onChange={(event) => setForm({ ...form, reasoning_effort: event.target.value })}
@@ -643,6 +649,13 @@ export function Settings() {
       </section>
 
       <section id="data" className="scroll-mt-6 space-y-6">
+      <div className="space-y-2 rounded-lg border bg-card px-5 py-3 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-semibold">{t("home.marketPulse")}</h2>
+          <IndexRefreshToggle />
+        </div>
+        <NewsSettings/>
+      </div>
       {partnerSection}
       {dataSettings ? (
       <form onSubmit={submitDataSources} className="rounded-lg border bg-card p-5 shadow-sm">
@@ -657,7 +670,7 @@ export function Settings() {
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1.1fr)_minmax(280px,0.9fr)]">
           <div className="grid gap-4">
             <label className="grid gap-2">
-              <span className={labelClass}>{t("settings.tushareToken")}</span>
+              <span data-setting-label className={labelClass}>{t("settings.tushareToken")}</span>
               <div className="relative">
                 <KeyRound className="pointer-events-none absolute start-3 top-2.5 h-4 w-4 text-muted-foreground" />
                 <input
@@ -692,7 +705,7 @@ export function Settings() {
             </label>
 
             <label className="grid gap-2">
-              <span className={labelClass}>{t("settings.gildataToken")}</span>
+              <span data-setting-label className={labelClass}>{t("settings.gildataToken")}</span>
               <div className="relative">
                 <KeyRound className="pointer-events-none absolute start-3 top-2.5 h-4 w-4 text-muted-foreground" />
                 <input

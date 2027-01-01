@@ -171,3 +171,17 @@ describe("MandateProposalCard account binding", () => {
     expect(mocked.commitMandate).not.toHaveBeenCalled();
   });
 });
+
+it("keeps IME confirmation inside the adjustment field", () => {
+  const onAdjust = vi.fn();
+  render(<MandateProposalCard proposal={proposal("robinhood")} onAdjust={onAdjust} />);
+  fireEvent.click(screen.getByRole("button", { name: i18n.t("mandate.adjust") }));
+  const field = screen.getByLabelText(i18n.t("mandate.adjustInputLabel"));
+  fireEvent.change(field, { target: { value: "调整" } });
+  fireEvent.keyDown(field, { key: "Enter", isComposing: true });
+  fireEvent.keyDown(field, { key: "Escape", keyCode: 229 });
+  expect(onAdjust).not.toHaveBeenCalled();
+  expect(field).toBeVisible();
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(onAdjust).toHaveBeenCalledTimes(1);
+});

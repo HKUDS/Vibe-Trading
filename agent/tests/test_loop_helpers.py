@@ -8,9 +8,6 @@ from src.tools.path_utils import FileRoots
 from src.product.tool_policy import ToolPolicy
 from src.config.accessor import get_env_config
 
-
-import src.product.tool_results as _owner_tool_results
-
 import json
 import os
 from pathlib import Path
@@ -625,78 +622,6 @@ def test_llm_timeout_seconds_default_and_override(monkeypatch) -> None:
     monkeypatch.delattr(tuning_module, "LLM_TIMEOUT_SECONDS", raising=False)
     assert _llm_timeout_seconds() > 0
 
-def test_pending_write_directive_tracks_written_targets(tmp_path: Path) -> None:
-    """A named target file that was not written yields a write directive.
-
-    Regression for runs that ended "success" without delivering a file
-    (2026-08-15 mutual-fund update): the loop must remind the model to write
-    the task target before the forced-text final iteration. The directive
-    clears once the file is written directly (write_file/edit_file) or by
-    any process with a newer mtime (the bash workaround), and only fires for
-    messages with create/update intent.
-    """
-    import os
-    import time
-
-    from src.agent.runtime import AgentRuntime
-    from src.agent.tools import ToolRegistry
-
-    agent = AgentRuntime(registry=ToolRegistry(policy=ToolPolicy.from_config(get_env_config())), llm=None)
-    now = time.time()
-    target = str(tmp_path / "plan.md")
-    msg = f"please update {target}"
-
-    assert _owner_tool_results._TARGET_ACTION_RE.search(msg)
-    assert not _owner_tool_results._TARGET_ACTION_RE.search("what is the weather?")
-
-    unwritten = agent._write_targets.pending(msg, now)
-    assert "NOT been written" in unwritten and "plan.md" in unwritten
-
-    agent._write_targets.record({"path": target})
-    assert agent._write_targets.pending(msg, now) == ""
-
-    # A bash-style write (mtime newer than run start) also counts.
-    agent2 = AgentRuntime(registry=ToolRegistry(policy=ToolPolicy.from_config(get_env_config())), llm=None)
-    p = tmp_path / "bash_plan.md"
-    p.write_text("x", encoding="utf-8")
-    os.utime(p, (now, now))
-    assert agent2._write_targets.pending(
-        f"please update {p}", now - 10,
-    ) == ""
-    # An old file not written this run still fires.
-    old = tmp_path / "old_plan.md"
-    old.write_text("x", encoding="utf-8")
-    os.utime(old, (now - 100, now - 100))
-    assert "old_plan.md" in agent2._write_targets.pending(
-        f"please update {old}", now - 10,
-    )
-
-
-def test_relative_write_target_resolves_in_the_run_directory(tmp_path: Path, monkeypatch) -> None:
-    """A relative target is the file the run's tools write, not one in the server's cwd."""
-    import time
-
-    from src.agent.runtime import AgentRuntime
-    from src.agent.tools import ToolRegistry
-    from src.product.resources.memory import WorkspaceMemory
-
-    run_dir, server = tmp_path / "run", tmp_path / "server"
-    run_dir.mkdir()
-    server.mkdir()
-    monkeypatch.chdir(server)
-    agent = AgentRuntime(
-        registry=ToolRegistry(policy=ToolPolicy.from_config(get_env_config())), llm=None,
-        memory=WorkspaceMemory(run_dir=str(run_dir)),
-    )
-    started = time.time() - 1
-    msg = "Write research.md"
-
-    (server / "research.md").write_text("unrelated", encoding="utf-8")
-    assert "research.md" in agent._write_targets.pending(msg, started)
-    # bash leaves no write_file record; the fresh file in the run directory is the evidence.
-    (run_dir / "research.md").write_text("Computed research", encoding="utf-8")
-    assert agent._write_targets.pending(msg, started) == ""
-
 
 @pytest.mark.parametrize("call_dir", ["absolute", "relative"])
 def test_write_record_resolves_against_the_call_run_dir(
@@ -709,7 +634,6 @@ def test_write_record_resolves_against_the_call_run_dir(
         monkeypatch: Fixture for configuring allowed run roots.
         call_dir: Whether the tool supplies an absolute or a relative run directory.
     """
-    import time
 
     from src.agent.runtime import AgentRuntime
     from src.agent.tools import ToolRegistry
@@ -727,7 +651,6 @@ def test_write_record_resolves_against_the_call_run_dir(
     agent = AgentRuntime(
         registry=registry, llm=None, memory=WorkspaceMemory(run_dir=str(run_dir)),
     )
-    started = time.time() - 1
     supplied = str(other) if call_dir == "absolute" else "sub"
 
     messages, _ = _drive(agent, "write_file", run_dir, [
@@ -738,63 +661,6 @@ def test_write_record_resolves_against_the_call_run_dir(
     assert json.loads(messages[-1]["content"])["path"] == str(written.resolve())
     assert written.read_text(encoding="utf-8") == "Computed research"
     assert agent._write_targets.written_files == {str(written.resolve()).casefold()}
-    # The run's own research.md was not written, so the request is still pending.
-    assert "research.md" in agent._write_targets.pending("Write research.md", started)
-    assert agent._write_targets.pending(f"Write {written}", started) == ""
-
-
-# ---------------------------------------------------------------------------
-# _verification_ledger
-# ---------------------------------------------------------------------------
-
-
-def test_verification_ledger_extracts_calc_results() -> None:
-    """A successful financial_rigor calc result becomes a terse ledger line."""
-    messages = [
-        {"role": "tool", "name": "financial_rigor", "content": json.dumps({
-            "status": "ok", "command": "calc",
-            "expr": "92.13/101.65-1", "result": -0.0937, "result_exact": "-0.09365912",
-        })},
-        {"role": "tool", "name": "financial_rigor", "content": json.dumps({
-            "status": "ok", "command": "calc",
-            "expr": "85.4/108.8-1", "result": -0.2151, "result_exact": "-0.21507353",
-        })},
-    ]
-    from src.product.verification import _verification_ledger
-    ledger = _verification_ledger(messages)
-    assert "calc 92.13/101.65-1 = -0.09365912" in ledger
-    assert "calc 85.4/108.8-1 = -0.21507353" in ledger
-
-
-def test_verification_ledger_skips_errors_and_other_tools() -> None:
-    """Failed results, non-financial_rigor tools, and non-JSON are skipped."""
-    messages = [
-        {"role": "tool", "name": "financial_rigor", "content": json.dumps({
-            "status": "error", "command": "calc", "error": "malformed",
-        })},
-        {"role": "tool", "name": "get_market_data", "content": json.dumps({"status": "ok"})},
-        {"role": "tool", "name": "financial_rigor", "content": "not json at all"},
-        {"role": "user", "content": "hello"},
-    ]
-    from src.product.verification import _verification_ledger
-    assert _verification_ledger(messages) == ""
-
-
-def test_verification_ledger_deduplicates_and_caps() -> None:
-    """Duplicate ledger lines collapse; the ledger is capped."""
-    messages = [
-        {"role": "tool", "name": "financial_rigor", "content": json.dumps({
-            "status": "ok", "command": "calc",
-            "expr": "a/b", "result": 1.0, "result_exact": "1.0",
-        })},
-        {"role": "tool", "name": "financial_rigor", "content": json.dumps({
-            "status": "ok", "command": "calc",
-            "expr": "a/b", "result": 1.0, "result_exact": "1.0",
-        })},
-    ]
-    from src.product.verification import _verification_ledger
-    ledger = _verification_ledger(messages)
-    assert ledger.count("calc a/b") == 1
 
 
 def test_stall_timeout_seconds_default_and_override(monkeypatch) -> None:
@@ -969,8 +835,16 @@ def test_msg_estimate_tokens_counts_reasoning_content() -> None:
 
 
 class TestMicrocompactMarkerIsStable:
-    """The cleared-result marker is >100 chars, i.e. longer than the pruning
-    threshold itself, so microcompact must not treat it as prunable payload."""
+    """Clearing never fabricates success or expands a small observation."""
+
+    def test_marker_shrinks_even_a_short_failure_without_claiming_success(self):
+        messages = self._tool_msgs(101)
+        original = json.dumps({"ok": False, "error": "x" * 80})
+        messages[0]["content"] = original
+        _microcompact(messages)
+        marker = messages[0]["content"]
+        assert len(marker) < len(original)
+        assert "SUCCEEDED" not in marker
 
     def _tool_msgs(self, payload_len: int) -> list:
         msgs = [

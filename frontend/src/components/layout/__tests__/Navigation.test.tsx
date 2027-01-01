@@ -1,24 +1,33 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, Route, Routes } from "react-router";
 import i18n from "@/i18n";
 import { SidebarNavigation } from "../SidebarNavigation";
+import { NAVIGATION_ITEMS } from "../navigation";
 import { PageHelp } from "../PageHelp";
+import { CommandPalette } from "@/components/command/CommandPalette";
 
 beforeAll(async () => { await i18n.changeLanguage("en"); });
-
-function renderNavigation(path = "/", collapsed = false) {
-  return render(<MemoryRouter initialEntries={[path]}><SidebarNavigation collapsed={collapsed} /><PageHelp /></MemoryRouter>);
+function renderNavigation(path = "/", compact = false) {
+  return render(<MemoryRouter initialEntries={[path]}>
+    <SidebarNavigation expanded={!compact} onToggleColumn={() => {}} onSearch={() => {}} drawerOpen={false} />
+    <PageHelp />
+  </MemoryRouter>);
 }
 
-it("keeps every feature directly reachable and distinguishes tasks from tools and setup", () => {
+it("links every inventory destination directly with a localized name, tooltip and a unique icon", () => {
   renderNavigation();
-  expect(within(screen.getByRole("region", { name: "Everyday research" })).getAllByRole("link").map((link) => link.getAttribute("href")))
-    .toEqual(["/", "/desk", "/reports", "/projects", "/paper-trading", "/portfolio"]);
-  expect(within(screen.getByRole("region", { name: "Specialized analysis" })).getAllByRole("link").map((link) => link.getAttribute("href")))
-    .toEqual(["/alpha-zoo", "/research-lab", "/options", "/correlation"]);
-  expect(within(screen.getByRole("region", { name: "Automation & setup" })).getAllByRole("link").map((link) => link.getAttribute("href")))
-    .toEqual(["/scheduled", "/runtime", "/settings"]);
-  expect(screen.getByRole("link", { name: "Research assistant" })).toHaveAttribute("aria-current", "page");
+  const rail = within(screen.getByRole("navigation"));
+  fireEvent.click(rail.getByRole("button", { name: i18n.t("navigation.menu") }));
+  const icons = new Set<string>();
+  for (const { id, to } of NAVIGATION_ITEMS) {
+    const label = i18n.t(id === "desk" ? "desk.title" : `layout.${id}`);
+    const link = rail.getByRole("link", { name: label });
+    expect(link).toHaveAttribute("href", to);
+    expect(link.title).toContain(label);
+    icons.add(link.querySelector("svg")!.innerHTML);
+  }
+  expect(icons.size).toBe(NAVIGATION_ITEMS.length);
+  expect(rail.queryByRole("button", { name: "Tools" })).toBeNull();
 });
 
 it("retains labels and help in a compact sidebar, including nested factor routes", () => {
@@ -46,29 +55,10 @@ it("resets page help on navigation and states the scheduler prerequisite", () =>
   expect(screen.getByText(/local scheduler must be enabled/)).toBeVisible();
 });
 
-it("opens a labeled feature menu in compact mode and returns focus on Escape", () => {
+it("shows every destination in the compact sidebar", () => {
   renderNavigation("/", true);
-  const trigger = screen.getByRole("button", { name: "Browse features" });
-  fireEvent.click(trigger);
-  const menu = screen.getByRole("navigation", { name: "Browse features" });
-  expect(within(menu).getByText("Options analysis")).toBeVisible();
-  expect(within(menu).getByText("Automations")).toBeVisible();
-  expect(within(menu).getByText("Trading status")).toBeVisible();
-  expect(within(menu).getAllByRole("link")).toHaveLength(13);
-  fireEvent.keyDown(document, { key: "Escape" });
-  expect(screen.queryByRole("navigation", { name: "Browse features" })).not.toBeInTheDocument();
-  expect(trigger).toHaveFocus();
+  for (const {to} of NAVIGATION_ITEMS) expect(screen.getByRole("navigation").querySelector('a[href="'+to+'"]')).toBeVisible();
 });
-
-it("closes the feature menu after selecting a destination", () => {
-  renderNavigation("/", true);
-  fireEvent.click(screen.getByRole("button", { name: "Browse features" }));
-  const menu = screen.getByRole("navigation", { name: "Browse features" });
-  fireEvent.click(within(menu).getByRole("link", { name: "Backtest reports" }));
-  expect(screen.queryByRole("navigation", { name: "Browse features" })).not.toBeInTheDocument();
-  expect(screen.getByText("How to use Backtest reports")).toBeInTheDocument();
-});
-
 
 it("links paper accounts and explains completed-session simulation", () => {
   renderNavigation("/paper-trading");
@@ -76,4 +66,26 @@ it("links paper accounts and explains completed-session simulation", () => {
   fireEvent.click(screen.getByText("How to use Paper trading"));
   expect(screen.getByText(/No broker orders are sent/)).toBeVisible();
   expect(screen.getByText(/When enabled, daily settlement runs about 30 minutes after close. Only exceptions trigger AI diagnosis/)).toBeVisible();
+});
+
+it("keeps market news directly below projects without opening the feature menu", () => {
+  renderNavigation("/news");
+  const news = screen.getByRole("link", { name: "Market news" });
+  expect(news.previousElementSibling).toBe(screen.getByRole("link", { name: "Research projects" }));
+  expect(news).toHaveAttribute("aria-current", "page");
+});
+
+it("opens market news from the Chinese news keyword", async () => {
+  await i18n.changeLanguage("zh-CN");
+  try {
+    render(<MemoryRouter><Routes>
+      <Route path="/" element={<CommandPalette open onClose={() => {}}/>}/>
+      <Route path="/news" element={<h1>市场快讯</h1>}/>
+    </Routes></MemoryRouter>);
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "新闻" } });
+    expect(await screen.findByRole("option", { name: "市场快讯" })).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByRole("heading", { name: "市场快讯" })).toBeVisible();
+  } finally { await i18n.changeLanguage("en"); }
 });

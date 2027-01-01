@@ -1,6 +1,6 @@
 ---
 name: us-etf-flow
-description: "US ETF creations and redemptions, sector breadth and style flows. Use to track institutional money through US ETFs."
+description: "ETF creations, redemptions, sector breadth and style flows."
 category: flow
 ---
 # US ETF Flow & Sector Breadth Analysis

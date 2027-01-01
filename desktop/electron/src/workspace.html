@@ -1,0 +1,24 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<style>
+body{background:#faf9f6;color:#302a25;margin:24px;font:15px/1.5 system-ui,sans-serif}
+label{font-size:18px;font-weight:600}p{margin:8px 0 16px;color:#645d56}
+input,button{font:inherit;border:1px solid #c9bfb6;border-radius:8px;padding:10px 14px}
+input{box-sizing:border-box;width:100%;direction:ltr}
+input:focus{outline:2px solid #996d4a}button{float:inline-end;background:#74472b;color:white;cursor:pointer}
+[role=alert]{color:#9c3823;font-size:13px;min-height:22px}
+</style>
+</head>
+<body>
+<form>
+<label for="address"></label>
+<p id="hint"></p>
+<input id="address" placeholder="https://research.example" autocomplete="off" spellcheck="false" autofocus required aria-describedby="hint error">
+<p role="alert" id="error"></p>
+<button type="submit"></button>
+</form>
+</body>
+</html>

@@ -255,6 +255,56 @@ def published_files(card: dict | None) -> set[str] | None:
     }
 
 
+def observation_period(path: Path) -> dict:
+    """Read first and last timestamps without loading a full curve into the catalog.
+
+    Args:
+        path: Run with a published equity artifact.
+
+    Returns:
+        Observation dates, omitted for incomplete or nonstandard CSV rows.
+    """
+    file = path / FILES["equity"]
+    if file.parent.is_symlink() or file.is_symlink() or not file.is_file():
+        return {}
+    try:
+        with file.open("rb") as stream:
+            header = next(csv.reader([stream.readline(8192).decode("utf-8-sig")]))
+            first = stream.readline(8192)
+            size = stream.seek(0, 2)
+            stream.seek(max(0, size - 8192))
+            tail = stream.read().rstrip().splitlines()
+        if not first or not tail or (size > 8192 and len(tail) == 1):
+            return {}
+        column = next(i for i, key in enumerate(header) if key in ("timestamp", "date", "time"))
+        dates = [next(csv.reader([line.decode()]))[column] for line in (first, tail[-1])]
+        return {"observed_period": [datetime.fromisoformat(d).date().isoformat() for d in dates]}
+    except (ValueError, OSError, IndexError, StopIteration, csv.Error):
+        return {}
+
+
+def display_period(path: Path) -> dict:
+    """Read the evaluation boundary separately from the input history.
+
+    Args:
+        path: Validated run directory.
+
+    Returns:
+        Recorded evaluation date, or no extra fields for older reports.
+    """
+    config = path / "config.json"
+    if config.is_symlink() or not config.is_file():
+        return {}
+    try:
+        settings = _read_metadata(config)
+        value = settings.get("evaluation_start_date") if isinstance(settings, dict) else None
+        if isinstance(value, str):
+            return {"evaluation_start_date": datetime.fromisoformat(value).date().isoformat()}
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
 def summary(path: Path, personal: dict | None = None, *, catalog_time: bool = False, strict: bool = False) -> dict:
     """Read summary fields with missing values distinct from observed zeros.
 

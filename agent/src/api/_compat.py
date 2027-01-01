@@ -33,3 +33,23 @@ def set_host_attr(name: str, value: Any) -> None:
     host = _api_host()
     if host is not None:
         setattr(host, name, value)
+
+
+# Preserve the api_server import surface without loading run analysis,
+# file upload, and provider discovery code just to serve desktop chat.
+_EXPORTS = {
+    "src.ui_services": ("build_run_analysis", "load_run_context"),
+    "src.api.models": ("Artifact", "BacktestMetrics", "RAGSelection", "RunInfo", "RunResponse"),
+    "src.api.runs_routes": ("_build_response_from_run_dir",),
+    "src.api.settings_routes": ("_baostock_supported", "_baostock_installed"),
+    "src.api.uploads_routes": ("MAX_UPLOAD_SIZE", "_UPLOAD_CHUNK_SIZE"),
+}
+
+
+def _resolve_export(name: str) -> Any:
+    from importlib import import_module
+
+    for module, names in _EXPORTS.items():
+        if name in names:
+            return getattr(import_module(module), name)
+    raise AttributeError(name)

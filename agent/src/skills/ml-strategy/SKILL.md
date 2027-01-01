@@ -1,9 +1,20 @@
 ---
 name: ml-strategy
-description: "Machine-learning signals with sklearn walk-forward training and feature engineering. Use to backtest a predictive ML strategy."
+description: "Local model training, reuse, rolling retraining and drift."
 category: strategy
+tools: [project, project_write]
 ---
 # Machine-Learning Predictive Strategy
+
+## Existing local model and rolling preview
+
+For a saved model, use the existing Projects research records before the generated-code example below. `trained-model/v1` trains and reloads the frozen parameters and standardizer; `rolling-model/v1` computes rolling retraining, drift, failures and expiry without needing shell access or creating an account. Read its current fields with `project(action="research",query="rolling-model/v1")`, then use the selected enabled strategy idea as `project_write` research.id.
+
+For a preview submit `config={"schema":"rolling-model/v1","input":{"action":"preview","rule":{...}}}`. The rule has `revision` (the trained-model revision), `windows` with `through,start,end,finished`, real ordered `samples` when available, `points` with `at,values,nav,current`, `window_size,drift,cooldown`, and optional explicitly selected `restore`. Samples from the original frozen model are already included; do not duplicate them. Labels must be known by each training cutoff, and `through < start < end`. Use prior-session inputs for an opening prediction. Keep hypothetical NAV/current assumptions distinct from broker positions.
+
+For an OHLCV model, prefer `rule.market_result` from the current complete daily receipt instead of copying arrays. Include the original cutoff's preceding known bar in the requested analysis window and keep the original provider, adjustment, currency and volume unit. Supply points only as `{at,nav,current}`; the host builds their previous-session inputs and the new labels at actual exchange-close instants, including DST. It preserves the original ordered features and either `next_close_return` or the existing `next observed close change in USD` label. Unknown volume units remain unknown. It saves both source references and rejects incompatible quote bases, missing sessions and unsupported label definitions. Use the explicit sourced-sample path for other features or labels, without guessing them.
+
+Read the returned `runs`, `rows`, `scope` and `status`. Missing new labels or a failed retrain are outcomes to preserve in this formal preview, not a reason to replace it with a written plan or hand-computed z-scores. Past windows are historical replay; a retained expired artifact cannot be restored as a valid model. Preview leaves schedules off. Enabling or ticking a schedule requires the owner's explicit action in Projects; never enable one to finish a preview request.
 
 ## Purpose
 

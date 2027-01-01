@@ -1,6 +1,6 @@
 ---
 name: report-generate
-description: "Research report structure and style: summary, views, body, risks, rating, Markdown and terminology. Use when the user wants a written research report."
+description: "Research report structure, ratings, risks and Markdown."
 category: tool
 ---
 

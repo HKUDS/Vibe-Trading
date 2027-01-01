@@ -57,6 +57,7 @@ it("opens a new workflow directly in the editor without a template", async () =>
 it("lists actual plans, uses a namespaced copy, and opens saved workflows and past runs", async () => {
   render(<Desk />, { wrapper: MemoryRouter });
   fireEvent.click(await screen.findByRole("button", { name: "Investment Committee" }));
+  fireEvent.click(await screen.findByText(i18n.t("desk.planDetails")));
   expect(await screen.findByText("income_statement")).toBeVisible();
   expect(screen.getByText("3,000,000")).toBeVisible();
   expect(screen.getByRole("button", { name: "Run Desk" })).toBeEnabled();
@@ -66,6 +67,23 @@ it("lists actual plans, uses a namespaced copy, and opens saved workflows and pa
   expect(desk.copy).toHaveBeenCalledWith("builtin/investment_committee", "user/local");
   expect(await screen.findByRole("link", { name: "Open editor" })).toHaveAttribute("href", "/desk/edit?id=user%2Flocal");
   expect(within(screen.getByRole("link", { name: /Investment Committee/ })).getByText("Completed")).toBeVisible();
+});
+
+it("carries inputs and cutoff to the copied plan only", async () => {
+  render(<Desk />, { wrapper: MemoryRouter });
+  fireEvent.click(await screen.findByRole("button", { name: "Investment Committee" }));
+  fireEvent.change(await screen.findByLabelText("Instrument"), { target: { value: "DEMO" } });
+  fireEvent.change(screen.getByLabelText("Evidence cutoff"), { target: { value: "2026-01-02T08:30" } });
+  fireEvent.change(screen.getByLabelText("Copy ID (letters, numbers, _ or -)"), { target: { value: "local" } });
+  fireEvent.click(screen.getByRole("button", { name: "Copy template" }));
+  await screen.findByRole("link", { name: "Open editor" });
+  expect(desk.plan).toHaveBeenLastCalledWith("user/local", new Date("2026-01-02T08:30").toISOString());
+  expect(screen.getByLabelText("Instrument")).toHaveValue("DEMO");
+  expect(screen.getByLabelText("Evidence cutoff")).toHaveValue("2026-01-02T08:30");
+  fireEvent.click(screen.getByRole("button", { name: "Investment Committee" }));
+  await screen.findByRole("button", { name: "Copy template" });
+  expect(screen.getByLabelText("Instrument")).toHaveValue("");
+  expect(screen.getByLabelText("Evidence cutoff")).toHaveValue("");
 });
 
 it("launches the displayed revision with the entered target and opens its run page", async () => {
@@ -315,7 +333,8 @@ it("shows global recorded usage and keeps missing limits distinct from zero", as
   getDeskRun.mockResolvedValue({
     ...runFixture, status: "completed",
     lead: {
-      status: "partial", subtasks: [], evidence_ids: [],
+      status: "partial", subtasks: [], evidence_ids: ["e1", "e2"],
+      required_progress: { completed: 1, total: 3 }, missing_steps: ["risk", "valuation"],
       usage: { tokens_used: 12480, token_budget: null, requests: 8, unavailable_requests: 0 },
     },
   });
@@ -324,6 +343,9 @@ it("shows global recorded usage and keeps missing limits distinct from zero", as
   </MemoryRouter>);
 
   expect((await screen.findByText("Total tokens recorded")).nextElementSibling).toHaveTextContent("12,480");
+  expect(screen.getByRole("progressbar", { name: "Required steps completed" })).toHaveAttribute("value", "1");
+  expect(screen.getByText("risk")).toBeVisible();
+  expect(screen.getByText("Evidence · 2")).toBeVisible();
   expect(screen.getByText("Token limit").nextElementSibling).toHaveTextContent("—");
   expect(screen.getByText("Requests", { exact: true }).nextElementSibling).toHaveTextContent("8");
   expect(screen.getByText("Requests with unknown usage").nextElementSibling).toHaveTextContent("0");
@@ -426,6 +448,7 @@ it.each(["/other", "/desk?definition=user%2Fsecond"])("keeps %s open when an ear
   fireEvent.change(await screen.findByLabelText("Copy ID (letters, numbers, _ or -)"), { target: { value: "local" } });
   fireEvent.click(screen.getByRole("button", { name: "Copy template" }));
   expect(desk.copy).toHaveBeenCalledOnce();
+  expect(screen.getByRole("button", { name: "Preview plan" })).toBeDisabled();
   fireEvent.click(screen.getByRole("link", { name: "Leave plan" }));
   await act(async () => pending.resolve({ definition_id: "user/local" }));
   expect(screen.getByLabelText("Current route")).toHaveTextContent(destination);
@@ -453,17 +476,15 @@ it("stops the done retry timer when the run page is left", async () => {
   }
 });
 
-it("saves a team from the question and opens the editor without starting research", async () => {
+it("saves a team from the question and shows its plan without starting research", async () => {
   desk.compose.mockResolvedValue({ definition: { definition_id: "user/team-abc" } });
-  function Editor() {
-    return <div>{useLocation().search}</div>;
-  }
-  render(<MemoryRouter><Routes><Route path="/" element={<Desk />} /><Route path="/desk/edit" element={<Editor />} /></Routes></MemoryRouter>);
+  render(<MemoryRouter><Desk /></MemoryRouter>);
   const button = await screen.findByRole("button", { name: "Build my team" });
   expect(button).toBeDisabled();
   fireEvent.change(screen.getByLabelText("Research question"), { target: { value: "Compare two ETFs" } });
   fireEvent.click(button);
-  expect(await screen.findByText("?id=user%2Fteam-abc")).toBeVisible();
+  await waitFor(() => expect(desk.plan).toHaveBeenCalledWith("user/team-abc"));
+  expect(await screen.findByRole("button", { name: "Run Desk" })).toBeEnabled();
   expect(desk.compose).toHaveBeenCalledWith("Compare two ETFs");
   expect(desk.launch).not.toHaveBeenCalled();
 });
@@ -506,4 +527,15 @@ it("offers only supported recovery actions for history without a compatible chec
   </Routes></MemoryRouter>);
   expect(await screen.findByRole("button", { name: "Run again from scratch" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Resume unfinished work" })).toBeNull();
+});
+
+it.each(["catalog", "runs"] as const)("retries only the failed Desk %s read", async (source) => {
+  desk[source].mockRejectedValueOnce(new Error("Offline"));
+  render(<MemoryRouter><Desk /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("button", { name: "Investment Committee" })).toBeVisible();
+  expect(await screen.findByRole("link", { name: /Investment Committee/ })).toBeVisible();
+  expect(desk.catalog).toHaveBeenCalledTimes(source === "catalog" ? 2 : 1);
+  expect(desk.runs).toHaveBeenCalledTimes(source === "runs" ? 2 : 1);
+  expect(desk.launch).not.toHaveBeenCalled();
 });

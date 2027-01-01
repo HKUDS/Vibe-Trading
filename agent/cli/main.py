@@ -458,6 +458,14 @@ def _print_interactive_result(console: Any, result: Dict[str, Any], elapsed: flo
     from cli.ui.transcript import render_answer, render_elapsed_status
     from cli.commands.inspection import _read_metric_values
 
+    if result.get("status") == "failed":
+        from cli.commands.execution import failure_line
+
+        console.print(failure_line(result), markup=False)
+        if result.get("run_id"):
+            console.print(f"/show {result['run_id']}", markup=False)
+        console.print(render_elapsed_status(elapsed))
+        return
     content = (result.get("content") or "").strip()
     if content:
         console.print(render_answer(content))
@@ -543,19 +551,25 @@ def _trip_halt_from_repl(console: Any, *, reason: str) -> None:
 
 def _clear_halt_from_repl(console: Any) -> None:
     """Clear the global kill switch from the REPL (``/resume``)."""
-    try:
-        from src.live.halt import clear_halt
+    from src.live.halt import clear_halt, halt_path, halt_version
 
-        cleared = clear_halt()
-    except Exception as exc:  # noqa: BLE001 — never let a resume failure kill the loop
-        console.print(f"[bold red]Failed to clear kill switch:[/bold red] {exc}")
-        return
-    if cleared:
-        console.print(
-            "[green]Live trading re-enabled[/green] — the global kill switch is cleared."
-        )
-    else:
-        console.print("[dim]No active global halt to clear.[/dim]")
+    try:
+        try:
+            version = halt_version(halt_path())
+        except FileNotFoundError:
+            console.print("[dim]No active global halt to clear.[/dim]")
+            return
+        if input("Clear the global kill switch and re-enable live trading? Type yes to confirm: ") != "yes":
+            console.print("[dim]Cancelled; kill switch unchanged.[/dim]")
+            return
+        if clear_halt(expected=version):
+            console.print("[green]Global kill switch cleared.[/green]")
+        else:
+            console.print("Halt changed during confirmation. Check status before retrying /resume.")
+    except (EOFError, KeyboardInterrupt):
+        console.print("[dim]Cancelled; kill switch unchanged.[/dim]")
+    except OSError as exc:
+        console.print(f"Failed to clear kill switch: {exc}", markup=False)
 
 
 def _run_connector_command_from_repl(console: Any, args: list[str]) -> None:
@@ -952,6 +966,9 @@ def _interactive_loop(
                 ctx.pending_proposal = None
                 continue
             if slash_name == "resume":
+                if len(slash_tokens) != 1:
+                    console.print("Kill switch unchanged. To reopen a chat, run vibe-trading resume <session-id>.")
+                    continue
                 _clear_halt_from_repl(console)
                 continue
             if slash_name == "connector":

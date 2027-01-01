@@ -7,9 +7,27 @@ module, so no test touches a live Yahoo Finance endpoint.
 from __future__ import annotations
 
 import json
+from datetime import datetime, UTC
 from unittest.mock import patch
 
 from src.tools import stock_profile_tool as sp
+
+
+def test_collection_clock_is_host_time_and_survives_cache_reuse(monkeypatch):
+    stamps=iter([datetime(2026,1,1,12,0,tzinfo=UTC),datetime(2026,1,1,13,0,tzinfo=UTC)])
+    class Clock:
+        @staticmethod
+        def now(zone):return next(stamps)
+    monkeypatch.setattr(sp,"datetime",Clock)
+    with patch.object(sp,"get_quote_summary",return_value=_sample_summary()) as fetch:
+        first=json.loads(sp.StockProfileTool().execute(ticker="AAPL.US",sections=["earnings_trend"]))
+        cached=json.loads(sp.StockProfileTool().execute(ticker="AAPL.US",sections=["earnings_trend"]))
+        newer=json.loads(sp.StockProfileTool().execute(ticker="AAPL.US",sections=["financials","earnings_trend"]))
+    assert fetch.call_count==2
+    assert first["collected_at"]==cached["collected_at"]=="2026-01-01T12:00:00+00:00"
+    assert newer["collected_at"]=="2026-01-01T13:00:00+00:00"
+    assert "not the source's publication" in first["time_basis"]
+    assert "published=null" in first["project_hint"]
 
 
 def _sample_summary() -> dict:

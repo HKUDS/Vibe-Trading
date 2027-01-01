@@ -66,6 +66,13 @@ describe("ThinkingTimeline", () => {
     expect(screen.getByText(/Done · 1 steps · 3s/)).toBeInTheDocument();
   });
 
+  it("keeps a failed legacy call red without a separate result", () => {
+    const { container } = render(<ThinkingTimeline messages={[
+      makeMsg({ type: "tool_call", status: "error" }),
+    ]} />);
+    expect(container.querySelector("svg.text-danger")).toBeInTheDocument();
+  });
+
   it("shows the latest legacy group as active", () => {
     vi.spyOn(Date, "now").mockReturnValue(2000);
     render(<ThinkingTimeline messages={[

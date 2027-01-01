@@ -1,6 +1,6 @@
 ---
 name: corporate-events
-description: "Corporate events: merger-arbitrage spreads, major-holder trades, incentive plans, private placements, A-share ST and delisting warnings. Use for event-driven single-stock questions."
+description: "M&A spreads, holder trades and incentive plans."
 category: flow
 ---
 

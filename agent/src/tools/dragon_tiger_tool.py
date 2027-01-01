@@ -203,7 +203,7 @@ class DragonTigerTool(BaseTool):
         "buy/sell brokerage seats. Read-only, no auth. "
         'Example: {"date": "2024-01-02", "code": "600519.SH"}.'
     )
-    catalog_summary = "List A-share dragon-tiger board stocks for a date, plus one code's top seats; for block deals use get_block_trades."
+    catalog_summary = "A-share dragon-tiger lists and top trading seats."
     parameters = {
         "type": "object",
         "properties": {

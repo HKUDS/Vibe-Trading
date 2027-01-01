@@ -19,6 +19,7 @@ from src.config.accessor import get_env_config
 # Global singletons
 # ============================================================================
 
+_research_tasks: set[asyncio.Task] = set()
 _session_service = None
 _channel_runtime = None
 _channel_bus = None

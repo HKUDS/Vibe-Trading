@@ -474,6 +474,16 @@ class TestUsHoldings:
             payload = json.loads(EtfHoldingsTool().execute(mode="holdings", symbol="SPY"))
         assert payload["ok"] is False
         assert "SPY" in payload["error"]
+        assert payload["issuer_status"] == "not_fetched"
+        assert all(p["symbol"] == "SPY.US" for p in payload["issuer_sources"])
+        assert {p["kind"] for p in payload["issuer_sources"]} == {"issuer_fund_page", "issuer_daily_holdings"}
+        assert all(p["url"].startswith("https://www.ssga.com/") for p in payload["issuer_sources"])
+
+    def test_unknown_fund_does_not_get_spy_source_or_download(self):
+        with patch.object(etf, "_us_match", return_value=[]), patch.object(etf, "_sec_get_text") as fetch:
+            payload = json.loads(EtfHoldingsTool().execute(mode="holdings", symbol="NOTAFUND.US"))
+        assert payload["ok"] is False and "issuer_sources" not in payload
+        fetch.assert_not_called()
 
     def test_document_url_drops_cik_padding_and_accession_dashes(self):
         assert etf._nport_document_url("0001100663", "0002071691-26-012459") == (

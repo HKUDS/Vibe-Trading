@@ -12,10 +12,31 @@ from backtest.factor_costs import DEFAULT_MAX_PARTICIPATION, rebalance_cost
 from src.quantlib.impact import DEFAULT_SLIPPAGE_BPS
 
 
+class Locate(BaseModel):
+    """Gross shares available on one execution day, with that day's annual fee."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    symbol: str = Field(min_length=1)
+    day: str
+    available: int | None = Field(default=None, ge=0)
+    rate: float | None = Field(default=None, ge=0)
+    recalled: bool = False
+
+
+def located_target(requested, quote):
+    """Limit short shares before capacity and fees. Missing quotes remain unknown."""
+    if quote and quote.recalled:
+        return 0
+    if not quote or quote.available is None:
+        return None
+    return min(requested, quote.available)
+
+
 class CostScenario(BaseModel):
     """Explicit assumptions for a daily long-short replay in local currency."""
 
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    locates: list[Locate] | None = Field(default=None, min_length=1, max_length=20000)
     capital: float = Field(gt=0, description="Starting capital in the universe's local currency.")
     borrow_rate: float = Field(ge=0, description="Annual short borrow rate as a decimal, e.g. 0.03.")
     slippage_bps: float = Field(default=DEFAULT_SLIPPAGE_BPS, ge=0)
@@ -64,6 +85,10 @@ def replay_leader(registry, ranked, panel, universe: str, costs: CostScenario) -
     nav = gross_nav = costs.capital
     impact = borrow = turnover = unfilled = 0.0
     periods = capped = 0
+    quotes = {(r.symbol, r.day): r for r in costs.locates or []}
+    if len(quotes) != len(costs.locates or []):
+        raise ValueError("Duplicate borrowing quote")
+    log = []
     # Decide after close t, trade at close t+1 and mark at close t+2.
     for t in range(costs.adv_days - 1, len(close) - 2):
         scores = signal.iloc[t]
@@ -84,13 +109,42 @@ def replay_leader(registry, ranked, panel, universe: str, costs: CostScenario) -
         # Missing liquidity cannot support a new trade. Never drop a held
         # name based on tomorrow's return or silently mark it at zero.
         liquid = available.where(prices.iloc[t + 1].notna() & (traded.iloc[t + 1] > 0), 0.0)
+        rates = costs.borrow_rate
+        rows = []
+        if quotes:
+            rates = pd.Series(0.0, index=current.index)
+            day = str(close.index[t + 1])[:10]
+            for symbol in current.index[(current < 0) | (target < 0)]:
+                q = quotes.get((symbol, day))
+                price = prices.iloc[t + 1][symbol]
+                if not math.isfinite(price):
+                    raise ValueError(f"Missing short price: {symbol} {day}")
+                requested = max(0, -target[symbol] * nav / price)
+                allowed = located_target(requested, q)
+                if allowed is None:
+                    raise ValueError(f"Unknown borrow availability: {symbol} {day}")
+                if target[symbol] < 0:
+                    target[symbol] = -allowed * price / nav
+                rows.append(dict(day=day, symbol=symbol, requested=requested, available=q.available,
+                                 rate=q.rate, recalled=q.recalled))
+                if q.rate is not None:
+                    rates[symbol] = q.rate
         cost, capacity = rebalance_cost(
             target, current, nav, costs.periods_per_year, adv_value=liquid,
             max_participation=costs.max_participation, impact_model="linear",
             slippage_bps=costs.slippage_bps, impact_coefficient=costs.impact_coefficient,
-            borrow_annual_rate=costs.borrow_rate,
+            borrow_annual_rate=rates,
         )
         held = capacity.achieved_weights
+        for r in rows:
+            symbol = r["symbol"]
+            value = max(0, -held[symbol] * nav)
+            if value and r["rate"] is None:
+                raise ValueError(f"Unknown borrow fee: {symbol} {day}")
+            actual = value / prices.iloc[t + 1][symbol]
+            r.update(quantity=float(actual), fee=value * rates[symbol] / costs.periods_per_year,
+                     reason="recall_pending" if r["recalled"] and actual else None)
+            log.append(r)
         moves = returns.iloc[t + 2].where(held != 0, 0.0)
         if not np.isfinite(moves).all():
             raise ValueError(f"Missing price for a held symbol at {close.index[t + 2]}")
@@ -112,7 +166,8 @@ def replay_leader(registry, ranked, panel, universe: str, costs: CostScenario) -
     if not periods or not turnover:
         raise ValueError("No executable long-short portfolio. Check signal coverage, volume and ADV window")
     return {
-        "alpha_id": alpha_id, "assumptions": costs.model_dump(), "adv_basis": basis,
+        "alpha_id": alpha_id, "assumptions": costs.model_dump(exclude={"locates"}),
+        **({"locates": log} if quotes else {}), "adv_basis": basis,
         "selection": "in_sample_highest_ir", "rebalance": "daily_next_close", "impact_model": "linear",
         "periods": periods, "gross_return": gross_nav / costs.capital - 1,
         "net_return": nav / costs.capital - 1, "impact_and_spread": impact, "borrow": borrow,

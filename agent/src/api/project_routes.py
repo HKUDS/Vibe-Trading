@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from typing import Any, Literal, Optional
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Query
@@ -125,6 +126,34 @@ def _linked_projects(run_path: Any) -> list[dict[str, Any]]:
     return projects
 
 
+def _linked_run_figures(dst: Any) -> dict[str, Any] | None:
+    """Read only the linked run's own card, never link-time estimates."""
+    from src.projects.runrefs import RunRef, resolve, to_ref
+    from src.ui_services import load_json_file
+
+    try:
+        ref = RunRef.from_dict(dst)
+        root = resolve(ref).resolve()
+        path = root / "run_card.json"
+        if ref.unrooted or to_ref(root).unrooted or path.is_symlink() or not path.is_file():
+            return None
+        card = load_json_file(path)
+    except (OSError, RuntimeError, KeyError, ValueError, TypeError):
+        return None
+    metrics = card.get("metrics") if isinstance(card, dict) else None
+    if not isinstance(metrics, dict):
+        return None
+    figures = {key: value for key in ("total_return", "annual_return", "sharpe", "max_drawdown")
+               if type(value := metrics.get(key)) in (int, float) and abs(value) <= sys.float_info.max}
+    if not figures:
+        return None
+    backtest = card.get("backtest")
+    codes = backtest.get("codes") if isinstance(backtest, dict) else None
+    if isinstance(codes, list):
+        figures["codes"] = [code for code in codes if isinstance(code, str)][:3]
+    return {"run_id": root.name, **figures}
+
+
 def project_summaries(status: str = "active") -> list[dict[str, Any]]:
     """Projects with their idea, note and run counts, newest first.
 
@@ -141,10 +170,12 @@ def project_summaries(status: str = "active") -> list[dict[str, Any]]:
     for record in store.list_projects():
         if status != "all" and record.status != status:
             continue
-        runs = {json.dumps(e.dst, sort_keys=True) for e in store.edges(record.project_id, kind="run",
-                                                                       include_stale=False)}
+        edges = store.edges(record.project_id, kind="run", include_stale=False)
+        runs = {json.dumps(e.dst, sort_keys=True) for e in edges}
+        latest = _linked_run_figures(edges[-1].dst) if edges else None
         rows.append({**record.to_dict(), "idea_count": len(store.list_ideas(project_id=record.project_id)),
-                     "note_count": len(store.list_notes(record.project_id)), "run_count": len(runs)})
+                     "note_count": len(store.list_notes(record.project_id)), "run_count": len(runs),
+                     **({"latest_run": latest} if latest else {})})
     return rows
 
 
@@ -208,6 +239,16 @@ def register_project_routes(app: FastAPI, require_auth: Any, require_write_auth:
         except (ValueError, OSError) as exc:
             raise HTTPException(422, str(exc)) from exc
         return {"projects": _linked_projects(root)}
+
+    @app.get("/api/projects/ideas/{idea_id}/research", dependencies=read)
+    def research(idea_id: str, query: str = "", offset: int = Query(0, ge=0),
+                 limit: int = Query(20, ge=1, le=200)) -> dict[str, Any]:
+        paging = dict(offset=offset, limit=limit) if query.startswith("rows:") else {}
+        return _reply(_read_tool().execute(action="research", id=idea_id, query=query, **paging))
+
+    @app.post("/api/projects/ideas/{idea_id}/research", dependencies=write)
+    def file_research(idea_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        return _reply(_write_tool().execute(action="research", id=idea_id, config=payload))
 
     @app.get("/api/projects/ideas/{idea_id}", dependencies=read)
     def get_idea(idea_id: str) -> dict[str, Any]:

@@ -40,3 +40,13 @@ it("pins a proposal to the shown snapshot and invalidates it when targets change
   fireEvent.change(screen.getByLabelText("CASH target (%)"), { target: { value: "20" } });
   expect(screen.queryByText("-€40.00")).not.toBeInTheDocument();
 });
+
+it("announces a rejected import as an alert before uploading", async () => {
+  render(<ExtraEtfImport onImported={vi.fn()} />);
+  const file = new File([""], "large.csv");
+  Object.defineProperty(file, "size", { value: 4 * 1024 * 1024 + 1 });
+  fireEvent.change(screen.getByLabelText("Investments CSV"), { target: { files: [file] } });
+  fireEvent.submit(screen.getByRole("button", { name: "Import file" }).closest("form")!);
+  expect(await screen.findByRole("alert")).toHaveTextContent("4 MiB");
+  expect(api.importExtraEtf).not.toHaveBeenCalled();
+});

@@ -258,10 +258,7 @@ class SouthboundFlowTool(BaseTool):
         "symbol's order-bucket inflow use get_fund_flow). Read-only. Example: "
         "get_southbound_flow(lookback_days=10)."
     )
-    catalog_summary = (
-        "Fetch market-wide southbound Stock Connect daily net buy into Hong Kong; for per-stock "
-        "flow use get_fund_flow."
-    )
+    catalog_summary = "Market-wide Stock Connect net buying into Hong Kong."
     parameters = {
         "type": "object",
         "properties": {

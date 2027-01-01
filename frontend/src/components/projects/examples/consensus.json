@@ -1,0 +1,42 @@
+{
+  "schema": "consensus-history/v1",
+  "input": {
+    "instrument": "DEMO",
+    "metric": "eps",
+    "period_start": "2025-01-01",
+    "period_end": "2025-12-31",
+    "scope": "consolidated",
+    "currency": "USD",
+    "unit": "units",
+    "definition": "Diluted",
+    "as_of": "2026-01-31T23:00:00Z",
+    "source": "Synthetic panel",
+    "license": "example",
+    "zone": "America/New_York",
+    "rows": [
+      {
+        "vintage": "v1",
+        "published": "2025-01-01T13:00:00Z",
+        "retrieved": "2025-01-10T18:00:00Z",
+        "value": 4
+      },
+      {
+        "vintage": "v2",
+        "published": "2025-02-01T13:00:00Z",
+        "retrieved": "2025-02-10T18:00:00Z",
+        "value": 4.5
+      },
+      {
+        "vintage": "v3",
+        "published": "2025-03-01T13:00:00Z",
+        "retrieved": "2025-03-10T18:00:00Z",
+        "value": 3.8
+      }
+    ],
+    "cutoffs": [
+      "2025-01-16T20:00:00Z",
+      "2025-02-02T15:00:00Z",
+      "2025-02-20T15:00:00Z"
+    ]
+  }
+}

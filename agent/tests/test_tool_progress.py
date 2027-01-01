@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from src.product.tool_progress import (
     FAILURE_BLOCK_THRESHOLD,
     NO_PROGRESS_LIMIT,
@@ -37,6 +39,33 @@ def test_identical_readonly_observation_is_not_new_progress() -> None:
     progress.record("read_url", key, result, success=True, is_readonly=True)
     assert progress.finish_iteration() is False
     assert progress.stalled_iterations == 1
+
+
+def test_web_search_progress_depends_on_hits_across_queries() -> None:
+    progress = ToolProgress()
+    a = {"url": "https://example.test/a", "snippet": "revenue"}
+    b = {"url": "https://example.test/b", "snippet": "profit"}
+
+    def search(query, hits):
+        result = json.dumps({"query": query, "results": hits})
+        return progress.record("web_search", ("web_search", query), result, success=True)
+
+    assert search("annual", [a])
+    assert search("report", [a, b])
+    assert not search("filing", [b, a])
+    assert not progress.finish_iteration()
+    assert progress.stalled_iterations == 0
+    for i in range(NO_PROGRESS_LIMIT):
+        assert not search(str(i), [b] if i % 2 else [])
+        assert progress.finish_iteration() == (i == NO_PROGRESS_LIMIT - 1)
+    assert "found no results" in progress.recovery_message()
+
+
+def test_new_snippet_on_the_same_page_is_progress() -> None:
+    progress = ToolProgress()
+    for snippet in ("revenue", "cash flow"):
+        result = json.dumps({"results": [{"url": "https://example.test", "snippet": snippet}]})
+        assert progress.record("web_search", None, result, success=True)
 
 
 def test_context_restore_grants_one_grace_without_resetting_stall_history() -> None:
@@ -176,3 +205,31 @@ def test_a_mutation_that_affects_no_other_tool_clears_only_its_own_failures() ->
     )
 
     assert progress.failed == {quote: FAILURE_BLOCK_THRESHOLD}
+
+
+def test_web_receipts_are_not_new_pages():
+    progress = ToolProgress()
+
+    def read(snapshot, offset, timestamp):
+        result = json.dumps(dict(snapshot=snapshot, offset=offset, retrieved_at=timestamp,
+                                 source_result={"path": f"{timestamp}.json"}))
+        return progress.record("read_url", None, result, success=True)
+
+    assert read("a", 0, 1)
+    assert not read("a", 0, 2)
+    assert read("a", 8000, 3)
+    assert read("b", 0, 4)
+
+
+def test_statement_field_reordering_and_recombination_do_not_reset_stalls():
+    progress = ToolProgress()
+
+    def read(**row):
+        payload = {"statement": "income", "data": {"AAA": {"periods": [row]}}}
+        return progress.record("get_financial_statements", None, json.dumps(payload), success=True)
+
+    assert read(profit=0)
+    assert read(revenue=2)
+    assert not read(revenue=2, profit=0)
+    assert not read(profit=0, revenue=2)
+    assert read(profit=1)

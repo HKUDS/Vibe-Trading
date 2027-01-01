@@ -1,0 +1,543 @@
+{
+  "snapshot_id": "sample",
+  "disclosures": [
+    {
+      "fund": "US:AAA",
+      "kind": "equity_etf",
+      "as_of": "2026-09-30",
+      "available_at": "2026-11-12T16:00:00Z",
+      "source": "AAA sample",
+      "holdings": [
+        {
+          "symbol": "DEMO.US",
+          "pct_of_net_assets": 8
+        }
+      ]
+    },
+    {
+      "fund": "US:BBB",
+      "kind": "equity_etf",
+      "as_of": "2026-06-30",
+      "available_at": "2026-11-12T16:00:00Z",
+      "source": "BBB sample",
+      "holdings": [
+        {
+          "symbol": "DEMO.US",
+          "pct_of_net_assets": 4
+        }
+      ]
+    }
+  ],
+  "quotes": [
+    {
+      "symbol": "DEMO.US",
+      "currency": "USD",
+      "timezone": "America/New_York",
+      "at": "2026-12-24T21:00:00Z",
+      "session": "regular",
+      "unit": "share",
+      "adjustment": "raw",
+      "price": 100,
+      "source": "Feed A"
+    },
+    {
+      "symbol": "DEMO.US",
+      "currency": "USD",
+      "timezone": "America/New_York",
+      "at": "2026-12-24T21:00:00Z",
+      "session": "regular",
+      "unit": "share",
+      "adjustment": "raw",
+      "price": 100.1,
+      "source": "Feed B"
+    }
+  ],
+  "funds": [
+    {
+      "benchmark": "Sample TR",
+      "currency": "USD",
+      "as_of": "2026-12-24",
+      "fee": 0.0003,
+      "quote_source": "Sample exchange",
+      "quote_at": "2026-12-24T21:00:00Z",
+      "nav_at": "2026-12-24T21:00:00Z",
+      "official_nav": 100,
+      "bid": 100,
+      "ask": 100.1,
+      "price": 100.05,
+      "symbol": "AAA.US",
+      "source": "Sample AAA",
+      "periods": [
+        {
+          "start": "2023-12-31",
+          "end": "2024-12-31",
+          "benchmark_return": 0.1,
+          "nav_return": 0.098,
+          "market_return": 0.099
+        },
+        {
+          "start": "2024-12-31",
+          "end": "2025-12-31",
+          "benchmark_return": 0.1,
+          "nav_return": 0.099,
+          "market_return": 0.099
+        }
+      ]
+    },
+    {
+      "benchmark": "Sample TR",
+      "currency": "USD",
+      "as_of": "2026-12-24",
+      "fee": 0.0007,
+      "quote_source": "Sample exchange",
+      "quote_at": "2026-12-24T21:00:00Z",
+      "nav_at": "2026-12-24T21:00:00Z",
+      "official_nav": 100,
+      "bid": 100,
+      "ask": 100.2,
+      "price": 100.05,
+      "symbol": "BBB.US",
+      "source": "Sample BBB",
+      "periods": [
+        {
+          "start": "2023-12-31",
+          "end": "2024-12-31",
+          "benchmark_return": 0.1,
+          "nav_return": 0.097,
+          "market_return": 0.099
+        },
+        {
+          "start": "2024-12-31",
+          "end": "2025-12-31",
+          "benchmark_return": 0.1,
+          "nav_return": 0.097,
+          "market_return": 0.099
+        }
+      ]
+    }
+  ],
+  "plan": {
+    "targets": {
+      "US:DEMO": 0.05,
+      "US:AAA": 0.2,
+      "US:BBB": 0.1,
+      "US:TEST": 0.1,
+      "CASH": 0.55
+    },
+    "shocks": {
+      "US:TEST": -0.1,
+      "US:DEMO": 0
+    },
+    "turnover_limit": 0.04,
+    "fee_bps": 10,
+    "min_cash": 0.1,
+    "max_weight": 0.25,
+    "band": 0.05,
+    "no_sell": false,
+    "new_cash": 1000
+  },
+  "options": [
+    {
+      "symbol": "DEMO.US",
+      "currency": "USD",
+      "expiry": "2026-12-24",
+      "source": "Sample terms",
+      "verified_at": "2026-12-01T15:00:00Z",
+      "contracts": -1,
+      "multiplier": 100,
+      "strike": 100,
+      "spot": 110,
+      "delivery": "physical",
+      "kind": "call",
+      "cash": 0,
+      "shares": 100,
+      "stock_margin": 0.25,
+      "contract": "Sample 1"
+    },
+    {
+      "symbol": "DEMO.US",
+      "currency": "USD",
+      "expiry": "2026-12-24",
+      "source": "Sample terms",
+      "verified_at": "2026-12-01T15:00:00Z",
+      "contracts": -1,
+      "multiplier": 100,
+      "strike": 100,
+      "spot": 90,
+      "delivery": "physical",
+      "kind": "put",
+      "cash": 10000,
+      "shares": 0,
+      "stock_margin": 0.25,
+      "contract": "Sample 2"
+    },
+    {
+      "symbol": "DEMO.US",
+      "currency": "USD",
+      "expiry": "2026-12-24",
+      "source": "Sample terms",
+      "verified_at": "2026-12-01T15:00:00Z",
+      "contracts": -1,
+      "multiplier": 100,
+      "strike": 100,
+      "spot": 90,
+      "delivery": "physical",
+      "kind": "call",
+      "cash": 0,
+      "shares": 100,
+      "stock_margin": 0.25,
+      "contract": "Sample 3"
+    },
+    {
+      "symbol": "DEMO.US",
+      "currency": "USD",
+      "expiry": "2026-12-24",
+      "source": "Sample terms",
+      "verified_at": "2026-12-01T15:00:00Z",
+      "contracts": -1,
+      "multiplier": 100,
+      "strike": 100,
+      "spot": 110,
+      "delivery": "cash",
+      "kind": "call",
+      "cash": 0,
+      "shares": 100,
+      "stock_margin": 0.25,
+      "contract": "Sample 4"
+    }
+  ],
+  "execution": {
+    "expected": {
+      "source": "backtest",
+      "version": "model-1",
+      "capital": 10000,
+      "currency": "USD",
+      "timezone": "America/New_York",
+      "events": [
+        {
+          "signal": true,
+          "symbol": "DEMO.US",
+          "key": "day1",
+          "stage": "signal",
+          "at": "2026-12-21T15:00:00Z"
+        },
+        {
+          "weight": 0.1,
+          "symbol": "DEMO.US",
+          "key": "day1",
+          "stage": "target",
+          "at": "2026-12-21T15:01:00Z"
+        },
+        {
+          "order": "leg1",
+          "side": "buy",
+          "quantity": 10,
+          "status": "accepted",
+          "symbol": "DEMO.US",
+          "key": "day1",
+          "stage": "order",
+          "at": "2026-12-21T15:02:00Z"
+        },
+        {
+          "order": "leg1",
+          "side": "buy",
+          "quantity": 10,
+          "price": 100,
+          "fee": 1,
+          "symbol": "DEMO.US",
+          "key": "day1",
+          "stage": "fill",
+          "at": "2026-12-21T15:03:00Z"
+        },
+        {
+          "nav": 9999,
+          "symbol": "DEMO.US",
+          "key": "day1",
+          "stage": "nav",
+          "at": "2026-12-21T21:00:00Z"
+        }
+      ]
+    },
+    "actual": {
+      "source": "paper",
+      "version": "model-1",
+      "capital": 10000,
+      "currency": "USD",
+      "timezone": "America/New_York",
+      "events": [
+        {
+          "signal": true,
+          "symbol": "DEMO.US",
+          "key": "day1",
+          "stage": "signal",
+          "at": "2026-12-21T15:00:00Z"
+        },
+        {
+          "weight": 0.1,
+          "symbol": "DEMO.US",
+          "key": "day1",
+          "stage": "target",
+          "at": "2026-12-21T15:01:00Z"
+        },
+        {
+          "order": "leg1",
+          "side": "buy",
+          "quantity": 10,
+          "status": "accepted",
+          "symbol": "DEMO.US",
+          "key": "day1",
+          "stage": "order",
+          "at": "2026-12-21T15:02:00Z"
+        },
+        {
+          "order": "leg1",
+          "side": "buy",
+          "quantity": 6,
+          "price": 101,
+          "fee": 0.6,
+          "symbol": "DEMO.US",
+          "key": "day1",
+          "stage": "fill",
+          "at": "2026-12-21T15:03:00Z"
+        },
+        {
+          "nav": 9999,
+          "symbol": "DEMO.US",
+          "key": "day1",
+          "stage": "nav",
+          "at": "2026-12-21T21:00:00Z"
+        }
+      ]
+    },
+    "restart": {
+      "account": "A",
+      "environment": "paper",
+      "observed_account": "A",
+      "observed_environment": "paper",
+      "recorded_at": "2026-12-21T15:02:00Z",
+      "observed_at": "2026-12-24T21:00:00Z",
+      "recorded": [
+        {
+          "client_order_id": "leg1",
+          "status": "submitted"
+        }
+      ],
+      "open_orders": [],
+      "positions": {},
+      "observed_positions": {
+        "DEMO.US": 6
+      }
+    }
+  },
+  "journal": {
+    "symbol": "DEMO.US",
+    "currency": "USD",
+    "source": "Sample journal",
+    "rule": {
+      "defined_at": "2026-12-18T20:00:00Z",
+      "source": "Plan A",
+      "sessions": 3,
+      "fee_bps": 10
+    },
+    "fills": [
+      {
+        "at": "2026-12-21T15:00:00Z",
+        "side": "buy",
+        "quantity": 10,
+        "price": 100,
+        "fee": 1
+      },
+      {
+        "at": "2026-12-23T15:00:00Z",
+        "side": "sell",
+        "quantity": 12,
+        "price": 55,
+        "fee": 0.66
+      },
+      {
+        "at": "2026-12-24T15:00:00Z",
+        "side": "sell",
+        "quantity": 8,
+        "price": 49,
+        "fee": 0.4
+      }
+    ],
+    "splits": {
+      "2026-12-22": 2
+    },
+    "bars": [
+      {
+        "day": "2026-12-22",
+        "high": 54,
+        "low": 46,
+        "close": 52
+      },
+      {
+        "day": "2026-12-23",
+        "high": 58,
+        "low": 50,
+        "close": 54
+      },
+      {
+        "day": "2026-12-24",
+        "high": 52,
+        "low": 48,
+        "close": 50
+      }
+    ]
+  },
+  "imports": {
+    "format": "generic",
+    "source": "Example",
+    "account": "A",
+    "currency": "USD",
+    "environment": "paper",
+    "timezone": "America/New_York",
+    "cutoff": "2026-12-24T21:00:00Z",
+    "csv_text": "source,account,currency,environment,datetime,received_at,order_id,order_qty,event,fill_id,event_id,symbol,side,quantity,price,fee\nExample,A,USD,paper,2026-12-21T15:02Z,2026-12-21T15:03Z,o1,10,cancel,,c1,DEMO.US,buy,,,\nExample,A,USD,paper,2026-12-21T15:01Z,2026-12-21T15:04Z,o1,10,fill,f1,,DEMO.US,buy,6,101,0.6\nExample,A,USD,paper,2026-12-21T15:01Z,2026-12-21T15:05Z,o1,10,fill,f1,,DEMO.US,buy,6,101,0.6"
+  },
+  "simulation": {
+    "symbol": "DEMO.US",
+    "currency": "USD",
+    "source": "Sample",
+    "cash": 10000,
+    "quantity": 30,
+    "slices": 3,
+    "participation": 0.1,
+    "take": 110,
+    "stop": 90,
+    "bars": [
+      {
+        "at": "2026-12-21T21:00:00Z",
+        "high": 105,
+        "low": 95,
+        "close": 100,
+        "volume": 80,
+        "suspended": false,
+        "cancel": "none"
+      },
+      {
+        "at": "2026-12-22T21:00:00Z",
+        "high": 105,
+        "low": 95,
+        "close": 100,
+        "volume": 500,
+        "suspended": true,
+        "cancel": "none"
+      },
+      {
+        "at": "2026-12-23T21:00:00Z",
+        "high": 105,
+        "low": 95,
+        "close": 100,
+        "volume": 500,
+        "suspended": false,
+        "cancel": "none"
+      },
+      {
+        "at": "2026-12-24T18:00:00Z",
+        "high": 112,
+        "low": 95,
+        "close": 111,
+        "volume": 500,
+        "suspended": false,
+        "cancel": "none"
+      }
+    ]
+  },
+  "relative": {
+    "currency": "USD",
+    "benchmark": "Synthetic TR",
+    "source": "Synthetic",
+    "periods": [
+      {
+        "start": "2026-12-01",
+        "end": "2026-12-24",
+        "weights": {
+          "A": 0.7,
+          "B": 0.3
+        },
+        "benchmark_weights": {
+          "A": 0.5,
+          "B": 0.5
+        },
+        "returns": {
+          "A": 0.075,
+          "B": 0.025
+        },
+        "benchmark_returns": {
+          "A": 0.06,
+          "B": 0.02
+        }
+      }
+    ],
+    "factors": {
+      "exposures": {
+        "A": {
+          "style": 1
+        },
+        "B": {
+          "style": 0.5
+        }
+      },
+      "returns": {
+        "style": 0.02
+      },
+      "covariance": {
+        "style": {
+          "style": 0.01
+        }
+      },
+      "specific": {
+        "A": 0.001,
+        "B": 0.002
+      }
+    }
+  },
+  "history": {
+    "security": "issuer-A",
+    "currency": "USD",
+    "adjustment": "raw",
+    "source": "Synthetic register",
+    "through": "2026-12-24",
+    "listings": [
+      {
+        "symbol": "DEMO.US",
+        "security": "issuer-A",
+        "start": "2025-01-01",
+        "end": "2026-12-22",
+        "source": "Synthetic"
+      },
+      {
+        "symbol": "NEW.US",
+        "security": "issuer-A",
+        "start": "2026-12-23",
+        "end": "2026-12-31",
+        "source": "Synthetic"
+      }
+    ],
+    "actions": [
+      {
+        "symbol": "DEMO.US",
+        "day": "2026-12-22",
+        "cash": 1,
+        "ratio": 2,
+        "pay_date": "2026-12-28"
+      }
+    ],
+    "changes": [
+      {
+        "day": "2026-12-23",
+        "kind": "rename",
+        "before": "DEMO.US",
+        "after": "NEW.US",
+        "ratio": 1,
+        "cash": 0,
+        "source": "Synthetic"
+      }
+    ],
+    "prior_close": {
+      "2026-12-22": 101
+    }
+  }
+}

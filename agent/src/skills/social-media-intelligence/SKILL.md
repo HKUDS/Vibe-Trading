@@ -1,6 +1,6 @@
 ---
 name: social-media-intelligence
-description: "Collecting and scoring finance signals from X, Telegram, Discord and Reddit. Use to build social-sentiment data or factors."
+description: "Score signals from X, Telegram, Discord and Reddit."
 category: tool
 ---
 

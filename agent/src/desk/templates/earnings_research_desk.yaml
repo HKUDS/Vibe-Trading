@@ -1,5 +1,5 @@
 definition_id: builtin/earnings_research_desk
-revision: 1
+revision: 3
 schema_version: 1
 variables:
   - {name: target, value_type: string, required: true}
@@ -11,7 +11,7 @@ nodes:
       - {name: snapshot, schema: snapshot/v1}
   - node_id: fundamental_analyst
     kind: role
-    role_ref: {role_id: builtin/company_fundamentals, revision: 1}
+    role_ref: {role_id: builtin/company_fundamentals, revision: 3}
     mode: filing_earnings
     position: {x: 260, y: 60}
   - node_id: revision_tracker

@@ -7,11 +7,50 @@ import json
 import re
 from typing import Any
 
-from src.agent.tools import BaseTool
+from src.agent.tools import BaseTool, FileBoundTool
 from src.config.limits import TOOL_RESULT_LIMIT
 from src.portfolio.config import InvalidPortfolioScope
 from src.portfolio.service import PortfolioService
 from src.trading.connections import DuplicateConnectionId
+
+
+def _uploaded_review(request, roots):
+    """Read one authorized Web review attachment without accepting host paths."""
+    import os
+    import stat
+    from pathlib import Path
+    from src.tools.path_utils import safe_user_path
+
+    ref = request["input_file"]
+    if (not roots or not isinstance(ref, str)
+            or not re.fullmatch(r"uploads/[^/\\\x00]+[.]json", ref, re.I)
+            or set(request) - {"input_file", "aggregate_detail"}):
+        raise ValueError("Select one uploaded review JSON as review={input_file:'uploads/name.json'}.")
+    try:
+        path = roots.runtime_root.resolve() / "uploads" / Path(ref).name
+        if path != safe_user_path(ref, roots=roots) or path.resolve() != path:
+            raise ValueError
+        with open(path, "rb", opener=lambda p, f: os.open(p, f | os.O_NOFOLLOW | os.O_NONBLOCK)) as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 2_000_000:
+                raise ValueError
+            raw = stream.read(2_000_001)
+        if len(raw) != info.st_size:
+            raise ValueError
+        obj = json.loads(raw)
+        if not isinstance(obj, dict) or len(obj) != 1:
+            raise ValueError
+        kind, data = next(iter(obj.items()))
+        if not isinstance(data, dict) or "market_result" in data:
+            raise ValueError
+        if kind == "simulation":
+            if "aggregate_detail" in request:
+                data["aggregate_detail"] = request["aggregate_detail"]
+        elif kind != "relative" or not data.get("basket") or "aggregate_detail" in request:
+            raise ValueError
+        return obj, sha256(raw).hexdigest()
+    except (ValueError, OSError, RecursionError) as exc:
+        raise ValueError("Select a regular uploaded JSON under 2 MB containing only simulation or a saved basket relative review.") from exc
 
 
 def _portfolio_page(result, cursor, inputs):
@@ -20,7 +59,68 @@ def _portfolio_page(result, cursor, inputs):
     sections = ("translation", "statement", "daily_detail", "context", "changes", "proposal", "broker_risk")
     groups = [report, *(report[key] for key in sections if key in report)]
     fields = ("accounts", "positions", "differences", "holdings", "contract_positions", "contract_changes", "account_allocation", "rows", "history", "curve")
-    rows = [(group, key, group[key]) for group in groups for key in fields if key in group]
+    if "review" in inputs:
+        groups.extend(
+            report[k]
+            for k in (
+                "shadow",
+                "imports",
+                "book",
+                "allocation",
+                "quotes",
+                "funds",
+                "execution",
+                "journal",
+                "research",
+                "relative",
+                "history",
+                "budget",
+                "tape",
+                "transfers",
+                "income",
+                "package",
+                "futures",
+                "flows",
+                "alternative",
+                "joint",
+                "chain",
+                "tree",
+            )
+            if isinstance(report.get(k), dict)
+        )
+        groups.extend([report["simulation"][k] for k in ("single", "twap") if "simulation" in report])
+        relative = report.get("relative") or {}
+        peer = relative.get("peer_view") or {}
+        if len(peer.get("classifications", [])) > 8:
+            fields += ("classifications",)
+        groups.extend(relative[k] for k in ("peer_view", "realized_view") if isinstance(relative.get(k), dict))
+        alternative = report.get("alternative", {})
+        if isinstance(alternative, dict) and isinstance(alternative.get("flows"), dict):
+            groups.append(alternative["flows"])
+        groups.extend(report[k]["basket_evidence"] for k in ("execution", "journal")
+                      if isinstance(report.get(k), dict) and isinstance(report[k].get("basket_evidence"), dict))
+        fields += (
+            "orders",
+            "open_lots",
+            "prior",
+            "residual",
+            "lookthrough",
+            "options",
+            "decisions",
+            "targets",
+            "plans",
+            "parents",
+            "sectors",
+            "spreads",
+            "listings",
+            "fills",
+            "events",
+            "funding",
+            "archived",
+            "order_ids",
+            "fill_ids",
+        )
+    rows = [(group, key, group[key]) for group in groups for key in fields if isinstance(group.get(key), list)]
     periods = [(group, group["return_periods"]) for group in groups if "return_periods" in group]
     template = result.get("status") == "rates_required"
     if template:
@@ -43,6 +143,20 @@ def _portfolio_page(result, cursor, inputs):
             return json.dumps({"status": "error", "message": "Remove page_cursor and restart with the same inputs."})
         offset, recent = int(match[2]), int(match[3])
 
+    # The executable alternative often falls on page two. Keep its comparison
+    # with hold visible without re-entering a multi-currency book or changing
+    # the requested weights. The original, fingerprinted rows remain pageable.
+    joint = report.get("joint")
+    if isinstance(joint, dict) and not offset:
+        comparison = {
+            r["plan"]: {key: r[key] for key in (
+                "date", "feasible", "equity", "equity_fx_included", "options", "pnl", "margin", "shortfall"
+            )}
+            for r in joint["rows"]
+            if r["plan"] in {"hold", "alternative"} and not r["gaps"]
+        }
+    else:
+        comparison = {}
     for size in range(page_size, 0, -1):
         stop = min(offset + size, count)
         if template:
@@ -67,28 +181,42 @@ def _portfolio_page(result, cursor, inputs):
         # Match the default separators used when the runtime redacts and re-encodes JSON.
         encoded = json.dumps(result)
         if len(encoded) <= TOOL_RESULT_LIMIT:
+            if len(comparison) == 2 and joint.get("omitted_rows"):
+                summary = json.dumps(dict(result, joint=dict(joint, hold_vs_alternative=comparison)))
+                if len(summary) <= TOOL_RESULT_LIMIT:
+                    return summary
             return encoded
     return json.dumps({"status": "error", "message": "Use Portfolio or the local CLI. A single record exceeds the Agent limit."})
 
 
-class PortfolioSummaryTool(BaseTool):
+class PortfolioSummaryTool(FileBoundTool, BaseTool):
     """Expose the latest local portfolio snapshot as sanitized analysis context."""
+
+    def __init__(self, *, roots=None):
+        # A standalone summary client has no permission to resolve artifacts.
+        super().__init__(roots=roots)
 
     name = "portfolio_summary"
     description = (
-        "Read anonymous broker and imported holdings, allocation, unrealized P/L, warnings and risk_xray_args. "
-        "Failed sources are excluded (complete=false). Pin snapshot_id for consistent follow-ups. "
-        "contract_positions gives signed USD exposure. Exclude from equity. Null means unknown. "
-        "holdings.spot_times dates spot and FX rates independently of snapshot as_of. "
-        "Refresh via Web Portfolio. No credentials, names, account or order numbers or paths."
+        "Read broker/import/Paper. Failed sources excluded; null unknown. Portfolio execution reconciliation: review.execution. Multi-leg: review.package. "
+        "Paper uses review.paper_account; keep snapshot_id inside review. holdings.spot_times lists price/FX dates. "
+        "Fills: review.journal. Assignment: review.options. TWAP/attribution: review={input_file:uploads/name.json}. "
+        "TWAP buy plan complete only if unfilled=0. Position remaining=bought-sold. "
+        "Protective sells halt buys. No credentials or account numbers."
     )
-    catalog_summary = "Compare broker, Paper and Shadow accounts, explain holdings changes or attribute returns from an imported journal."
+    catalog_summary = "TWAP/basket uploads via review.input_file and optional aggregate_detail. Paper, ETF risk, options, FIFO and income."
     parameters = {
         "type": "object",
         "properties": {
+            "review": {
+                "type": "object",
+                "description": "Review alone. Discover {fields:list}. For requested TWAP re-aggregation set aggregate_detail:true alongside input_file. Execution, journal, options, income, transfers need no account. Targets: budget+plan,tree,flows. Paper: paper_account; keep paper-* inside review.",
+            },
             "history_limit": {
-                "type": "integer", "minimum": 1, "maximum": 2000,
-                "description": "Request the latest 1–2000 complete portfolio snapshots separately, oldest first. Null totals are FX gaps. Value changes include flows and are not investment returns.",
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2000,
+                "description": "Complete snapshots, oldest first. Null totals indicate FX gaps. Changes include flows.",
             },
             "snapshot_id": {
                 "type": "string",
@@ -111,11 +239,15 @@ class PortfolioSummaryTool(BaseTool):
                 "description": "Page account_overview history (90 per account) or daily journal attribution. Opening + cash_flow + asset_flow + net (including FX) = nav. Combined starts at anchor close.",
             },
             "journal_versions": {
-                "type": "array", "items": {"type": "string"},
+                "type": "array",
+                "items": {"type": "string"},
                 "description": "2–20 independent versions. Requires reporting_currency.",
             },
             "reporting_currency": {"type": "string", "description": "Combined journal currency, e.g. USD."},
-            "detail_date": {"type": "string", "description": "Combined journal session YYYY-MM-DD after anchor for account and instrument attribution. Sum positions.net and cash_fx across all pages, counting cash_fx once."},
+            "detail_date": {
+                "type": "string",
+                "description": "Combined journal session YYYY-MM-DD after anchor for account and instrument attribution. Sum positions.net and cash_fx across all pages, counting cash_fx once.",
+            },
             "anchor": {"type": "string", "description": "Combined opening close, excluded from returns."},
             "journal_version": {
                 "type": "string",
@@ -125,7 +257,7 @@ class PortfolioSummaryTool(BaseTool):
             "end": {"type": "string", "description": "Last journal session included (YYYY-MM-DD)."},
             "account_overview": {
                 "type": "boolean",
-                "description": "Compare anonymous accounts and same-environment broker exposure. Last five balances include flows, not returns. Currency weights exclude contracts. Cash by currency. Unpaid dividends are separate from cash. Shadow execution_coverage ratios use each book’s own gross turnover before fees.",
+                "description": "Anonymous balances include flows. Compare brokers within environments. Exclude contracts from currency weights and unpaid dividends from cash. Shadow execution_coverage uses per-book pre-fee turnover.",
             },
             "change_currency": {
                 "type": "string",
@@ -136,8 +268,9 @@ class PortfolioSummaryTool(BaseTool):
                 "description": "Earlier snapshot ID or 'previous' for a value comparison. By alias. cash_effects splits FX and balances. margin_equity includes flows. Exclude contract_changes from totals. Never infer returns, trades or deposits from snapshots.",
             },
             "target_weights": {
-                "type": "object", "additionalProperties": {"type": "number"},
-                "description": "Optional user-defined allocation fractions summing to 1, keyed by holdings canonical_id or CASH. Requires snapshot_id. Returns value-only proposals; never sends orders. Do not invent user targets.",
+                "type": "object",
+                "additionalProperties": {"type": "number"},
+                "description": "User fractions by canonical_id or CASH summing to 1. Pin snapshot_id. No orders or invented targets.",
             },
         },
         "required": [],
@@ -153,8 +286,11 @@ class PortfolioSummaryTool(BaseTool):
             with a hint when no usable snapshot exists, or ``error`` when a
             requested ``snapshot_id`` is unavailable.
         """
+        # The Agent supplies its working directory even for read-only tools.
+        # It is neither a review field nor part of a paged request's identity.
+        run_dir = kwargs.pop("run_dir", None)
         try:
-            return self._summary(kwargs)
+            return self._summary(kwargs, run_dir)
         except InvalidPortfolioScope as exc:
             return json.dumps({"status": "error", "error_code": "invalid_portfolio_scope", "message": str(exc)})
         except DuplicateConnectionId:
@@ -163,9 +299,56 @@ class PortfolioSummaryTool(BaseTool):
                 "message": "Ask the user to resolve duplicate IDs in the local connection center before retrying.",
             })
 
-    def _summary(self, kwargs: dict[str, Any]) -> str:
+    def _summary(self, kwargs: dict[str, Any], run_dir=None) -> str:
         from src.portfolio.fx import DISPLAY_RATE_CURRENCIES
 
+        if "review" in kwargs:
+            if set(kwargs) - {"review", "page_cursor"}:
+                return json.dumps({"status": "error", "message": (
+                    "Pass review separately. Remove history_limit (even the default), snapshot_id and all "
+                    "other top-level options. Put any snapshot_id inside review. Only page_cursor may accompany "
+                    "review when continuing the same result."
+                )})
+            try:
+                review = kwargs["review"]
+                if isinstance(review, dict) and "fields" in review:
+                    from .research_fields import portfolio_fields
+
+                    if kwargs.get("page_cursor") is not None:
+                        raise ValueError("fields is discovery only, not a saved result selector. To read the next page, "
+                                         "repeat the entire original review (account, marks, plan, candidates and flows/tree), "
+                                         "unchanged, with page_cursor. Do not replace it with fields.")
+                    if set(review) != {"fields"}:
+                        raise ValueError('Pass fields alone for discovery, e.g. review={"fields":"history"}. '
+                                         'For calculation remove fields and pass the actual section inside review.')
+                    report = dict(read_only=True, schema=portfolio_fields(review["fields"]))
+                else:
+                    attachment = None
+                    if isinstance(review, dict) and "input_file" in review:
+                        review, attachment = _uploaded_review(review, self.roots)
+                    simulation = review.get("simulation") if isinstance(review, dict) else None
+                    if isinstance(simulation, dict) and "market_result" in simulation:
+                        from src.portfolio.review_paper import from_market
+
+                        review = dict(review, simulation=from_market(simulation, run_dir, self.roots))
+                    plan = review.get("plan") if isinstance(review, dict) else None
+                    active = plan.get("active_risk") if isinstance(plan, dict) else None
+                    if isinstance(active, dict) and "market_result" in active:
+                        from src.portfolio.review_active import from_market
+
+                        review = dict(review, plan=dict(plan, active_risk=from_market(
+                            active, plan.get("targets", {}), run_dir, self.roots)))
+                    relative = review.get("relative") if isinstance(review, dict) else None
+                    if isinstance(relative, dict) and "market_result" in relative:
+                        from src.portfolio.review_basket_relative import from_market
+
+                        review = dict(review, relative=from_market(relative, run_dir, self.roots))
+                    report = PortfolioService().review(review)
+                    if attachment:
+                        report["input_sha256"] = attachment
+                return _portfolio_page({"status": "ok", **report}, kwargs.get("page_cursor"), kwargs)
+            except ValueError as exc:
+                return json.dumps({"status": "error", "message": str(exc)})
         currency = kwargs.get("change_currency", "USD")
         if "change_currency" in kwargs and (kwargs.get("compare_from") is None or currency not in DISPLAY_RATE_CURRENCIES):
             return json.dumps({"status": "error", "message": "Use a supported change_currency with compare_from."})
@@ -248,14 +431,23 @@ class PortfolioSummaryTool(BaseTool):
                         "status": "error",
                         "error_code": "snapshot_not_found",
                         "snapshot_id": snapshot_id,
-                        "message": "The requested portfolio snapshot is unavailable or incompatible.",
+                        "message": (
+                            "Keep a returned Paper fingerprint inside review.snapshot_id, together with "
+                            "review.paper_account and the same paper_marks. First review only the selected "
+                            "existing Paper account to obtain its fingerprint; never derive it from the account id."
+                            if snapshot_id.startswith(("paper-", "paper:")) else
+                            "The requested portfolio snapshot is unavailable or incompatible."
+                        ),
                     },
                     ensure_ascii=False,
                 )
             return json.dumps(
                 {
                     "status": "empty",
-                    "message": "No portfolio snapshot exists. Refresh the Portfolio page first.",
+                    "message": "No broker/import snapshot exists. An explicitly selected existing local Paper account "
+                               "is separate: pass portfolio_summary(review={paper_account: selected_id}). "
+                               "Use review={fields:paper_marks} for missing prices and their valuation time. "
+                               "Refresh Portfolio for broker/import data. No account creation is needed for a read-only review.",
                 },
                 ensure_ascii=False,
             )

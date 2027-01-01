@@ -46,15 +46,15 @@ export function projectChangesFromThread(items: ThreadDisplayItem[]): Array<{ ti
 /** The inline chat line for an attach change; the text is built here, never the server's English message. */
 export function ProjectAttachedLine({ event }: { event: ProjectAttachedEvent }) {
   const { t } = useTranslation();
-  const name = event.name ?? event.to ?? "";
+  const name = event.name?.trim() || event.to || "";
   const key = !event.to ? "projects.line.detached"
     : event.reason === "save" ? "projects.line.saved"
       : event.from ? "projects.line.switched" : "projects.line.attached";
   return (
-    <p className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
+    <p className="flex min-w-0 items-center justify-center gap-1.5 text-xs text-muted-foreground">
       <FolderKanban className="h-3.5 w-3.5" aria-hidden />
       {event.to ? (
-        <Link to={`/projects/${encodeURIComponent(event.to)}`} className="hover:text-foreground hover:underline">{t(key, { name })}</Link>
+        <Link to={`/projects/${encodeURIComponent(event.to)}`} className="min-w-0 [overflow-wrap:anywhere] hover:text-foreground hover:underline">{t(key, { name })}</Link>
       ) : (
         <span>{t(key)}</span>
       )}

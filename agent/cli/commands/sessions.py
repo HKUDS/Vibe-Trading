@@ -3,12 +3,47 @@ from __future__ import annotations
 
 from cli.commands import common
 
-def cmd_sessions() -> None:
-    """List chat sessions."""
+def cmd_archive(session_id: str, archived: bool) -> int:
+    """Change a stored chat's archive state offline.
+
+    Args:
+        session_id: Local conversation identifier.
+        archived: Whether to archive or restore.
+
+    Returns:
+        Zero on success, one for missing or busy sessions.
+    """
+    from src.session.models import AttemptStatus
     from src.session.store import SessionStore
 
     store = SessionStore(base_dir=common.SESSIONS_DIR)
-    sessions = store.list_sessions()
+    try:
+        chat = store.get_session(session_id)
+    except ValueError:
+        chat = None
+    if chat is None:
+        common.console.print("Session not found")
+        return 1
+    if chat.last_attempt_id:
+        attempt = store.get_attempt(session_id, chat.last_attempt_id)
+        if attempt and attempt.status in (AttemptStatus.PENDING, AttemptStatus.RUNNING):
+            common.console.print("Session is busy")
+            return 1
+    store.set_archived(chat, archived)
+    common.console.print(chat.status.value)
+    return 0
+
+
+def cmd_sessions(*, archived: bool = False) -> None:
+    """List chat sessions.
+
+    Args:
+        archived: Select the archive instead of recent chats.
+    """
+    from src.session.store import SessionStore
+
+    store = SessionStore(base_dir=common.SESSIONS_DIR)
+    sessions = store.list_sessions(archived=archived)
 
     if not sessions:
         common.console.print("[dim]No sessions yet[/dim]")
@@ -35,22 +70,31 @@ def cmd_sessions() -> None:
     common.console.print(table)
 
 
-def cmd_session_chat(session_id: str, max_iter: int, project: common.Optional[str] = None) -> None:
+def cmd_session_chat(session_id: str, max_iter: int, project: common.Optional[str] = None) -> int:
     """Continue a session through the canonical interactive loop.
 
     Args:
         session_id: ID of the session to resume.
         max_iter: Maximum agent iterations per turn in the interactive loop.
         project: Research project to attach first, pinned (``--project``), or None.
+
+    Returns:
+        The interactive exit status, or a nonzero code if the session cannot be opened.
     """
+    from src.session.input_rules import check_session_id
     from src.session.store import SessionStore
 
+    try:
+        check_session_id(session_id)
+    except ValueError:
+        common.console.print("Invalid session ID.")
+        return common.EXIT_USAGE_ERROR
     store = SessionStore(base_dir=common.SESSIONS_DIR)
     session = store.get_session(session_id)
 
     if session is None:
         common.console.print(f"[red]Session {session_id} not found[/red]")
-        return
+        return 1
     if project:
         from src.projects import ProjectRefused
         from src.projects.session import pin_offline
@@ -59,7 +103,7 @@ def cmd_session_chat(session_id: str, max_iter: int, project: common.Optional[st
             pin_offline(session_id, project, common.SESSIONS_DIR)
         except (ValueError, ProjectRefused) as exc:
             common.console.print(f"[red]{exc}[/red]")
-            return
+            return 1
 
     messages = store.get_messages(session_id, limit=None)
     common.console.print(
@@ -72,7 +116,7 @@ def cmd_session_chat(session_id: str, max_iter: int, project: common.Optional[st
 
     from cli.main import _interactive_loop
 
-    _interactive_loop(max_iter, resume_session_id=session_id, session_store=store)
+    return _interactive_loop(max_iter, resume_session_id=session_id, session_store=store)
 
 
 def cmd_upload(file_path: str) -> None:
@@ -126,3 +170,28 @@ def cmd_migrate_sessions() -> int:
             f"[red]Not migrated[/red] {common.rich_escape(session_id)}: {common.rich_escape(reason)}"
         )
     return 1 if failures else 0
+
+
+def cmd_merge_history(primary: str, incoming: str, output: str, apply: bool) -> int:
+    """Preview or write an offline merge and print a machine-readable report.
+
+    Args:
+        primary: Runtime root whose conflicting memories stay active.
+        incoming: Runtime root to import.
+        output: Destination for the new copy.
+        apply: Whether to write the copy.
+
+    Returns:
+        Zero on success, one on an unsafe or failed merge.
+    """
+    import json
+    from pathlib import Path
+
+    from src.product.history_merge import merge_history
+
+    try:
+        report = merge_history(Path(primary), Path(incoming), Path(output), dry_run=not apply)
+    except (OSError, ValueError) as exc:
+        report = {"ready": False, "created": False, "error": str(exc)}
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0 if report["ready"] else 1

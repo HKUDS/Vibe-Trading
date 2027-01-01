@@ -1,9 +1,10 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { Agent } from "../Agent";
 import { useAgentStore } from "@/stores/agent";
 
 const apiMock = vi.hoisted(() => ({
+  cancelSession: vi.fn(),
   getGoal: vi.fn(),
   getLLMSettings: vi.fn(),
   getRunPreview: vi.fn(),
@@ -92,6 +93,28 @@ describe("Agent live stream", () => {
     expect(screen.queryByText(STATUS_TEXT)).not.toBeInTheDocument();
   });
 
+  it("batches reasoning tails without losing text, cursor or the last tail", async () => {
+    await renderStreamingAttempt("attempt-1");
+    const changes: string[] = [];
+    const unsubscribe = useAgentStore.subscribe((state, prev) => {
+      if (state.reasoningTail !== prev.reasoningTail) changes.push(state.reasoningTail);
+    });
+    try {
+      const delta = latestHandlers()["item.delta"];
+      act(() => {
+        for (let i = 0; i < 100; i++) {
+          delta({ turn_id: "attempt-1", kind: "reasoning.delta", tail: String(i) });
+        }
+        delta({ turn_id: "attempt-1", kind: "text.delta", delta: "Ready", cursor: 101 });
+      });
+      expect(await screen.findByText("Ready")).toBeVisible();
+      expect(changes).toEqual(["99"]);
+      expect(useAgentStore.getState().thread.cursor).toBe(101);
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it("hydrates the Desk chat card with the run's frozen name after swarm.started", async () => {
     const definitionId = "user/local";
     const detail = Promise.withResolvers<Record<string, unknown>>();
@@ -126,5 +149,27 @@ describe("Agent live stream", () => {
 
     expect(await screen.findByText("Current name")).toBeVisible();
     expect(apiMock.getDeskRun).toHaveBeenCalledExactlyOnceWith("desk-run");
+  });
+  it("respects IME and consumed Escape before stopping a turn", async () => {
+    apiMock.cancelSession.mockClear();
+    await renderStreamingAttempt("keyboard");
+    fireEvent.keyDown(document, {key: "Escape", isComposing: true});
+    fireEvent.keyDown(document, {key: "Escape", keyCode: 229});
+    document.addEventListener("keydown", event => event.preventDefault(), { once: true });
+    fireEvent.keyDown(document, {key: "Escape"});
+    expect(apiMock.cancelSession).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.keyDown(document, {key: "Escape"}); });
+    expect(apiMock.cancelSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not stop a new turn when an old cancellation completes", async () => {
+    let finish!: () => void;
+    apiMock.cancelSession.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve; }));
+    await renderStreamingAttempt("earlier");
+    fireEvent.keyDown(document, { key: "Escape" });
+    act(() => { useAgentStore.getState().startActivity("later", Date.now()); });
+    await act(async () => finish());
+    expect(useAgentStore.getState().activity?.attemptId).toBe("later");
+    expect(useAgentStore.getState().status).toBe("streaming");
   });
 });

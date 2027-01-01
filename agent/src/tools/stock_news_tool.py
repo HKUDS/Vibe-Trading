@@ -135,12 +135,13 @@ def _em_article(raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _fetch_eastmoney_news(query: str, limit: int) -> list[dict[str, Any]]:
+def _fetch_eastmoney_news(query: str, limit: int, *, newest_first: bool = False) -> list[dict[str, Any]]:
     """Fetch China-market news headlines for a query from Eastmoney.
 
     Args:
         query: Free-text search term (bare code or keyword).
         limit: Maximum number of articles to return.
+        newest_first: Order by publication time before the provider limits results.
 
     Returns:
         A capped list of compact article records; empty when none.
@@ -161,7 +162,7 @@ def _fetch_eastmoney_news(query: str, limit: int) -> list[dict[str, Any]]:
             "param": {
                 "cmsArticleWebOld": {
                     "searchScope": "default",
-                    "sort": "default",
+                    "sort": "time" if newest_first else "default",
                     "pageIndex": 1,
                     "pageSize": limit,
                 }
@@ -262,10 +263,7 @@ class StockNewsTool(BaseTool):
         "China-market finance articles. "
         'Example: {"code": "600519.SH", "scope": "stock", "limit": 10}.'
     )
-    catalog_summary = (
-        "Fetch recent news headlines for one stock (A-share, US, HK, Brazil) or broad "
-        "China-market finance news."
-    )
+    catalog_summary = "Stock headlines for China, US, HK or Brazil and China finance news."
     parameters = {
         "type": "object",
         "properties": {
@@ -333,7 +331,7 @@ class StockNewsTool(BaseTool):
             A success or error JSON envelope.
         """
         try:
-            articles = _fetch_eastmoney_news(_GLOBAL_QUERY, limit)
+            articles = _fetch_eastmoney_news(_GLOBAL_QUERY, limit, newest_first=True)
         except Exception as exc:  # noqa: BLE001 - surface any fetch failure as envelope
             logger.warning("global news fetch failed: %s", exc)
             return self._error(f"eastmoney news fetch failed: {exc}")

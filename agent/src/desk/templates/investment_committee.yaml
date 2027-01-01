@@ -1,5 +1,5 @@
 definition_id: builtin/investment_committee
-revision: 1
+revision: 3
 schema_version: 1
 variables:
   - {name: target, value_type: instrument, required: true}
@@ -25,7 +25,7 @@ nodes:
           lenses: [{ref: munger-inversion}]
   - node_id: independent_review
     kind: review
-    role_ref: {role_id: builtin/independent_review, revision: 1}
+    role_ref: {role_id: builtin/independent_review, revision: 3}
     mode: committee_risk
     position: {x: 520, y: 100}
   - node_id: chair_decision

@@ -13,8 +13,19 @@ export const leadStatusKeys = {
   failed: "deskRun.status.failed",
 } as const;
 
-export function DeskLeadCard({ runId, title }: { runId: string; title?: string }) {
+export function RequiredProgress({ progress }: { progress: DeskLeadRun["required_progress"] }) {
   const { t, i18n } = useTranslation();
+  if (!progress || progress.total <= 0) return null;
+  const format = new Intl.NumberFormat(i18n.resolvedLanguage);
+  return <div className="flex items-center gap-3 text-sm text-muted-foreground">
+    <progress aria-label={t("desk.leadRequiredProgress")} max={progress.total} value={progress.completed}
+      className="h-2 flex-1 accent-primary" />
+    <bdi className="tabular-nums">{format.format(progress.completed)} / {format.format(progress.total)}</bdi>
+  </div>;
+}
+
+export function DeskLeadCard({ runId, title }: { runId: string; title?: string }) {
+  const { t } = useTranslation();
   const continuationKey = `swarm-continuation:${runId}`;
   const [activeId, setActiveId] = useState(() => {
     try { return localStorage.getItem(continuationKey) || runId; } catch { return runId; }
@@ -66,7 +77,6 @@ export function DeskLeadCard({ runId, title }: { runId: string; title?: string }
 
   const state = run?.status ?? terminalStatus ?? "pending";
   const progress = run?.required_progress;
-  const format = new Intl.NumberFormat(i18n.resolvedLanguage);
   return <article className="space-y-3 rounded-xl border bg-card p-4">
     <div className="flex flex-wrap items-baseline justify-between gap-2">
       <Link className="font-medium text-primary underline underline-offset-4"
@@ -75,12 +85,8 @@ export function DeskLeadCard({ runId, title }: { runId: string; title?: string }
       </Link>
       <span className="text-sm text-muted-foreground" role="status">{t(state === "cancelled" ? "deskRun.status.cancelled" : leadStatusKeys[state])}</span>
     </div>
-    {progress && (state === "pending" || state === "running") && progress.total > 0 &&
-      <div className="flex items-center gap-3 text-sm text-muted-foreground">
-        <progress aria-label={t("desk.leadRequiredProgress")} max={progress.total} value={progress.completed}
-          className="h-2 flex-1 accent-primary" />
-        <bdi className="tabular-nums">{format.format(progress.completed)} / {format.format(progress.total)}</bdi>
-      </div>}
+    {progress && (state === "pending" || state === "running") &&
+      <RequiredProgress progress={progress} />}
     {run?.summary && <p className="break-words text-sm text-muted-foreground" dir="auto">{run.summary}</p>}
     {state === "failed" && run?.error && <p className="break-words text-sm text-muted-foreground" dir="auto">{run.error}</p>}
     {["failed", "partial", "cancelled"].includes(state) && <div className="flex flex-wrap gap-2">

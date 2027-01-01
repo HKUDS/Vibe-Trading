@@ -2,11 +2,13 @@
 
 Ask the agent to start a local simulation with cash, optional positions and a chosen daily run. The Paper trading page shows accounts, holdings, fills, NAV and comparisons. Links prepare editable agent requests without submitting them. Reviewing a strategy alone never authorizes opening an account.
 
+In the web app, open Automation → Investment tracking → New paper account. Enter the market, uninvested cash, tickers, whole shares and average cost per share. The form defaults to daily settlement. Check the first eligible close in the account view. A manual check before that close leaves performance pending. The account view links back to tracking.
+
 For a new journal omit `source_id`. The agent can use `include_review=true` on import to return both historical windows after acceptance. Read `entry_rules` for the exact inequality. Use the original source and version for forward tracking. The agent's track receipt includes the local simulation ID and comparison in `paper`. A failed follow-up read does not roll back creation. Reuse the original request ID when retrying. Only refresh a source with a complete updated export.
 
 Review the execution assumptions. Paper uses raw prices and whole shares. Backtests can include slippage and fractional US shares. Daily strategies receive prior bars and target the next eligible open.
 
-New accounts and forward shadows use automatic settlement by default. For a one-off simulation use `paper create --manual` or `automatic=false` on create. Existing accounts without tracking consent stay paused unless their operator explicitly enabled the legacy sweep. Check the actual task in Automations.
+Ordinary Paper accounts default to automatic settlement. Use `paper create --manual` or `automatic=false` on create for manual checks. New Shadow accounts default to manual settlement. Only opt in with `paper track --automatic` or `automatic=true` on track if you want scheduled settlement. See the [community verification guide](../../../guides/community-verification-2026-12-27.zh.md#case96) for the manual workflow. Existing accounts without tracking consent stay paused unless their operator explicitly enabled the legacy sweep. Check the actual task in Automations.
 
 - Run the API or `vibe-trading automation worker` against the same local runtime root. No external cron is needed. The standalone worker handles tracking and thesis reviews only.
 - Explicit `VIBE_TRADING_ENABLE_SCHEDULER=0` disables automatic work on that host. `VIBE_TRADING_PAPER_AUTO_SETTLE=0` disables its Paper and Shadow execution. An external invocation of `paper daily` remains a one-shot manual sweep that respects pauses.

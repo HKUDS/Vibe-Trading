@@ -1,3 +1,4 @@
+import { apiNetworkAvailable } from "@/lib/apiTransport";
 import {
   createContext,
   forwardRef,
@@ -7,6 +8,7 @@ import {
   useEffect,
   useImperativeHandle,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -101,8 +103,9 @@ export interface LiveRuntimePanelHandle {
 
 interface RuntimeContextValue {
   liveStatus: LiveStatus | null;
-  liveStatusUnavailable: boolean;
+  statusReadFailed: boolean;
   liveActive: boolean;
+  showControls: boolean;
   liveIsHalted: boolean;
   halting: boolean;
   resuming: boolean;
@@ -126,53 +129,78 @@ export const LiveRuntimePanel = memo(forwardRef<LiveRuntimePanelHandle, Props>(
     const [liveHalted, setLiveHalted] = useState<LiveHalted | null>(null);
     const [halting, setHalting] = useState(false);
     const [resuming, setResuming] = useState(false);
-    const [liveStatusRefresh, setLiveStatusRefresh] = useState(0);
     const [liveStatus, setLiveStatus] = useState<LiveStatus | null>(null);
-    const [liveStatusUnavailable, setLiveStatusUnavailable] = useState(false);
 
+    const currentRead = useRef<AbortController | null>(null);
+    const [statusReadFailed, setStatusReadFailed] = useState(false);
     const refreshLiveStatus = useCallback(async () => {
+      currentRead.current?.abort();
+      const controller = new AbortController();
+      currentRead.current = controller;
       try {
-        const next = await api.getLiveStatus();
+        const next = await api.getLiveStatus(controller.signal);
+        if (controller.signal.aborted) return;
+        setStatusReadFailed(false);
         setLiveStatus(next);
+        // An event bridges the gap until the next authoritative snapshot.
+        setHasCommittedMandate(false);
         setLiveHalted((current) => (
           current && !haltScopeStillActive(current, next) ? null : current
         ));
-        setLiveStatusUnavailable(false);
       } catch (error) {
-        if (error instanceof ApiError && (error.status === 404 || error.status === 501)) {
-          setLiveStatus(null);
-          setLiveStatusUnavailable(true);
-        }
+        if (controller.signal.aborted) return;
+        const unsupported = error instanceof ApiError && (error.status === 404 || error.status === 501);
+        setStatusReadFailed(!unsupported);
+        if (unsupported) setLiveStatus(null);
+      } finally {
+        if (currentRead.current === controller) currentRead.current = null;
       }
     }, []);
 
     useEffect(() => {
-      refreshLiveStatus();
-      const timer = setInterval(refreshLiveStatus, LIVE_STATUS_POLL_INTERVAL_MS);
-      return () => clearInterval(timer);
+      // This timer only updates the status display. Keep event handling,
+      // explicit refreshes and server-side mandate checks independent.
+      let timer: number | undefined;
+      const poll = () => {
+        if (!currentRead.current) void refreshLiveStatus();
+      };
+      const sync = () => {
+        window.clearInterval(timer);
+        if (document.hidden || !apiNetworkAvailable()) return;
+        poll();
+        timer = window.setInterval(poll, LIVE_STATUS_POLL_INTERVAL_MS);
+      };
+      sync();
+      document.addEventListener("visibilitychange", sync);
+      window.addEventListener("online", sync);
+      window.addEventListener("offline", sync);
+      return () => {
+        document.removeEventListener("visibilitychange", sync);
+        window.removeEventListener("online", sync);
+        window.removeEventListener("offline", sync);
+        window.clearInterval(timer);
+        currentRead.current?.abort();
+        currentRead.current = null;
+      };
     }, [refreshLiveStatus]);
-
-    useEffect(() => {
-      if (liveStatusRefresh > 0) refreshLiveStatus();
-    }, [liveStatusRefresh, refreshLiveStatus]);
 
     useImperativeHandle(ref, () => ({
       resetSession() {
         setHasCommittedMandate(false);
         setLiveHalted(null);
-        setLiveStatusRefresh((value) => value + 1);
+        void refreshLiveStatus();
       },
       handleMandateCommitted() {
         setHasCommittedMandate(true);
-        setLiveStatusRefresh((value) => value + 1);
+        void refreshLiveStatus();
       },
       handleHalted(halted: LiveHalted) {
         setLiveHalted(halted);
-        setLiveStatusRefresh((value) => value + 1);
+        void refreshLiveStatus();
       },
       handleResumed() {
         setLiveHalted(null);
-        setLiveStatusRefresh((value) => value + 1);
+        void refreshLiveStatus();
       },
       handleLiveAction(action: LiveAction) {
         if (action.kind === "mandate_committed") setHasCommittedMandate(true);
@@ -181,10 +209,10 @@ export const LiveRuntimePanel = memo(forwardRef<LiveRuntimePanelHandle, Props>(
         }
         if (action.kind === "halt_cleared") setLiveHalted(null);
         if (["mandate_committed", "halt_tripped", "halt_cleared"].includes(action.kind)) {
-          setLiveStatusRefresh((value) => value + 1);
+          void refreshLiveStatus();
         }
       },
-    }), []);
+    }), [refreshLiveStatus]);
 
     const haltLive = useCallback(async () => {
       if (halting) return;
@@ -196,14 +224,14 @@ export const LiveRuntimePanel = memo(forwardRef<LiveRuntimePanelHandle, Props>(
           by: "frontend",
           tripped_at: new Date().toISOString(),
         });
-        setLiveStatusRefresh((value) => value + 1);
+        void refreshLiveStatus();
         toast.success(t("agent.connectorHalted"));
       } catch (error) {
         toast.error(error instanceof Error ? error.message : t("agent.failedToHaltConnector"));
       } finally {
         setHalting(false);
       }
-    }, [halting, sessionId, t]);
+    }, [halting, sessionId, t, refreshLiveStatus]);
 
     const resumeLive = useCallback(async () => {
       if (resuming) return;
@@ -211,33 +239,33 @@ export const LiveRuntimePanel = memo(forwardRef<LiveRuntimePanelHandle, Props>(
       try {
         await api.resumeLive(sessionId ?? undefined);
         setLiveHalted(null);
-        setLiveStatusRefresh((value) => value + 1);
+        void refreshLiveStatus();
         toast.success(t("agent.connectorResumed"));
       } catch (error) {
         toast.error(error instanceof Error ? error.message : t("agent.failedToResumeConnector"));
       } finally {
         setResuming(false);
       }
-    }, [resuming, sessionId, t]);
+    }, [resuming, sessionId, t, refreshLiveStatus]);
 
-    const liveStatusActive =
-      liveStatus != null &&
-      (liveStatus.global_halted ||
-        liveStatus.brokers.some((broker) => (
-          broker.auth.oauth_token_present || broker.runner?.alive || broker.mandate != null
-        )));
-    const liveActive =
-      hasLiveItems ||
-      hasCommittedMandate ||
-      liveHalted != null ||
-      liveStatusActive;
+    // A saved credential alone is not an active trading mandate. Keep the
+    // kill switch directly accessible while live or when status goes stale.
+    const activeBroker = liveStatus?.brokers.some(broker =>
+      broker.runner?.alive || broker.halted || (broker.mandate && !broker.mandate.expired)
+    );
+    const liveActive = hasLiveItems || hasCommittedMandate || !!liveHalted ||
+      !!liveStatus?.global_halted || !!activeBroker ||
+      !!liveStatus?.brokers.some(broker => broker.auth.oauth_token_present || broker.mandate);
+    const showControls = hasCommittedMandate || !!liveHalted || !!liveStatus?.global_halted ||
+      !!activeBroker || (liveActive && (statusReadFailed || !liveStatus));
     const liveIsHalted =
       isGlobalLiveHalt(liveHalted) || (liveStatus?.global_halted ?? false);
 
     const value = useMemo<RuntimeContextValue>(() => ({
       liveStatus,
-      liveStatusUnavailable,
+      statusReadFailed,
       liveActive,
+      showControls,
       liveIsHalted,
       halting,
       resuming,
@@ -248,9 +276,10 @@ export const LiveRuntimePanel = memo(forwardRef<LiveRuntimePanelHandle, Props>(
       haltLive,
       halting,
       liveActive,
+      showControls,
       liveIsHalted,
       liveStatus,
-      liveStatusUnavailable,
+      statusReadFailed,
       refreshLiveStatus,
       resumeLive,
       resuming,
@@ -264,13 +293,24 @@ export const LiveRuntimePanel = memo(forwardRef<LiveRuntimePanelHandle, Props>(
   },
 ));
 
-export function LiveRuntimeStatus() {
+export function LiveRuntimeStatus({ idle = false }: { idle?: boolean }) {
+  const { t } = useTranslation();
   const runtime = useContext(RuntimeContext);
   if (!runtime) return null;
+  if (idle && (runtime.showControls || runtime.statusReadFailed)) return null;
+  if (runtime.statusReadFailed && (runtime.liveActive || runtime.liveStatus)) {
+    return <div role="status" className="flex flex-wrap items-center gap-2 text-xs text-warning">
+      {t("runtime.statusUnavailable")}
+      <button type="button" className="underline" onClick={runtime.refreshLiveStatus}>{t("runtime.retry")}</button>
+      {runtime.showControls && <LiveRuntimeControl />}
+    </div>;
+  }
+  if (!idle && !runtime.showControls) return null;
   return (
     <RunnerStatus
+      idle={idle}
+      controls={<LiveRuntimeControl />}
       status={runtime.liveStatus}
-      unavailable={runtime.liveStatusUnavailable}
       halted={runtime.liveIsHalted}
       onRefresh={runtime.refreshLiveStatus}
     />
@@ -282,7 +322,7 @@ export function LiveRuntimeControl() {
   const runtime = useContext(RuntimeContext);
   if (!runtime?.liveActive) return null;
   return (
-    <div className="flex items-center gap-2 border-t border-border/60 pt-2">
+    <div className="ms-auto flex flex-wrap items-center gap-2">
       {runtime.liveIsHalted ? (
         <>
           <span className="inline-flex items-center gap-1.5 rounded-lg bg-destructive/10 px-2.5 py-1 text-xs font-medium text-destructive">

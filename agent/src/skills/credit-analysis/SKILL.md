@@ -1,6 +1,6 @@
 ---
 name: credit-analysis
-description: "Fixed income and credit: bond ratings, spreads, default risk, Chinese LGFV bonds, rate risk and convertible pricing. Use for bond or credit questions; for convertible strategies use convertible-bond."
+description: "Bond ratings, spreads, defaults, LGFV and rate risk."
 category: analysis
 ---
 

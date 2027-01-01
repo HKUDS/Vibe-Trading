@@ -67,12 +67,16 @@ The discovery policy is packaged in `src/product/tool_loading.json`.
 
 A direct lookup uses its tool contract. A normal backtest reports results,
 validation warnings and limitations; additional attribution or optimization
-follows the user's request. Existing numerical grounding and live order gates
-remain in place. Web chat still generates a model-written summary title after
+follows the user's request. Price comparison checks run offline in
+`agent/evals/price_check.py`. Live order gates are unchanged.
+Web chat still generates a model-written summary title after
 the first completed exchange, without overwriting a manual rename.
 
-Large tool results are redacted and saved under the current run's `tool-results/`
-when its tools can read the files. The bounded receipt names the original file
+When local reading is available, the Agent redacts large results and saves them
+in `tool-results/` in the session workspace or the standalone run directory.
+Financial statement previews keep the complete page at `_result_file.path`.
+Use `read_file` for other columns and `paging.next_offset` for older periods.
+The bounded receipt names the original file
 and readable parts; it does not imply that a sampled upstream response is complete.
 Read failures retain explicit truncation rather than advertising an unavailable
 file. Swarm uses the same model-window/context ceiling as the main agent and
@@ -81,7 +85,8 @@ them. It stops if the next request still cannot fit. These files are run artifac
 not a persistent market-data cache.
 
 `llm_usage.json` includes provider-reported compaction, cancelled-response and
-failed-stream usage. Auxiliary calls carry a `purpose`; `call_index` distinguishes
+failed-stream usage. An identical usage trailer after the finish frame counts
+only once. Auxiliary calls carry a `purpose`. The `call_index` field distinguishes
 several calls in one iteration. Unavailable usage is emitted explicitly rather
 than reported as zero. A goal's token budget stops further model/tool work once
 reported usage reaches the limit; the last in-flight response can exceed it.

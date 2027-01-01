@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import json
 import math
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -104,6 +105,23 @@ def validate_financial_facts(document: object) -> dict[str, Any]:
             raise ValueError(f"sources[{i}] must be an object")
         source_id = _text(source.get("id"), f"sources[{i}].id")
         source_url = _url(source.get("url"), f"sources[{i}].url")
+        for field in ("available_at", "retrieved_at"):
+            if source.get(field) is not None:
+                try:
+                    value = datetime.fromisoformat(source[field])
+                    if value.tzinfo is None:
+                        raise ValueError("timezone missing")
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(f"sources[{i}].{field} requires an ISO timestamp with timezone; "
+                                     "keep an unknown publication time null and the date in available_date. "
+                                     "For comparison of a date-only source also provide its known IANA zone.") from exc
+        if source.get("available_date") is not None:
+            _date(source["available_date"], f"sources[{i}].available_date")
+        if source.get("zone") is not None:
+            try:
+                ZoneInfo(source["zone"])
+            except (TypeError, ZoneInfoNotFoundError) as exc:
+                raise ValueError(f"sources[{i}].zone requires the known source IANA timezone") from exc
         if source_id in indexed_sources:
             raise ValueError(f"duplicate source id: {source_id}")
         indexed_sources[source_id] = source_url

@@ -22,6 +22,7 @@ class ReplayStrategy:
     prototype: object
     create: Callable[[], object]
     require_all_symbols: bool = False
+    research_fields: tuple[str, ...] = ()
 
 
 def decision_engine(engine):
@@ -450,7 +451,7 @@ def causal_daily_signals(engine, frames):
     if isinstance(engine, ReplayStrategy) and engine.require_all_symbols:
         # Paper serializes daily OHLCV only, in this order. A vendor's
         # additional columns and index resolution must not change a decision.
-        columns = ("open", "high", "low", "close", "volume")
+        columns = ("open", "high", "low", "close", "volume", *engine.research_fields)
         aligned = {}
         for code, frame in frames.items():
             view = frame.loc[:, [k for k in columns if k in frame]].copy()

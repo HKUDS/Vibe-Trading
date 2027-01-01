@@ -50,15 +50,17 @@ export function AccountHistory({ points, money, label, onSelect }: {
     onSelect?.(points[next].at);
   };
   const date = (at: string) => at.includes("T") ? new Date(at).toLocaleString(i18n.language) : at;
+  if (!points.length) return <p role="status" className="py-3 text-sm text-muted-foreground">{t("portfolio.history.empty")}</p>;
+  const selectedIndex = Math.min(Math.max(0, index),points.length - 1);
   const values = points.flatMap(point => point.nav == null ? [] : [point.nav]);
   const low = Math.min(...values);
   const high = Math.max(...values);
-  const x = (i: number) => (i / (points.length - 1)) * 600;
+  const x = (i: number) => (points.length > 1 ? i / (points.length - 1) : 0.5) * 600;
   const y = (nav: number) => low === high ? 50 : 94 - 88 * (nav - low) / (high - low);
   const path = points.map(({ nav }, i) =>
     nav == null ? "" : (points[i - 1]?.nav == null ? "M" : "L") + x(i) + " " + y(nav)
   ).join(" ");
-  const active = points[index];
+  const active = points[selectedIndex];
   const balances = Object.entries(active.cash_by_currency ?? {}).map(([currency, amount]) =>
     new Intl.NumberFormat(i18n.language, { style: "currency", currency, currencyDisplay: "code",
       maximumFractionDigits: 8 }).format(amount));
@@ -74,20 +76,21 @@ export function AccountHistory({ points, money, label, onSelect }: {
   return <div className="space-y-2 py-3">
     <div className="flex flex-wrap justify-between gap-1 text-xs">
       <span className="font-medium">{label} · {t("portfolio.history.title")}</span>
-      <output className="tabular-nums">{caption}</output>
+      <output className="min-w-0 break-words tabular-nums">{caption}</output>
     </div>
     {active.dividend_receivable && <DividendBalance data={active.dividend_receivable}
       base={money.resolvedOptions().currency!} />}
     <div className="flex items-stretch gap-3" dir="ltr">
-      <div className="flex flex-col justify-between text-[11px] text-muted-foreground">
-        <span>{money.format(high)}</span>
-        {high !== low && <span>{money.format(low)}</span>}
+      <div className="max-w-[40%] break-all flex flex-col justify-between text-[11px] text-muted-foreground">
+        <span>{values.length ? money.format(high) : "—"}</span>
+        {high !== low && <span>{values.length ? money.format(low) : "—"}</span>}
       </div>
       <div className="min-w-0 flex-1">
         <svg viewBox="0 0 600 100" preserveAspectRatio="none" aria-hidden="true"
           className="h-28 w-full cursor-crosshair overflow-visible text-primary"
           onPointerMove={event => {
             const box = event.currentTarget.getBoundingClientRect();
+            if (!box.width) return;
             const fraction = Math.min(1, Math.max(0, (event.clientX - box.left) / box.width));
             select(Math.round(fraction * (points.length - 1)));
           }}>
@@ -95,11 +98,11 @@ export function AccountHistory({ points, money, label, onSelect }: {
           <path d={path} fill="none" stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke" />
           {points.map((point, i) => point.nav == null
             ? <path key={i} d={`M${x(i)} 0V100`} stroke="currentColor" strokeDasharray="3 4" opacity=".4" />
-            : <circle key={i} cx={x(i)} cy={y(point.nav)} r={i === index ? 4 : 2} fill="currentColor"
+            : <circle key={i} cx={x(i)} cy={y(point.nav)} r={i === selectedIndex ? 4 : 2} fill="currentColor"
                 className={point.flow ? "text-warning" : undefined} />)}
-          <path d={`M${x(index)} 0V100`} stroke="currentColor" opacity=".5" />
+          <path d={`M${x(selectedIndex)} 0V100`} stroke="currentColor" opacity=".5" />
         </svg>
-        <input type="range" min={0} max={points.length - 1} value={index}
+        <input type="range" disabled={points.length < 2} min={0} max={points.length - 1} value={selectedIndex}
           onChange={event => select(event.currentTarget.valueAsNumber)}
           aria-label={label + " · " + t("portfolio.history.title")} aria-valuetext={caption}
           className="block w-full accent-primary" />

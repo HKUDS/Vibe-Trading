@@ -969,6 +969,11 @@ def test_read_evidence_shares_only_granted_references_and_records_delivered_fiel
     capture.record_presentation("child", snapshot)
     assert capture.presentations["child"] == {public: {("series", 1)}}
 
+    pointer = read.execute(ids=[public], fields=["/series/1"])
+    assert json.loads(pointer)["evidence"] == {public: {"/series/1": 22}}
+    assert capture.request_presentation("child", [{"role": "tool", "content": pointer}]) == snapshot
+    assert json.loads(read.execute(ids=[public], fields=["/series/01"]))["status"] == "error"
+
     lead_read = _ReadEvidenceTool("lead", capture, lambda: False)
     page = json.loads(lead_read.execute(ids=[sealed]))
     assert page["next_offset"] > 0

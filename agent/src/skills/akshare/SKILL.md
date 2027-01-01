@@ -1,7 +1,7 @@
 ---
 name: akshare
 category: data-source
-description: "AKShare endpoint reference for fields the gateway tools do not cover, called through skill_sources.akshare_query. Use only after data-routing finds no gateway tool."
+description: "AKShare fields missing from the gateway via skill_sources."
 ---
 
 ## Overview

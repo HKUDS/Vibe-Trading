@@ -2,10 +2,24 @@
 from __future__ import annotations
 
 from cli.commands import common
+from src.session.input_rules import SAFE_ID_RE
+
+
+def _local_record(root, key, *parts):
+    """Only inspect original records, never links into a different workspace."""
+    if not SAFE_ID_RE.fullmatch(key):
+        return None
+    path = root
+    for part in (key, *parts):
+        path = path / part
+        if path.is_symlink():
+            return None
+    return path
+
 
 def _read_json(path: common.Path) -> dict:
     """Safely read JSON."""
-    if not path.exists():
+    if path.is_symlink() or path.parent.is_symlink() or not path.exists():
         return {}
     try:
         return common.json.loads(path.read_text(encoding="utf-8"))
@@ -15,7 +29,7 @@ def _read_json(path: common.Path) -> dict:
 
 def _read_metrics(path: common.Path) -> dict:
     """Read metrics from metrics.csv, return formatted string dict."""
-    if not path.exists():
+    if path.is_symlink() or path.parent.is_symlink() or not path.exists():
         return {}
     try:
         with path.open(encoding="utf-8") as f:
@@ -38,7 +52,7 @@ def _read_metrics(path: common.Path) -> dict:
 
 def _read_metric_values(path: common.Path) -> dict[str, float]:
     """Read metrics.csv as raw floats, for callers that must do arithmetic."""
-    if not path.exists():
+    if path.is_symlink() or path.parent.is_symlink() or not path.exists():
         return {}
     try:
         with path.open(encoding="utf-8", newline="") as handle:
@@ -122,7 +136,7 @@ def cmd_list(limit: int = 20) -> None:
     if not common.RUNS_DIR.exists():
         common.console.print("[dim]No runs yet[/dim]")
         return
-    dirs = sorted([d for d in common.RUNS_DIR.iterdir() if d.is_dir()], key=lambda d: d.name, reverse=True)[:limit]
+    dirs = sorted([d for d in common.RUNS_DIR.iterdir() if d.is_dir() and _local_record(common.RUNS_DIR, d.name)], key=lambda d: d.name, reverse=True)[:limit]
     if not dirs:
         common.console.print("[dim]No runs yet[/dim]")
         return
@@ -159,8 +173,8 @@ def cmd_show(run_id: str) -> None:
     Args:
         run_id: ID of the run directory under the runs root.
     """
-    run_dir = common.RUNS_DIR / run_id
-    if not run_dir.exists():
+    run_dir = _local_record(common.RUNS_DIR, run_id)
+    if run_dir is None or not run_dir.exists():
         common.console.print(f"[red]{run_id} not found[/red]")
         return
 
@@ -196,13 +210,13 @@ def cmd_code(run_id: str) -> None:
     Args:
         run_id: ID of the run directory containing the generated code.
     """
-    code_dir = common.RUNS_DIR / run_id / "code"
-    if not code_dir.exists():
+    code_dir = _local_record(common.RUNS_DIR, run_id, "code")
+    if code_dir is None or not code_dir.exists():
         common.console.print(f"[red]{run_id}/code not found[/red]")
         return
     for name in ("signal_engine.py",):
         path = code_dir / name
-        if path.exists():
+        if path.is_file() and not path.is_symlink():
             code = path.read_text(encoding="utf-8")
             common.console.print(common.Syntax(code, "python", theme="monokai", line_numbers=True), width=120)
             common.console.print()
@@ -217,8 +231,8 @@ def cmd_pine(run_id: str) -> int:
     Returns:
         Zero on success or one if the file is missing.
     """
-    pine_path = common.RUNS_DIR / run_id / "artifacts" / "strategy.pine"
-    if not pine_path.is_file():
+    pine_path = _local_record(common.RUNS_DIR, run_id, "artifacts", "strategy.pine")
+    if pine_path is None or not pine_path.is_file():
         common.console.print(f"[red]{run_id}/artifacts/strategy.pine not found[/red]")
         common.console.print("[dim]Ask the agent: \"export this strategy to Pine Script\"[/dim]")
         return 1
@@ -309,8 +323,8 @@ def _thread_entries_for_run(run_id: str) -> list[dict[str, common.Any]]:
     """Project thread items into the CLI's diagnostic display vocabulary."""
     from src.session.thread import ThreadLog
 
-    candidates = [common.SESSIONS_DIR / run_id / "thread.jsonl", common.RUNS_DIR / run_id / "thread.jsonl"]
-    path = next((candidate for candidate in candidates if candidate.is_file()), None)
+    candidates = (_local_record(root, run_id, "thread.jsonl") for root in (common.SESSIONS_DIR, common.RUNS_DIR))
+    path = next((candidate for candidate in candidates if candidate is not None and candidate.is_file()), None)
     if path is None:
         return []
     from src.session.replay import diagnostic_records

@@ -285,7 +285,7 @@ class OrderBookDepthTool(BaseTool):
         'Example: {"symbol": "BTC-USDT", "exchange": "okx", "levels": 10, '
         '"notional_quote": 10000}.'
     )
-    catalog_summary = "Live crypto L2 order book from OKX or Binance spot: spread, depth imbalance and market-order impact cost."
+    catalog_summary = "OKX or Binance spot L2 depth, spreads, imbalance and impact."
     parameters = {
         "type": "object",
         "properties": {

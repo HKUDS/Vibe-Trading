@@ -1,3 +1,4 @@
+import { userError } from "@/lib/presentation/errors";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import {
   ChevronRight,
@@ -40,10 +41,7 @@ export function ChannelSettings({ onChanged }: { onChanged?: () => void }) {
         if (statusResult.status === "fulfilled") {
           setChannelStatus(statusResult.value);
         } else {
-          const message = statusResult.reason instanceof Error
-            ? statusResult.reason.message
-            : t("settings.unknownError", { defaultValue: "Unknown error" });
-          toast.error(`${t("settings.channels.refreshFailed")}: ${message}`);
+          toast.error(userError(statusResult.reason, t("settings.channels.refreshFailed")));
           setChannelStatus(null);
         }
         if (configResult.status === "fulfilled") {
@@ -102,7 +100,7 @@ export function ChannelSettings({ onChanged }: { onChanged?: () => void }) {
         throw statusResult.reason;
       }
     } catch (error) {
-      toast.error(`${t("settings.channels.refreshFailed")}: ${error instanceof Error ? error.message : t("settings.unknownError", { defaultValue: "Unknown error" })}`);
+      toast.error(userError(error, t("settings.channels.refreshFailed")));
     } finally {
       setChannelRefreshing(false);
     }
@@ -116,7 +114,7 @@ export function ChannelSettings({ onChanged }: { onChanged?: () => void }) {
       onChanged?.();
       toast.success(action === "start" ? t("settings.channels.started") : t("settings.channels.stoppedToast"));
     } catch (error) {
-      toast.error(`${action === "start" ? t("settings.channels.startFailed") : t("settings.channels.stopFailed")}: ${error instanceof Error ? error.message : t("settings.unknownError", { defaultValue: "Unknown error" })}`);
+      toast.error(userError(error, action === "start" ? t("settings.channels.startFailed") : t("settings.channels.stopFailed")));
     } finally {
       setChannelAction(null);
     }
@@ -241,8 +239,8 @@ export function ChannelSettings({ onChanged }: { onChanged?: () => void }) {
                   const loaded = item?.loaded ?? entry?.loaded ?? false;
                   const running = item?.running ?? false;
                   const recovery =
-                    item?.install_hint || item?.error
-                    || entry?.install_hint || entry?.error
+                    item?.install_hint || entry?.install_hint
+                    || ((item?.error || entry?.error) && t("settings.channels.unavailable"))
                     || t("settings.channels.noRecovery");
                   return (
                     <Fragment key={name}>

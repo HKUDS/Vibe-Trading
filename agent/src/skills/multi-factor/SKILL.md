@@ -1,6 +1,6 @@
 ---
 name: multi-factor
-description: "Cross-sectional multi-factor ranking: standardization, equal or IC weights, top-N portfolios, zoo factors. Use to build a factor stock-selection strategy."
+description: "Cross-sectional rankings, factor weights and top-N portfolios."
 category: strategy
 tools: [backtest, alpha_zoo]
 ---

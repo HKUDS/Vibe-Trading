@@ -1,0 +1,172 @@
+.phone-shell .report-library > div { gap: 16px; }
+.phone-shell .report-search input {
+  min-height: 48px;
+  border-color: transparent;
+  border-radius: 12px;
+  background: hsl(var(--foreground) / .045);
+}
+.phone-shell .report-search input:focus {
+  border-color: hsl(var(--primary) / .5);
+  background: hsl(var(--background));
+}
+.phone-shell .report-filter-toolbar { margin-top: 4px; }
+.phone-shell .report-filter-toolbar button { padding-inline: 0; }
+.phone-shell #report-filter-options { padding-top: 8px; }
+.phone-shell #report-active-filters { margin-block: 0 4px; }
+.phone-shell .report-count { font-size: 12px; }
+.phone-shell .report-list { border-top: 0; border-bottom: 0; }
+.phone-shell .report-loading > div {
+  height: 100px;
+  margin-block: 12px;
+  border: 0;
+  border-radius: 0;
+  background: linear-gradient(hsl(var(--foreground) / .045), hsl(var(--foreground) / .045)) 0 16px / 70% 14px no-repeat,
+    linear-gradient(hsl(var(--foreground) / .045), hsl(var(--foreground) / .045)) 0 42px / 45% 12px no-repeat;
+  border-bottom: 1px solid var(--phone-line, hsl(var(--border)));
+}
+.phone-shell .report-error { border-radius: 12px; padding: 16px; box-shadow: none; }
+
+.phone-shell .phone-report-row {
+  padding-block: 20px 12px;
+  border-color: var(--phone-line, hsl(var(--border)));
+  min-width: 0;
+}
+.phone-shell .phone-report-row:first-child { padding-top: 4px; }
+.phone-shell .phone-report-meta,
+.phone-shell .phone-report-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  color: hsl(var(--muted-foreground));
+  font-size: 12px;
+  line-height: 1.5;
+}
+.phone-shell .phone-report-meta { justify-content: space-between; }
+.phone-shell .phone-report-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 48px;
+  padding-block: 9px;
+  font-size: 16px;
+  font-weight: 550;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.phone-shell .phone-report-title span { min-width: 0; }
+.phone-shell .phone-report-title > svg { flex: none; color: hsl(var(--muted-foreground)); }
+.phone-shell .phone-report-title:active { color: hsl(var(--primary)); }
+.phone-shell .phone-report-status > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.phone-shell .phone-report-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 28px;
+  margin-top: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.phone-shell .phone-report-metrics > div { display: flex; align-items: baseline; gap: 8px; }
+.phone-shell .phone-report-metrics dt { color: hsl(var(--muted-foreground)); font-size: 12px; }
+.phone-shell .phone-report-metrics dd { font-size: 15px; font-weight: 550; }
+.phone-shell :is(.phone-report-options, .report-detail-options) > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  width: fit-content;
+  list-style: none;
+  cursor: pointer;
+  color: hsl(var(--muted-foreground));
+  font-size: 13px;
+}
+.phone-shell :is(.phone-report-options, .report-detail-options) > summary::-webkit-details-marker { display: none; }
+.phone-shell :is(.phone-report-options, .report-detail-options)[open] > summary > svg { transform: rotate(180deg); }
+.phone-shell .phone-report-extra { display: grid; gap: 8px; padding-bottom: 8px; }
+.phone-shell .report-export { border-radius: 10px; box-shadow: none; }
+.phone-shell .report-export :is(select, button) { min-height: 44px; }
+.phone-shell .report-export select { font-size: 16px; }
+.phone-shell .report-empty {
+  border: 0;
+  border-radius: 0;
+  padding: 40px 4px;
+  text-align: start;
+}
+.phone-shell .report-empty > svg { margin-inline: 0; width: 28px; height: 28px; stroke-width: 1.5; }
+.phone-shell .report-empty h2 { margin-top: 18px; font-size: 18px; }
+.phone-shell .report-empty p { margin-top: 8px; line-height: 1.7; max-width: 32ch; }
+.phone-shell .report-empty a { margin-top: 20px; border-radius: 12px; }
+
+.phone-shell .report-detail { min-width: 0; height: auto; }
+.phone-shell .report-detail-header { display: grid; gap: 12px; }
+.phone-shell .report-detail-heading { display: flex; align-items: start; gap: 4px; margin-inline-start: -10px; }
+.phone-shell .report-back {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  color: hsl(var(--muted-foreground));
+}
+.phone-shell .report-detail-heading h1 { margin-top: 6px; line-height: 1.35; overflow-wrap: anywhere; text-wrap: balance; }
+.phone-shell .report-detail-status { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; margin-top: 8px; font-size: 12px; }
+.phone-shell .report-detail-header > p { line-height: 1.6; }
+.phone-shell .report-primary-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding-block: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.phone-shell .report-primary-metrics dt { color: hsl(var(--muted-foreground)); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.phone-shell .report-primary-metrics dd { margin-top: 5px; font-size: 19px; font-weight: 600; overflow-wrap: anywhere; }
+.phone-shell .report-detail-context { display: grid; gap: 12px; padding-bottom: 16px; }
+.phone-shell .report-detail-context > .grid { border: 0; border-radius: 0; background: transparent; padding: 8px 0; }
+.phone-shell .report-detail-context > .grid > div { text-align: start; }
+.phone-shell .report-detail-context > .grid p:first-child { text-transform: none; letter-spacing: normal; font-size: 12px; }
+.phone-shell .report-detail-downloads { display: flex; flex-wrap: wrap; gap: 8px; }
+.phone-shell .report-detail-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 20px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  border-bottom: 1px solid var(--phone-line, hsl(var(--border)));
+}
+.phone-shell .report-detail-tabs [role="tab"] {
+  flex: none;
+  min-height: 48px;
+  padding: 8px 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  white-space: nowrap;
+  font-size: 14px;
+}
+.phone-shell .report-detail-tabs [aria-selected="true"] { border-bottom-color: hsl(var(--primary)); }
+.phone-shell .report-detail-tabs svg { display: none; }
+.phone-shell .report-detail-content { min-width: 0; padding-top: 20px; }
+.phone-shell .report-detail-content > :is(.p-4, .p-8) { padding: 0; }
+.phone-shell .report-charts { min-width: 0; }
+.phone-shell .report-chart-controls { border: 0; border-radius: 0; background: transparent; padding: 0 0 16px; box-shadow: none; }
+.phone-shell .report-chart-controls select { max-width: 100%; }
+.phone-shell .report-trades-table { border-radius: 0; box-shadow: none; overscroll-behavior-inline: contain; }
+.phone-shell .report-trades-table table { min-width: max-content; }
+.phone-shell .report-trades-table th { text-transform: none; letter-spacing: normal; white-space: nowrap; }
+.phone-shell .report-trades-table td { white-space: nowrap; }
+.phone-shell .report-detail :is(.overflow-x-auto, .overflow-auto) { min-width: 0; max-width: 100%; }
+.phone-shell .report-detail-missing { display: grid; gap: 12px; padding-block: 40px; }
+.phone-shell .report-detail-missing button { width: fit-content; }
+.phone-shell :is(.phone-report-title, .phone-report-options > summary, .report-detail-options > summary):focus-visible {
+  outline: 2px solid hsl(var(--primary) / .6);
+  outline-offset: 3px;
+  border-radius: 4px;
+}

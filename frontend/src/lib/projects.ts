@@ -1,3 +1,5 @@
+import i18n from "@/i18n";
+import { userError } from "./presentation/errors";
 import { downloadBlob } from "@/lib/download";
 import type { IdeaRunLink, NoteExport } from "@/lib/api";
 
@@ -37,5 +39,5 @@ export function numericMetrics(metrics: Record<string, unknown> | undefined): Re
 }
 
 export function errorText(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback;
+  return userError(error, fallback, [i18n.t("projects.reviewUnavailable")]);
 }

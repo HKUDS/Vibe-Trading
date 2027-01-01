@@ -1,14 +1,16 @@
+import { setBarTimeMode } from "@/lib/barTime";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { FactorResearchPanel } from "../FactorResearchPanel";
 import type { FactorReportPayload, FactorResult } from "@/lib/api";
 
 // No canvas in jsdom: stub the echarts instance contract so chart init is a
 // no-op and only the DOM around the charts is asserted here.
+const setOption = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/echarts", () => ({
   CHART_GROUP: "quant-charts",
   connectCharts: vi.fn(),
   echarts: {
-    init: vi.fn(() => ({ setOption: vi.fn(), resize: vi.fn(), dispose: vi.fn(), group: "" })),
+    init: vi.fn(() => ({ setOption, resize: vi.fn(), dispose: vi.fn(), group: "" })),
   },
 }));
 
@@ -133,4 +135,22 @@ describe("FactorResearchPanel circular-import safety", () => {
     const mod = await import("@/components/charts/FactorResearchPanel");
     expect(mod.FactorResearchPanel).toBeTypeOf("function");
   });
+});
+
+it("formats intraday IC and group labels without changing their keys", () => {
+  const date = "2026-01-05T09:30:00-05:00";
+  setBarTimeMode("exchange");
+  try {
+    setOption.mockClear();
+    const factor = makeFactor({ ic_series: [{ date, ic: 0.1 }], group_equity: [{ date, Group_1: 1 }] });
+    render(<FactorResearchPanel report={makeReport({ factors: [factor] })} />);
+    expect(setOption).toHaveBeenCalledTimes(2);
+    for (const [{ xAxis }] of setOption.mock.calls) {
+      expect(xAxis.data).toEqual([date]);
+      expect(xAxis.axisLabel.formatter(date)).toBe("2026-01-05 09:30 UTC-5");
+      expect(xAxis.axisPointer.label.formatter({ value: date })).toBe("2026-01-05 09:30 UTC-5");
+    }
+  } finally {
+    setBarTimeMode("local");
+  }
 });

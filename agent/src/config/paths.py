@@ -34,6 +34,11 @@ def get_runtime_root(config_path: Path | None = None) -> Path:
     return Path.home() / ".vibe-trading"
 
 
+def get_projects_dir() -> Path:
+    """Return the user-level project store root without opening its index."""
+    return get_runtime_root() / "projects"
+
+
 def get_sessions_dir() -> Path:
     """Return the user-level directory holding chat session records."""
     return get_runtime_root() / "sessions"
