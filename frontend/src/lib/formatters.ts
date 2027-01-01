@@ -82,10 +82,14 @@ export const DISPLAY_ORDER = [
 
 export function abbreviateNum(v: number): string {
   const abs = Math.abs(v);
-  if (abs >= 1e9) return (v / 1e9).toFixed(1) + "B";
-  if (abs >= 1e6) return (v / 1e6).toFixed(1) + "M";
-  if (abs >= 1e4) return (v / 1e3).toFixed(0) + "K";
-  return v.toLocaleString();
+  if (abs < 1e4 || Number.isNaN(abs)) return v.toLocaleString();
+  // Choose the unit after rounding. Otherwise 999,999 prints as "1000K" and
+  // 999,999,999 as "1000.0M" instead of moving up to "1.0M" and "1.0B".
+  const thousands = (v / 1e3).toFixed(0);
+  if (Math.abs(Number(thousands)) < 1000) return thousands + "K";
+  const millions = (v / 1e6).toFixed(1);
+  if (Math.abs(Number(millions)) < 1000) return millions + "M";
+  return (v / 1e9).toFixed(1) + "B";
 }
 
 /** Mandate amounts must keep fractional limits on every surface. */
