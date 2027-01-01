@@ -41,7 +41,7 @@ _VENUE_SUFFIX = {
     "SEHK": "HK", "HKEX": "HK", "TSX": "TO", "TSXV": "V", "LSE": "L",
     "NSE": "NS", "BSE": "BO", "SSE": "SH", "SZSE": "SZ",
 }
-_LOADER_MARKET_SUFFIXES = frozenset("US HK SZ SH BJ KS KQ NS BO TO V T L BA SA VN TW TWO DE PA AS MI SW WA".split())
+_LOADER_MARKET_SUFFIXES = frozenset("US HK SZ SH BJ KS KQ NS BO TO V T L BA SA VN TW TWO DE PA AS MI SW WA ST".split())
 # Futu reports codes market-first (``HK.00700``, ``US.AAPL``); the rest of the
 # portfolio layer and the loaders use the suffix form (``00700.HK``).
 _PREFIX_MARKETS = ("US", "HK", "SH", "SZ", "BJ")
