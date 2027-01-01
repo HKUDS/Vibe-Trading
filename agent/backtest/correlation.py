@@ -116,9 +116,9 @@ def _normalize_symbol(code: str, market: str) -> str:
     fx = canonical_fx_pair(cleaned)
     if fx:
         return fx
-    # Crypto pairs and anything already exchange-qualified pass through as-is.
+    # Match the loader key for both duplicate detection and price lookup.
     if market == "crypto":
-        if cleaned.endswith("/USDT"):
+        if cleaned.endswith(("/USDT", "/USDC", "/BUSD")):
             return cleaned.replace("/", "-")
         if re.fullmatch(r"(?!\d+USDT)[A-Z0-9]{2,}USDT", cleaned):
             return f"{cleaned[:-4]}-USDT"
