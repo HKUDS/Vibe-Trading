@@ -83,7 +83,8 @@ export interface AgentMessage {
   runId?: string;
   deskRunId?: string;
   deskStatus?: DeskRunStatus;
-  metrics?: Record<string, number>;
+  metrics?: Record<string, number | null>;
+  pineExists?: boolean;
   equityCurve?: EquitySample[];
   /** Phase label for thinking entries */
   stage?: string;

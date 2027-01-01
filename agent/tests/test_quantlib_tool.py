@@ -249,6 +249,46 @@ def test_execute_never_raises_whatever_it_is_given(tool):
 # --- serialization conventions ---
 
 
+@pytest.mark.parametrize(
+    "function,kwargs",
+    [
+        ("purged_kfold_splits", {"n_samples": 6, "n_folds": 2}),
+        ("group_purged_kfold_splits", {"groups": [1, 1, 2, 2, 3, 3], "n_folds": 3}),
+        ("purged_walk_forward_splits", {"n_samples": 12, "n_folds": 3}),
+        ("combinatorial_purged_splits", {"n_samples": 12, "n_groups": 4}),
+    ],
+)
+def test_cross_validation_splits_match_the_library(tool, function, kwargs):
+    from src.quantlib import crossvalidation
+
+    result = call(
+        tool, action="call", module="crossvalidation", function=function, kwargs=kwargs
+    )
+    assert result["ok"]
+    assert result["result"] == [
+        {
+            "train": split.train.tolist(),
+            "test": split.test.tolist(),
+            "purged": split.purged,
+            "embargoed": split.embargoed,
+            "test_bounds": list(split.test_bounds),
+        }
+        for split in getattr(crossvalidation, function)(**kwargs)
+    ]
+
+
+def test_cross_validation_reports_errors_raised_during_iteration(tool):
+    result = call(
+        tool,
+        action="call",
+        module="crossvalidation",
+        function="purged_kfold_splits",
+        kwargs={"n_samples": 6, "n_folds": 1},
+    )
+    assert not result["ok"]
+    assert "n_folds" in result["error"]
+
+
 def test_non_finite_floats_are_explicit_strings_not_null(tool):
     # A NaN arriving as JSON null reads as "absent", which is a different claim.
     result = call(tool, action="call", module="options", function="implied_volatility",

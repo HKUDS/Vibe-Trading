@@ -75,7 +75,7 @@ def _convert_order(item: Any, day: str, index: int) -> dict[str, Any]:
     try:
         # Same boundary parser as the tool input (schema.parse_request) — one
         # order-shape enforcement, not a second weaker one.
-        order = schema._parse_order(item, f"strategy orders[{index}] ({day})")
+        order = schema._parse_order(item, f"strategy orders[{index}] ({day})", strategy=True)
     except schema.PaperTradeSchemaError as exc:
         raise StrategyOrderError(str(exc)) from exc
     reason = item.get("reason")

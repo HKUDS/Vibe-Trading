@@ -22,9 +22,7 @@ class ScheduledResearchTool(BaseTool):
         "propose_cancel never change jobs. A human must confirm the proposal in "
         "the current surface before it is committed."
     )
-    catalog_summary = (
-        "Check the task inbox, scheduled research and playbooks, or draft changes for human confirmation."
-    )
+    catalog_summary = "Review inbox, schedules and playbooks or draft changes for approval."
     parameters = {
         "type": "object",
         "properties": {

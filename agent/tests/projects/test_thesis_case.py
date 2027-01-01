@@ -141,6 +141,8 @@ def test_full_bridge(store, project):
     assert [r["per_share"] for r in rows] == pytest.approx([29.69067, 29.53418, 26.81835], abs=0.00001)
     for row in rows[1:]:
         assert row["delta"] == pytest.approx(row["explicit"] + row["terminal"])
+        assert row["baseline_per_share"] == rows[0]["per_share"]
+        assert row["change_ratio"] == pytest.approx(row["per_share"] / rows[0]["per_share"] - 1)
         assert row["inputs"] and row["ebit"] != rows[0]["ebit"] and row["fcff"] != rows[0]["fcff"]
     ref = save(filing(SECOND, [39, 39], 1100))["revision"]
     request = dict(schema=REVIEW, input=dict(case_ref=a["revision"], observations=[ref], as_of=SECOND))
@@ -159,6 +161,11 @@ def test_full_bridge(store, project):
     assert bridge["facts"] > 0 > bridge["assumptions"]
     assert bridge["total"] == pytest.approx(bridge["facts"] + bridge["assumptions"])
     documents = research(store, idea)["documents"]
+    from src.portfolio.service import PortfolioService
+
+    saved = PortfolioService().review(dict(research=dict(idea=idea.idea_id, revision=b["revision"])))["research"]
+    assert saved["rows"][0]["outcome"] == "triggered"
+    assert saved["rows"][0]["scenarios"][0]["price"] == b["document"]["valuation"]["scenarios"][0]["per_share"]
     assert len(documents) == 5
     assert {row["idea_id"] for row in documents} == {idea.idea_id}
 
@@ -295,6 +302,23 @@ def test_watch(store, project):
         watch_prompt(job)
     with pytest.raises(ValueError):
         save(dict(schema=WATCH, input=dict(account="missing", rule="check filings")))
+
+
+def test_last_member_removal_browser_and_agent_share_watch_history(store, project):
+    from src.projects.watch import preview, confirm
+
+    idea, _, _ = setup_case(store, project)
+    old = preview(store, idea, dict(account="", rule="check filings"))
+    first = confirm(store, idea, old, "user")
+    store.update_idea(idea.idea_id, instruments=[])
+    empty = preview(store, store.get_idea(idea.idea_id), dict(rule="check filings"))
+    assert empty["removed"] == ["DEMO"] and empty["previous"] == first["revision"]
+    assert not empty["members"]
+    with pytest.raises(ValueError):
+        confirm(store, store.get_idea(idea.idea_id), old, "user")
+    confirm(store, store.get_idea(idea.idea_id), empty, "user")
+    store.update_idea(idea.idea_id, instruments=["DEMO"])
+    assert preview(store, store.get_idea(idea.idea_id), dict(account="", rule="check filings"))["added"] == ["DEMO"]
 
 
 def test_guards(store, project):
@@ -450,6 +474,13 @@ def test_no_model_required_for_risk_sections(store, project):
     result = run(SECOND, False)["sections"][0]
     assert [c["kind"] for c in result["changes"]] == ["modified"]
     assert result["before"]["revision"] == ids[0] and result["after"]["revision"] == ids[1]
+    def focus(terms):
+        return save(dict(schema="disclosure-comparison/v1",
+                         input=dict(as_of=SECOND, revisions=ids, terms=terms)))["document"]["comparison"]
+    assert [r["kind"] for r in focus(["PRICING"])["sections"][0]["changes"]] == ["unchanged"]
+    assert focus(["absent"])["sections"][0]["changes"] == []
+    with pytest.raises(ValueError, match="words or phrases"):
+        focus([" "])
 
 
 def test_guard_known_hash_only_and_direct_watch(store, project):
@@ -534,3 +565,279 @@ def test_watch_real_positions_and_approval_change(store, project, home):
         with pytest.raises(ValueError, match="unavailable"):
             watch_prompt(job)
         assert len([n for n in store.list_notes(idea.project_id) if n.schema == "watch-day/v1"]) == 1
+
+
+@pytest.mark.parametrize("driver", ["gross_margin", "revenue_growth", "capex_pct_revenue"])
+def test_inverse_driver(store, project, driver):
+    idea, save, spec = setup_case(store, project)
+    spec["driver"] = spec["test"]["metric"] = driver
+    if driver != "gross_margin":
+        spec["drivers"].pop(driver)
+        spec["drivers"]["gross_margin"] = [0.4] * 3
+    target = 0.4 if driver == "gross_margin" else 0.06
+    spec["scenarios"][0]["values"] = [target] * 3
+    price = save(dict(schema=CASE, input=spec))["document"]["valuation"]["scenarios"][0]["per_share"]
+    spec["inverse"] = dict(
+        price=price,
+        low=target - 0.03,
+        high=target + 0.04,
+        currency=spec["currency"],
+        scale=spec["scale"],
+        diluted_shares=100,
+    )
+    result = save(dict(schema=CASE, input=spec))["document"]["valuation"]["inverse"]
+    assert result["status"] == "solved" and result["rows"][0]["value"] == pytest.approx(target)
+
+
+def test_indexed_form4_and_sync_receipts(store, project, monkeypatch):
+    import json
+    from pathlib import Path
+    from src.tools import sec_filings_tool as tool
+    from backtest.loaders import sec_edgar_client as sec
+
+    sample = Path(__file__).resolve().parents[3] / "frontend/src/components/projects/examples/ownership.json"
+    filing = json.loads(sample.read_text())["input"]["filings"][0]
+    accession = filing["accession"]
+    index = dict(form=["4"], accessionNumber=[accession], filingDate=["2026-01-06"],
+                 acceptanceDateTime=[filing["published"]], primaryDocument=["xslF345X06/form4.xml"])
+    monkeypatch.setattr(tool, "cik_for", lambda ticker: "1")
+    monkeypatch.setattr(tool, "get_submissions", lambda cik: dict(filings=dict(recent=index)))
+
+    def fetch(url, ownership=False):
+        assert ownership and url == "https://www.sec.gov/Archives/edgar/data/1/000000000126000001/form4.xml"
+        return filing["xml"]
+
+    monkeypatch.setattr(sec, "_read_document", fetch)
+    doc = json.loads(tool.SecFilingsTool().execute(ticker="DEMO", accession_number=accession))
+    assert doc["ok"] and doc["data"]["ownership"]["rows"]
+    with pytest.raises(ValueError):
+        sec.get_primary_document(doc["data"]["xml_url"])
+    with pytest.raises(ValueError):
+        sec.get_ownership_document("https://example.com/form4.xml")
+    idea = store.create_idea(project.project_id, kind="hypothesis", title="Owner", instruments=["DEMO.US"])
+    payload = dict(schema="ownership/v1", input=dict(instrument="DEMO.US", sec_accession=accession))
+    out = write(store, idea, payload, "user")
+    assert write(store, idea, payload, "user")["revision"] == out["revision"]
+    assert write(store, idea, dict(schema="ownership/v1", input=out["document"]["input"]), "user")["created"] is False
+    material = dict(instrument="DEMO.US", period_end="2025-12-31", required=["call"], due="2026-02-01T10:00:00Z")
+    original = write(store, idea, dict(schema="quarter-material/v1", input=material), "user")
+    material["previous"] = original["revision"]
+    assert write(store, idea, dict(schema="quarter-material/v1", input=material), "user")["revision"] == original["revision"]
+
+
+def test_local_inquiry_revisions_and_sensitivities(store, project):
+    import json
+
+    idea = store.create_idea(project.project_id, kind="hypothesis", title="Margins", instruments=["DEMO"])
+
+    def save(data):
+        return write(store, idea, data, "user")
+
+    def inquiry(action, **values):
+        return save(dict(schema="research-inquiry/v1", input=dict(action=action, **values)))
+
+    baseline = filing()
+    fact = baseline["input"]["facts"][0]
+    baseline["input"]["facts"].append(dict(fact, metric="gross_margin", currency=None, unit="%", value=42))
+    first = save(baseline)["revision"]
+    spec = thesis(first)
+    case = save(dict(schema=CASE, input=spec))["revision"]
+    revenue = dict(statement="Volume", revision=first, metric="revenue", period="2024-12-31", scope="consolidated")
+    margin = dict(revenue, statement="Pricing", metric="gross_margin")
+    prediction = dict(metric="gross_margin", material="Income statement", scope="consolidated", definition="GAAP",
+                      claim=.42, alternative=.39, tolerance=.005)
+    tied = dict(prediction, alternative=.421)
+    plan = dict(case_ref=case, expectations=[tied], dependencies=[margin, revenue])
+    assert inquiry("plan", **plan)["document"]["result"]["status"] == "deferred"
+    plan["expectations"].append(prediction)
+    selected = inquiry("plan", **plan)
+    assert selected["document"]["result"]["selected"]["prior_samples"] == 1
+    anomaly = inquiry("plan", **dict(plan, anomaly=margin, dependencies=[revenue]))
+    assert anomaly["document"]["result"]["anomaly"]["value"] == .42
+    incoming = save(filing(SECOND, [39, 39], 1100))["revision"]
+    review = save(dict(schema=REVIEW, input=dict(case_ref=case, observations=[incoming], as_of=SECOND)))["revision"]
+    check = inquiry("evaluate", plan=selected["revision"], review=review)
+    summary = check["document"]["result"]
+    assert summary["historical"] and summary["outcome"] == "alternative"
+    assert summary["affected"] == ["Volume"]
+    assert summary["dependencies"][0]["status"] == "preserved"
+    assert summary["dependencies"][0]["new_period"] == [incoming]
+    assert summary["dependencies"][1]["correction"]["delta"] == 100000
+    for kind, field, value in [("fact", "revenue", 1000), ("assumption", "gross_margin", .35),
+                               ("scope", "scope", "division")]:
+        fork = inquiry("scenario", assessment=check["revision"], kind=kind, field=field, value=value,
+                       rationale="Sensitivity")["document"]["result"]
+        assert fork["simulated"]
+        if kind == "scope":
+            assert fork["outcome"] == "unknown" and fork["prior"] == "alternative"
+        else:
+            assert fork["per_share"] < fork["baseline_per_share"]
+            assert fork["delta"] == pytest.approx(fork["explicit"] + fork["terminal"] + fork["equity"])
+    assert json.loads(store.get_revision(case).content)["input"]["opening"]["revenue"] == 1000
+    spec.update(as_of=SECOND, review_ref=review, reason="Quarterly margin", claim="Check mix")
+    spec["facts"].append(incoming)
+    spec["opening"]["revenue"] = 1100
+    for period in spec["test"]["window"]:
+        for key, value in period.items():
+            period[key] = value.replace("2025", "2026")
+    revised = save(dict(schema=CASE, input=spec))["revision"]
+    second = inquiry("plan", case_ref=revised, previous=check["revision"], expectations=[prediction],
+                     dependencies=[dict(revenue, revision=incoming)])
+    assert second["document"]["result"]["previous_outcome"] == "alternative"
+    with pytest.raises(ValueError, match="same thesis"):
+        inquiry("evaluate", plan=second["revision"], review=review)
+
+
+def test_explicit_xbrl_claims_require_pinned_cells(store, project):
+    from datetime import datetime
+    from src.projects.disclosure import compare
+
+    idea = store.create_idea(project.project_id, kind="hypothesis", title="Facts", instruments=["DEMO"])
+    data = filing(scale="USD")
+    ref = "0000320193-25-000073"
+    source = data["input"]["sources"][0]
+    source.pop("excerpt")
+    source.update(id=ref, method="SEC Companyfacts XBRL", form="10-Q", cik="0000320193",
+                  url="https://www.sec.gov/Archives/edgar/data/320193/000032019325000073/aapl-20250628.htm")
+    f = data["input"]["facts"][0]
+    f.update(source_id=ref, definition="us-gaap:Revenues",
+             source_section="us-gaap:Revenues / USD / 2024-01-01..2024-12-31")
+
+    def check():
+        rev = store.get_revision(write(store, idea, data, "user")["revision"])
+        claim = dict(issuer="DEMO", metric="revenue", end="2024-12-31", scope="consolidated",
+                     definition=f["definition"], currency="USD", quote="", revision=rev.revision_id,
+                     op="eq", value=1000, citation="xbrl")
+        return compare([rev], datetime.fromisoformat(SECOND), [
+            claim, dict(claim, op="gt"), dict(claim, issuer="OTHER"), dict(claim, metric="unknown"),
+            dict(claim, quote="invented"), dict(claim, citation=""), dict(claim, currency="EUR"),
+        ])["checks"]
+
+    checks = check()
+    assert [c["status"] for c in checks] == [
+        "supported", "contradicted", "wrong_issuer", "insufficient", "unsupported", "unsupported", "unsupported"
+    ]
+    assert checks[0]["xbrl"]["value"] == 1000
+    source["url"] = "https://example.org/archives"
+    assert check()[0]["status"] == "unsupported"
+
+
+def test_annual_valuation_expands_only_verified_cells_and_explicit_assumptions(store, project):
+    idea = store.create_idea(project.project_id, kind="hypothesis", title="Annual", instruments=["DEMO"])
+    data = filing(scale="USD", revenue=1000_000_000)
+    ref = "0000123456-25-000001"
+    source = data["input"]["sources"][0]
+    source.pop("excerpt")
+    source.update(id=ref, method="SEC Companyfacts XBRL", form="10-K", cik="0000123456",
+                  url="https://www.sec.gov/Archives/edgar/data/123456/000012345625000001/demo.htm")
+    facts = data["input"]["facts"]
+    f = facts[0]
+    f.update(source_id=ref, definition="us-gaap:Revenues",
+             source_section="us-gaap:Revenues / USD / 2024-01-01..2024-12-31")
+    for key, metric, value, unit in (
+        ("WeightedAverageNumberOfDilutedSharesOutstanding", "diluted_shares", 100, "shares"),
+        ("PaymentsToAcquirePropertyPlantAndEquipment", "capex", 15, "USD"),
+    ):
+        facts.append(dict(f, metric=metric, value=value * 10**6, unit=unit, currency="USD" if unit == "USD" else None,
+                          definition="us-gaap:" + key,
+                          source_section=f"us-gaap:{key} / {unit} / 2024-01-01..2024-12-31"))
+    revision = write(store, idea, data, "user")["revision"]
+    spec = thesis(revision)
+    spec["opening"].pop("revenue")
+    spec["dcf"].pop("diluted_shares")
+    compact = dict(annual_revision=revision, years=3, base=.4, stress=.35, supporting="revenue", opposing="capex",
+                   opening_assumptions=spec["opening"], drivers={k: v[0] for k, v in spec["drivers"].items()},
+                   **{k: spec[k] for k in ("instrument", "claim", "alternative", "basis", "driver", "dcf",
+                                           "valuation_date", "as_of", "test")})
+    result = write(store, idea, dict(schema=CASE, input=compact), "user")["document"]
+    assert result["input"]["opening"]["revenue"] == 1000
+    assert result["input"]["dcf"]["diluted_shares"] == 100
+    assert result["input"]["mapped"] == ["revenue"]
+    assert result["valuation"]["scenarios"][1]["delta"] < 0
+    assert all(item["quote"].startswith("us-gaap:") for item in result["input"]["evidence_refs"])
+    for patch in (dict(as_of="2025-02-27T00:00:00Z"), dict(opposing="unfiled"), dict(instrument="OTHER"),
+                  dict(opening_assumptions={"debt": 10}), dict(dcf=dict(spec["dcf"], diluted_shares=5))):
+        with pytest.raises(ValueError):
+            write(store, idea, dict(schema=CASE, input=dict(compact, **patch)), "user")
+
+
+def test_inverse_reuses_only_original_base_with_identical_value(store, project):
+    import json
+
+    idea = store.create_idea(project.project_id, kind="hypothesis", title="Reverse", instruments=["DEMO"])
+    facts = write(store, idea, filing(), "user")
+    case = thesis(facts["revision"])
+    original = write(store, idea, dict(schema=CASE, input=case), "user")
+    old = store.get_revision(original["revision"]).content
+    price = original["document"]["valuation"]["scenarios"][0]["per_share"]
+    inputs = dict(inverse_of=original["revision"], driver="revenue_growth",
+                  inverse=dict(price=price, low=.01, high=.2, currency="USD", scale="thousands", diluted_shares=100))
+    tested = write(store, idea, dict(schema=CASE, input=inputs), "user")["document"]
+    assert tested["valuation"]["inverse_of"] == original["revision"]
+    assert len(tested["valuation"]["scenarios"]) == 1
+    assert tested["valuation"]["scenarios"][0]["per_share"] == price
+    assert tested["valuation"]["inverse"]["rows"][0]["price"] == pytest.approx(price)
+    assert json.loads(store.get_revision(original["revision"]).content) == json.loads(old)
+    with pytest.raises(ValueError):
+        write(store, idea, dict(schema=CASE, input=dict(inputs, opening={})), "user")
+
+
+def test_explicit_now_uses_server_clock_and_retains_review_guards(store, project):
+    from datetime import datetime, timezone
+
+    _, save, spec = setup_case(store, project)
+    original = save(dict(schema=CASE, input=spec))
+    observed = save(filing(SECOND, [.2], 1, "USD", "millions"))
+    request = dict(case_ref=original["revision"], observations=[observed["revision"]])
+    start = datetime.now(timezone.utc)
+    review = save(dict(schema=REVIEW, input=dict(request, as_of="now")))
+    cutoff = datetime.fromisoformat(review["document"]["input"]["as_of"])
+    assert start <= cutoff <= datetime.now(timezone.utc)
+    for invalid in ("", "2999-01-01T00:00:00Z", "yesterday", "2000-01-01T00:00:00Z"):
+        with pytest.raises(ValueError):
+            save(dict(schema=REVIEW, input=dict(request, as_of=invalid)))
+
+
+def test_current_recall_counts_distinct_cases_and_preserves_past_cutoffs(store, project):
+    _, save, spec = setup_case(store, project)
+    original = save(dict(schema=CASE, input=spec))
+    args = dict(instrument="DEMO", currency="USD", metric="gross_margin", definition="GAAP",
+                scope="consolidated", query="margin")
+    current = save(dict(schema="claim-recall/v1", input=dict(args, as_of="now")))["document"]
+    assert current["result"]["samples"] == 1
+    assert current["result"]["rows"][0]["revision"] == original["revision"]
+    previous = save(dict(schema="claim-recall/v1", input=dict(args, as_of=SECOND)))["document"]
+    assert previous["result"]["samples"] == 0
+
+
+def test_mainland_disclosure_dates_dont_invent_publication_times():
+    from datetime import datetime
+    from types import SimpleNamespace
+    from src.projects.disclosure import compare
+    from src.projects.financial_facts import encode_financial_facts
+
+    def record(stage, day, *, subject="300750.SZ", basis="GAAP"):
+        doc = filing(SECOND, currency="CNY")["input"]
+        doc["subject"] = subject
+        doc["sources"][0].update(available_date=day, available_at=None)
+        f = doc["facts"][0]
+        f.update(metric="parent_profit", definition=basis, stage=stage, value=51000000, unit="thousands_yuan")
+        if stage != "final":
+            f.update(value=None, range=[4900000, 5300000], verification_status="partial", unit="万元")
+        return SimpleNamespace(content=encode_financial_facts(doc), schema=FACTS, revision_id=stage)
+
+    refs = [record("forecast", "2025-01-21"), record("final", "2025-03-15")]
+    before = datetime.fromisoformat("2025-03-15T23:59:59+08:00")
+    after = datetime.fromisoformat("2025-03-16T00:00:00+08:00")
+    assert not compare(refs, after)["announcements"]
+    first = compare(refs, before, reconstruction=True)["announcements"][0]["history"]
+    assert len(first) == 1 and first[0]["source"]["available_at"] is None
+    actual = compare(refs, after, reconstruction=True)["announcements"][0]["history"][-1]
+    assert actual["comparison_range"] == dict(revision="forecast", inside=True, minus_low=2e9, minus_high=-2e9)
+    assert not compare([record("final", "2025-03-01", subject="AAPL.US")], after, reconstruction=True)["matrix"]
+    mismatched = compare([refs[0], record("final", "2025-03-15", basis="non-GAAP")], after, reconstruction=True)
+    assert mismatched["gaps"][0]["issue"] == "different_reporting_basis"
+    assert all("comparison_range" not in f for h in mismatched["announcements"] for f in h["history"])
+    refs.append(record("amendment", "2025-01-21"))
+    final = compare(refs, after, reconstruction=True)["announcements"][0]["history"][-1]
+    assert final["range_issue"] == "ambiguous" and "comparison_range" not in final

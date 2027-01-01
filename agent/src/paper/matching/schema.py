@@ -370,9 +370,23 @@ def parse_account_state(raw: Any, path: str = "account_state") -> AccountState:
     )
 
 
-def _parse_order(raw: Any, path: str) -> Order:
+_TIMING_HELP = (
+    "Use from_date == to_date for orders (daily fills at close). "
+    "For multiple days pass end_state into each next account_state or use daily strategy_path. "
+    "For next-open signals use a compatible backtest, not a close simulation."
+)
+
+
+def _parse_order(raw: Any, path: str, *, strategy: bool = False) -> Order:
     if not isinstance(raw, dict):
         raise PaperTradeSchemaError(f"{path} must be an object, got {type(raw).__name__}")
+    allowed = {"symbol", "side", "qty", "limit", "reason" if strategy else "order_id"}
+    extra = sorted(str(k) for k in raw if k not in allowed)
+    if extra:
+        raise PaperTradeSchemaError(
+            f"{path} unsupported fields: {', '.join(extra)}. "
+            "Use limit for limit prices. Caller order_id is only for cn_a 5m orders. " + _TIMING_HELP
+        )
     side = _require_str(raw.get("side"), f"{path}.side")
     if side not in SIDES:
         raise PaperTradeSchemaError(f"{path}.side must be one of {SIDES}, got {side!r}")
@@ -400,6 +414,9 @@ def parse_request(payload: dict[str, Any]) -> PaperTradeStepRequest:
     """
     if not isinstance(payload, dict):
         raise PaperTradeSchemaError(f"request must be an object, got {type(payload).__name__}")
+    extra = sorted(str(k) for k in payload if k not in PaperTradeStepRequest.__dataclass_fields__)
+    if extra:
+        raise PaperTradeSchemaError(f"Unsupported simulation fields: {', '.join(extra)}. " + _TIMING_HELP)
     market = _require_str(payload.get("market"), "market")
     if market not in MARKETS:
         raise PaperTradeSchemaError(f"market must be one of {MARKETS}, got {market!r}")

@@ -274,3 +274,13 @@ def test_max_results_capped_at_10(monkeypatch):
         WebSearchTool().execute(query="q", max_results=50)
 
     assert seen["max_results"] == 10
+
+
+def test_unusable_links_keep_snippets_without_guessing_a_host(monkeypatch):
+    urls = ["/go/v1/id", "//example.org/report", "http://127.0.0.1", "https://example.org/a"]
+    hits = [{"title": "report", "href": link, "body": "filing"} for link in urls]
+    with _patch_ddgs(monkeypatch, lambda *args, **kwargs: hits):
+        result = json.loads(WebSearchTool().execute(query="filing"))
+    assert [hit["url"] for hit in result["results"]] == ["", "https://example.org/report", "", urls[-1]]
+    assert all(hit["snippet"] == "filing" for hit in result["results"])
+    assert "snippet only" in result["note"]

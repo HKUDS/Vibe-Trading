@@ -15,12 +15,12 @@ from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.api.goal_routes import _get_goal_store
 from src.api.session_http import (
     ModelSelectionResponse,
     SessionResponse,
     existing_session,
     model_selection_response,
+    prepare_desktop_chat,
     session_service,
 )
 from src.session.input_rules import MAX_MESSAGE_CHARS
@@ -185,6 +185,7 @@ def register_session_submissions(app: FastAPI, host) -> None:
         """
         host._validate_path_param(session_id, "session_id")
         svc = session_service(host)
+        await prepare_desktop_chat()
         try:
             result = await svc.send_message(
                 session_id=session_id,
@@ -224,6 +225,14 @@ def _attached_project(svc, session_id: str) -> Optional[Dict[str, Any]]:
             "status": record.status if record is not None else "missing"}
 
 
+def _notify_session_list(svc) -> None:
+    """Renames and removals have no durable thread event of their own."""
+    bus = getattr(svc, "event_bus", None)
+    if bus is not None:
+        # Use the non-session channel so a deletion never recreates its buffer.
+        bus.emit("", "sessions.changed")
+
+
 def register_session_actions(app: FastAPI, host) -> None:
     """Register actions with the host authentication dependencies."""
     @app.post(
@@ -257,6 +266,9 @@ def register_session_actions(app: FastAPI, host) -> None:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         if not deleted:
             raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+        _notify_session_list(svc)
+        from src.api.goal_routes import _get_goal_store
+
         _get_goal_store().delete_session_goals(session_id)
         return {"status": "deleted", "session_id": session_id}
 
@@ -284,6 +296,30 @@ def register_session_actions(app: FastAPI, host) -> None:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return {"project": _attached_project(svc, session_id)}
 
+    @app.put("/sessions/{session_id}/pin", dependencies=[Depends(host.require_auth)])
+    async def pin_session(session_id: str, pinned: bool):
+        """Pin or unpin a conversation on clients sharing this server."""
+        host._validate_path_param(session_id, "session_id")
+        try:
+            session = session_service(host).set_pinned(session_id, pinned)
+        except SessionBusyError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"session_id": session_id, "pinned_at": session.pinned_at}
+
+    @app.put("/sessions/{session_id}/archive", dependencies=[Depends(host.require_auth)])
+    async def archive_session(session_id: str, archived: bool):
+        """Archive or restore an idle conversation and notify other clients."""
+        host._validate_path_param(session_id, "session_id")
+        try:
+            session = session_service(host).set_archived(session_id, archived)
+        except SessionBusyError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"session_id": session_id, "status": session.status}
+
     @app.patch("/sessions/{session_id}", dependencies=[Depends(host.require_auth)])
     async def update_session(session_id: str, req: UpdateSessionRequest):
         """Update session fields (e.g. title)."""
@@ -293,6 +329,7 @@ def register_session_actions(app: FastAPI, host) -> None:
             session.title = req.title
         session.updated_at = datetime.now(timezone.utc).isoformat()
         svc.update_session(session)
+        _notify_session_list(svc)
         return {"status": "updated", "session_id": session_id}
 
     @app.put(
@@ -403,6 +440,7 @@ def register_session_actions(app: FastAPI, host) -> None:
         session.title = title
         session.updated_at = datetime.now(timezone.utc).isoformat()
         svc.update_session(session)
+        _notify_session_list(svc)
         return {"status": "updated", "session_id": session_id, "title": title}
 
     @app.post("/sessions/{session_id}/compact", dependencies=[Depends(host.require_auth)])

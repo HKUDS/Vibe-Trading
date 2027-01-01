@@ -53,10 +53,52 @@ def scan_input(schema, data):
                 if isinstance(receipt, dict) and receipt.get("task_sha256") == fingerprint(task):
                     receipt.pop("task_sha256")
     else:
-        for bar in value.get("bars", []):
+        panel = schema == "panel-part/v1"
+        prices = ("open", "high", "low", "close")
+        fields = prices if panel else (*prices, "vwap", "volume")
+        for bar in value.get("records" if panel else "bars", []):
+            if panel and bar.get("kind") != "bar":
+                continue
             for field, n in bar.items():
-                if field in ("open", "high", "low", "close", "vwap", "volume") and type(n) is float and abs(n) < 1e12:
+                if field in fields and type(n) is float and abs(n) < 1e12:
                     bar[field] = round(n, 8)
+        # Only validated bounded floating point measurements, never strings or IDs.
+        def measure(n):
+            return round(n, 8) if type(n) is float and abs(n) < 1e12 else n
+
+        if schema == "operating-sheet/v1":
+            # Only after workbook._SHEET_PROOF. Keep the complete submitted mapping,
+            # original cells, prose, integer identifiers and evidence under inspection.
+            def measurements(item):
+                if isinstance(item, list):
+                    return [measurements(v) for v in item]
+                if isinstance(item, dict):
+                    return {k: measurements(v) for k, v in item.items()}
+                return measure(item)
+
+            for row in value["result"]["rows"]:
+                for key in ("delta", "surprise", "valuation", "annual_revenue"):
+                    if key in row:
+                        row[key] = measurements(row[key])
+                if row.get("status") == "forecast":
+                    row["value"] = measure(row["value"])
+            return value
+        if schema == "theme/v1":
+            for point in value.get("rows", []):
+                for k in point["values"].keys() & set(fields):
+                    point["values"][k] = measure(point["values"][k])
+            for test in value["tests"]:
+                test["value"] = measure(test["value"])
+        if schema == "event-reaction/v1":
+            for bar in value["bars"]:
+                for k in ("asset", "benchmark"):
+                    bar[k] = measure(bar[k])
+        if schema == "trained-model/v1":
+
+            for row in [*value.get("samples", []), *value.get("predict", [])]:
+                row["values"] = [measure(n) for n in row["values"]]
+                if "label" in row:
+                    row["label"] = measure(row["label"])
     return dict(input=value)
 
 
@@ -72,6 +114,48 @@ def validate(store, idea, schema, data):
     Returns:
         Validated record and derived results.
     """
+    from .research_schemas import EXTENSIONS
+
+    if schema in EXTENSIONS:
+        from . import outlook, trained, model_pair, factor_search, updates, risk_rules, impact
+
+        from . import materials
+        from . import reaction
+        from . import divergence
+
+        from . import panel
+        from . import panel_trial, chart_notes, decisions, inquiry
+
+        handler = {
+            inquiry.SCHEMA: inquiry.run,
+            "decision-review/v1": decisions.explain,
+            "chart-note/v1": chart_notes.annotate,
+            "call-stream/v1": outlook.transcript,
+            "panel-review/v1": panel_trial.wrapup,
+            "panel-rule/v1": panel_trial.compile_rule,
+            "panel-part/v1": panel.part,
+            "history-panel/v1": panel.freeze,
+            "supply-links/v1": materials.relations,
+            "stage-diff/v1": divergence.compare,
+            "prediction-change/v1": trained.explain,
+            "event-reaction/v1": reaction.study,
+            "quarter-material/v1": materials.quarter,
+            "evidence-grid/v1": materials.grid,
+            "news-editions/v1": updates.news,
+            "ownership/v1": updates.form4,
+            "theme/v1": updates.theme,
+            "short-cost/v1": risk_rules.borrow,
+            "cooldown/v1": risk_rules.pause,
+            "claim-recall/v1": impact.recall,
+            "evidence-impact/v1": impact.impact,
+            "target-review/v1": impact.recommend,
+            "call-guidance/v1": outlook.guidance,
+            "consensus-history/v1": outlook.consensus,
+            "trained-model/v1": trained.train,
+            "model-pair/v1": model_pair.compare,
+            "factor-search/v1": factor_search.run,
+        }[schema]
+        return dict(input=data, result=handler(store, idea, data))
     if schema in (COMPARE, SECTION):
         from .disclosure import standalone
 

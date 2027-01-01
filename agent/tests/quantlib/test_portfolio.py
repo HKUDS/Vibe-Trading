@@ -10,7 +10,22 @@ from src.quantlib.portfolio import (
     correlation_distance,
     hierarchical_risk_parity,
     inverse_variance_weights,
+    quasi_diagonalize,
 )
+
+
+def test_linkage_rows_preserve_left_to_right_leaf_order() -> None:
+    # The root joins cluster 5 (leaves 2, 0) to cluster 4 (leaves 3, 1).
+    rows = [[3, 1, 0.1, 2], [2, 0, 0.2, 2], [5, 4, 0.3, 4]]
+    for matrix in (rows, np.asarray(rows)):
+        order = quasi_diagonalize(matrix)
+        assert order == [2, 0, 3, 1]
+        assert all(isinstance(index, int) for index in order)
+
+
+def test_linkage_rows_reject_reused_clusters() -> None:
+    with pytest.raises(ValueError):
+        quasi_diagonalize([[0, 1, 0.1, 2], [0, 2, 0.2, 3]])
 
 
 class TestPortfolioAllocation:

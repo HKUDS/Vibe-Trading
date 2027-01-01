@@ -71,10 +71,7 @@ class SecFilingsTool(BaseTool):
         "Markets: United States only. "
         'Example: {"ticker": "AAPL", "form": "10-K", "limit": 5}.'
     )
-    catalog_summary = (
-        "Fetch SEC EDGAR filing lists, XBRL financial series and citable filing excerpts for "
-        "US-listed companies only."
-    )
+    catalog_summary = "US SEC EDGAR filings, XBRL series and citable excerpts."
     parameters = {
         "type": "object",
         "properties": {
@@ -103,11 +100,15 @@ class SecFilingsTool(BaseTool):
             },
             "accession_number": {
                 "type": "string",
-                "description": "Read one HTML primary document by its exact accession number from the filing index.",
+                "description": "Read HTML or Form 4/4-A ownership XML by indexed accession. Amendments require a verified original.",
             },
             "item": {
                 "type": "string",
                 "description": "Optional SEC item number within the selected filing, e.g. '1A' or '2.02'.",
+            },
+            "find": {
+                "type": "string",
+                "description": "Literal in indexed HTML passages, e.g. Intelligent Cloud. Omit find with source_offset as offset for context.",
             },
             "offset": {
                 "type": "integer",
@@ -165,6 +166,11 @@ class SecFilingsTool(BaseTool):
 
         accession = kwargs.get("accession_number")
         item = kwargs.get("item")
+        find = kwargs.get("find")
+        if find is not None:
+            if not accession or not isinstance(find, str) or not 1 <= len(find.strip()) <= 120:
+                return _error("find requires accession_number and a literal of 1-120 characters")
+            find = find.strip()
         if accession is not None:
             if not isinstance(accession, str) or not re.fullmatch(
                 r"[0-9]{10}-[0-9]{2}-[0-9]{6}", accession
@@ -217,6 +223,25 @@ class SecFilingsTool(BaseTool):
                 if key in filing
             }
             data = {"ticker": ticker, "cik": cik, "filing": citation, "item": item}
+            qualified = ticker if ticker.endswith(".US") else ticker + ".US"
+            hints = {}
+            if citation["form"] in ("10-Q", "10-K", "10-Q/A", "10-K/A"):
+                hints["project_hint"] = (
+                    "For requested structured financial records, use the existing hypothesis idea_id, not project_id: "
+                    "project_write(action=research,id=idea_id,config={schema:financial-facts/v1,input:{subject:"
+                    + qualified + ",sec_accession:" + accession + "}}). "
+                    "This reads this exact filing's income, cash flow, balance points and diluted shares when reported. "
+                    "It retains quarterly versus YTD units. Reimport if an older snapshot lacks balance fields; "
+                    "do not recreate them through metric-window or full-document paging."
+                )
+            if citation["form"] in ("10-Q", "10-K", "10-Q/A", "10-K/A", "8-K", "8-K/A"):
+                hints["material_hint"] = (
+                    "To save an original SEC item for comparison or an evidence matrix use "
+                    "project_write(action=research,id=idea_id,config={schema:filing-section/v1,input:{subject:"
+                    + qualified + ",sec_accession:" + accession + ",item:"
+                    + (item or "the selected SEC item number") + "}}). "
+                    "The service preserves the full selected item, first receipt and SEC acceptance without copying its pages."
+                )
             try:
                 if not citation["document_url"]:
                     raise ValueError(
@@ -226,8 +251,36 @@ class SecFilingsTool(BaseTool):
                     raise ValueError(
                         "The submissions index lacks the form or filing date required for a citation"
                     )
+                if citation["form"] in ("4", "4/A"):
+                    from src.projects.updates import indexed_ownership
+                    from src.tools._result_paging import page_metadata
+
+                    if find or item is not None:
+                        raise ValueError("Omit item for ownership transactions" if not find else
+                                         "find only applies to HTML filings")
+                    _, ownership, raw = indexed_ownership(ticker, cik, citation)
+                    rows = ownership.pop("rows")
+                    page = rows[offset:offset + min(10, limit)]
+                    data.update(ownership=dict(ownership, rows=page), xml_url=raw)
+                    hints["project_hint"] = (
+                        "For a requested reusable ownership record, use the existing hypothesis idea_id: "
+                        "project_write(action=research,id=idea_id,config={schema:ownership/v1,input:{instrument:"
+                        + qualified + ",sec_accession:" + accession + "}}). "
+                        "The service imports this indexed XML and original acceptance; read back its actual revision ID."
+                    )
+                    hints["reaction_hint"] = (
+                        "If the user asks for a saved event-reaction study, first save that ownership record, "
+                        "then discover project(action=research,query=event-reaction/v1). Supply the returned "
+                        "ownership revision, qualified instrument/benchmark and market_result from one complete "
+                        "daily get_market_data receipt. The host derives paired returns and first later session; "
+                        "do not hand-assemble Series/DataFrame arrays or treat the trade date as publication."
+                    )
+                    return json.dumps(dict(ok=True, market="US", source="sec_edgar",
+                                           paging=page_metadata(len(rows), offset, len(page)), data=data, **hints))
                 html = get_primary_document(citation["document_url"])
-                document = extract_excerpts(html, item, offset=offset, limit=limit)
+                document = extract_excerpts(html, item, offset=offset, limit=limit, find=find)
+                if find:
+                    data["find"] = find
                 data.update(
                     excerpts=document["excerpts"], truncated=document["truncated"]
                 )
@@ -240,6 +293,7 @@ class SecFilingsTool(BaseTool):
                         "source": "sec_edgar",
                         "error": str(exc),
                         "data": data,
+                        **hints,
                     }
                 )
             return json.dumps(
@@ -249,6 +303,7 @@ class SecFilingsTool(BaseTool):
                     "source": "sec_edgar",
                     "paging": document["paging"],
                     "data": data,
+                    **hints,
                 },
                 ensure_ascii=False,
             )
@@ -268,6 +323,12 @@ class SecFilingsTool(BaseTool):
             data: Dict[str, Any] = {"ticker": ticker, "cik": cik, "filings": page}
             if metric_block is not None:
                 data["metric"] = metric_block
+            if any(f.get("form") in ("10-Q", "10-K", "10-Q/A", "10-K/A") for f in page):
+                data["project_hint"] = (
+                    "For requested structured facts use project_write action=research with idea id, "
+                    "config.schema=financial-facts/v1 and input={subject:qualified symbol,sec_accession:accession_number}. "
+                    "One filing per revision. No need to page the entire filing."
+                )
             return {
                 "ok": True,
                 "market": "US",

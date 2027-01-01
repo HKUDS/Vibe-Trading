@@ -28,7 +28,7 @@ def _run(monkeypatch: pytest.MonkeyPatch, handler, *, token=None):
 
     monkeypatch.setattr(openai_codex, "_get_codex_token", get_token)
     monkeypatch.setattr(
-        discovery.httpx, "AsyncClient",
+        httpx, "AsyncClient",
         lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs),
     )
     result = asyncio.run(discovery._list_openai_codex_models(PROVIDER))
@@ -110,7 +110,7 @@ def test_refreshes_once_after_401_with_rejected_token(monkeypatch):
         return SimpleNamespace(access="old-access", account_id="fake-account")
 
     monkeypatch.setattr(openai_codex, "_get_codex_token", get_token)
-    monkeypatch.setattr(discovery.httpx, "AsyncClient",
+    monkeypatch.setattr(httpx, "AsyncClient",
                         lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs))
     result = asyncio.run(discovery._list_openai_codex_models(PROVIDER))
     assert result.source == "provider"

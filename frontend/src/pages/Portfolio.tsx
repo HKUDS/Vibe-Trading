@@ -1,9 +1,9 @@
-import { deskPage } from "@/components/desk/ui";
 import { NoMatchingRecords } from "@/components/NoMatchingRecords";
 import { ResearchObject } from "@/components/ui/ResearchObject";
 import { downloadBlob } from "@/lib/download";
 import { JournalAttribution } from "@/components/portfolio/JournalAttribution";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { PortfolioReview } from "@/components/portfolio/PortfolioReview";
 import { RebalanceProposal } from "@/components/portfolio/RebalanceProposal";
 import { useTranslation } from "react-i18next";
 import {
@@ -12,6 +12,8 @@ import {
   Clock3,
   Database,
   Download,
+  ChevronDown,
+  Ellipsis,
   KeyRound,
   Loader2,
   RefreshCw,
@@ -31,6 +33,7 @@ import {
   ApiError,
   type PortfolioAccount,
   type PortfolioHistoryPoint,
+  type PortfolioPosition,
   type PortfolioRefreshState,
   type PortfolioSettings,
   type PortfolioSnapshot,
@@ -41,6 +44,8 @@ import { escapeHtml } from "@/lib/escapeHtml";
 import { getChartTheme } from "@/lib/chart-theme";
 import { useThemeDark } from "@/lib/theme-store";
 import i18n from "@/i18n";
+import { usePhoneLayout } from "@/hooks/usePhoneLayout";
+import "@/components/portfolio/mobile-portfolio.css";
 
 const BROKER_COLORS: Record<string, string> = {
   IBKR: "#f05a47",
@@ -160,6 +165,8 @@ function useSourceLabel() {
 
 export function Portfolio() {
   const { t } = useTranslation();
+  const phoneLayout = usePhoneLayout();
+  const [draft, setDraft] = useState<{ id: string; targets: Record<string, number> }>();
   const [snapshot, setSnapshot] = useState<PortfolioSnapshot | null>(null);
   const [history, setHistory] = useState<PortfolioHistoryPoint[]>([]);
   const [loading, setLoading] = useState(true);
@@ -457,17 +464,57 @@ export function Portfolio() {
   }, [snapshot, history, displayCurrency, totalDisplay]);
 
   const missingSettings = !portfolioSettings && !!error;
+  const exportActions = <>
+    <button type="button" onClick={() => void download()} disabled={!snapshot} className="inline-flex items-center gap-2 rounded-md border bg-card px-4 py-2 text-sm disabled:opacity-50">
+      <Download className="h-4 w-4" />{t("portfolio.page.exportCsv")}
+    </button>
+    <button type="button" onClick={() => void downloadResearchSnapshot()} disabled={!snapshot} className="inline-flex items-center gap-2 rounded-md border bg-card px-4 py-2 text-sm disabled:opacity-50" title={t("portfolio.page.researchSnapshotHint")}>
+      <Download className="h-4 w-4" />{t("portfolio.page.exportResearch")}
+    </button>
+  </>;
+  const analysisSections = snapshot && <>
+            <div data-portfolio-section="comparison"><AccountComparison key={snapshot.snapshot_id + "-accounts"} snapshotId={snapshot.snapshot_id} /></div>
+            <div data-portfolio-section="changes"><PortfolioChanges currency={displayCurrency} key={snapshot.snapshot_id} snapshot={snapshot} history={history} /></div>
+            <div data-portfolio-section="journal"><JournalAttribution currencies={displayCurrencies} /></div>
+
+            <section data-portfolio-section="allocation" className="grid gap-4 xl:grid-cols-2">
+              <AllocationPie currency={displayCurrency} fx={snapshot.fx} title={t("portfolio.allocation.byAccount")} data={brokerAllocation} centerLabel={money(totalDisplay, displayCurrency)} onSelect={(id) => setSourceFilter(id)} />
+              <AllocationPie currency={displayCurrency} fx={snapshot.fx} title={t("portfolio.allocation.byHolding")} data={holdingAllocation} centerLabel={t("portfolio.allocation.center")}
+                note={partialHoldings.length ? t("portfolio.allocation.partialHoldings", {
+                  symbols: partialHoldings.map(id => `\u2068${id}\u2069`).join(" · "),
+                }) : undefined} />
+            </section>
+
+  </>;
+  const accountsSection = snapshot && (
+            <section data-portfolio-section="accounts">
+              <div className="mb-3 flex flex-wrap items-end justify-between gap-3 max-sm:[&_a]:inline-flex max-sm:[&_a]:min-h-11 max-sm:[&_a]:items-center max-sm:[&_button]:min-h-11">
+                <div><h2 className="font-semibold">{t("portfolio.accounts.title")}</h2><p className="mt-1 text-xs text-muted-foreground">{t("portfolio.accounts.hint")}</p></div>
+                {sourceFilter !== "all" && snapshot.accounts.some(a => a.source_id === sourceFilter && a.can_reconcile_shadow) && <a className="text-xs text-primary" href={`/paper-trading?personal&snapshot=${encodeURIComponent(snapshot.snapshot_id)}&source=${encodeURIComponent(sourceFilter)}`}>{t("paper.track")}</a>}
+                {sourceFilter !== "all" ? <button className="text-xs text-primary" onClick={() => setSourceFilter("all")}>{t("portfolio.accounts.clearFilter")}</button> : null}
+              </div>
+              <div className="grid gap-3 lg:grid-cols-3">
+                {snapshot.accounts.map((account) => (
+                  <AccountCard key={account.source_id ?? account.broker} account={account} active={sourceFilter === (account.source_id ?? account.broker)} displayCurrency={displayCurrency} fx={snapshot.fx} onClick={() => { const id = account.source_id ?? account.broker; setSourceFilter((current) => current === id ? "all" : id); }} onReconnect={account.reconnect_required && account.source_id ? () => void reconnectSource(account.source_id!) : undefined} onManage={account.failure_kind === "configuration" ? () => setEditorOpen(true) : undefined} onRetry={!account.reconnect_required && account.failure_kind !== "configuration" ? () => void refresh() : undefined} busy={refreshing || reconnectingSource === (account.source_id ?? account.broker)} actionsDisabled={refreshing || reconnectingSource !== null} />
+                ))}
+              </div>
+            </section>
+
+  );
   return (
-    <div className="min-h-screen">
-      <div className={deskPage}>
-        <header className="flex flex-col gap-4 border-b pb-6 xl:flex-row xl:items-end xl:justify-between">
-          <div>
-            <div className="mb-3 inline-flex items-center gap-2 rounded-full border bg-card px-3 py-1 text-xs text-muted-foreground">
+    <div data-portfolio-page className="min-h-screen min-w-0 p-4 sm:p-6 lg:p-8">
+      <div data-portfolio-content className="mx-auto flex min-w-0 w-full max-w-[1500px] flex-col gap-6">
+        <header data-portfolio-header className="flex flex-col gap-4 border-b pb-6 xl:flex-row xl:items-end xl:justify-between">
+          <div className="portfolio-heading">
+            {!phoneLayout && <div className="mb-3 inline-flex items-center gap-2 rounded-full border bg-card px-3 py-1 text-xs text-muted-foreground">
               <ShieldCheck className="h-3.5 w-3.5 text-positive" />
               {t("portfolio.page.badge")}
-            </div>
-            <h1 className="text-2xl font-semibold tracking-tight">{t("portfolio.page.title")}</h1>
-            <p className="mt-2 text-sm text-muted-foreground">{t("portfolio.page.subtitle")}</p>
+            </div>}
+            <h1 className="text-3xl font-semibold tracking-tight">{t("portfolio.page.title")}</h1>
+            {phoneLayout ? <details className="portfolio-intro">
+              <summary><ShieldCheck size={15} aria-hidden="true" /><span>{t("portfolio.page.badge")}</span><ChevronDown size={14} aria-hidden="true" /></summary>
+              <p>{t("portfolio.page.subtitle")}</p>
+            </details> : <p className="mt-2 text-sm text-muted-foreground">{t("portfolio.page.subtitle")}</p>}
             {snapshot?.fx && referenceRate != null ? (
               <p className="mt-2 text-xs text-muted-foreground">
                 {t(snapshot.fx.stale ? "portfolio.page.fxCached" : "portfolio.page.fxFresh", { currency: referenceCurrency, rate: referenceRate.toFixed(5) })}{snapshot.fx.as_of ? ` · ${snapshot.fx.as_of}` : ""}
@@ -478,20 +525,21 @@ export function Portfolio() {
               </p>
             ) : null}
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div data-portfolio-actions className="flex flex-wrap gap-2 max-sm:[&_button]:min-h-11">
             <button onClick={() => setEditorOpen(true)} className="inline-flex items-center gap-2 rounded-md border bg-card px-4 py-2 text-sm">
               <Settings2 className="h-4 w-4" />{missingSettings ? t("portfolio.editor.openConnections") : t("portfolio.page.manageAccounts")}
             </button>
-            <button onClick={() => void download()} disabled={!snapshot} className="inline-flex items-center gap-2 rounded-md border bg-card px-4 py-2 text-sm disabled:opacity-50">
-              <Download className="h-4 w-4" />{t("portfolio.page.exportCsv")}
-            </button>
-            <button onClick={() => void downloadResearchSnapshot()} disabled={!snapshot} className="inline-flex items-center gap-2 rounded-md border bg-card px-4 py-2 text-sm disabled:opacity-50" title={t("portfolio.page.researchSnapshotHint")}>
-              <Download className="h-4 w-4" />{t("portfolio.page.exportResearch")}
-            </button>
+            {!phoneLayout && exportActions}
             <button onClick={() => void (missingSettings ? load() : refresh())} disabled={loading || refreshing || reconnectingSource !== null} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">
               {refreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
               {refreshing ? t("portfolio.page.refreshing") : t("portfolio.page.refreshAll")}
             </button>
+            {phoneLayout && <details className="portfolio-exports"
+              onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }}
+              onKeyDown={event => { if (event.key === "Escape") { event.currentTarget.open = false; event.currentTarget.querySelector("summary")?.focus(); } }}>
+              <summary aria-label={t("agent.moreOptions")} title={t("agent.moreOptions")}><Ellipsis size={19} aria-hidden="true" /></summary>
+              <div role="group" aria-label={t("agent.moreOptions")}>{exportActions}</div>
+            </details>}
           </div>
         </header>
 
@@ -499,9 +547,13 @@ export function Portfolio() {
         {refreshing && refreshState ? <RefreshProgress state={refreshState} settings={portfolioSettings} /> : null}
         {loading ? <div className="flex h-56 items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div> : null}
 
-        {!loading && !missingSettings && !snapshot && <><AccountComparison /><JournalAttribution currencies={displayCurrencies} /></>}
+        {!loading && !missingSettings && <PortfolioReview key={snapshot?.snapshot_id + displayCurrency} snapshot={snapshot} proposal={draft?.id === snapshot?.snapshot_id ? draft?.targets : undefined} />}
+        {!phoneLayout && !loading && !missingSettings && !snapshot && <>
+          <div data-portfolio-section="comparison"><AccountComparison /></div>
+          <div data-portfolio-section="journal"><JournalAttribution currencies={displayCurrencies} /></div>
+        </>}
         {!loading && !missingSettings && !snapshot ? (
-          <section className="rounded-xl border border-dashed p-12 text-center">
+          <section data-portfolio-empty className="rounded-xl border border-dashed p-12 text-center">
             {hasSources ? <WalletCards className="mx-auto h-8 w-8 text-muted-foreground" /> : <ResearchObject shape="portfolio" />}
             <h2 className="mt-4 font-medium">{t("portfolio.page.emptyTitle")}</h2>
             <p className="mt-2 text-sm text-muted-foreground">{hasSources ? t("portfolio.page.refreshBody", { command: "vibe-trading portfolio recover" }) : t("portfolio.page.emptyBody")}</p>
@@ -509,11 +561,16 @@ export function Portfolio() {
           </section>
         ) : null}
 
+        {phoneLayout && !loading && !missingSettings && !snapshot && <>
+          <div data-portfolio-section="comparison"><AccountComparison /></div>
+          <div data-portfolio-section="journal"><JournalAttribution currencies={displayCurrencies} /></div>
+        </>}
+
         {snapshot ? (
           <>
             {includesToss &&
-              <p className="text-sm text-muted-foreground">{t("portfolio.notices.toss")}</p>}
-            <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <p data-portfolio-section="notice" className="text-sm text-muted-foreground">{t("portfolio.notices.toss")}</p>}
+            <section data-portfolio-summary aria-label={displayCurrency} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
               <Metric
                 label={<>{partialValue ? t("portfolio.metrics.includedValue") : t("portfolio.metrics.total")}
                   {includedSources && <span className="ms-2 inline-block rounded bg-muted px-1.5 py-0.5 font-medium text-foreground">{includedSources}</span>}
@@ -545,50 +602,34 @@ export function Portfolio() {
               />
             </section>
 
-            <AccountComparison key={snapshot.snapshot_id + "-accounts"} snapshotId={snapshot.snapshot_id} />
-            <PortfolioChanges currency={displayCurrency} key={snapshot.snapshot_id} snapshot={snapshot} history={history} />
-            <JournalAttribution currencies={displayCurrencies} />
-
-            <section className="grid gap-4 xl:grid-cols-2">
-              <AllocationPie currency={displayCurrency} fx={snapshot.fx} title={t("portfolio.allocation.byAccount")} data={brokerAllocation} centerLabel={money(totalDisplay, displayCurrency)} onSelect={(id) => setSourceFilter(id)} />
-              <AllocationPie currency={displayCurrency} fx={snapshot.fx} title={t("portfolio.allocation.byHolding")} data={holdingAllocation} centerLabel={t("portfolio.allocation.center")}
-                note={partialHoldings.length ? t("portfolio.allocation.partialHoldings", {
-                  symbols: partialHoldings.map(id => `\u2068${id}\u2069`).join(" · "),
-                }) : undefined} />
-            </section>
+            {!phoneLayout && analysisSections}
 
             {snapshot.warnings.length ? (
-              <section className="rounded-lg border border-warning/30 bg-warning/5 p-4 text-sm">
+              <section data-portfolio-section="warnings" className="rounded-lg border border-warning/30 bg-warning/5 p-4 text-sm">
                 <div className="mb-2 font-medium text-warning">{t("portfolio.page.warningsTitle")}</div>
-                <div className="space-y-1.5">{snapshot.warnings.map((warning, index) => <div key={index} className="flex gap-2"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" /><span><PortfolioNotice detail={snapshot.warning_details?.[index]} fallback={warning} /></span></div>)}</div>
+                <div className="space-y-1.5">{snapshot.warnings.map((warning, index) => <div key={index} className="flex gap-2"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" /><span className="min-w-0 [overflow-wrap:anywhere]"><PortfolioNotice detail={snapshot.warning_details?.[index]} fallback={warning} /></span></div>)}</div>
               </section>
             ) : null}
 
-            <section>
-              <div className="mb-3 flex items-end justify-between gap-3">
-                <div><h2 className="font-semibold">{t("portfolio.accounts.title")}</h2><p className="mt-1 text-xs text-muted-foreground">{t("portfolio.accounts.hint")}</p></div>
-                {sourceFilter !== "all" && snapshot.accounts.some(a => a.source_id === sourceFilter && a.can_reconcile_shadow) && <a className="text-xs text-primary" href={`/paper-trading?personal&snapshot=${encodeURIComponent(snapshot.snapshot_id)}&source=${encodeURIComponent(sourceFilter)}`}>{t("paper.track")}</a>}
-                {sourceFilter !== "all" ? <button className="text-xs text-primary" onClick={() => setSourceFilter("all")}>{t("portfolio.accounts.clearFilter")}</button> : null}
-              </div>
-              <div className="grid gap-3 lg:grid-cols-3">
-                {snapshot.accounts.map((account) => (
-                  <AccountCard key={account.source_id ?? account.broker} account={account} active={sourceFilter === (account.source_id ?? account.broker)} displayCurrency={displayCurrency} fx={snapshot.fx} onClick={() => { const id = account.source_id ?? account.broker; setSourceFilter((current) => current === id ? "all" : id); }} onReconnect={account.reconnect_required && account.source_id ? () => void reconnectSource(account.source_id!) : undefined} onManage={account.failure_kind === "configuration" ? () => setEditorOpen(true) : undefined} onRetry={!account.reconnect_required && account.failure_kind !== "configuration" ? () => void refresh() : undefined} busy={refreshing || reconnectingSource === (account.source_id ?? account.broker)} actionsDisabled={refreshing || reconnectingSource !== null} />
-                ))}
-              </div>
-            </section>
+            {!phoneLayout && accountsSection}
 
-            <section className="overflow-hidden rounded-xl border bg-card">
+            <section data-portfolio-holdings aria-label={t("portfolio.holdings.title")} className="min-w-0 overflow-hidden rounded-xl border bg-card">
               <div className="flex flex-col gap-3 border-b p-4 lg:flex-row lg:items-center lg:justify-between">
                 <div><h2 className="font-semibold">{t("portfolio.holdings.title")}</h2><p className="mt-1 text-xs text-muted-foreground">{t("portfolio.holdings.count", { count: positions.length })}</p></div>
-                <div className="relative w-full lg:w-72"><Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("portfolio.holdings.search")} aria-label={t("portfolio.holdings.search")} className="w-full rounded-md border bg-background py-2 pl-9 pr-3 text-sm" /></div>
+                <div className="relative w-full lg:w-72"><Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("portfolio.holdings.search")} aria-label={t("portfolio.holdings.search")} className="min-h-11 w-full rounded-md border bg-background py-2 ps-9 pe-3 text-base sm:min-h-0 sm:text-sm" /></div>
               </div>
               {!snapshot.positions?.length ? (
                 <p role="status" className="p-6 text-center text-sm text-muted-foreground">{t("portfolio.holdings.empty")}</p>
               ) : !positions.length ? (
                 <NoMatchingRecords onClear={() => { setQuery(""); setSourceFilter("all"); }} />
-              ) : <div role="region" tabIndex={0} aria-label={t("portfolio.holdings.title")} className="overflow-x-auto">
+              ) : phoneLayout ? <div data-mobile-holdings role="region" aria-label={t("portfolio.holdings.title")}>
+                {positions.map((row, index) => <MobileHolding
+                  key={`${row.source_id ?? row.broker}-${row.portfolio_id ?? ""}-${row.market}-${row.currency}-${row.symbol}-${index}`}
+                  row={row} snapshot={snapshot} displayCurrency={displayCurrency}
+                />)}
+              </div> : <div role="region" tabIndex={0} aria-label={t("portfolio.holdings.title")} className="overflow-x-auto">
                 <table className="w-full min-w-[1050px] text-sm">
-                  <thead className="bg-muted/40 text-left text-xs text-muted-foreground"><tr><Th>{t("portfolio.holdings.colBroker")}</Th><Th>{t("portfolio.holdings.colSymbol")}</Th><Th>{t("portfolio.holdings.colType")}</Th><Th>{t("portfolio.holdings.colQuantity")}</Th>{showExposure && <Th>{t("portfolio.holdings.contractExposure")}</Th>}<Th>{t("portfolio.holdings.colCostPrice")}</Th><Th>{t("portfolio.holdings.colValue")}</Th><Th>{t("portfolio.holdings.colWeight")}</Th><Th>{t("portfolio.holdings.colPnl")}</Th><Th>{t("portfolio.holdings.colData")}</Th></tr></thead>
+                  <thead className="bg-muted/40 text-start text-xs text-muted-foreground"><tr><Th>{t("portfolio.holdings.colBroker")}</Th><Th>{t("portfolio.holdings.colSymbol")}</Th><Th>{t("portfolio.holdings.colType")}</Th><Th>{t("portfolio.holdings.colQuantity")}</Th>{showExposure && <Th>{t("portfolio.holdings.contractExposure")}</Th>}<Th>{t("portfolio.holdings.colCostPrice")}</Th><Th>{t("portfolio.holdings.colValue")}</Th><Th>{t("portfolio.holdings.colWeight")}</Th><Th>{t("portfolio.holdings.colPnl")}</Th><Th>{t("portfolio.holdings.colData")}</Th></tr></thead>
                   <tbody className="divide-y">
                     {positions.map((row, index) => {
                       const contract = row.asset_type === "contract" && ["mt5", "etoro"].includes(row.broker);
@@ -603,10 +644,12 @@ export function Portfolio() {
               </div>}
             </section>
 
-            <RebalanceProposal key={snapshot.snapshot_id + displayCurrency} snapshot={snapshot} />
-            <HistoryChart history={history} currency={displayCurrency} />
+            {phoneLayout && <>{accountsSection}{analysisSections}</>}
 
-            <section className="rounded-xl border bg-card p-5">
+            <div data-portfolio-section="rebalance"><RebalanceProposal onReview={targets => setDraft({ id: snapshot.snapshot_id, targets })} key={snapshot.snapshot_id + displayCurrency} snapshot={snapshot} /></div>
+            <div data-portfolio-section="history"><HistoryChart history={history} currency={displayCurrency} /></div>
+
+            <section data-portfolio-section="credentials" className="rounded-xl border bg-card p-5">
               <div className="mb-4 flex items-center gap-2"><KeyRound className="h-4 w-4 text-muted-foreground" /><h2 className="font-semibold">{t("portfolio.credentials.title")}</h2></div>
               <div className="grid gap-3 lg:grid-cols-3">{snapshot.accounts.map((account) => <CredentialCard key={account.source_id ?? account.broker} account={account} />)}</div>
             </section>
@@ -620,12 +663,65 @@ export function Portfolio() {
   );
 }
 
+function MobileHolding({ row, snapshot, displayCurrency }: {
+  row: PortfolioPosition; snapshot: PortfolioSnapshot; displayCurrency: string;
+}) {
+  const { t } = useTranslation();
+  const contract = row.asset_type === "contract" && ["mt5", "etoro"].includes(row.broker);
+  const weight = snapshot.totals.usd > 0 ? row.market_value_usd / snapshot.totals.usd : 0;
+  const valueMain = row.priced ? money(displayValue(row.market_value_usd, row.market_value_cny, displayCurrency, snapshot.fx), displayCurrency) : "—";
+  const valueAlt = row.priced ? (displayCurrency === "USD"
+    ? money(displayValue(row.market_value_usd, row.market_value_cny, "CNY", snapshot.fx), "CNY")
+    : money(row.market_value_usd)) : contract ? null : t("portfolio.holdings.unpriced");
+  const pnl = displayValue(row.unrealized_pnl_usd, undefined, displayCurrency, snapshot.fx);
+  const exposureOnly = contract && row.contract_exposure_usd != null;
+  const priceError = row.price_error && !(contract && row.price_error === "Margin contract. See account equity and gross exposure.")
+    ? row.price_error : null;
+  return <details data-mobile-holding className="portfolio-holding">
+    <summary>
+      <span className="portfolio-holding-identity">
+        <bdi className="portfolio-holding-symbol">{row.symbol}</bdi>
+        {row.name && row.name !== row.symbol && <span className="portfolio-holding-name">{row.name}</span>}
+        <span className="portfolio-holding-source"><bdi>{row.source_label ?? row.broker.toUpperCase()}</bdi><bdi>{[row.market, row.currency].filter(Boolean).join(" · ")}</bdi></span>
+      </span>
+      <span className="portfolio-holding-value">
+        <bdi>{valueMain}</bdi>
+        <span className="portfolio-holding-unit">{displayCurrency}</span>
+        {!row.priced ? <span className="portfolio-holding-state">{t(exposureOnly ? "portfolio.holdings.exposureOnly" : "portfolio.holdings.unpriced")}</span>
+          : <span className={pnl == null ? "text-muted-foreground" : pnl >= 0 ? "text-positive" : "text-danger"}>
+            {t("portfolio.holdings.colPnl")} <bdi>{pnl == null ? "—" : money(pnl, displayCurrency)}</bdi>
+          </span>}
+      </span>
+      <ChevronDown className="portfolio-holding-chevron" size={15} aria-hidden="true" />
+      {priceError && <span className="portfolio-holding-warning text-danger">{priceError}</span>}
+      {exposureOnly && <span className="portfolio-holding-warning text-muted-foreground">{t("portfolio.holdings.contractExposure")} <bdi>{money(row.contract_exposure_usd)}</bdi></span>}
+    </summary>
+    <div className="portfolio-holding-details">
+      {row.name && row.name !== row.symbol && <p>{row.name}</p>}
+      <p><BrokerBadge broker={row.broker} /></p>
+      <dl>
+        <div><dt>{t("portfolio.holdings.colQuantity")}</dt><dd><bdi>{quantity(row.quantity)}</bdi></dd></div>
+        <div><dt>{t("portfolio.holdings.colWeight")}</dt><dd><bdi>{row.priced ? percentage(weight) : "—"}</bdi></dd></div>
+        <div><dt>{t("portfolio.holdings.colCostPrice")} · <bdi>{row.currency}</bdi></dt><dd><bdi>{price(row.cost_price)} / {price(row.market_price)}</bdi></dd></div>
+        <div><dt>{t("portfolio.holdings.colType")}</dt><dd>{contract ? t("portfolio.holdings.marginContract") : row.asset_type === "fund" ? t("desk.modes.fund") : row.asset_type}</dd></div>
+        <div><dt>{t("portfolio.holdings.colValue")} · <bdi>{displayCurrency === "USD" ? "CNY" : "USD"}</bdi></dt><dd><bdi>{valueAlt ?? "—"}</bdi></dd></div>
+        <div><dt>{t("portfolio.holdings.colData")}</dt><dd>{exposureOnly ? t("portfolio.holdings.exposureOnly") : <DataBadge priced={row.priced} />}</dd></div>
+        {!row.priced && <div><dt>{t("portfolio.holdings.colPnl")} · <bdi>{displayCurrency}</bdi></dt><dd className={pnl == null ? "text-muted-foreground" : pnl >= 0 ? "text-positive" : "text-danger"}><bdi>{pnl == null ? "—" : money(pnl, displayCurrency)}</bdi></dd></div>}
+        {row.asset_type === "contract" && !exposureOnly && <div><dt>{t("portfolio.holdings.contractExposure")}</dt><dd><bdi>{money(row.contract_exposure_usd)}</bdi></dd></div>}
+      </dl>
+      {row.portfolio_id && <p><bdi>{row.portfolio_name} · {row.portfolio_id}</bdi></p>}
+      {row.source_mtime && <p>{t("portfolio.imports.mtime", { time: dateTime(row.source_mtime) })}</p>}
+      {row.price_as_of && <p>{t(row.asset_type === "fund" ? "portfolio.navAsOf" : "portfolio.quoteAsOf", { time: dateTime(row.price_as_of) })}</p>}
+    </div>
+  </details>;
+}
+
 /** Headline figure tile; `warningNote` is the amber caveat under the value. */
 function Metric({ label, value, note, warningNote, icon, tone }: { label: ReactNode; value: string; note?: string; warningNote?: string; icon: ReactNode; tone?: "positive" | "danger" | "warning" }) {
   const toneClass = tone === "positive" ? "text-positive" : tone === "danger" ? "text-danger" : tone === "warning" ? "text-warning" : "";
-  return <div className="rounded-xl border bg-card p-5">
-    <div className="flex items-center justify-between text-xs text-muted-foreground"><span>{label}</span>{icon}</div>
-    <div className={`mt-3 text-2xl font-semibold tracking-tight ${toneClass}`}>{value}</div>
+  return <div data-portfolio-metric className="min-w-0 rounded-xl border bg-card p-4 sm:p-5">
+    <div className="flex items-start justify-between gap-2 text-xs text-muted-foreground [&>svg]:shrink-0"><span className="min-w-0 [overflow-wrap:anywhere]">{label}</span>{icon}</div>
+    <div className={`mt-3 text-2xl font-semibold tracking-tight [overflow-wrap:anywhere] ${toneClass}`}>{value}</div>
     {note ? <div className="mt-1 break-words text-xs text-muted-foreground" title={note}>{note}</div> : null}
     {warningNote ? <div className="mt-1 flex items-start gap-1.5 text-xs text-warning"><AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" /><span>{warningNote}</span></div> : null}
   </div>;
@@ -693,7 +789,7 @@ function AccountCard({ account, active, displayCurrency, fx, onClick, onReconnec
     ["DuplicateBrokerAccount", t("portfolio.accounts.duplicateAccount")],
     ["RobinhoodAccountMismatch", t("portfolio.accounts.accountMismatch")],
   ]).get(account.error_code ?? "") ?? account.error;
-  return <div role="button" tabIndex={0} aria-pressed={active}
+  return <div data-portfolio-account data-account-state={failed ? "error" : "ok"} role="button" tabIndex={0} aria-pressed={active}
     onClick={event => { if (!(event.target as Element).closest("details, button, a")) onClick(); }}
     onKeyDown={event => {
       if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
@@ -717,7 +813,7 @@ function AccountCard({ account, active, displayCurrency, fx, onClick, onReconnec
         <div className="mt-4 text-2xl font-semibold">{money(accountDisplay, displayCurrency)}</div>
         <div className="mt-1 text-xs text-muted-foreground">{displayCurrency === "USD" ? money(displayValue(account.total_usd, account.total_cny, "CNY", fx), "CNY") : money(account.total_usd)} · {t("portfolio.accounts.positions", { count: account.position_count ?? 0 })}</div>
         <AccountBalanceDetails balances={account.balance_details} />
-        <div className="mt-4 flex items-center justify-between border-t pt-3 text-xs"><span className="text-positive">{account.source_kind === "extraetf" ? t("portfolio.imports.source") : t("portfolio.accounts.fresh")}</span><span className="text-muted-foreground">{dateTime(account.import_metadata?.source_mtime ?? account.last_success_at)}</span></div>
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t pt-3 text-xs"><span className="text-positive">{account.source_kind === "extraetf" ? t("portfolio.imports.source") : t("portfolio.accounts.fresh")}</span><span className="text-muted-foreground">{dateTime(account.import_metadata?.source_mtime ?? account.last_success_at)}</span></div>
       </>
     )}
     {failed && accountError ? <p className="mt-3 line-clamp-2 text-xs text-muted-foreground" title={accountError}>{accountError}</p> : null}
@@ -806,10 +902,10 @@ function CredentialCard({ account }: { account: PortfolioAccount }) {
     : auth?.renewal === "session"
       ? t("portfolio.credentials.renewalSession")
       : t("portfolio.credentials.renewalProvider");
-  return <div className="rounded-lg border p-4">
-    <div className="flex items-center justify-between gap-3">
-      <div><span className="font-medium">{account.label ?? account.broker.toUpperCase()}</span><div className="mt-1 text-xs text-muted-foreground">{account.broker.toUpperCase()}</div></div>
-      <span className={`shrink-0 rounded-full px-2 py-1 text-xs ${auth?.readonly ? "bg-positive/10 text-positive" : "bg-warning/10 text-warning"}`}>{auth?.readonly ? t("portfolio.credentials.readOnlyProfile") : t("portfolio.credentials.writableProfile")}</span>
+  return <div className="min-w-0 rounded-lg border p-4 [overflow-wrap:anywhere]">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="min-w-0"><span className="font-medium">{account.label ?? account.broker.toUpperCase()}</span><div className="mt-1 text-xs text-muted-foreground">{account.broker.toUpperCase()}</div></div>
+      <span className={`rounded-full px-2 py-1 text-xs ${auth?.readonly ? "bg-positive/10 text-positive" : "bg-warning/10 text-warning"}`}>{auth?.readonly ? t("portfolio.credentials.readOnlyProfile") : t("portfolio.credentials.writableProfile")}</span>
     </div>
     <div className="mt-3 text-sm">{notice ? t("settings.apiKey") : auth?.method ?? "—"} · {renewal}</div>
     <p className="mt-1 text-xs text-muted-foreground">{notice ?? auth?.detail ?? "—"}</p>

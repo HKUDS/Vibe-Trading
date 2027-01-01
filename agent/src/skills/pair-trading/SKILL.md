@@ -1,6 +1,6 @@
 ---
 name: pair-trading
-description: "Pairs strategy trading the spread or ratio z-score of two instruments. Use to backtest a pair; to find or test pairs use correlation-analysis."
+description: "Two-instrument spread and ratio z-score signals."
 category: strategy
 ---
 # Pair Trading Strategy

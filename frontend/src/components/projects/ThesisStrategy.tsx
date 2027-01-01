@@ -531,6 +531,7 @@ export function ThesisStrategy({
               </button>
             </div>
           )}
+          <Link className="block underline" to={"/portfolio?idea=" + encodeURIComponent(idea.idea_id) + "&trial=" + encodeURIComponent(trial.revision) + "#review"}>{t("portfolioReview.title")}</Link>
           <Link className="block underline" to={"/projects/" + idea.project_id + "?idea=" + result.strategy}>
             {tr("stages")}
           </Link>

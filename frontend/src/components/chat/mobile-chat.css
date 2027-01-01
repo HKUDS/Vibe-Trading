@@ -1,0 +1,153 @@
+.phone-shell [data-agent-page] {
+  container-type: size;
+  container-name: phone-chat;
+}
+.phone-shell .chat-scroll-container {
+  padding: 14px clamp(16px, 5.15vw, 24px) 4px;
+  overscroll-behavior: contain;
+}
+.phone-shell .chat-scroll-container:has(.phone-welcome) { padding: 0; }
+.phone-shell .chat-scroll-container > div:first-child > [data-msg-idx] { margin-top: 20px; }
+.phone-shell .chat-scroll-container > div:first-child > [data-msg-idx]:first-child { margin-top: 0; }
+
+.phone-shell .chat-scroll-container [data-msg-idx]:has([data-message-kind=answer]) + [data-msg-idx] {
+  margin-top: 6px;
+}
+.phone-shell .chat-scroll-container > button.sticky {
+  min-height: 44px;
+  border: 1px solid var(--phone-line);
+  background: hsl(var(--card));
+  color: hsl(var(--foreground));
+  box-shadow: 0 2px 8px hsl(var(--foreground) / .07);
+}
+.phone-shell [data-agent-composer] {
+  padding: 0 14px 12px;
+  background: var(--phone-paper);
+  border: none;
+  backdrop-filter: none;
+}
+.phone-shell [data-agent-composer] [data-attachments] {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  padding-inline: 2px;
+}
+.phone-shell [data-attachments] > span { flex: none; }
+.phone-shell [data-attachments] button { min-width: 44px; min-height: 44px; }
+.phone-shell .phone-chat-tools {
+  display: flex;
+  position: relative;
+  align-items: center;
+  margin: 0 0 2px;
+  gap: 4px;
+  font-size: 13px;
+  color: hsl(var(--muted-foreground));
+}
+.phone-chat-tools :is([data-model-picker], .chat-runtime) { min-width: 0; }
+.phone-chat-tools > button,
+.phone-chat-tools [data-model-picker] > button,
+.phone-chat-tools [data-runtime-toggle] {
+  display: flex;
+  min-height: 44px;
+  min-width: 44px;
+  max-width: 100%;
+  justify-content: center;
+  align-items: center;
+  background: none;
+  padding: 0 4px;
+  gap: 6px;
+  font: inherit;
+  color: inherit;
+}
+.phone-chat-tools > button { flex-shrink: 0; }
+.phone-chat-tools svg { flex-shrink: 0; }
+.phone-chat-tools [data-model-picker] > button { font-weight: 500; }
+.phone-chat-tools button:active { color: var(--phone-accent); }
+.phone-shell .chat-runtime { margin-inline-start: auto; flex-shrink: 0; max-width: 54%; }
+.phone-shell [data-runtime-toggle] > span:nth-of-type(-n + 2) { display: none; }
+.phone-shell [data-runtime-short-label] { display: inline; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.phone-shell .chat-runtime [data-runner-status] > [role="region"] {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 46px;
+  z-index: 30;
+  color: hsl(var(--foreground));
+  background: hsl(var(--card));
+  max-height: calc(var(--phone-height, 100dvh) * .56);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.phone-shell #agent-more-options-menu {
+  max-height: min(24rem, calc(var(--phone-height, 100dvh) * .52));
+  background: hsl(var(--popover));
+}
+.phone-shell #agent-more-options-menu button { min-height: 44px; }
+.phone-shell [data-compose-box] {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: nowrap;
+  gap: 4px;
+  border-radius: 26px;
+  padding: 4px;
+  margin-top: 0;
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  box-shadow: none;
+}
+.phone-shell [data-compose-box]:focus-within { border-color: var(--phone-accent); }
+.phone-shell [data-compose-box] textarea {
+  order: 0;
+  /* Margin keeps the padding outside the scrolling area. The text area
+     always shows a whole number of 24px lines, even with the keyboard up. */
+  min-height: 24px;
+  max-height: 96px;
+  margin-block: 10px;
+  padding: 0;
+  line-height: 24px;
+  flex: 1 1 0%;
+}
+.phone-shell [data-compose-box] > button,
+.phone-shell [data-compose-box] > div:first-child > button {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+}
+.phone-shell [data-compose-box] > button[type=submit] {
+  color: hsl(var(--primary-foreground));
+  background: var(--phone-accent);
+}
+.phone-shell [data-compose-box] > button[type=submit]:disabled {
+  opacity: 1;
+  background: hsl(var(--muted));
+  color: hsl(var(--muted-foreground));
+}
+.phone-shell [data-compose-box] > div:first-child > button svg { width: 22px; height: 22px; }
+.phone-shell [data-agent-composer] form > p:last-child { display: none; }
+
+.phone-sheet {
+  width: min(100vw, 37rem);
+  max-width: none;
+  max-height: 82dvh;
+  margin: auto auto 0;
+  padding: 0 0 env(safe-area-inset-bottom);
+  border-radius: 20px 20px 0 0;
+  color: hsl(var(--foreground));
+  background: hsl(var(--card));
+  font-size: 16px;
+  overscroll-behavior: contain;
+}
+.phone-sheet::backdrop { background: rgb(30 19 8 / 32%); }
+.phone-sheet label, .phone-sheet p { font-size: 13px; display: block; }
+.phone-sheet div:has(> :is(button, a)) { font-size: max(13px, .875rem); }
+.phone-sheet :is(button,select) { min-height: 44px; }
+.phone-sheet select { border-radius: 10px; }
+
+@container phone-chat (max-height: 25rem) {
+  .phone-shell [data-agent-composer] { padding: 0 8px 6px; }
+  .phone-shell [data-compose-box] textarea { max-height: 48px; }
+  .phone-shell [data-compose-box] { border-radius: 19px; }
+  .phone-shell .chat-scroll-container { padding-block: 8px; }
+}

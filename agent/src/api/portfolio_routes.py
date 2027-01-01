@@ -364,6 +364,14 @@ def register_portfolio_routes(app: FastAPI) -> None:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.post("/api/portfolio/review", dependencies=[Depends(require_auth)])
+    def portfolio_review(payload: dict, response: Response):
+        response.headers["Cache-Control"] = "private, no-store"
+        try:
+            return service().review(payload)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @app.post("/api/portfolio/rebalance", dependencies=[Depends(require_auth)])
     def portfolio_rebalance(payload: RebalanceRequest):
         try:

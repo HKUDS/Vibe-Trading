@@ -269,6 +269,37 @@ def test_start_timing_invests_the_flow_for_the_whole_interval() -> None:
     assert result.flow_timing == FLOW_TIMING_START
 
 
+@pytest.mark.parametrize(
+    ("timing", "expected_flows", "expected_growth"),
+    [
+        (FLOW_TIMING_END, [15.0, -3.0], 0.85 * 1.03),
+        (FLOW_TIMING_START, [10.0, 2.0], (100 / 110) * (100 / 102)),
+    ],
+)
+def test_flows_on_and_between_valuation_dates(
+    timing: str, expected_flows: list[float], expected_growth: float
+) -> None:
+    """Only flows on the middle mark switch intervals when timing changes."""
+    valuations = [(date(2024, 1, day), 100.0) for day in (1, 5, 10)]
+    flows = [
+        CashFlow(date(2024, 1, 3), -10.0, "contribution", USD),
+        CashFlow(date(2024, 1, 5), -7.0, "contribution", USD),
+        CashFlow(date(2024, 1, 5), 2.0, "withdrawal", USD),
+        CashFlow(date(2024, 1, 8), 3.0, "withdrawal", USD),
+    ]
+    result = time_weighted_return(valuations, flows, flow_timing=timing)
+    assert [period.external_flow for period in result.sub_periods] == expected_flows
+    assert result.total_return == pytest.approx(expected_growth - 1)
+
+
+def test_start_timing_refuses_a_flow_on_the_closing_valuation() -> None:
+    """There is no next interval in which to invest the closing flow."""
+    valuations = [(date(2024, 1, 1), 100.0), (date(2024, 12, 31), 120.0)]
+    flows = _contribution(date(2024, 12, 31), 10.0)
+    with pytest.raises(ValueError, match="coincides with the closing valuation"):
+        time_weighted_return(valuations, flows, flow_timing=FLOW_TIMING_START)
+
+
 def test_a_flow_outside_the_valuation_window_is_an_error() -> None:
     """Dropping it would move client money into the manager's return."""
     valuations = [(date(2024, 1, 1), 100.0), (date(2024, 12, 31), 120.0)]

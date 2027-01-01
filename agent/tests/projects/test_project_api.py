@@ -899,6 +899,9 @@ def test_research_cross_surface(client):
     config["input"]["observed"] = []
     second = json.loads(mcp_server.project_write(action="research", id=key, config=config))
     assert second["status"] == "ok"
+    selected = client.get(path, params={"query": pin}).json()["documents"]
+    assert [item["revision"] for item in selected] == [pin]
+    assert client.get(path, params={"query": "audit:" + pin}).status_code == 422
     docs = client.get(path).json()["documents"]
     assert len(docs) == 2 and not docs[0]["document"]["result"]["comparable"]
     assert client.post(path, json={"schema":"data-coverage/v1","input":{}}).status_code == 422

@@ -1380,3 +1380,29 @@ def test_project_us_query_cannot_fabricate_identity_from_wrong_or_missing_hits(m
     result = json.loads(ss.SymbolSearchTool.execute.__wrapped__(ss.SymbolSearchTool(), query="AAPL.US"))
     assert result["data"]["query"] == "AAPL.US"
     assert result["data"]["candidates"] == [] and result["data"]["count"] == 0
+
+
+def test_dated_futures_use_the_exact_exchange_and_existing_identity_lock(tmp_path):
+    from src.product.identity.ledger import IdentityLedger
+    from src.tools.symbol_search_tool import SymbolSearchTool
+
+    ledger = IdentityLedger(run_dir=tmp_path, user_message="")
+    for query in ("RB2505.SHFE", "RB2509", "螺纹钢2505合约", "rb2509.shf"):
+        response = SymbolSearchTool().execute(query=query)
+        ledger.ingest_tool_result(tool_name="search_symbol", arguments={"query": query},
+                                  result=response, call_id=query, success=True)
+    assert ledger.authorized_symbols == {"RB2505.SHFE", "RB2509.SHFE"}
+    for symbol in ("RB2505.SHFE", "RB2505.DCE", "RB2506.SHFE"):
+        decision = ledger.authorize_tool_call("get_market_data", {"codes": [symbol]},
+                                              batch_authorized_symbols=ledger.authorized_symbols, call_id=symbol)
+        assert decision.allowed == (symbol == "RB2505.SHFE")
+    for query in ("RB2505.DCE", "螺纹钢2513", "RB505.SHFE"):
+        assert not json.loads(SymbolSearchTool().execute(query=query))["data"]["candidates"]
+
+
+def test_retired_ticker_is_not_resolved_to_a_phonetic_hk_hit():
+    near = dict(symbol="00468.HK", name="纷美包装", market="hk", source="eastmoney")
+    with patch.object(ss, "_search_eastmoney", return_value=([near], "ok")), \
+            patch.object(ss, "_search_yahoo", return_value=([], "ok")):
+        assert not json.loads(ss.SymbolSearchTool().execute(query="ATVI"))["data"]["candidates"]
+        assert json.loads(ss.SymbolSearchTool().execute(query="纷美包装"))["data"]["count"] == 1

@@ -329,8 +329,10 @@ def test_the_facts_skill_names_every_required_fact_field() -> None:
 
 
 def test_a_narrative_note_is_saved_compared_and_exported(write, read, project_id) -> None:
-    first = write(action="save", target="note", project_id=project_id, subject="NVDA review",
-                  body="Margins held.", data_as_of="2026-10-20")["revision"]
+    receipt = write(action="save", target="note", project_id=project_id, subject="NVDA review",
+                    body="Margins held.", data_as_of="2026-10-20")
+    assert receipt["schema"] is None and receipt["scope"].startswith("Plain note")
+    first = receipt["revision"]
     write(action="save", target="note", id=first["note_id"], body="Margins fell.", data_as_of="2026-10-27")
     comparison = read(action="compare", id=first["note_id"])["comparison"]
     assert comparison["from"]["revision_number"] == 1 and comparison["to"]["revision_number"] == 2
@@ -451,3 +453,14 @@ def test_duplicate_metric_cannot_be_filed_or_summarized(write, read, home, hypot
     card.write_bytes(original)
     response = write(action="link", id=hypothesis, runs=[{"run_dir": str(run)}])
     assert response["linked"][0]["metrics"] == {"sharpe": 0.1}
+
+
+def test_filing_section_summary_keeps_full_read_and_does_not_mutate_source():
+    from src.tools.research_fields import revision_summary
+
+    row = dict(schema="filing-section/v1", revision="note_a_r1", idea_id="idea_a",
+               document=dict(input=dict(section="Item 1A", excerpt="risks " * 2000, complete=True)))
+    summary = revision_summary(row)
+    assert summary["full_read"]["query"] == "full:note_a_r1"
+    assert summary["characters"] == len(row["document"]["input"]["excerpt"]) == 12000
+    assert summary["document"]["input"] == {"section": "Item 1A", "complete": True}

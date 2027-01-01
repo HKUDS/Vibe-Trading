@@ -1,3 +1,4 @@
+
 import { userError } from "@/lib/presentation/errors";
 import { toast } from "sonner";
 import { downloadBlob } from "@/lib/download";
@@ -206,6 +207,7 @@ export function OptionsLab() {
         </div>
 
         <div className="flex min-w-0 flex-col gap-4">
+          {req&&<a className="text-sm underline" href={"/portfolio?"+new URLSearchParams({overlay:JSON.stringify({spot:req.entry_spot,days:req.expiry_days,multiplier:req.multiplier,volatility:params.volatility_pct/100,rate:params.risk_free_rate_pct/100,legs:req.legs.map(l=>({kind:l.option_type,strike:l.strike,contracts:l.qty}))})})}>{t("casebook.joint")} ↗</a>}
           {result && resultRequest && !fresh && (
             <section aria-label={t("analysis.previousResult")} className="rounded-lg border bg-muted/30 p-3 text-sm">
               <p className="font-medium">

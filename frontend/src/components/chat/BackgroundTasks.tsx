@@ -7,8 +7,19 @@ function Elapsed({ since }: { since: number }) {
   const { t } = useTranslation();
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    const tick = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(tick);
+    let tick: number | undefined;
+    const sync = () => {
+      window.clearInterval(tick);
+      if (document.hidden) return;
+      setNow(Date.now());
+      tick = window.setInterval(() => setNow(Date.now()), 1000);
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      window.clearInterval(tick);
+      document.removeEventListener("visibilitychange", sync);
+    };
   }, []);
   if (!Number.isFinite(since)) return null;
   const seconds = Math.max(0, Math.floor(now / 1000 - since));
@@ -70,7 +81,7 @@ export function BackgroundTasks({
   return (
     <section
       aria-live="polite"
-      className="mx-auto mb-3 max-h-40 max-w-3xl overflow-y-auto rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs"
+      className="mx-auto mb-3 max-h-[min(20dvh,10rem)] max-w-3xl overflow-y-auto overscroll-contain sm:max-h-40 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs"
     >
       {tasks.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
@@ -93,7 +104,7 @@ export function BackgroundTasks({
           <Elapsed since={task.started_at} />
           <button
             type="button"
-            className="shrink-0 rounded px-2 py-1 hover:bg-muted disabled:opacity-60"
+            className="min-h-11 shrink-0 rounded px-2 py-1 sm:min-h-0 hover:bg-muted disabled:opacity-60"
             disabled={!!stopping || task.status === "cancelling"}
             onClick={() => void stop(task.task_id)}
           >
@@ -108,7 +119,7 @@ export function BackgroundTasks({
       {failed && (
         <button
           type="button"
-          className="underline"
+          className="min-h-11 underline sm:min-h-0"
           onClick={() => refresh((n) => n + 1)}
         >
           {t("agent.taskRetry")}

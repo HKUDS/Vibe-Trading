@@ -26,6 +26,7 @@ from typing import Callable, Iterator, Protocol, TypeVar, runtime_checkable
 import pandas as pd
 
 from .acquisition import SourceAdmissionTimeout, source_background as source_background, source_deadline as source_deadline
+from .registry import NoAvailableSourceError as NoAvailableSourceError
 
 logger = logging.getLogger(__name__)
 
@@ -190,10 +191,6 @@ def normalize_lse_quote_currency(
     normalized.attrs["quote_currency"] = "GBP"
     normalized.attrs["currency_conversion"] = conversion
     return normalized
-
-
-class NoAvailableSourceError(Exception):
-    """Raised when no data source is available for a given market."""
 
 
 #: Cache identity of an unadjusted series. The #1541 raw companions of the

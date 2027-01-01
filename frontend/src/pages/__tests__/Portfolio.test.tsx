@@ -139,6 +139,67 @@ const portfolioConfiguration = {
 };
 
 describe("Portfolio page", () => {
+  it("keeps phone holdings readable with missing FX, quote warnings and expandable source data", async () => {
+    vi.spyOn(window, "matchMedia").mockReturnValue({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() } as unknown as MediaQueryList);
+    mocked.getPortfolioSettings.mockResolvedValue({ ...portfolioConfiguration,
+      settings: { ...portfolioConfiguration.settings, display_currency: "HKD" } });
+    mocked.getPortfolio.mockResolvedValue({ status: "ok", snapshot: { ...snapshot, fx: undefined,
+      positions: [{ ...snapshot.positions[0], source_label: "Primary account", portfolio_id: "import-1",
+        portfolio_name: "Long-term", price_error: "quote symbol does not match", price_as_of: snapshot.created_at }],
+    } });
+    const { container } = render(<Portfolio />);
+    const symbol = await screen.findByText("AAPL");
+    const holding = symbol.closest("details")!;
+    expect(holding).toHaveAttribute("data-mobile-holding");
+    expect(container.querySelector("[data-mobile-holdings] table")).toBeNull();
+    const summary = holding.querySelector("summary")!;
+    expect(summary).toHaveTextContent("HKD");
+    expect(summary).toHaveTextContent("US · USD");
+    expect(summary).toHaveTextContent("Unrealized P/L —");
+    expect(within(summary).getByText("quote symbol does not match")).toBeVisible();
+    fireEvent.click(summary);
+    expect(within(holding).getByText("Quantity").nextElementSibling).toHaveTextContent("2");
+    expect(within(holding).getByText(/Long-term · import-1/)).toBeVisible();
+    expect(within(holding).getByText(/Quote as of/)).toBeVisible();
+    const accountSection = container.querySelector('[data-portfolio-section="accounts"]')!;
+    expect(holding.compareDocumentPosition(accountSection) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("keeps signed contract exposure separate from an unpriced phone holding", async () => {
+    vi.spyOn(window, "matchMedia").mockReturnValue({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() } as unknown as MediaQueryList);
+    mocked.getPortfolio.mockResolvedValue({ status: "ok", snapshot: { ...snapshot,
+      positions: [{ ...snapshot.positions[0], broker: "mt5", symbol: "EURUSDm", asset_type: "contract",
+        priced: false, market_value_usd: 0, market_value_cny: 0, contract_exposure_usd: -5400,
+        unrealized_pnl_usd: null, cost_price: null, market_price: null }],
+    } });
+    render(<Portfolio />);
+    const holding = (await screen.findByText("EURUSDm")).closest("details")!;
+    const summary = holding.querySelector("summary")!;
+    expect(summary).toHaveTextContent("Exposure only");
+    expect(within(summary).getByText("-$5,400.00")).toBeVisible();
+    expect(summary).not.toHaveTextContent("$0.00");
+    fireEvent.click(summary);
+    expect(within(holding).getByText("Margin contract")).toBeVisible();
+    expect(within(holding).getByText("Weight").nextElementSibling).toHaveTextContent("—");
+    expect(within(holding).getByText(/Cost \/ Price/).nextElementSibling).toHaveTextContent("— / —");
+  });
+
+  it("keeps phone exports in the menu and shows an explicit empty search result", async () => {
+    vi.spyOn(window, "matchMedia").mockReturnValue({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() } as unknown as MediaQueryList);
+    render(<Portfolio />);
+    await screen.findByText("AAPL");
+    const more = screen.getByLabelText("More options", { selector: "summary" });
+    fireEvent.click(more);
+    expect(screen.getByRole("button", { name: "Export CSV" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Export research snapshot" })).toBeVisible();
+    fireEvent.keyDown(more, { key: "Escape" });
+    expect(more.parentElement).not.toHaveAttribute("open");
+    fireEvent.change(screen.getByRole("textbox", { name: "Search broker, symbol or market" }), { target: { value: "absent-symbol" } });
+    const holdings = screen.getByRole("region", { name: "Holdings" });
+    expect(within(holdings).getByText("0 positions")).toBeVisible();
+    expect(within(holdings).queryByText("AAPL")).toBeNull();
+  });
+
   it("does not present a known cash subtotal as the entire cash balance", async () => {
     mocked.getPortfolio.mockResolvedValue({ status: "ok", snapshot: {
       ...snapshot,

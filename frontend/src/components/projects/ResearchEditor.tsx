@@ -315,6 +315,7 @@ function Editor({
           .filter(
             ([key]) =>
               !["schema_version", "bar_revisions"].includes(key) &&
+              !(key === "citation" && value.citation === "xbrl" && "issuer" in value) &&
               !(key === "id" && name === "sources") &&
               !(key === "driver" || key === "frequency" || (key === "unit" && value.driver)) &&
               !(key === "currency" && ["%", "percent", "ratio"].includes(String(value.unit))) &&
@@ -386,6 +387,10 @@ function Editor({
                 if (key === "revision" && "issuer" in value) {
                   const doc = history.find((r) => r.revision === x)?.document;
                   const f = list(doc?.facts)[0];
+                  delete next.citation;
+                  next.quote = "";
+                  if (list(doc?.sources).some(s => s.method === "SEC Companyfacts XBRL"))
+                    next.citation = "xbrl";
                   if (f)
                     Object.assign(next, {
                       issuer: doc?.subject,
@@ -514,6 +519,18 @@ function Editor({
       }
     >
       <span className="block break-words text-muted-foreground">{title}</span>
+      {name === "quote" && !!parent.revision && "side" in parent &&
+        list(history.find(r => r.revision === parent.revision)?.document.facts)
+          .some(f => f.source_id === parent.locator && String(f.source_section).startsWith("us-gaap:")) && (
+        <select className={field} value={String(value || "")} onChange={e => change(e.target.value)}>
+          <option value="">XBRL · {tr("source_section")}</option>
+          {list(history.find(r => r.revision === parent.revision)?.document.facts)
+            .filter(f => f.source_id === parent.locator && String(f.source_section).startsWith("us-gaap:"))
+            .map(f => <option key={String(f.source_section)} value={String(f.source_section)}>
+              {String(f.source_section)} · {String(f.value)}
+            </option>)}
+        </select>
+      )}
       {name === "quote" && !!parent.revision && (
         <blockquote className="max-h-36 overflow-auto border-s-2 ps-2">
           {String(

@@ -1144,6 +1144,10 @@ class BaseEngine(ABC):
         data_map = self.prepare_market_data(data_map)
 
         # 2. Generate signals
+        if config.get("research_panel"):
+            from src.projects.panel import enrich
+
+            data_map = enrich(config, {k: v.copy() for k, v in data_map.items()})
         analysis_map = data_map
         python_strategy = not config.get("alpha_portfolio") and (
             type(signal_engine).__name__ == "SignalEngine" or (run_dir / "code/signal_engine.py").is_file()

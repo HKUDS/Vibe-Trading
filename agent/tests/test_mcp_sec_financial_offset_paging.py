@@ -37,7 +37,7 @@ def test_get_sec_filings_wrapper_matches_tool_contract():
 def test_sec_document_selectors_reach_the_agent_tool():
     accession = "0000320193-23-000106"
     with patch.object(mcp_server, "_get_registry") as registry:
-        _sec(ticker="AAPL", accession_number=accession, item="1A", limit=2, offset=4)
+        _sec(ticker="AAPL", accession_number=accession, item="1A", find="supply chain", limit=2, offset=4)
     registry.return_value.execute.assert_called_once_with(
         "get_sec_filings",
         {
@@ -46,8 +46,17 @@ def test_sec_document_selectors_reach_the_agent_tool():
             "offset": 4,
             "accession_number": accession,
             "item": "1A",
+            "find": "supply chain",
         },
     )
+
+
+def test_read_url_forwards_capture_and_offset():
+    url = "https://example.com/transcript"
+    snapshot = "a" * 64
+    with patch("src.tools.web_reader_tool.read_url", return_value="{}") as reader:
+        mcp_server.read_url(url, offset=8000, snapshot=snapshot)
+    reader.assert_called_once_with(url, offset=8000, snapshot=snapshot)
 
 
 def test_get_financial_statements_wrapper_matches_tool_contract():
@@ -94,3 +103,25 @@ def test_mcp_get_sec_filings_offset_reaches_the_second_page():
         f["accession_number"] for f in page2["data"]["filings"]
     }
     assert len(combined_ids) == 40, "paging through offset must recover every filing"
+
+
+def test_mcp_statement_preview_retains_original_page(tmp_path, monkeypatch):
+    from src.config.accessor import get_env_config
+    from src.product.tool_policy import ToolPolicy
+    from src.agent.tools import ToolRegistry
+    from src.tools.read_file_tool import ReadFileTool
+
+    monkeypatch.setenv("VIBE_TRADING_ALLOWED_RUN_ROOTS", str(tmp_path))
+    registry = ToolRegistry(policy=ToolPolicy.from_config(get_env_config()))
+    registry.register(ReadFileTool(roots=registry.policy.file_roots))
+    raw = json.dumps({"data": {"AAA.US": {"periods": [{"sales": 42, "other": "x" * 1200}]}}})
+    with patch.object(mcp_server, "_get_registry", return_value=registry), \
+         patch.object(mcp_server, "_calculation_workspace", return_value=str(tmp_path)), \
+         patch.object(registry, "execute", return_value=raw) as execute:
+        assert _fin("AAA.US") == raw
+        view = json.loads(_fin("AAA.US", statement="income", offset=2, fields=["sales"]))
+        assert execute.call_args.args[1]["offset"] == 2
+        assert execute.call_args.args[1]["fields"] == ["sales"]
+    assert view["data"]["AAA.US"]["periods"] == [{"sales": 42}]
+    result = registry.execute("read_file", {"path": view["_result_file"]["path"], "run_dir": str(tmp_path)})
+    assert json.loads(result)["content"] == raw

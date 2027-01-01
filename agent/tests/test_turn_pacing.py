@@ -1,23 +1,20 @@
-"""Prompt routing, cache stability, and opt-in turn pacing coverage."""
+"""Prompt routing, cache stability, and answer delivery coverage."""
 
 from __future__ import annotations
 
-from src.product.tool_policy import ToolPolicy
-
-
 import json
-from pathlib import Path
 
 import pytest
 
 from src.product.context import ContextBuilder
+from src.product.tool_policy import ToolPolicy
 from src.agent.runtime import AgentRuntime
 from src.product.resources.memory import WorkspaceMemory
 from src.product.resources.skills import SkillsLoader
 from src.product.tool_loading import loading_policy
 from src.agent.tools import BaseTool, ToolRegistry
 from src.kernel.contracts import LLMResponse, ToolCallRequest
-from src.config.accessor import get_env_config, reset_env_config
+from src.config.accessor import get_env_config
 
 pytestmark = pytest.mark.unit
 
@@ -27,10 +24,15 @@ def test_request_triage_and_routing_are_short_and_explicit() -> None:
 
     assert prompt.index("## Request Triage") < prompt.index("## Output Principles")
     assert "question" in prompt and "task" in prompt
-    assert "one line naming possible next steps" in prompt
+    assert "comparisons and calculations as direct questions" in prompt
+    assert "Cross-check only on request or" in prompt
+    assert "one line naming possible next steps" not in prompt
+    assert "one parallel batch of financial_rigor" not in prompt
     assert 'load_skill("financial-facts")' in prompt
     assert 'load_skill("trading-plan")' in prompt
-    assert 'load_skill("shadow-account") as the FIRST tool call' in prompt
+    assert 'load_skill("shadow-account") before account actions' in prompt
+    assert "Never use shell or inspect files or databases" in prompt
+    assert "Never trade, create accounts or launch a Desk for a preview" in prompt
     assert "Post-backtest attribution" not in prompt
 
 
@@ -58,25 +60,18 @@ def test_moved_workflow_rules_live_in_their_skills() -> None:
     strategy = loader.get_content("strategy-generate")
     assert "Layer 1 — Trade Attribution" in strategy
     assert "BTC-USDT-PERP" in strategy and "CCXT_EXCHANGE=binance" in strategy
-    assert "For intraday bars" in strategy and "disclose any default" in prompt
+    assert "For intraday bars" in strategy and "tell the user the default start and end dates" in strategy
+    assert "Disclose defaults" in prompt
+    routing = prompt.split("## Task Routing", 1)[1].split("## Current Date", 1)[0]
+    for detail, skill in (
+        ("total_return, sharpe, max_drawdown, trade_count", strategy),
+        ("paper_marks", loader.get_content("risk-analysis")),
+        ('project_write(action="research")', loader.get_content("research-projects")),
+    ):
+        assert detail in skill and detail not in routing
     assert "habits or biases" in prompt.split('load_skill("trade-journal")')[0]
     journal = loader.get_content("trade-journal")
     assert "shadow-account" in journal and "Phase 4c" not in journal
-
-
-def test_pacing_knobs_are_disabled_by_default_and_env_configurable(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("VIBE_TRADING_MID_TURN_NUDGE_ROUNDS", raising=False)
-    monkeypatch.delenv("VIBE_TRADING_WRAP_UP_NUDGE_REMAINING", raising=False)
-    reset_env_config()
-    assert get_env_config().agent_tuning.vibe_trading_mid_turn_nudge_rounds == 0
-    assert get_env_config().agent_tuning.vibe_trading_wrap_up_nudge_remaining == 0
-
-    monkeypatch.setenv("VIBE_TRADING_MID_TURN_NUDGE_ROUNDS", "2")
-    monkeypatch.setenv("VIBE_TRADING_WRAP_UP_NUDGE_REMAINING", "4")
-    reset_env_config()
-    config = get_env_config().agent_tuning
-    assert config.vibe_trading_mid_turn_nudge_rounds == 2
-    assert config.vibe_trading_wrap_up_nudge_remaining == 4
 
 
 class _MarketObservation(BaseTool):
@@ -86,19 +81,18 @@ class _MarketObservation(BaseTool):
     is_readonly = True
     repeatable = True
 
+    def __init__(self, result):
+        self.result = result
+
     def execute(self, symbol: str = "AAPL.US", **kwargs: object) -> str:
-        return json.dumps({"ok": True, "symbol": symbol, "close": 100.0})
+        return self.result
 
 
 class _ScriptedLLM:
     model_name = "offline"
 
-    def __init__(self) -> None:
-        self.responses = [
-            LLMResponse(tool_calls=[ToolCallRequest(id="c1", name="get_market_data", arguments={"symbol": "AAPL.US"})]),
-            LLMResponse(tool_calls=[ToolCallRequest(id="c2", name="get_market_data", arguments={"symbol": "MSFT.US"})]),
-            LLMResponse(content="The answer is ready."),
-        ]
+    def __init__(self, *responses):
+        self.responses = list(responses)
         self.requests = []
 
     def stream_chat(self, messages, **kwargs):
@@ -106,34 +100,26 @@ class _ScriptedLLM:
         return self.responses.pop(0)
 
 
-def test_enabled_mid_turn_nudge_is_injected_after_data_without_commentary(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("VIBE_TRADING_MID_TURN_NUDGE_ROUNDS", "2")
-    monkeypatch.setenv("VIBE_TRADING_WRAP_UP_NUDGE_REMAINING", "0")
-    reset_env_config()
+@pytest.mark.parametrize("prompt, answer", [
+    ("只阅读 README.md，不要修改任何文件。", "没有修改文件。"),
+    ("Explain this XML.", "```xml\n<parameter>30</parameter>\n```"),
+    ("Explain a tag", "The `<tool_call>` tag is an example. Revenue 123.45."),
+])
+def test_no_invented_write_or_retry(tmp_path, prompt, answer):
+    llm = _ScriptedLLM(LLMResponse(content=answer))
     registry = ToolRegistry(policy=ToolPolicy.from_config(get_env_config()))
-    registry.register(_MarketObservation())
-    llm = _ScriptedLLM()
-    loop = AgentRuntime(registry=registry, llm=llm, max_iterations=4)
+    loop = AgentRuntime(registry=registry, llm=llm, max_iterations=2)
     loop.memory.run_dir = str(tmp_path)
-
-    result = loop.run("Compare the two observations.")
-
-    assert result["status"] == "success"
-    trace = (Path(result["run_dir"]) / "thread.jsonl").read_text(encoding="utf-8")
-    assert '"name": "mid_turn_nudge"' in trace
-    assert any(
-        isinstance(message.get("content"), str)
-        and "Evidence is already in hand" in message["content"]
-        for request in llm.requests
-        for message in request
-    )
+    result = loop.run(prompt)
+    assert result["status"] == "success" and not result.get("degraded")
+    assert result["content"] == answer
+    assert len(llm.requests) == 1
+    assert "Write them NOW" not in str(llm.requests)
 
 
-def test_price_check_keeps_original_and_reconciles_the_active_turn(tmp_path, monkeypatch):
+def test_price_comparison_is_only_reconciled_offline(tmp_path):
     from src.data_gateway.bar_summary import summarize_bars
-    from src.product.price_check import reconcile_comparison
+    from evals.price_check import reconcile_comparison
 
     payload = {
         "AAA.US": [{"trade_date": f"2026-11-0{day}", "close": value}
@@ -144,6 +130,7 @@ def test_price_check_keeps_original_and_reconciles_the_active_turn(tmp_path, mon
     payload["_summary"] = summarize_bars(payload, "1D")
     draft = "| 标的 | 区间收益 | 回撤 |\n|---|---|---|\n| AAA.US | -1% | -9% |\n\n样本只有四个交易日，不能外推。数据来源待复核。"
     message = {"role": "tool", "name": "get_market_data", "content": json.dumps(payload)}
+    assert "+5.0000% / 25.0000%" in reconcile_comparison(draft, [message])
     good = draft.replace("-1%", "5%").replace("-9%", "-25%")
     assert reconcile_comparison(good, [message]) == good
     assert reconcile_comparison(draft, []) == draft
@@ -156,18 +143,38 @@ def test_price_check_keeps_original_and_reconciles_the_active_turn(tmp_path, mon
     payload["_summary"]["AAA.US"]["sampled"] = True
     assert reconcile_comparison(draft, [dict(message, content=json.dumps(payload))]) == draft
 
-    monkeypatch.setattr(_MarketObservation, "execute", lambda *args, **kwargs: message["content"])
     registry = ToolRegistry(policy=ToolPolicy.from_config(get_env_config()))
-    registry.register(_MarketObservation())
-    llm = _ScriptedLLM()
-    llm.responses = [LLMResponse(tool_calls=[ToolCallRequest(
+    registry.register(_MarketObservation(message["content"]))
+    llm = _ScriptedLLM(LLMResponse(tool_calls=[ToolCallRequest(
         id="c1", name="get_market_data", arguments={"symbol": "AAA.US"},
-    )]), LLMResponse(content=draft)]
+    )]), LLMResponse(content=draft))
     loop = AgentRuntime(registry=registry, llm=llm, max_iterations=4)
     loop.memory.run_dir = str(tmp_path)
     result = loop.run("AAA.US 2026-11-02 至 2026-11-05 的区间涨跌和最大收盘回撤")
     assert result["status"] == "success"
-    assert result["content"].startswith(draft)
-    assert "+5.0000% / 25.0000%" in result["content"]
-    assert "交易日覆盖未核实" in result["content"]
+    assert result["content"] == draft
     assert len(llm.requests) == 2
+
+
+@pytest.mark.parametrize("reply", ["", "  \n"])
+def test_no_answer_is_still_a_failure_with_metrics(tmp_path, reply):
+    (tmp_path / "artifacts").mkdir()
+    (tmp_path / "artifacts" / "metrics.csv").write_text("return\n0.1")
+    loop = AgentRuntime(registry=ToolRegistry(policy=ToolPolicy.from_config(get_env_config())),
+                        llm=_ScriptedLLM(LLMResponse(reply), LLMResponse(reply)))
+    loop.memory.run_dir = str(tmp_path)
+    result = loop.run("Summarize the result.")
+    assert result["status"] == "failed" and "empty_model_response" in result["reason"]
+
+
+def test_provider_failed_text_is_retained_as_partial(tmp_path):
+    from types import SimpleNamespace
+    from src.providers.response import parse_response
+
+    response = parse_response(SimpleNamespace(content="Revenue 123", tool_calls=[],
+                                              response_metadata={"status": "failed"}))
+    loop = AgentRuntime(registry=ToolRegistry(policy=ToolPolicy.from_config(get_env_config())),
+                        llm=_ScriptedLLM(response))
+    loop.memory.run_dir = str(tmp_path)
+    result = loop.run("Compare filings")
+    assert result["status"] == "failed" and result["content"] == "Revenue 123"

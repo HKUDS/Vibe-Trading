@@ -1,10 +1,12 @@
-import { deskPage } from "@/components/desk/ui";
 import { NoMatchingRecords } from "@/components/NoMatchingRecords";
 import { AlphaExecution } from "./AlphaStrategyBuilder";
 import { downloadBlob } from "@/lib/download";
 import i18n from '@/i18n';
 import { userError } from "@/lib/presentation/errors";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { usePhoneLayout } from "@/hooks/usePhoneLayout";
+import { formatMetricVal, getMetricLabel } from "@/lib/formatters";
+import "./mobile-reports.css";
 import { useTranslation } from "react-i18next";
 import { compareBarTimes, formatBarTime, formatReportTime, useBarTimeMode } from "@/lib/barTime";
 import { useLocation, useParams, useNavigate, useSearchParams } from "react-router";
@@ -18,6 +20,7 @@ import {
   Braces,
   CalendarRange,
   CheckCircle2,
+  ChevronDown,
   Code2,
   Coins,
   Copy,
@@ -129,6 +132,7 @@ function yieldToBrowser(): Promise<void> {
 }
 
 export function RunDetail() {
+  const phoneLayout = usePhoneLayout();
   const { runId } = useParams<{ runId: string }>();
   const [searchParams] = useSearchParams();
   const version = searchParams.get("version") ?? undefined;
@@ -139,7 +143,7 @@ export function RunDetail() {
     () => reportPin == null ? scope : { ...scope, report_sha256: reportPin },
     [scope, reportPin],
   );
-  const requestedInitialTab: Tab = searchParams.get("view") === "dashboard" ? "dashboard" : "chart";
+  const requestedInitialTab: Tab = searchParams.get("view")==="tearsheet"?"tearsheet":searchParams.get("view") === "dashboard" ? "dashboard" : "chart";
   const navigate = useNavigate();
   const { key } = useLocation();
   function goBack() {
@@ -254,7 +258,7 @@ export function RunDetail() {
 
   if (loading) {
     return (
-      <div className="p-8 space-y-4">
+      <div className="report-detail-loading p-8 space-y-4">
         <Skeleton className="h-6 w-48" />
         <SkeletonMetrics />
         <SkeletonChart height={400} />
@@ -273,7 +277,7 @@ export function RunDetail() {
         onClick={goBack}
         className="text-sm text-primary hover:underline inline-flex items-center gap-1.5"
       >
-        <ArrowLeft className="h-3.5 w-3.5" /> {i18n.t("runDetail.goBack")}
+        <ArrowLeft className="h-3.5 w-3.5 rtl:rotate-180" /> {i18n.t("runDetail.goBack")}
       </button>
     </div>;
   }
@@ -373,10 +377,125 @@ export function RunDetail() {
     cancelBulkChartLoadRef.current = true;
   }
 
+  const contextControls = <>
+        {run.prompt && (
+          <div>
+            <p className={cn("text-sm text-muted-foreground whitespace-pre-wrap", !promptExpanded && "line-clamp-3")}>
+              {run.prompt}
+            </p>
+            <button
+              type="button"
+              aria-expanded={promptExpanded}
+              onClick={() => setPromptExpanded((v) => !v)}
+              className="mt-1 text-xs text-primary hover:underline"
+            >
+              {promptExpanded ? t("runDetail.showLessPrompt") : t("runDetail.showFullPrompt")}
+            </button>
+          </div>
+        )}
+        {!variant && runId && run.run_card?.alpha_portfolio && (
+          <AlphaExecution portfolio={run.run_card.alpha_portfolio}
+            onStudy={() => navigate(`/research-lab?run=${encodeURIComponent(runId)}${reportPin ? "&report_sha256=" + encodeURIComponent(reportPin) : ""}`)} />
+        )}
+        {!variant && runId && (run.metrics || run.run_card?.schema_version === "personal-v1") && (
+          <button type="button" className="text-sm font-medium text-primary hover:underline"
+            onClick={() => navigate(`/paper-trading?run=${encodeURIComponent(runId)}${reportPin ? "&report_sha256=" + encodeURIComponent(reportPin) : ""}`)}>
+            {t("paper.fromRun")}
+          </button>
+        )}
+        {!scope && runId && reportPin && <Compatibility run={runId} report={reportPin} />}
+        {!variant && runId && <LinkedProjects runId={runId} allowLink reportPin={reportPin} />}
+  </>;
+  const sampleNote = <>
+        {displayedMetrics && observations > 0 && (
+          <p className={cn("text-xs", shortSample ? "text-warning" : "text-muted-foreground")}>
+            {t("reports.sample", {count: observations})}
+            {basis ? " · " + t("reports.basis", {count: basis}) : ""}
+            {shortSample && " · " + t("reports.short")}
+          </p>
+        )}
+  </>;
+  const tabNavigation = (
+          <div role="tablist" className={phoneLayout ? "report-detail-tabs" : "flex flex-wrap items-center gap-1"}>
+            {TABS.filter(tabItem => !tabItem.hidden).map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                role="tab"
+                aria-selected={tab === id}
+                onClick={() => setTab(id)}
+                className={cn(
+                  "flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm transition-colors",
+                  tab === id ? "bg-primary/10 text-primary font-medium" : "text-muted-foreground hover:bg-muted/60"
+                )}
+              >
+                <Icon className="h-3.5 w-3.5" aria-hidden="true" /> {label}
+              </button>
+            ))}
+          </div>
+  );
+  const downloads = (
+          <div className={phoneLayout ? "report-detail-downloads" : "ml-auto flex flex-wrap gap-1"}>
+            {allTrades.length > 0 && (
+              <button
+                onClick={() => downloadCsv(`trades_${runId}.csv`, buildTradesCsv(allTrades))}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs text-muted-foreground hover:bg-muted/60 transition-colors"
+                title={i18n.t("runDetail.downloadTradesCsv")}
+              >
+                <Download className="h-3.5 w-3.5" /> {i18n.t("runDetail.downloadTradesCsv")}
+              </button>
+            )}
+            {run.metrics && (
+              <button
+                onClick={() => downloadCsv(`metrics_summary_${runId}.csv`, buildMetricsCsv(run.metrics!))}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs text-muted-foreground hover:bg-muted/60 transition-colors"
+                title={i18n.t("runDetail.downloadMetricsCsv")}
+              >
+                <Download className="h-3.5 w-3.5" /> {i18n.t("runDetail.downloadMetricsCsv")}
+              </button>
+            )}
+          </div>
+  );
+  const primaryMetrics = displayedMetrics ? ["total_return", "max_drawdown", "sharpe", "annual_return", "win_rate", "trade_count", "final_value"]
+    .flatMap(key => {
+      const value = displayedMetrics[key];
+      return value == null ? [] : [{ key, value }];
+    }).slice(0, 3) : [];
+
   return (
-    <div className={`${deskPage} flex h-full flex-col`}>
-      {/* Header */}
-      <div className="border-b border-border/60 pb-4 space-y-3">
+    <div className={cn("report-detail flex flex-col", phoneLayout ? "min-h-full" : "h-full")}>
+      {phoneLayout ? <header className="report-detail-header">
+        <div className="report-detail-heading">
+          <button type="button" onClick={() => navigate(-1)} aria-label={t("runDetail.goBack")} className="report-back">
+            <ArrowLeft className="size-5 rtl:rotate-180" aria-hidden />
+          </button>
+          <div className="min-w-0 flex-1">
+            <h1>{reportIdentity.title}</h1>
+            <p className={cn("report-detail-status", ok && "text-success")}>
+              {ok && <CheckCircle2 className="size-3.5" aria-hidden />}
+              {reportStatus(run.status)}
+              {reportIdentity.strategyInferred && <span>{t("runDashboard.strategyInferred")}</span>}
+            </p>
+          </div>
+        </div>
+        {sampleNote}
+        {primaryMetrics.length > 0 && <dl className="report-primary-metrics">
+          {primaryMetrics.map(({ key, value }) => <div key={key}>
+            <dt>{getMetricLabel(key)}</dt><dd>{formatMetricVal(key, value)}</dd>
+          </div>)}
+        </dl>}
+        <details className="report-detail-options">
+          <summary>{t("agent.moreOptions")}<ChevronDown className="size-3.5" aria-hidden /></summary>
+          <div className="report-detail-context">
+            <p className="break-all font-mono text-xs text-muted-foreground"><bdi>{runId}{variant && " / " + variant}</bdi>
+              {run.elapsed_seconds != null && run.elapsed_seconds > 0 && <span className="ms-2">{run.elapsed_seconds.toFixed(1)}s</span>}
+            </p>
+            {contextControls}
+            {displayedMetrics && <MetricsCard neutral={shortSample || !run.metrics} metrics={displayedMetrics} />}
+            {downloads}
+          </div>
+        </details>
+        {tabNavigation}
+      </header> : <div className="border-b border-border/60 p-4 space-y-3">
         <div className="flex items-center gap-3">
           <button
             onClick={goBack}
@@ -418,83 +537,18 @@ export function RunDetail() {
           </div>
           {run.elapsed_seconds != null && run.elapsed_seconds > 0 && <span className="text-xs text-muted-foreground">{run.elapsed_seconds.toFixed(1)}s</span>}
         </div>
-        {run.prompt && (
-          <div>
-            <p className={cn("text-sm text-muted-foreground whitespace-pre-wrap", !promptExpanded && "line-clamp-3")}>
-              {run.prompt}
-            </p>
-            <button
-              type="button"
-              aria-expanded={promptExpanded}
-              onClick={() => setPromptExpanded((v) => !v)}
-              className="mt-1 text-xs text-primary hover:underline"
-            >
-              {promptExpanded ? t("runDetail.showLessPrompt") : t("runDetail.showFullPrompt")}
-            </button>
-          </div>
-        )}
-        {!variant && runId && run.run_card?.alpha_portfolio && (
-          <AlphaExecution portfolio={run.run_card.alpha_portfolio}
-            onStudy={() => navigate(`/research-lab?run=${encodeURIComponent(runId)}${reportPin ? "&report_sha256=" + encodeURIComponent(reportPin) : ""}`)} />
-        )}
-        {!variant && runId && (run.metrics || run.run_card?.schema_version === "personal-v1") && (
-          <button type="button" className="text-sm font-medium text-primary hover:underline"
-            onClick={() => navigate(`/paper-trading?run=${encodeURIComponent(runId)}${reportPin ? "&report_sha256=" + encodeURIComponent(reportPin) : ""}`)}>
-            {t("paper.fromRun")}
-          </button>
-        )}
-        {!variant && runId && <LinkedProjects runId={runId} allowLink reportPin={reportPin} />}
-        {displayedMetrics && observations > 0 && (
-          <p className={cn("text-xs", shortSample ? "text-warning" : "text-muted-foreground")}>
-            {t("reports.sample", {count: observations})}
-            {basis ? " · " + t("reports.basis", {count: basis}) : ""}
-            {shortSample && " · " + t("reports.short")}
-          </p>
-        )}
+        {contextControls}
+        {sampleNote}
         {displayedMetrics && <MetricsCard neutral={shortSample || !run.metrics} metrics={displayedMetrics} />}
 
         <div className="flex flex-wrap items-center gap-1">
-          <div role="tablist" className="flex flex-wrap items-center gap-1">
-            {TABS.filter(tabItem => !tabItem.hidden).map(({ id, label, icon: Icon }) => (
-              <button
-                key={id}
-                role="tab"
-                aria-selected={tab === id}
-                onClick={() => setTab(id)}
-                className={cn(
-                  "flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm transition-colors",
-                  tab === id ? "bg-primary/10 text-primary font-medium" : "text-muted-foreground hover:bg-muted/60"
-                )}
-              >
-                <Icon className="h-3.5 w-3.5" aria-hidden="true" /> {label}
-              </button>
-            ))}
-          </div>
+          {tabNavigation}
 
-          <div className="ml-auto flex flex-wrap gap-1">
-            {allTrades.length > 0 && (
-              <button
-                onClick={() => downloadCsv(`trades_${runId}.csv`, buildTradesCsv(allTrades))}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs text-muted-foreground hover:bg-muted/60 transition-colors"
-                title={i18n.t("runDetail.downloadTradesCsv")}
-              >
-                <Download className="h-3.5 w-3.5" /> {i18n.t("runDetail.downloadTradesCsv")}
-              </button>
-            )}
-            {run.metrics && (
-              <button
-                onClick={() => downloadCsv(`metrics_summary_${runId}.csv`, buildMetricsCsv(run.metrics!))}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs text-muted-foreground hover:bg-muted/60 transition-colors"
-                title={i18n.t("runDetail.downloadMetricsCsv")}
-              >
-                <Download className="h-3.5 w-3.5" /> {i18n.t("runDetail.downloadMetricsCsv")}
-              </button>
-            )}
-          </div>
+          {downloads}
         </div>
-      </div>
+      </div>}
 
-      <div className="flex-1 overflow-auto">
+      <div className={phoneLayout ? "report-detail-content" : "flex-1 overflow-auto"}>
         <ErrorBoundary>
           {tab === "dashboard" && <div className="p-4"><StrategyResearchDashboard run={run} /></div>}
           {tab === "chart" && (
@@ -765,7 +819,29 @@ function StudioTab({ xray, notes }: { xray?: RiskXRayPayload; notes?: RebalanceN
   );
 }
 
+import {Compatibility} from "@/components/projects/PanelTools"
+import {request as readAnnotation} from "@/lib/api";
+import {list as chartList,obj as chartObj,type Data as AnnotationData} from "@/components/projects/researchInputs"
+import {WindowQuestion} from "@/components/projects/SelectionDraft";
 function TearsheetTab({ run }: { run: RunData }) {
+  const [query]=useSearchParams(),{runId}=useParams();
+  const [annotation,mark]=useState<{day:string;text:string}>();
+  useEffect(()=>{
+    const idea=query.get("idea"),ref=query.get("annotation");
+    let active=true;mark(undefined)
+    if(idea&&ref)readAnnotation<AnnotationData>("/api/projects/ideas/"+encodeURIComponent(idea)+"/research").then(data=>{
+      const docs=chartList(data.documents).filter(d=>d.schema==="chart-note/v1"&&d.idea_id===idea);
+      const note=chartObj(docs.find(d=>d.revision===ref)?.document),r=chartObj(note.result),a=chartObj(note.input);
+      if (active && r.run === runId && r.report === query.get("report_sha256") &&
+          a.start === query.get("start") && a.end === query.get("end") && r.status !== "pause") {
+        const count = typeof a.threshold === "number" && Array.isArray(r.hits)
+          ? ` · ${i18n.t("casebook.hitCount")} ${r.hits.length}` : "";
+        mark({ day: String(a.day), text: String(a.text) + count });
+      }
+    }).catch(() => { if (active) mark(undefined); })
+    return ()=>{active=false}
+  },[query,runId]);
+  const [range,change]=useState([query.get("start")||"",query.get("end")||""]);
   const timeMode = useBarTimeMode();
   const cash = initialCapital(run);
   const equityPoints = useMemo(
@@ -794,7 +870,10 @@ function TearsheetTab({ run }: { run: RunData }) {
   return (
     <div className="p-4 space-y-4">
       <RunCardPanel title={i18n.t("runDetail.equityDrawdown")} icon={BarChart3}>
-        <EquityChart data={chartData} drawdownZones={zones} height={300} />
+        {range.every(Boolean)&&query.has("panelTrial")&&query.has("project")&&!query.has("variant")&&!query.has("version")&&<a className="text-primary text-xs underline" href={"/projects/"+encodeURIComponent(query.get("project")!)+"?"+new URLSearchParams({idea:query.get("idea")||"",annotate:query.get("panelTrial")!,report_sha256:query.get("report_sha256")||"",start:range[0],end:range[1]})}>{i18n.t("casebook.annotation")} ↗</a>}
+        {annotation&&<p className="text-xs break-words">{annotation.day} · {annotation.text}</p>}
+        <EquityChart data={chartData} annotation={annotation} drawdownZones={range.every(Boolean)?[{startTime:range[0],endTime:range[1],rank:1}]:zones} height={300} />
+        {runId&&!query.has("variant")&&!query.has("version")&&<WindowQuestion run={runId} report={query.get("report_sha256")??undefined} range={range} change={v=>{change(v);mark(undefined)}} days={chartData.map(r=>String(r.time).slice(0,10))}/>}
       </RunCardPanel>
       <RunCardPanel title={i18n.t("runDetail.monthlyReturns")} icon={CalendarRange}>
         <MonthlyReturnsHeatmap data={monthly} annual={annual} height={heatmapHeight} />
@@ -922,9 +1001,9 @@ function ChartTab({
   }
 
   return (
-    <div className="p-4 space-y-4">
+    <div className="report-charts p-4 space-y-4">
       {chartSymbols.length > 0 && (
-        <div className="rounded-xl border border-border/60 bg-card p-4 shadow-sm">
+        <div className="report-chart-controls rounded-xl border border-border/60 bg-card p-4 shadow-sm">
           <div className="flex flex-wrap items-center gap-2">
             <label className="text-xs font-medium text-muted-foreground" htmlFor="chart-symbol-select">
               {i18n.t("runDetail.symbol")}
@@ -1185,7 +1264,7 @@ function TradesTab({ run }: { run: RunData }) {
         setReasonFilter("");
         setVisibleCount(TRADES_PAGE_SIZE);
       }} /> : <div role="region" aria-label={i18n.t("runDetail.trades")} tabIndex={0}
-        className="overflow-x-auto rounded-xl border border-border/60 bg-card shadow-sm">
+        className="report-trades-table overflow-x-auto rounded-xl border border-border/60 bg-card shadow-sm">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b bg-muted/40 text-left text-[11px] uppercase tracking-wide text-muted-foreground [&_th]:font-medium">

@@ -1,6 +1,6 @@
 ---
 name: behavioral-finance
-description: "Behavioral-finance frameworks: over- and underreaction, explanations for momentum and reversal, sentiment cycles, cognitive-bias checklists. Use to explain an anomaly or debias a strategy."
+description: "Biases, momentum, reversal and investor reactions."
 category: analysis
 ---
 

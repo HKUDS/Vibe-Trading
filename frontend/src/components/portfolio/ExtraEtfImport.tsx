@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 
-const fieldClass = "w-full rounded-md border bg-background px-3 py-2 text-sm";
+const fieldClass = "min-h-11 min-w-0 max-w-full w-full rounded-md border bg-background px-3 py-2 text-base sm:min-h-0 sm:text-sm";
 
 /** Explicit local export import; the user still selects it in portfolio sources. */
 export function ExtraEtfImport({ onImported }: { onImported: () => Promise<void> }) {

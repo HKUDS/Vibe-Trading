@@ -129,6 +129,7 @@ include = ["src*", "backtest*", "cli*", "evals.harness", "vibe_trading*"]
     "trading/public_failures.json",
     "paper/*.yaml",
     "personal/*.yaml",
+    "portfolio/review_example.json",
     "paper/*.md",
     "scheduled_research/playbooks/*.md",
     "desk/template_labels.yaml",

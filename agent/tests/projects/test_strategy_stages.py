@@ -48,6 +48,21 @@ def test_prefix_and_start():
     assert compare_targets(values, values.iloc[1:] * -1)["first_flip"]["day"] == "1"
 
 
+def test_history_maximum_does_not_imply_persistent_difference():
+    values = pd.DataFrame({"x": [1.0, 1.0, 0.0, 1.0], "y": [0.0, 1.0, 0.0, 0.0]})
+    changed = values.copy()
+    changed.loc[1, ["x", "y"]] = 0.0
+    changed.loc[3, "x"] += 1e-12
+    result = compare_targets(values, changed)
+    assert result["max_delta"] == 1.0
+    assert result["different_samples"] == 1 and result["samples"] == 4
+    assert result["tolerance"] == 1e-10
+    assert result["first_change"]["day"] == result["last_change"]["day"] == "1"
+    assert result["first_flip"]["day"] == "1"
+    same = compare_targets(values, values)
+    assert same["different_samples"] == 0 and same["last_change"] is None
+
+
 def test_request_gaps():
     from src.projects.data_coverage import coverage
 
@@ -157,6 +172,19 @@ def test_actual_stages(tmp_path, monkeypatch):
         result = stages(s, idea)
         assert result["missing"] == []
         assert [r["reason"] for r in result["stages"]] == [None, None, None, "late_decision"]
+        from src.portfolio.service import PortfolioService
+        from src.projects.trained import RunEvidence, _check_run
+
+        backtest = result["stages"][0]
+        pin = RunEvidence(**{k: backtest[k] for k in ("run", "version", "report")})
+        _check_run(s, idea, pin)
+        with pytest.raises(ValueError, match="reselect"):
+            _check_run(s, idea, pin.model_copy(update={"report": "changed"}))
+        shadow = result["stages"][2]
+        checked = PortfolioService().review(dict(research=dict(idea=idea.idea_id, binding=shadow["binding"])))[
+            "research"
+        ]
+        assert checked["decisions"][0]["binding"] == shadow["binding"]
         assert result["stages"][1]["overlaps"]
         package = result["stages"][0]["bundle"]
         assert verify(package)["valid"] and str(tmp_path) not in json.dumps(package)

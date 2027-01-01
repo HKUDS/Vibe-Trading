@@ -125,7 +125,7 @@ class MarginTradingTool(BaseTool):
         "Mainland China A-shares only (SH/SZ). "
         'Example: get_margin_trading(code="600519.SH", days=30).'
     )
-    catalog_summary = "Daily margin-financing and short-selling balances for one A-share stock (Eastmoney); SH/SZ only."
+    catalog_summary = "SH/SZ daily margin and short balances."
     parameters = {
         "type": "object",
         "properties": {

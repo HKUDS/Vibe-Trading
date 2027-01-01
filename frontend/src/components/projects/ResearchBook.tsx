@@ -1,9 +1,19 @@
+import { withoutPaper } from "../portfolio/PaperPicker";
+import { REPLAY_TIMEOUT_MS } from "@/lib/apiTransport";
+import { InquiryEditor, InquiryResult } from "./Inquiry";
+import { ExtensionEditor, ExtensionResult } from "./ResearchExtensions";
+import { PanelEditor, PanelResult, DriverEditor } from "./PanelTools";
+import { WorkflowEditor, WorkflowResult } from "./Workflow";
+import { downloadBlob } from "@/lib/download";
+import { Ledger, useLabels } from "../portfolio/ReviewLedger";
+import { Inputs } from "../portfolio/Inputs";
+import { Experiment, experimentModes } from "./Experiment";
 import { ThesisStrategy, type Trial } from "./ThesisStrategy";
 import { RotateCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useLocation, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
-import { request, api, type ProjectIdea, type ProjectIdeaSummary, type ProjectSummary } from "@/lib/api";
+import { ApiError, request, api, type ProjectIdea, type ProjectIdeaSummary, type ProjectSummary } from "@/lib/api";
 import { errorText } from "@/lib/projects";
 import type { Entry } from "../research/Evidence";
 import {
@@ -18,6 +28,7 @@ import {
   schemas,
   type Mode,
   type DocumentRow,
+  type Field,
   type Data,
 } from "./researchInputs";
 import { AccountChoices } from "./ResearchChoices";
@@ -36,6 +47,25 @@ const control =
   "min-w-0 max-w-full rounded-md border bg-background px-2 py-1.5 text-xs hover:bg-muted disabled:opacity-50";
 const primary = "rounded-md bg-primary px-3 py-2 text-primary-foreground disabled:opacity-50";
 const endpoint = (idea: string) => "/api/projects/ideas/" + encodeURIComponent(idea) + "/research";
+function SheetReview({result}: {result: Data}) {
+  const { t } = useTranslation();
+  const rows = list(result.rows);
+  const first = rows[0];
+  const impact = obj(first?.valuation);
+  return <>
+    <Ledger scope="sheetImport" rows={rows}
+      columns="locator cell metric period_end status scope actual_scope value unit currency prior delta surprise reason" />
+    {Boolean(result.xbrl) && <Ledger rows={[obj(result.xbrl)]} columns="accession locator value unit" />}
+    {Boolean(result.source) && <p className="break-all text-xs">{String(result.source)}</p>}
+    {!!first?.valuation && <div className="space-y-1">
+      <p className="text-sm">{t("casebook.sheetSensitivity")}</p>
+      <Ledger scope="sheetImport" rows={[{...first, ...impact}]}
+        columns="valuation_date annual_revenue unit currency baseline_per_share scenario_per_share delta explicit terminal equity" />
+      {Array.isArray(first.valuation) && <p>{first.valuation.join(" · ")}</p>}
+    </div>}
+  </>;
+}
+
 export function ResearchBook({
   idea,
   entries = [],
@@ -48,6 +78,7 @@ export function ResearchBook({
   factors?: string[];
 }) {
   const { t } = useTranslation();
+  const recoveryLabel = useLabels("recoverTrial");
   const label = useResearchLabel();
   const [data, setData] = useState<Data>();
   const [mode, setMode] = useState<Mode>(idea.kind === "hypothesis" ? "facts" : "factors");
@@ -59,7 +90,12 @@ export function ResearchBook({
   const [text, setText] = useState("");
   const [importVersion, importedFile] = useState(0);
   const [asOf, setAsOf] = useState("");
-  const change = (v: unknown) => setText(JSON.stringify(v, null, 2));
+  const [preview, setPreview] = useState<Data>();
+  const [sheets, setSheets] = useState<string[]>([]);
+  const change = (v: unknown) => {
+    setPreview(undefined);
+    setText(JSON.stringify(v, null, 2));
+  };
   const [raw, setRaw] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, fail] = useState("");
@@ -69,6 +105,10 @@ export function ResearchBook({
   const [version, refresh] = useState(0);
   const [query] = useSearchParams();
   const [selected, select] = useState(() => query.get("revision") ?? "");
+  const linkedRevision = query.get("revision");
+  useEffect(() => {
+    if (linkedRevision) select(linkedRevision);
+  }, [linkedRevision, query]);
   const path = endpoint(idea.idea_id);
   const history = (data?.documents ?? []) as unknown as DocumentRow[];
   const own = history.filter((r) => !r.idea_id || r.idea_id === idea.idea_id);
@@ -96,9 +136,14 @@ export function ResearchBook({
   }, [path, t, version]);
   function begin(key: Mode, initial?: Data, prior = "") {
     setMode(key);
+    setPreview(undefined);
+    setSheets([]);
     setAsOf(key === "facts" ? new Date().toISOString() : "");
     setPrevious(prior);
-    const values = initial ?? draft(key, idea, history, entries);
+    const values =
+      initial?.theme && key === "factorSearch"
+        ? { ...draft(key, idea, history, entries), ...initial }
+        : (initial ?? draft(key, idea, history, entries));
     if (!initial && key === "factors" && factors && factors.length >= 2) {
       values.base = factors.slice(0, -1);
       values.candidate = factors[factors.length - 1];
@@ -110,12 +155,63 @@ export function ResearchBook({
     fail("");
     setWatch(undefined);
   }
+  const location = useLocation();
+  const opened = useRef("");
+  useEffect(() => {
+    if (!data || opened.current === location.key || idea.kind !== "strategy") return;
+    const state = location.state;
+    const panel = query.get("panel");
+    const trial = query.get("annotate"),
+      start = query.get("start"),
+      end = query.get("end");
+    if (
+      trial &&
+      start &&
+      end &&
+      history.some(
+        (d) =>
+          d.revision === trial &&
+          is("panelTrial")(d) &&
+          obj(d.document.result).report === query.get("report_sha256"),
+      )
+    ) {
+      opened.current = location.key;
+      begin("annotation", { ...draft("annotation", idea, history), trial, start, end, day: end });
+      reveal();
+    } else if (panel && history.some((d) => d.revision === panel && is("panel")(d))) {
+      opened.current = location.key;
+      begin("rulebook", { ...draft("rulebook", idea, history), panel });
+      reveal();
+    } else if (state?.idea === idea.idea_id && state.simulation) {
+      opened.current = location.key;
+      begin("pause", { losses: 2, drawdown: 0.05, cooldown: 2, decay: false, simulation: state.simulation });
+    }
+  }, [location.key, data, idea.idea_id]);
   const modes: Mode[] =
     idea.kind === "hypothesis"
       ? [
+          "inquiry",
+          "quarter",
+          "stream",
+          "grid",
+          "panel",
+          "feed",
+          "workflow",
+          "reaction",
+          "relations",
+          "sequence",
           "facts",
           "filing",
           "compare",
+          "guidance",
+          "news",
+          "ownership",
+          "sheetImport",
+          "theme",
+          "impact",
+          "recall",
+          "recommend",
+          "consensus",
           "thesis",
           "review",
           "watch",
@@ -127,7 +223,32 @@ export function ResearchBook({
         ]
       : [
           "factors",
-          ...(idea.kind === "strategy" ? ["pair" as Mode] : []),
+          "factorSearch",
+          "panel",
+          "theme",
+          "borrow",
+          "impact",
+          ...(idea.kind === "strategy"
+            ? ([
+                "feed",
+                "basket",
+                "annotation",
+                "attributionReview",
+                "recoverTrial",
+                "rulebook",
+                "panelTrial",
+                "panelPaper",
+                "batch",
+                "trainedModel",
+                "modelPair",
+                "explain",
+                "divergence",
+                "rolling",
+                "pair",
+                "pause",
+                "recommend",
+              ] as Mode[])
+            : []),
           "macro",
           "coverage",
           "verify",
@@ -140,6 +261,19 @@ export function ResearchBook({
     setNotice("");
     try {
       const input = watch ?? JSON.parse(text);
+      if (mode === "feed" && input.rule?.sources)
+        input.rule.sources = Object.fromEntries(
+          Object.entries(input.rule.sources).filter(([, v]) => v !== ""),
+        );
+      if (mode === "basket" && input.flows)
+        for (const f of input.flows) if (!f.actual_day) delete f.actual_day;
+      if (mode === "recoverTrial" && input.action === "rerun" && !window.confirm(label("rerun"))) return;
+      if (
+        ["rolling", "sequence", "workflow", "feed"].includes(mode) &&
+        ["enable", "pause"].includes(input.action) &&
+        !window.confirm((input.action === "pause" ? t("automation.pause") : label(input.action)) + " · " + input.previous)
+      )
+        return;
       const requireFields = (row: Data, keys: string[]) => {
         const missing = keys.filter(
           (k) => row[k] == null || row[k] === "" || (Array.isArray(row[k]) && !(row[k] as unknown[]).length),
@@ -155,8 +289,8 @@ export function ResearchBook({
           watch: ["rule"],
           pair: ["original", "replacement", "start", "end", "min_sessions", "margin"],
           macro: ["series", "source", "license", "definition", "unit", "zone", "rows"],
-          facts: ["subject", "sources", "facts"],
-          filing: ["subject", "url", "available_at", "method", "section", "excerpt"],
+          facts: "sec_accession" in input ? ["subject", "sec_accession"] : ["subject", "sources", "facts"],
+          filing: "sec_accession" in input ? ["subject", "sec_accession", "item"] : ["subject", "url", "available_at", "method", "section", "excerpt"],
           compare: ["revisions"],
           review: ["case_ref"],
           thesis: ["instrument", "currency", "claim", "alternative", "valuation_date"],
@@ -239,20 +373,50 @@ export function ResearchBook({
         input.baseline_basis = null;
       }
       if (mode === "thesis" && input.kind === "direction") input.scenarios = [];
+      if (mode === "relations")
+        input.links = list(input.links).map((link) => ({
+          ...link, start: link.start || null, end: link.end || null,
+        }));
       if (mode === "forecast" && !input.market_at) input.market_at = null;
-      if (mode === "watch" && !watch && !input.account && !idea.instruments?.length)
-        throw new Error(t("casebook.checkFields") + " · " + t("casebook.account"));
       const result = await request<Data>(path, {
         method: "POST",
         body: JSON.stringify({
           schema: schemas[mode],
           input,
-          confirm: !!watch,
+          confirm: !!watch || !!preview,
+          ...(preview ? { digest: preview.digest ?? preview.key } : {}),
           ...(previous ? { previous } : {}),
           ...(mode === "facts" ? { as_of: asOf || new Date().toISOString() } : {}),
         }),
-      });
+      }, mode === "panelPaper" || mode === "basket" ? REPLAY_TIMEOUT_MS : undefined);
+      if (mode === "recoverTrial") {
+        if (result.manifest) {
+          downloadBlob(
+            new Blob([JSON.stringify(result)], { type: "application/json" }),
+            "trial-manifest.json",
+            1000,
+          );
+          setNotice(label("verifyTrial"));
+        }
+        setPreview(result.recovery ? obj(result.recovery) : result);
+        return;
+      }
+      if (result.preview) {
+        setPreview(obj(result.preview));
+        return;
+      }
+      if (typeof result.copy === "string")
+        downloadBlob(
+          new Blob([Uint8Array.from(atob(result.copy), (c) => c.charCodeAt(0))]),
+          "review.xlsx",
+          1000,
+        );
       if (mode === "watch" && !watch) {
+        // A now-empty idea can still remove the last previously confirmed member.
+        if (!input.account && !input.theme && !input.paper &&
+            !(Array.isArray(result.members) && result.members.length) &&
+            !(Array.isArray(result.removed) && result.removed.length))
+          throw new Error(t("casebook.checkFields") + " · " + label("members"));
         setWatch(result);
         return;
       }
@@ -268,7 +432,11 @@ export function ResearchBook({
       select(String(result.revision ?? ""));
       changed?.();
     } catch (e) {
-      fail(e instanceof Error && e.constructor === Error ? e.message : errorText(e, t("casebook.inputGap")));
+      if ((mode === "facts" || mode === "filing") && form && "sec_accession" in form && e instanceof ApiError && e.status === 422) {
+        fail(t("casebook.checkFiling"));
+      } else {
+        fail(e instanceof Error && e.constructor === Error ? e.message : errorText(e, t("casebook.inputGap")));
+      }
     } finally {
       setBusy(false);
     }
@@ -295,11 +463,17 @@ export function ResearchBook({
           idea={idea}
           history={own}
           trials={(data.trials ?? []) as unknown as Trial[]}
-          refresh={() => { refresh((v) => v + 1); changed?.(); }}
+          refresh={() => {
+            refresh((v) => v + 1);
+            changed?.();
+          }}
         />
       )}
       {idea.kind === "strategy" && idea.derived_from?.startsWith("idea_") && (
-        <Link className="block text-sm underline" to={`/projects/${idea.project_id}?idea=${idea.derived_from}&trial=${idea.idea_id}`}>
+        <Link
+          className="block text-sm underline"
+          to={`/projects/${idea.project_id}?idea=${idea.derived_from}&trial=${idea.idea_id}`}
+        >
           {t("thesisTrade.review")}
         </Link>
       )}
@@ -313,6 +487,16 @@ export function ResearchBook({
                 ? t("casebook." + (modeFor(current.schema) ?? "watch"), { defaultValue: t("casebook.book") })
                 : t("casebook.addData")}
         </h3>
+        {!editing && idea.kind === "hypothesis" && idea.instruments?.some((v) => v.endsWith(".US")) && (
+          <><button type="button" className={control}
+            onClick={() => begin("facts", { subject: idea.instruments?.find((v) => v.endsWith(".US")) || "", sec_accession: "" })}>
+            + SEC 10-Q / 10-K
+          </button>
+          <button type="button" className={control}
+            onClick={() => begin("filing", { subject: idea.instruments?.find((v) => v.endsWith(".US")) || "", sec_accession: "", item: "" })}>
+            + SEC · {label("filing")}
+          </button></>
+        )}
         <button
           type="button"
           className="text-muted-foreground hover:underline"
@@ -438,6 +622,7 @@ export function ResearchBook({
                           Array.isArray(parsed)
                         )
                           throw Error();
+                        setPreview(undefined);
                         if (imported) setMode(imported);
                         importedFile((n) => n + 1);
                         setPrevious(imported ? (parsed.previous ?? "") : previous);
@@ -459,7 +644,7 @@ export function ResearchBook({
             </details>
           )}
 
-          {mode === "facts" && (
+          {mode === "facts" && form && !("sec_accession" in form) && (
             <Editor history={history} name="as_of" value={asOf} change={(v) => setAsOf(String(v))} />
           )}
           {mode === "thesis" && <p>{t("casebook.modelHint")}</p>}
@@ -469,6 +654,11 @@ export function ResearchBook({
           {watch ? (
             <div className="space-y-2 text-sm">
               <strong>{String(watch.rule)}</strong>
+              {!!watch.paper && (
+                <p>
+                  {String(watch.scope)} · {String(watch.through)}
+                </p>
+              )}
               {["members", "added", "removed"].map((k) => (
                 <p key={k}>
                   {label(k)} · {Array.isArray(watch[k]) ? watch[k].join(", ") || "—" : "—"}
@@ -498,8 +688,333 @@ export function ResearchBook({
               dir="ltr"
               className="h-72 w-full rounded border bg-background p-2 font-mono"
               value={text}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => {
+                setPreview(undefined);
+                setText(e.target.value);
+              }}
             />
+          ) : !raw && form && mode === "inquiry" ? (
+            <InquiryEditor {...{form, history, idea, change}} />
+          ) : !raw && form && experimentModes.includes(mode) ? (
+            <div className="space-y-3">
+              <ExtensionEditor {...{ mode, form, history, idea, change, fail }} />
+              <PanelEditor {...{ mode, form, history, idea, change, fail }} />
+              <WorkflowEditor {...{ mode, form, history, idea, change, fail }} stages={list(data?.stages)} />
+              {JSON.stringify(form).match(/Synthetic|synthetic/) && (
+                <p className="text-warning">{t("portfolioReview.directionHint")}</p>
+              )}
+              {mode === "trainedModel" &&
+                form.samples != null &&
+                data &&
+                list(data.stages)
+                  .filter((s) => s.stage === "backtest" && !s.reason && s.run && s.report && s.version)
+                  .map((s) => (
+                    <button
+                      key={String(s.run)}
+                      type="button"
+                      className="underline"
+                      onClick={() =>
+                        change({ ...form, lab: { run: s.run, report: s.report, version: s.version } })
+                      }
+                    >
+                      {t("casebook.backtest")} · {String(s.run)}
+                    </button>
+                  ))}
+              {mode === "pause" && (
+                <button
+                  type="button"
+                  className="underline"
+                  onClick={async () => {
+                    try {
+                      const example = obj((await api.reviewPortfolio({ example: true })).input);
+                      change({
+                        losses: form.losses,
+                        drawdown: form.drawdown,
+                        cooldown: form.cooldown,
+                        decay: form.decay ?? false,
+                        simulation: example.simulation,
+                      });
+                    } catch (err) {
+                      fail(errorText(err, t("casebook.inputGap")));
+                    }
+                  }}
+                >
+                  {t("portfolioReview.simulation")} · {t("portfolioReview.sample")}
+                </button>
+              )}
+              {["guidance", "consensus", "recommend", "impact", "recall"].includes(mode) &&
+                own.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {(mode === "recommend"
+                      ? ["revision"]
+                      : mode === "impact"
+                        ? ["revisions"]
+                        : mode === "recall"
+                          ? []
+                          : ["facts", "review_ref", "forecast"]
+                    ).map((k) => {
+                      const filtered = own.filter((d) =>
+                        k === "review_ref"
+                          ? is("review")(d)
+                          : k === "forecast"
+                            ? is("forecast")(d)
+                            : k === "facts"
+                              ? is("facts")(d)
+                              : d.revision,
+                      );
+                      if (!filtered.length) return null;
+                      return (
+                        <label className="min-w-0 text-sm" key={k}>
+                          {t(
+                            "casebook." +
+                              (k === "review_ref" ? "review" : k === "revisions" ? "revision" : k),
+                            { defaultValue: k },
+                          )}
+                          <select
+                            className="block max-w-full rounded border p-2"
+                            value=""
+                            onChange={(e) => {
+                              const ref = e.target.value,
+                                next = { ...form };
+                              if (!ref) delete next[k];
+                              else if (k === "facts" || k === "revisions")
+                                next[k] = [
+                                  ...new Set([
+                                    ...(Array.isArray(form[k]) ? form[k] : []).filter(Boolean),
+                                    ref,
+                                  ]),
+                                ];
+                              else next[k] = ref;
+                              change(next);
+                            }}
+                          >
+                            <option value="">—</option>
+                            {filtered.map((d) => (
+                              <option key={d.revision} value={d.revision}>
+                                {d.schema} · {d.revision}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              {mode === "impact" && (
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className="underline"
+                    onClick={async () => {
+                      try {
+                        const current = await api.getPortfolio();
+                        if (!current.snapshot) throw Error(t("portfolio.page.emptyTitle"));
+                        change({ ...withoutPaper(form), snapshot_id: current.snapshot.snapshot_id, disclosures: [] });
+                      } catch (e) {
+                        fail(String(e));
+                      }
+                    }}
+                  >
+                    {t("portfolioReview.book")} ↩
+                  </button>
+                  <button
+                    type="button"
+                    className="underline"
+                    onClick={async () => {
+                      try {
+                        const d = obj((await api.reviewPortfolio({ example: true })).input);
+                        change({ ...withoutPaper(form), snapshot_id: "sample", disclosures: d.disclosures });
+                      } catch (e) {
+                        fail(String(e));
+                      }
+                    }}
+                  >
+                    {t("portfolioReview.sample")}
+                  </button>
+                  {(form.snapshot_id != null || Boolean(form.paper_account)) && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        change({
+                          ...form,
+                          disclosures: [
+                            ...list(form.disclosures),
+                            {
+                              fund: "",
+                              kind: "equity_etf",
+                              source: "",
+                              available_at: "",
+                              as_of: "",
+                              holdings: [{ symbol: form.instrument, pct_of_net_assets: 0 }],
+                            },
+                          ],
+                        })
+                      }
+                    >
+                      + {t("portfolioReview.lookthrough")}
+                    </button>
+                  )}
+                  {["snapshot_id", "ticket"].map((k) => (
+                    <button
+                      type="button"
+                      key={k}
+                      className="underline"
+                      onClick={() => {
+                        const next = { ...form };
+                        if (k in next) delete next[k];
+                        else next[k] = "";
+                        change(next);
+                      }}
+                    >
+                      {k in form ? "−" : "+"}{" "}
+                      {k === "ticket" ? t("portfolioReview.received") : t("portfolioReview.book")} · {k}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {mode === "sheetImport" && (
+                <>
+                  <label className="block">
+                    {t("casebook.sheetImport")}{" "}
+                    <input
+                      type="file"
+                      accept=".xlsx"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        setBusy(true);
+                        fail("");
+                        try {
+                          const reader = new FileReader();
+                          const workbook = await new Promise<string>((resolve, reject) => {
+                            reader.onload = () => resolve(String(reader.result).split(",")[1]);
+                            reader.onerror = reject;
+                            reader.readAsDataURL(file);
+                          });
+                          const res = await request<Data>(path, {
+                            method: "POST",
+                            body: JSON.stringify({ schema: schemas.sheetImport, input: { workbook } }),
+                          });
+                          const names = res.sheets as string[];
+                          setSheets(names);
+                          if (form.reopen && res.fingerprint !== obj(doc?.result).fingerprint) {
+                            change({ ...form, workbook: "" });
+                            fail(t("casebook.sameSheet"));
+                            return;
+                          }
+                          change({ ...form, workbook, sheet: names.includes(String(form.sheet)) ? form.sheet : names[0] });
+                        } catch (err) {
+                          fail(errorText(err, t("casebook.inputGap")));
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    />
+                  </label>
+                  {!!sheets.length && (
+                    <select
+                      value={String(form.sheet)}
+                      className="rounded border p-2"
+                      onChange={(e) => change({ ...form, sheet: e.target.value })}
+                    >
+                      {sheets.map((s) => (
+                        <option key={s}>{s}</option>
+                      ))}
+                    </select>
+                  )}
+                </>
+              )}
+              {mode === "modelPair" && (
+                <button
+                  type="button"
+                  className="underline"
+                  onClick={() =>
+                    change(
+                      form.candidate != null
+                        ? draft(mode, idea, history)
+                        : { ...draft("pair", idea, history), tools: [], budget: 50 },
+                    )
+                  }
+                >
+                  {t("casebook.pair")} / {t("casebook.modelPair")}
+                </button>
+              )}
+              {mode === "modelPair" && form.candidate != null && data ? (
+                <>
+                  <AccountChoices pair idea={idea} form={form} data={data} change={change} />
+                  <Inputs
+                    name="budget"
+                    value={form.budget ?? 50}
+                    change={(budget) => change({ ...form, budget, tools: [] })}
+                  />
+                </>
+              ) : mode === "trainedModel" && form.revision && Array.isArray(form.features) ? (
+                <div className="space-y-2">
+                  <p className="text-sm break-words">{String(form.revision)} · {form.features.join(" → ")}</p>
+                  {list(form.predict).map((point, i) => {
+                    const update = (changes: Data) => change({ ...form, predict: list(form.predict).map((p, j) =>
+                      j === i ? { ...p, ...changes } : p) });
+                    const values = Array.isArray(point.values) ? point.values : [];
+                    return (
+                      <fieldset className="space-y-2 rounded border p-2" key={i}>
+                        <Inputs name="at" value={point.at} change={(at) => update({ at })} />
+                        {values.map((value, col) => (
+                          <Inputs key={col} name={String((form.features as Field[])[col])} value={value}
+                            change={(v) => update({ values: values.map((x, k) => col === k ? v : x) })} />
+                        ))}
+                        {Boolean(point.consensus) && <p>{String(point.consensus)}</p>}
+                      </fieldset>
+                    );
+                  })}
+                </div>
+              ) : mode === "grid" ? (
+                <Inputs name="grid" value={Object.fromEntries(Object.entries(form).filter(([k]) => !["edits", "previous", "revisions"].includes(k)))}
+                  change={v => change({ ...form, ...obj(v) })} />
+              ) : ["rolling", "sequence", "workflow"].includes(mode) && ["pause", "enable"].includes(String(form.action)) ? (
+                <p className="break-all text-sm">{form.action === "pause" ? t("automation.pause") : label("enable")} · {String(form.previous)}</p>
+              ) : mode === "attributionReview" && form.basket ? null : mode === "pause" && form.basket ? (
+                <Inputs name="pause" value={{ losses: form.losses, drawdown: form.drawdown, cooldown: form.cooldown, decay: form.decay }}
+                  change={v => change({ ...form, ...obj(v) })} />
+              ) : (
+                <div className="max-h-[32rem] overflow-auto p-1">
+                  <Inputs key={mode + importVersion} name={mode} value={form} change={change} />
+                </div>
+              )}
+              {preview && (
+                <div className="rounded border p-2">
+                  <strong>
+                    {mode === "recoverTrial" ? recoveryLabel(String(preview.status || "export")) :
+                      [t("casebook.preview"), preview.status === "formula_unverified"
+                        ? t("casebook.formula_unverified") : preview.status].filter(Boolean).join(" · ")}
+                  </strong>
+                  {mode === "sheetImport" ? <SheetReview result={preview} /> : <Ledger
+                    rows={list(preview.rows)}
+                    columns="locator revision metric cell period_end value unit currency prior delta surprise valuation quote source reason field matched expected actual"
+                  />}
+                  {!!preview.run && (
+                    <Link to={"/runs/" + preview.run + "?report_sha256=" + preview.report}>
+                      {String(preview.run)} ↗
+                    </Link>
+                  )}
+                  <p className="break-all">
+                    {String(preview.gaps || preview.checksum || preview.quote || "")}
+                  </p>
+                  {mode === "recoverTrial" && preview.status === "ready" && (
+                    <button
+                      type="button"
+                      className={control}
+                      onClick={() => change({ ...form, action: "rerun" })}
+                    >
+                      {label("rerun")}
+                    </button>
+                  )}
+                  <Ledger rows={list(preview.checks)} columns="metric op value actual matched" />
+                  <Ledger rows={list(preview.affected)} columns="idea revision claim features" />
+                </div>
+              )}
+            </div>
+          ) : mode === "watch" && (form?.theme || form?.paper) ? (
+            <Inputs name="watch" value={form} change={change} />
           ) : mode === "pair" || mode === "watch" ? (
             <AccountChoices
               key={mode}
@@ -511,6 +1026,7 @@ export function ResearchBook({
             />
           ) : (
             <>
+              {mode === "thesis" && form && <DriverEditor form={form} change={change} />}
               <Editor key={mode + importVersion} name="" value={form} history={history} change={change} />
               {mode === "factors" && (
                 <label className="flex items-center gap-2">
@@ -574,7 +1090,8 @@ export function ResearchBook({
               onClick={() => void submit()}
             >
               {t(
-                mode === "watch" && !watch
+                busy && (mode === "panelPaper" || mode === "basket") ? "thesisTrade.running" :
+                (mode === "watch" && !watch) || (["sheetImport", "impact"].includes(mode) && !preview)
                   ? "casebook.preview"
                   : mode === "verify"
                     ? "casebook.verify"
@@ -606,6 +1123,31 @@ export function ResearchBook({
             (m) => modeFor(current.schema) === m,
           ) &&
             recordName(current) && <p className="text-sm text-muted-foreground">{recordName(current)}</p>}
+          {is("sheetImport")(current) && (
+            <section className="min-w-0 space-y-2">
+              <h4>{String(input.instrument)} · {String(input.sheet)} · {t(obj(doc.result).confirmed
+                ? "casebook.sheetCopyReady" : "casebook.preview")}</h4>
+              <SheetReview result={obj(doc.result)} />
+              {typeof obj(input.roll).valuation === "string" && !!obj(input.roll).valuation &&
+                <button type="button" className={control} onClick={() => select(String(obj(input.roll).valuation))}>
+                  {label("thesis")} ↗
+                </button>}
+              <p className="text-sm">{t("casebook.sameSheet")} {t("casebook.formula_unverified")}</p>
+              <button type="button" className={control}
+                onClick={() => begin("sheetImport", { ...input, reopen: current.revision, workbook: "" })}>
+                {t("casebook.sheetImport")} · {t("casebook.preview")}
+              </button>
+              {typeof obj(input.roll).facts === "string" &&
+                <button type="button" className={control} onClick={() => select(String(obj(input.roll).facts))}>
+                  {label("facts")} ↗
+                </button>}
+            </section>
+          )}
+          <InquiryResult {...{ current, idea, begin, select, history }} />
+          <ExtensionResult {...{ current, idea, begin, select, history }} />
+          <PanelResult {...{ current, idea, begin, select, history }} />
+          <WorkflowResult {...{ current, idea, begin, select, history }} />
+          <Experiment current={current} project={idea.project_id} idea={idea.idea_id} begin={begin} select={select} />
           {is("compare")(current) && <ReviewResults value={doc} />}
           {is("filing")(current) && (
             <details>
@@ -647,6 +1189,12 @@ export function ResearchBook({
                   <a className="underline" href={String(s.url)} rel="noreferrer" target="_blank">
                     {t("casebook.source")} {i + 1} ↗
                   </a>{" "}
+                  {s.method === "SEC Companyfacts XBRL" && (
+                    <span className="block break-all">
+                      {String(s.id)} · {String(s.method)} · {label("available_at")} {String(s.available_at)} ·{" "}
+                      {label("retrieved_at")} {String(s.retrieved_at)}
+                    </span>
+                  )}
                   {String(s.excerpt ?? "")}
                 </blockquote>
               ))}
@@ -688,6 +1236,11 @@ export function ResearchBook({
                 {fmtKind(String(input.kind))} · {String(input.basis ?? "")}
               </p>
               <Valuation value={obj(doc.valuation)} />
+              {!!list(obj(doc.valuation).scenarios).length && !input.review_ref &&
+                <button type="button" className={control} onClick={() => begin("thesis", {
+                  ...input, reason: null, inverse: { price: null, low: 0, high: 1,
+                    currency: input.currency, scale: input.scale, diluted_shares: obj(input.dcf).diluted_shares },
+                })}>{t("casebook.inverse")}</button>}
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
@@ -717,6 +1270,7 @@ export function ResearchBook({
                 rule={obj(obj(history.find((d) => d.revision === input.case_ref)?.document.input).test)}
               />
               <Valuation value={obj(doc.valuation)} />
+
               <button
                 type="button"
                 className={control}
@@ -739,14 +1293,21 @@ export function ResearchBook({
           {is("watch")(current) && (
             <>
               <p>
-                {String(doc.rule)} · {String(doc.members) || t("casebook.missing")}
+                {String(doc.rule)} · {label("members")} · {String(doc.members) || "—"}
+                {Array.isArray(doc.removed) && !!doc.removed.length && <> · {label("removed")} · {doc.removed.join(", ")}</>}
               </p>
-              <Link
-                className={control}
-                to={"/scheduled?project=" + idea.project_id + "&watch=" + current.revision}
-              >
-                {t("projects.review")}
-              </Link>
+              {doc.paper ? (
+                <button onClick={() => select(String(doc.paper))}>
+                  {String(doc.scope)} · {String(doc.through)}
+                </button>
+              ) : (
+                <Link
+                  className={control}
+                  to={"/scheduled?project=" + idea.project_id + "&watch=" + current.revision}
+                >
+                  {t("projects.review")}
+                </Link>
+              )}
             </>
           )}
           {is("pair")(current) && (
@@ -848,7 +1409,9 @@ export function ResearchBook({
               {String(input.test_end || list(obj(doc.result).coverage).slice(-1)[0]?.day || "—")}
             </p>
           )}
-          {doc.result != null && !is("pair")(current) && <Summary value={obj(doc.result)} />}
+          {doc.result != null &&
+            !is("pair")(current) &&
+            !experimentModes.includes(modeFor(current.schema) ?? "") && <Summary value={obj(doc.result)} />}
           {current.comparison && <Summary value={current.comparison} />}
           <div className="flex flex-wrap items-center gap-2 border-t pt-3">
             {!editing &&
@@ -892,6 +1455,9 @@ function Summary({ value }: { value: Data }) {
           {t("casebook.source")} · {String(value.source)}{" "}
           {value.fallback ? " · " + t("casebook.fallback") + " · " + String(value.fallback) : ""}
           <br />
+          {t("casebook.expectedSessions")} · {Array.isArray(value.expected) ? value.expected.length : "—"}
+          {" · "}{t(value.comparable ? "casebook.windowReady" : "casebook.windowIncomplete")}
+          <br />
           {t("casebook.closedDays")} · {Array.isArray(value.closed) ? value.closed.join(", ") || "—" : "—"}
         </p>
       )}
@@ -931,8 +1497,10 @@ function Summary({ value }: { value: Data }) {
         </details>
       )}
       {list(value.gaps).map((g, i) => (
-        <p className="text-amber-900 dark:text-amber-300" key={i}>
-          {t("casebook.gap")} · {String(g.day ?? g.row)} · {label(g.reason)} · {String(g.source ?? "—")}
+        <p className="break-words [overflow-wrap:anywhere] text-amber-900 dark:text-amber-300" key={i}>
+          {t("casebook.gap")} · {String(g.day ?? g.row)} ·{" "}
+          {value.comparable != null && g.reason === "halt" ? t("casebook.sessionHalt") : label(g.reason)} ·{" "}
+          {String(g.source ?? "—")}
         </p>
       ))}
       {value.comparable != null && (

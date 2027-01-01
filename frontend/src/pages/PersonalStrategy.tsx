@@ -193,6 +193,7 @@ export function PersonalStrategy() {
                         text +
                         " · " +
                         JSON.stringify({
+                          ...(text === t("paper.track") ? {automatic:false} : {}),
                           source_id: current.source_id,
                           version,
                           run_id: current.run_id,
@@ -314,7 +315,7 @@ export function Curve({ data: c }: { data: Comparison }) {
         {c.stopped && t("settings.channels.stopped")}
       </h2>
       <p>
-        {t("paper.real")} · {c.real_through}
+        {t(c.activity_source === "journal" ? "casebook.asRecorded" : "paper.real")} · {c.real_through}
         {c.journal_version && <> · <bdi>{c.journal_version.slice(0, 10)}</bdi></>}
         {" / "}{t("paper.shadow")} ·{" "}
         {c.paper_through ?? "—"} · {c.version.slice(0, 10)}

@@ -237,14 +237,14 @@ class TestCatalogTiers:
         deferred = _registry(external=40)
         builtin_summaries = estimate_text_tokens(deferred.catalog(None)) // 2
         text = deferred.catalog(builtin_summaries)
-        line = next(l for l in text.splitlines() if "MCP server acme" in l)
+        line = next(row for row in text.splitlines() if "MCP server acme" in row)
         assert "40 tools" in line and "names start with remote_" in line
         assert "0, 1, 2" in line and "- remote_0\n" not in text + "\n"
 
     def test_a_server_line_is_capped_and_counts_what_it_leaves_out(self, monkeypatch):
         policy = dict(loading_policy(), server_names_chars=10)
         monkeypatch.setattr("src.product.tool_loading.loading_policy", lambda: policy)
-        line = next(l for l in _registry(external=40).catalog(1).splitlines() if "MCP server acme" in l)
+        line = next(row for row in _registry(external=40).catalog(1).splitlines() if "MCP server acme" in row)
         assert "and 36 more" in line, line
 
     def test_a_budget_below_names_only_still_lists_every_builtin_name(self):
@@ -284,11 +284,22 @@ class TestSearch:
         assert len(_registry().search("read observation")) == loading_policy()["search_limit"]
 
 
+def test_shell_stays_discoverable_on_demand():
+    source = ToolRegistry(policy=ToolPolicy.from_config(get_env_config()))
+    source.register(_Tool("bash", "Run a shell command."))
+    deferred = DeferredToolRegistry(source)
+    assert "bash" in deferred.catalog()
+    assert "bash" not in deferred.exposed_names()
+    deferred.execute("load_tools", {"names": ["bash"]})
+    assert "bash" in deferred.exposed_names()
+
+
 class TestSkillExposure:
-    def test_loading_a_skill_exposes_its_registered_tools(self):
+    @pytest.mark.parametrize("page", [{}, {"offset": 0}])
+    def test_loading_a_skill_exposes_its_registered_tools(self, page):
         deferred = _registry()
         assert "price_option" not in deferred.exposed_names()
-        result = json.loads(deferred.execute("load_skill", {"name": "options"}))
+        result = json.loads(deferred.execute("load_skill", {"name": "options", **page}))
         assert result["loaded_tools"] == ["price_option"]
         assert result["unavailable_tools"] == ["not_a_tool"]
         assert "price_option" in deferred.exposed_names()

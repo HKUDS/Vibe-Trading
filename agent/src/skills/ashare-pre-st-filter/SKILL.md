@@ -1,6 +1,6 @@
 ---
 name: ashare-pre-st-filter
-description: "Predicts whether an A-share company will be put under ST risk warning next fiscal year, from its latest reports and regulatory penalties. A-shares only; not a fraud detector."
+description: "Estimate next-year A-share ST risk from financial reports."
 category: risk-analysis
 ---
 

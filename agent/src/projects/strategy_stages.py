@@ -260,6 +260,13 @@ def stages(store, idea):
                 from src.paper.prices import normalize
 
                 row.update(_metrics(root, card, files))
+                from backtest.engines._market_hooks import code_currency, matched_market
+
+                codes = config.get("codes") or []
+                if codes and all(matched_market(code) for code in codes):
+                    currencies = {code_currency(code) for code in codes}
+                    if len(currencies) == 1:
+                        row["currency"] = currencies.pop()
                 row["bundle"] = bundle(card, files, config, version, parent["report_sha256"])
                 row["coverage"] = []
                 if config.get("interval", "1D") == "1D":
@@ -282,8 +289,9 @@ def stages(store, idea):
                                     start=config["start_date"][:10],
                                     end=config["end_date"][:10],
                                     observed=observed,
-                                    source=card.get("data_sources"),
-                                    fallback=card.get("data_provenance"),
+                                    source=canonical_json(card.get("data_sources") or ["unreported"]),
+                                    fallback=(canonical_json(card["data_provenance"])
+                                              if card.get("data_provenance") is not None else None),
                                 )
                             )
                         )

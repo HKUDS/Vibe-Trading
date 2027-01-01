@@ -239,6 +239,10 @@ def list_backtest_runs(
         {
             "status": "ok",
             "runs": page,
+            **({"next_step": "No completed reports in this session. For a project use project(action=research, "
+                             "id=idea_id, query=index) to select its saved trial. An ordinary conversation run "
+                             "may have no run_card. Only read run_dir returned inside backtests."}
+               if not page and scope == "session" else {}),
             "next_offset": offset + len(page) if more else None,
         },
         ensure_ascii=False,
@@ -256,7 +260,7 @@ class BacktestRunsTool(FileBoundTool, BaseTool):
         "marker, then read artifacts with read_run_artifact(run_dir=...) instead of "
         "re-running the backtest. Defaults to the current session; scope='all' lists every run."
     )
-    catalog_summary = "List earlier backtest runs with their run_dir and headline metrics so a follow-up can reuse them via read_run_artifact."
+    catalog_summary = "Find prior runs, directories and headline metrics."
     parameters = {
         "type": "object",
         "properties": {

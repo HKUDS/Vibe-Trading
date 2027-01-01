@@ -1,6 +1,6 @@
 ---
 name: convertible-bond
-description: "China convertible bonds: conversion, bond and option value, reset, call and put clause games, double-low and rotation strategies. Use for A-share convertible questions."
+description: "China convertibles, conversion value, resets, calls and puts."
 category: asset-class
 ---
 

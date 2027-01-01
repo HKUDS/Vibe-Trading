@@ -165,6 +165,21 @@ def test_a_shorted_symbol_with_no_rate_is_an_error_not_a_free_borrow():
         )
 
 
+@pytest.mark.parametrize("rate", [np.nan, np.inf, _w(SHORT=np.inf)])
+def test_non_finite_borrow_rates_on_short_positions_are_rejected(rate):
+    with pytest.raises(ValueError, match="finite"):
+        borrow_cost(_w(SHORT=-0.5), periods_per_year=252, annual_rate=rate)
+
+
+def test_only_the_rates_for_short_positions_must_be_finite():
+    cost = borrow_cost(
+        _w(LONG=0.5, SHORT=-0.5),
+        periods_per_year=252,
+        annual_rate=_w(LONG=np.inf, SHORT=0.0),
+    )
+    assert cost == 0.0
+
+
 def test_market_fallback_uses_the_indicative_table():
     cost = borrow_cost(_w(A=-1.0), periods_per_year=252, market="CN")
     assert cost == pytest.approx(MARKET_BORROW_RATES["CN"] / 252)

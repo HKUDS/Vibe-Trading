@@ -1,3 +1,4 @@
+import { ShadowBranch } from "@/components/portfolio/ShadowBranch";
 import { deskPage } from "@/components/desk/ui";
 import { reportNumber } from "@/lib/tearsheet";
 import i18n from "@/i18n";
@@ -46,6 +47,7 @@ const percent = (n: number | null) =>
         maximumFractionDigits: 2,
       });
 
+import {Compatibility} from "@/components/projects/PanelTools"
 function PinnedSimulation({ run, pin, onCreated }: {
   run: string; pin: string; onCreated: (id: string, binding?: { id: string; version: string }) => void;
 }) {
@@ -77,9 +79,12 @@ function PinnedSimulation({ run, pin, onCreated }: {
       {t("reports.fullReport")} · {run} · {pin.slice(0, 12)}
     </Link>
     <p className="break-words">{preview.symbols.join(", ")}</p>
-    <p className="text-xs text-muted-foreground">{t("paper.execution", {
-      rate: percent(preview.differences.backtest_slippage),
-    })}</p>
+    <p className="text-xs text-muted-foreground">
+      {preview.differences.paper_slippage
+        ? [t("thesisTrade.raw"), t("casebook.backtestSlip") + " " + (10000 * preview.differences.backtest_slippage),
+           t("casebook.paperSlip") + " " + (10000 * preview.differences.paper_slippage)].join(" · ")
+        : t("paper.execution", { rate: percent(preview.differences.backtest_slippage) })}
+    </p>
     {created ? <p role="status">{t("paper.accounts")} · {created}</p> :
       <form onSubmit={async (event) => {
         event.preventDefault();
@@ -234,7 +239,7 @@ export function PaperTrading() {
           </p>
         </div>
         {pin === null && !pinned && <div className="flex flex-wrap items-center gap-3">
-        {!setup && !snapshot && <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={automatic} onChange={e=>setAutomatic(e.target.checked)}/>{t("paper.daily")}</label>}
+        {!setup && !snapshot && <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={automatic} onChange={e=>setAutomatic(e.target.checked)}/>{t("paper.newAccount")} · {t("paper.daily")}</label>}
         {!setup && <Link className={primary} to="/" state={{ paperDraft: snapshot || automatic ? draft : draft + " " + t("paper.manualDraft") }}>
           {run
             ? t("paper.fromRun")
@@ -245,14 +250,17 @@ export function PaperTrading() {
         </Link>}
         </div>}
       </header>
-      {pin !== null && (
+      {run&&pin&&<Compatibility run={run} report={pin}/>}
+      {project&&idea&&query.get("panelTrial")&&<Link className={primary} to={"/projects/"+project+"?"+new URLSearchParams({idea,revision:query.get("panelTrial")!})}>{t("casebook.panelPaper")} ↗</Link>}
+      {pin !== null && !query.get("panelTrial") && (
         <PinnedSimulation key={JSON.stringify([run, pin, project, idea])} run={run ?? ""} pin={pin}
           onCreated={(id, attachment) => {
-            if (project && run && attachment) {
+            if (run && attachment) {
               const next = new URLSearchParams({
                 account: id, binding: attachment.id, version: attachment.version,
-                project, source_run: run, source_report: pin,
+                source_run: run, source_report: pin,
               });
+              if (project) next.set("project", project);
               if (idea) next.set("idea", idea);
               navigate({ search: next.toString() }, { replace: true });
             }
@@ -304,6 +312,8 @@ export function PaperTrading() {
                 onChange={(e) => {
                   fail("");
                   select(e.target.value);
+                  // A different account must not inherit the original report or thesis pins.
+                  if (!setup) navigate({ search: new URLSearchParams({account:e.target.value}).toString() }, {replace:true});
                 }}
               >
                 {!selected && <option value="" disabled>{listed && requested ? t("paper.accountUnavailable") : ""}</option>}
@@ -337,8 +347,22 @@ export function PaperTrading() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <details className="text-xs text-muted-foreground">
                   <summary className="cursor-pointer">{account.label} · {account.base_currency}</summary>
-                  <code className="break-all">{account.id}</code>
+                  <code className="block break-all">{account.id}</code>
+                  {binding && <div className="mt-2 break-all">
+                    {t("portfolio.attribution.sourceVersion")} · <time>{binding.stored_at_utc}</time>
+                    <code className="block">{binding.binding_id}</code>
+                    <code className="block">{binding.sha256}</code>
+                    {account.binding_terms?.status === "verified" ? <>
+                      <p className="mt-2">{t("casebook.firstSessionTerms")} · {account.binding_terms.first_session}</p>
+                      <p>{account.binding_terms.market} · {account.binding_terms.schedule} · {account.binding_terms.price_basis}
+                        {" · "}{t("casebook.slippage_bps")} {account.binding_terms.slippage_bps}</p>
+                      {Object.entries(account.binding_terms.rates).map(([key, value]) =>
+                        <p key={key}>{t("casebook." + key, {defaultValue:key})} · {value}</p>)}
+                    </> : account.binding_terms?.status === "unverified" &&
+                      <p role="alert">{t("projects.changedEvidence")}</p>}
+                  </div>}
                 </details>
+                {!account.hidden && <Link className="text-xs underline" to={"/portfolio?paper_account="+encodeURIComponent(account.id)+"#review"}>{t("portfolioReview.title")} ↗</Link>}
                 {pinned && project && idea && <Link className="text-xs underline" to={`/projects/${encodeURIComponent(project)}?idea=${encodeURIComponent(idea)}`}>{t("casebook.trail")}</Link>}
                 {account.mode === "strategy" && !account.hidden && !account.comparison && binding?.sha256 &&
                   <LinkResearch origin={pinned && project && query.get("source_run") && query.get("source_report")
@@ -432,7 +456,10 @@ export function PaperTrading() {
                 </p>
               </section>
 
-              {account.comparison && <Curve data={account.comparison} />}
+              {account.comparison && <>
+                <Curve data={account.comparison} />
+                <ShadowBranch key={[account.id,account.comparison.version,account.comparison.journal_version,account.comparison.through].join(":")} account={account.id} comparison={account.comparison} />
+              </>}
               {Object.entries(account.cash)
                 .filter(([ccy]) => ccy !== account.base_currency)
                 .map(([ccy, value]) => (
