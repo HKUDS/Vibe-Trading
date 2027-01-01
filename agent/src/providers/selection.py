@@ -198,10 +198,12 @@ def credential_status(option: LLMProviderOption, api_key: str) -> tuple[bool, Op
             return bool(get_openai_codex_login_status()), None
         except Exception:
             return False, None
-    if option.auth_type in {"gh_cli", "claude_cli"}:
+    if option.auth_type in {"gh_cli", "claude_cli", "agy_cli"}:
         try:
             if option.auth_type == "gh_cli":
                 from src.providers.copilot_auth import get_copilot_auth_status as login_status
+            elif option.auth_type == "agy_cli":
+                from src.providers.agy_cli import get_agy_cli_auth_status as login_status
             else:
                 from src.providers.claude_cli import get_claude_cli_auth_status as login_status
 

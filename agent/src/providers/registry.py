@@ -12,7 +12,7 @@ from typing import Any, Mapping, Optional
 
 CATALOG_PATH = Path(__file__).with_name("llm_providers.json")
 DEFAULT_REASONING_EFFORTS = ("none", "low", "medium", "high", "max")
-_BACKENDS = {"openai_compatible", "openai_codex", "copilot", "claude_cli", "anthropic", "deepseek"}
+_BACKENDS = {"openai_compatible", "openai_codex", "copilot", "claude_cli", "agy_cli", "anthropic", "deepseek"}
 #: Provider names that were removed from the catalog, with the release that removed them. An
 #: unknown name falls back to the OpenAI settings, so a removed one is refused instead: a key and
 #: base URL meant for one service must never be sent to another one silently.

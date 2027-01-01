@@ -105,7 +105,7 @@ def resolve_config(*, model_name: str | None = None, environment: Mapping[str, s
                 or values.get("ANTHROPIC_API_URL")
                 or "https://api.anthropic.com",
             }
-        if backend in {"openai_codex", "claude_cli"}:
+        if backend in {"openai_codex", "claude_cli", "agy_cli"}:
             creds["api_key"] = ""
         if backend == "openai_codex":
             creds["base_url"] = options.openai_codex_base_url
