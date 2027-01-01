@@ -57,7 +57,7 @@ def _partial_path() -> Path: return _env_dir() / ".env.partial"
 def _save_partial(values: dict[str, str]) -> None:
     """Save recovery state atomically; a failed save leaves the prior file intact."""
     try:
-        _env_dir().mkdir(parents=True, exist_ok=True)
+        _env_dir().mkdir(mode=0o700, parents=True, exist_ok=True)
         _atomic_write_secret(_partial_path(), _render_env(values), allow_in_place=False)
     except OSError:
         pass

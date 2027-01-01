@@ -1050,6 +1050,8 @@ def _migrate(
     backups = backup_dir / f".migrated_backup_{datetime.now(timezone.utc).date().isoformat()}"
     if target_dir == get_runtime_root() / "desk" / "definitions":
         _check_directory(target_dir)
+        # Often the first writer on a new install; mkdir(parents=True) would leave the root at the umask default.
+        desk_dir.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if any(path.is_symlink() for path in (desk_dir, target_dir, desk_dir / ".migration.lock")):
         raise ValueError("Migration output paths must not use symbolic links")
     with locked(desk_dir / ".migration.lock"):
