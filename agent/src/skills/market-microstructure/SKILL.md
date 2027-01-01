@@ -1,6 +1,6 @@
 ---
 name: market-microstructure
-description: "Microstructure: spreads, order-flow toxicity (VPIN, Kyle lambda), liquidity (Amihud, Roll), price impact, order books, A-share call auctions. Use for liquidity or trading-cost questions."
+description: "Spreads, liquidity, VPIN, Kyle lambda and price impact."
 category: analysis
 ---
 

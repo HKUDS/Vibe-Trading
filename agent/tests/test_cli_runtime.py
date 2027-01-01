@@ -197,6 +197,25 @@ class TestRunnerControlEndpoints:
         assert captured["url"].endswith("/live/status")
         assert captured["headers"] == {"Authorization": "Bearer live-secret"}
 
+    def test_put_uses_httpx_put(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from cli.commands.live import _live_api_call
+
+        captured: Dict[str, Any] = {}
+
+        def _put(url: str, json: Dict[str, Any], headers: Dict[str, str], timeout: float) -> _FakeResp:  # noqa: A002
+            captured["url"] = url
+            captured["body"] = json
+            return _FakeResp({"status": "ok"})
+
+        def _no_post(*_a: Any, **_k: Any) -> _FakeResp:
+            raise AssertionError("PUT must not be sent as POST")
+
+        with patch("httpx.put", _put), patch("httpx.post", _no_post):
+            assert _live_api_call("PUT", "/live/runner/settings?broker=x", body={"a": 1}) == {"status": "ok"}
+
+        assert captured["url"].endswith("/live/runner/settings?broker=x")
+        assert captured["body"] == {"a": 1}
+
     def test_start_posts_to_runner_start(self, spending_preview: list[str]) -> None:
         from cli.commands.common import EXIT_SUCCESS
         from cli.commands.live import cmd_live_start

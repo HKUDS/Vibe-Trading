@@ -10,7 +10,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from src.session.models import Attempt, Message, Session
+from src.session.input_rules import SAFE_ID_RE, check_session_id
+from src.session.models import Attempt, Message, Session, SessionStatus
 from src.session.replay import project_turn
 from src.session.thread import THREAD_FILENAME, ThreadLog
 
@@ -30,7 +31,10 @@ class SessionStore:
         self.base_dir.mkdir(parents=True, exist_ok=True)
 
     def _session_dir(self, session_id: str) -> Path:
-        return self.base_dir / session_id
+        path = self.base_dir / check_session_id(session_id)
+        if path.is_symlink():
+            raise ValueError("session directory cannot be a symbolic link")
+        return path
 
     def _session_file(self, session_id: str) -> Path:
         return self._session_dir(session_id) / "session.json"
@@ -141,11 +145,44 @@ class SessionStore:
         shutil.rmtree(session_dir, ignore_errors=True)
         return True
 
-    def list_sessions(self, limit: int = 50) -> List[Session]:
+    def is_archived(self, session_id: str) -> bool:
+        """Check archive membership without opening or migrating a thread.
+
+        Args:
+            session_id: Identifier returned by session search.
+
+        Returns:
+            Whether the stored metadata marks this chat as archived.
+        """
+        try:
+            data = self._read_json(self._session_file(session_id))
+        except (ValueError, OSError):
+            return False
+        return isinstance(data, dict) and data.get("status") == SessionStatus.ARCHIVED
+
+    def set_archived(self, session: Session, archived: bool) -> None:
+        """Archive or restore an idle chat without changing its thread or search index.
+
+        Args:
+            session: Current metadata of the idle session.
+            archived: True to archive, False to restore.
+        """
+        if (session.status == SessionStatus.ARCHIVED) == archived:
+            return
+        session.pinned_at = None
+        session.status = SessionStatus.ARCHIVED if archived else SessionStatus.ACTIVE
+        session.updated_at = datetime.now(timezone.utc).isoformat()
+        self.update_session(session)
+
+    def list_sessions(
+        self, limit: int = 50, *, archived: bool | None = False, offset: int = 0
+    ) -> List[Session]:
         """List readable sessions in descending update-time order.
 
         Args:
             limit: Maximum number of sessions to return.
+            archived: Select archived chats, recent chats, or both with None.
+            offset: Matching rows to skip before returning a page.
 
         Returns:
             The most recently updated sessions with valid metadata.
@@ -154,14 +191,16 @@ class SessionStore:
         if not self.base_dir.exists():
             return sessions
         for session_dir in self.base_dir.iterdir():
-            if not session_dir.is_dir():
+            if not SAFE_ID_RE.fullmatch(session_dir.name) or session_dir.is_symlink() or not session_dir.is_dir():
                 continue
             session_file = session_dir / "session.json"
             data = self._read_json(session_file)
             if not isinstance(data, dict):
                 continue
             try:
-                sessions.append(Session.from_dict(data))
+                session = Session.from_dict(data)
+                if archived is None or (session.status == SessionStatus.ARCHIVED) == archived:
+                    sessions.append(session)
             except (TypeError, ValueError, KeyError) as exc:
                 # One bad session.json must not abort listing siblings.
                 logger.warning(
@@ -169,8 +208,8 @@ class SessionStore:
                     session_dir.name,
                     exc,
                 )
-        sessions.sort(key=lambda s: s.updated_at, reverse=True)
-        return sessions[:limit]
+        sessions.sort(key=lambda s: (s.pinned_at or "", s.updated_at), reverse=True)
+        return sessions[offset:offset + limit]
 
     # Derived message views
 

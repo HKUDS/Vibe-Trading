@@ -20,6 +20,9 @@ def add_parser(subparsers):
     """
     parser = subparsers.add_parser("paper", help="Simulated accounts and strategy execution")
     commands = parser.add_subparsers(dest="paper_command", required=True)
+    preview = commands.add_parser("preview", help="Check a saved strategy without opening or advancing an account")
+    preview.add_argument("--strategy-ref", required=True, help="Saved run ID or authorized run directory")
+    preview.add_argument("--report-sha256", help="Require the exact saved run-card digest")
     create = commands.add_parser("create", help="Open a simulated account with optional backtest strategy")
     create.add_argument("--label", required=True)
     create.add_argument("--base-currency", required=True, choices=["USD", "HKD", "CNY"])
@@ -89,6 +92,8 @@ def add_parser(subparsers):
             cmd.add_argument("--cash")
             cmd.add_argument("--robustness", action="store_true")
         if name == "track":
+            cmd.add_argument("--automatic", action="store_true", default=None,
+                             help="Enable automatic settlement on creation (default off)")
             cmd.add_argument("--snapshot-id")
             cmd.add_argument("--portfolio-source", help="Live connector source with settled cash. Pair with --snapshot-id and reuse both values on retries.")
             cmd.add_argument("--label", required=True)
@@ -112,7 +117,12 @@ def dispatch(args):
     try:
         from src.personal.service import PersonalAction, execute, strategies
 
-        if action == "daily":
+        if action == "preview":
+            from src.tools.paper_account_tool import PaperAccountTool
+
+            fields = {k: v for k, v in vars(args).items() if k in {"strategy_ref", "report_sha256"} and v is not None}
+            result = json.loads(PaperAccountTool().execute(action="preview", **fields))
+        elif action == "daily":
             from src.paper.daily import run_daily
 
             result = run_daily()

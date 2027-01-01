@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Literal, Optional
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field, model_validator, field_validator
 
+from backtest import progress
 from backtest.loaders.registry import (
     FALLBACK_CHAINS,
     LOADER_REGISTRY,
@@ -124,6 +125,7 @@ class BacktestConfigSchema(BaseModel):
     evaluation_start_date: Optional[str] = None
     signal_parameters: Dict[str, Any] = Field(default_factory=dict)
     frozen_data_manifest: Optional[str] = None
+    history_job_id: Optional[str] = None
     execution_cost_multiplier: float = Field(default=1.0, ge=0, allow_inf_nan=False)
     extra_slippage_bps: float = Field(default=0.0, ge=0, lt=10000, allow_inf_nan=False)
 
@@ -1861,12 +1863,14 @@ def _unused_engine_config_warning(config: dict, engine: Any) -> str | None:
     )
 
 
-def main(run_dir: Path) -> None:
+def main(run_dir: Path, progress_token: str | None = None, *, history_snapshot: Path | None = None) -> None:
     """Load config, fetch data, run the selected backtest engine.
 
     With ``source="auto"``, routes each code through the appropriate loader.
 
     Args:
+        history_snapshot: Host-prepared input for a selected download, if supplied.
+        progress_token: Optional invocation identifier for a temporary progress file.
         run_dir: Run directory containing ``config.json`` and ``code/signal_engine.py``.
             The path is validated against the allowed run roots
             (``VIBE_TRADING_ALLOWED_RUN_ROOTS`` plus the defaults) before any
@@ -1916,6 +1920,14 @@ def main(run_dir: Path) -> None:
     # Validate config schema
     try:
         BacktestConfigSchema(**raw_config)
+        if "history_job_id" in raw_config:
+            if history_snapshot is None:
+                from src.data_gateway.history_backtest import freeze_history
+
+                history_snapshot = freeze_history(raw_config, run_dir)
+            raw_config["frozen_data_manifest"] = str(history_snapshot)
+        elif history_snapshot is not None:
+            raise ValueError("history selection changed before execution")
     except Exception as exc:
         errors = str(exc)
         print(json.dumps({"error": f"Invalid config: {errors}"}))
@@ -1924,6 +1936,7 @@ def main(run_dir: Path) -> None:
     config = raw_config
     if keys_warning := _unrecognized_config_warning(config):
         config["_run_card_unrecognized_config_warning"] = keys_warning
+
     # Load signal engine
     signal_path = run_dir / "code" / "signal_engine.py"
     if not signal_path.exists():
@@ -1939,12 +1952,12 @@ def main(run_dir: Path) -> None:
             isolated = Path(folder) / "code" / "signal_engine.py"
             isolated.parent.mkdir()
             isolated.write_bytes(signal_path.read_bytes())
-            _run_signal_module(config, run_dir, roots, isolated)
+            _run_signal_module(config, run_dir, roots, isolated, progress_token)
     else:
-        _run_signal_module(config, run_dir, roots, signal_path)
+        _run_signal_module(config, run_dir, roots, signal_path, progress_token)
 
 
-def _run_signal_module(config, run_dir, roots, signal_path):
+def _run_signal_module(config, run_dir, roots, signal_path, progress_token=None):
     try:
         if "cash_execution" in config and "alpha_portfolio" not in config:
             from backtest.paper_replay import prepare_python_cash
@@ -1989,15 +2002,23 @@ def _run_signal_module(config, run_dir, roots, signal_path):
         from backtest.signal_timing import ReplayStrategy
 
         return ReplayStrategy(
-            prototype, lambda: fresh().SignalEngine(**copy.deepcopy(parameters)),
+            prototype,
+            lambda: fresh().SignalEngine(**copy.deepcopy(parameters)),
             require_all_symbols="cash_execution" in config,
+            research_fields=tuple("research_" + k for k in config["research_panel"]["fields"])
+            if config.get("research_panel")
+            else (),
         )
 
-    _run_with_signal(config, run_dir, roots, make_signal)
+    codes = config.get("codes", [])
+    with progress.reporting(run_dir, progress_token, codes) as writer:
+        if writer:
+            writer.write("fetch", symbol="", current=0, total=len(codes))
+        _run_with_signal(config, run_dir, roots, make_signal, writer=writer)
 
 
 def _run_with_signal(
-    config: dict, run_dir: Path, roots: FileRoots, make_signal: Callable[[], Any],
+    config: dict, run_dir: Path, roots: FileRoots, make_signal: Callable[[], Any], writer: progress.Writer | None = None,
 ) -> dict:
     """Run the canonical data, annualisation, and market-engine path."""
     fetch_result = fetch_data_map(config, roots=roots)
@@ -2043,8 +2064,11 @@ def _run_with_signal(
 
     if config.get("engine", "daily") == "options":
         from backtest.engines.options_portfolio import run_options_backtest
+        if writer:
+            writer.write("simulate", engine_market="options")
         return run_options_backtest(config, loader, signal_engine, run_dir, bars_per_year=bars_per_year)
     market_engine = _create_market_engine(config, codes)
+    progress.simulating(market_engine)
     return market_engine.run_backtest(config, loader, signal_engine, run_dir, bars_per_year=bars_per_year)
 
 
@@ -2270,6 +2294,7 @@ def _fetch_auto(codes: List[str], config: dict, interval: str = "1D") -> dict:
             local_loader.fetch(stripped, start_date, end_date, interval=fetch_interval),
             interval,
         )
+        progress.fetched(local_result)
         missing_local = [code for code in local_codes if strip_local_prefix(code) not in local_result]
         if missing_local:
             raise NoAvailableSourceError(
@@ -2288,6 +2313,9 @@ def _fetch_auto(codes: List[str], config: dict, interval: str = "1D") -> dict:
     for market, market_codes in market_groups.items():
         loader = resolve_loader(market)
         src_name = getattr(loader, "name", "unknown")
+        chain = FALLBACK_CHAINS.get(market, [])
+        if chain:
+            progress.switching(market_codes, chain[0], src_name)
         normalized_codes = _normalize_codes(market_codes, src_name)
         fields = config.get("extra_fields") if src_name == "tushare" else None
         result = loader.fetch(
@@ -2299,6 +2327,7 @@ def _fetch_auto(codes: List[str], config: dict, interval: str = "1D") -> dict:
         )
         restored = _restore_original_codes(result, market_codes, normalized_codes)
         market_result = _prepare_data_map(restored, interval)
+        progress.fetched(market_result)
         if market_result:
             served_by.add(src_name)
             for code in market_result:
@@ -2316,12 +2345,14 @@ def _fetch_auto(codes: List[str], config: dict, interval: str = "1D") -> dict:
             if not fb_loader.is_available():
                 continue
             fb_codes = _normalize_codes(missing, fb_name)
+            progress.switching(missing, src_name, fb_name)
             fallback_result = fb_loader.fetch(
                 fb_codes, start_date, end_date, interval=fetch_interval
             )
             restored = _restore_original_codes(fallback_result, missing, fb_codes)
             mapped = _prepare_data_map(restored, interval)
             if mapped:
+                progress.fetched(mapped)
                 market_result.update(mapped)
                 missing = [code for code in missing if code not in mapped]
                 fb_served_by = str(getattr(fb_loader, "name", fb_name) or fb_name)
@@ -2367,11 +2398,22 @@ def fetch_data_map(config: dict, *, roots: FileRoots) -> DataFetchResult:
         NoAvailableSourceError: If a requested symbol cannot be served.
     """
     config = copy.deepcopy(config)
+    # model_dump() includes None for an omitted selection. Raw selections
+    # are validated by freeze_history before reaching this loader.
+    history_job_id = config.get("history_job_id")
+    if history_job_id is not None and not config.get("frozen_data_manifest"):
+        raise ValueError("prepare the selected history through the backtest tool or runner CLI")
     if config.get("frozen_data_manifest"):
         from backtest.frozen import load_frozen_benchmark, load_frozen_frames
 
         manifest_path = config["frozen_data_manifest"]
         frames, manifest = load_frozen_frames(manifest_path, config, roots=roots)
+        if history_job_id is not None:
+            spec = manifest.get("spec", {})
+            if (manifest.get("history_job_id") != history_job_id or config.get("source") != "binance"
+                    or any(spec.get(k) != config.get(k) for k in ("codes", "start_date", "end_date", "interval"))):
+                raise ValueError("history selection does not match snapshot")
+        progress.fetched(frames)
         reference = load_frozen_benchmark(manifest_path, manifest, config)
         return DataFetchResult(
             frames, list(frames), config.get("source", "auto"),
@@ -2427,6 +2469,7 @@ def _fetch_source_data_map(config: dict) -> DataFetchResult:
         # ``pykrx`` while Yahoo supplied the data is a provenance lie.
         served_by = str(getattr(loader, "name", source) or source)
         if served_by != source:
+            progress.switching(codes, source, served_by)
             logger.warning(
                 "source=%s is unavailable; %s served this request",
                 source,
@@ -2451,6 +2494,7 @@ def _fetch_source_data_map(config: dict) -> DataFetchResult:
                 served_by,
                 frame_caliber(data_map[code], served_by, _detect_market(code), code),
             )
+        progress.fetched(data_map)
         used_sources = [served_by] if data_map else []
         missing = [code for code in codes if code not in data_map]
         # With the prefix stripped, a network chain could serve the bare symbol
@@ -2492,6 +2536,7 @@ def _fetch_source_data_map(config: dict) -> DataFetchResult:
                     if not fallback_loader.is_available():
                         continue
                     fallback_codes = _normalize_codes(market_missing, fallback_source)
+                    progress.switching(market_missing, served_by, fallback_source)
                     fallback_result = fallback_loader.fetch(
                         fallback_codes,
                         config.get("start_date", ""),
@@ -2503,6 +2548,7 @@ def _fetch_source_data_map(config: dict) -> DataFetchResult:
                     )
                     mapped = _prepare_data_map(restored, requested_interval)
                     if mapped:
+                        progress.fetched(mapped)
                         data_map.update(mapped)
                         market_missing = [code for code in market_missing if code not in mapped]
                         fb_served_by = str(
@@ -2646,4 +2692,9 @@ if __name__ == "__main__":
     if len(sys.argv) < 2:
         print("Usage: python -m backtest.runner <run_dir>")
         sys.exit(1)
-    main(Path(sys.argv[1]))
+    args = sys.argv[2:]
+    snapshot = None
+    if len(args) >= 2 and args[-2] == "--history-snapshot":
+        snapshot = Path(args[-1])
+        args = args[:-2]
+    main(Path(sys.argv[1]), args[0] if args else None, history_snapshot=snapshot)

@@ -1,6 +1,6 @@
 ---
 name: tushare
-description: "Tushare Pro endpoint reference (A-share fundamentals, ST status, audits, disclosure dates, funds, futures, macro) through skill_sources.tushare_client. Use only for fields the gateway tools do not cover."
+description: "Tushare Pro fields beyond gateway coverage. ST, audits, futures and macro."
 category: data-source
 ---
 # Tushare

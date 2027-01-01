@@ -5,6 +5,35 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- **2026-12-31** Shorter research prompts and more reliable follow-ups.
+  - Financial statements retain fields beyond column 200. The Agent and MCP
+    can request a preview with `fields` and read the complete saved page later
+    through `read_file`. Simple ratios can be calculated directly from reported values.
+  - Shorter tool and skill directories point to the tools that read uploads.
+    Loading a skill with `offset=0` now exposes its declared tools.
+    Context compression preserves the active question and unread tool results.
+  - Rephrasing a web search or reordering the same hits no longer resets the
+    no-progress counter. Searches share a deadline across engines and keep
+    snippets with unusable links. The reader reports upstream HTTP errors.
+  - TWAP reviews distinguish planned buys, fills and open positions. Protective
+    sell rows expose `trigger_threshold` separately from the simulated fill `price`.
+  - Comparison tables pass through without automatic price corrections. File
+    names in a request no longer trigger write reminders. Removed the optional
+    `VIBE_TRADING_MID_TURN_NUDGE_ROUNDS` and `VIBE_TRADING_WRAP_UP_NUDGE_REMAINING`
+    settings. Duplicate streaming usage totals now count once toward budgets.
+
+- **2026-12-30** [Continue a Desktop conversation on your phone](guides/cli-and-api.md#sharing-sessions-and-memory-across-devices) over a trusted local network, or connect both devices to an authenticated HTTPS server. Paired phones have full operator access, including trading controls. On macOS, you can type while the local service starts. Sending waits for authenticated readiness.
+- **2026-12-29** [Portfolio management and trade review](guides/portfolio-2026-12-27.md#start-with-one-decision) adds 26 updates. Combine research and strategy targets, check ETF overlap, compare constrained rebalancing plans and test cash needs under stress. Trace decisions to recorded fills or [replay one rule in a Shadow Account](guides/portfolio-2026-12-27.md#trace-shadow-decisions-and-test-competing-explanations).
+- **2026-12-28** [Quantamental research and paper trading](guides/portfolio-2026-12-27.md#quantamental-research) adds 26 ways to test dated evidence, compare rules and models, and reconcile simulated execution across strategies sharing capital.
+- **2026-12-27** [Review company evidence and valuation changes](guides/portfolio-2026-12-27.md). See the [community checks](guides/community-verification-2026-12-27.zh.md) for outstanding evidence.
+
+- [Test a company valuation](guides/research-2026-12-26.md#from-a-company-thesis-to-paper-trades-and-back) using a saved DCF scenario or annual earnings and an assumed multiple. The discount determines the next target weight. Compare backtest fills with a separate historical replay, open an optional paper account and record a decision against the original thesis before retesting.
+
+- [December 26 research workflows](guides/research-2026-12-26.md) connect cited filing revisions to margin scenarios and operating reviews. Projects can compare versioned backtests, reserved periods and eligible Paper sessions, inspect missed decisions, replay dated macro observations and check report exports.
+- Research Lab adds optional history checks and daily cash capacity observations. Alpha Zoo links selected US factors to a dated project comparison. Offline Desk comparisons report coverage and errors separately.
+- Automation can check US closing moves and start research automatically or after confirmation. Open scheduled results from notifications and inspect which paper holdings a rule will follow.
+- Desk checks daily returns against cited closing prices and distinguishes the source that supplied the bars from the first source tried. A failed request for unadjusted prices no longer masks a successful fallback.
+
 - Daily backtest reports leave Sortino blank when downside deviation is undefined. A measured zero still participates in comparisons. Direct Python calls to `calc_metrics` retain their numeric fallback by default (#2524).
 - Compare skips missing values when choosing a winner (#2525). Benchmark beta ignores floating-point noise in constant growth (#2562).
 - Project decay checks and scans use the same 20 observations (#2526).

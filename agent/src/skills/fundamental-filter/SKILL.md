@@ -1,6 +1,6 @@
 ---
 name: fundamental-filter
-description: "Backtestable stock screen on PE, PB, ROE and statement fields for A-shares and HK/US stocks. Use to filter a universe by fundamentals."
+description: "Backtestable equity screens on PE, PB, ROE and financials."
 category: flow
 ---
 # Fundamental Factor Screening

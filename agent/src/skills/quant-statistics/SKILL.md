@@ -1,6 +1,6 @@
 ---
 name: quant-statistics
-description: "Statistical tests through quantlib: ADF and cointegration, GARCH, regression diagnostics, bootstrap, hypothesis tests. Use when a claim needs a significance or stationarity check."
+description: "ADF, cointegration, GARCH and regression via quantlib."
 category: analysis
 ---
 

@@ -1,7 +1,7 @@
 ---
 name: ccxt
 category: data-source
-description: "CCXT reference for crypto exchange data the gateway tools do not cover, called through managed_reader. Use only after data-routing finds no gateway tool."
+description: "Crypto data beyond gateway coverage via CCXT and managed_reader."
 ---
 
 ## Overview

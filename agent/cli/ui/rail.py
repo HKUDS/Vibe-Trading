@@ -302,6 +302,7 @@ class RailRunDashboard:
         self.iterations = 0
         self.live: Any = None
         self.steps: list[RailStep] = []
+        self._omitted = 0
         self.latest_text = ""
         self.completion_summary: str | None = None
         self.status: str = "running"
@@ -377,8 +378,7 @@ class RailRunDashboard:
             detail = _initial_detail(tool, args)
             if detail:
                 step.lines.append(detail)
-            self.steps.append(step)
-            self.steps = self.steps[-10:]
+            self._add_step(step)
             self.refresh()
             return
 
@@ -407,7 +407,7 @@ class RailRunDashboard:
 
         if kind in {"tool.completed", "tool.failed"}:
             tool = str(data.get("tool") or "")
-            status = str(data.get("status") or "ok")
+            status = "error" if kind == "tool.failed" else str(data.get("status") or "ok")
             step = self._active_step(tool, call_id=str(data.get("call_id") or ""))
             step.status = "done" if status == "ok" else "error"
             for line in _result_summary(tool, status, data.get("preview")):
@@ -422,7 +422,7 @@ class RailRunDashboard:
 
         if kind == "context.compacted":
             tokens = data.get("tokens_before", "?")
-            self.steps.append(
+            self._add_step(
                 RailStep(
                     title="context",
                     tool="compact",
@@ -430,7 +430,6 @@ class RailRunDashboard:
                     lines=[f"{tokens} tokens summarized"],
                 )
             )
-            self.steps = self.steps[-10:]
             self.refresh()
 
     def finish(self, result: dict[str, Any]) -> None:
@@ -467,6 +466,9 @@ class RailRunDashboard:
         detail_width = max(18, width - 7)
         rows: list[Text] = []
 
+        if self._omitted:
+            label = "step" if self._omitted == 1 else "steps"
+            rows.append(Text(f"… {self._omitted} earlier {label}", style=Theme.muted))
         for step in self.steps:
             rows.append(self._step_line(step, width=max(18, width - 3)))
             for line in self._render_lines(step):
@@ -486,6 +488,12 @@ class RailRunDashboard:
         lines = list(step.lines)
         return lines[-7:]
 
+    def _add_step(self, step: RailStep) -> None:
+        self.steps.append(step)
+        if len(self.steps) > 10:
+            self._omitted += 1
+            self.steps.pop(0)
+
     def _active_step(self, tool: str, call_id: str = "") -> RailStep:
         raw_tool = str(tool or "")
         raw_call_id = str(call_id or "")
@@ -499,8 +507,7 @@ class RailRunDashboard:
                 if step.status == "active" and (not raw_tool or step.tool == raw_tool):
                     return step
         step = RailStep(title=_tool_title(raw_tool or "tool"), tool=raw_tool, call_id=raw_call_id)
-        self.steps.append(step)
-        self.steps = self.steps[-10:]
+        self._add_step(step)
         return step
 
     def _append_to_active(self, text: str, *, throttle: bool) -> None:

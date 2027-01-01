@@ -509,3 +509,40 @@ def test_hook_exception_keeps_denial_without_logging_credentials(caplog):
     decision = AgentRuntime._run_hook(runtime, "PreToolUse", {})
     assert decision.denied
     assert "test-hook-secret" not in decision.reason + caplog.text
+
+
+def test_waiting_turn_never_executes_or_replays_the_unanswered_write(tmp_path, monkeypatch):
+    from src.kernel.contracts import ToolCallRequest
+
+    class QuestionThenAnswer(_StubLLMNoFinal):
+        turns = 0
+
+        def stream_chat(self, messages, **kwargs):
+            self.turns += 1
+            reply = _StubLLMResponse()
+            if self.turns == 1:
+                reply.has_tool_calls = True
+                reply.tool_calls = [
+                    ToolCallRequest(id="q", name="ask_user", arguments={
+                        "prompt": "Save the report?", "options": ["Save", "Discard"],
+                    }),
+                    ToolCallRequest(id="w", name="write_file", arguments={
+                        "path": "report.md", "content": "not approved",
+                    }),
+                ]
+            else:
+                reply.content = "Discarded."
+            return reply
+
+    monkeypatch.setenv("VIBE_TRADING_ALLOWED_RUN_ROOTS", str(tmp_path))
+    agent = _build_agent(QuestionThenAnswer(), tmp_run_dir=tmp_path / "run")
+    paused = agent.run(user_message="Ask before saving the report.")
+    assert paused["status"] == "waiting_user"
+    assert not (Path(paused["run_dir"]) / "report.md").exists()
+    receipts = [json.loads(m["content"]) for m in agent._conversation.delta
+                if m.get("tool_call_id") == "w"]
+    assert len(receipts) == 1 and receipts[0].get("skipped"), receipts
+    resumed = agent.run(user_message="Discard")
+    assert resumed["status"] == "success"
+    for result in (paused, resumed):
+        assert not (Path(result["run_dir"]) / "report.md").exists()

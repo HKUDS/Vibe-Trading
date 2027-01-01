@@ -292,7 +292,7 @@ class LockupExpiryTool(BaseTool):
         "and often pressures the stock. Example: "
         '{"code": "600519.SH"} or {"horizon_days": 30}.'
     )
-    catalog_summary = "A-share restricted-share unlock schedule for one stock, or the upcoming market-wide unlock calendar."
+    catalog_summary = "A-share unlock calendar by stock or market."
     parameters = {
         "type": "object",
         "properties": {

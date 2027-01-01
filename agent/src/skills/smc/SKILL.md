@@ -1,6 +1,6 @@
 ---
 name: smc
-description: "Smart Money Concepts signal engine: break of structure, change of character, fair-value gaps, order blocks. Use to backtest SMC or ICT signals."
+description: "Smart Money Concepts, order blocks and fair-value gaps."
 category: strategy
 ---
 # Smart Money Concepts

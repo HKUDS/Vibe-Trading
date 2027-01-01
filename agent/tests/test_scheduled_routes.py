@@ -854,3 +854,24 @@ def test_reviewed_revision_guards_edit_and_delete(client, store):
     assert updated.status_code == 200
     assert client.delete(path, params={"revision": current}).status_code == 409
     assert client.delete(path, params={"revision": updated.json()["revision"]}).status_code == 204
+
+
+def test_global_research_control_requires_settings_access_and_running_service(client, store, monkeypatch):
+    from types import SimpleNamespace
+    from src.scheduled_research import service
+
+    url = "/scheduled-runs/status"
+    monkeypatch.setattr(service, "scheduler_enabled_from_env", lambda: False)
+    assert client.put(url, json={"paused": True}).status_code == 409
+    monkeypatch.setattr(service, "scheduler_enabled_from_env", lambda: True)
+    monkeypatch.setattr(scheduled_routes, "_scheduled_research_executor", SimpleNamespace(is_running=True))
+    remote = TestClient(api_server.app, client=("192.0.2.1", 50000))
+    assert remote.put(url, json={"paused": True}).status_code == 403
+    assert client.put(url, json={"paused": "false"}).status_code == 422
+    assert not store.research_paused
+    for paused in (True, False):
+        result = client.put(url, json={"paused": paused})
+        assert result.status_code == 200
+        assert result.json()["paused"] is paused
+        assert store.research_paused is paused
+        assert client.get(url).json()["executable"] is not paused

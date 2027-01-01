@@ -52,7 +52,7 @@ class ProposeMandateProfilesTool(BaseTool):
         "user expresses a live-trading intent, or (with reauth_for set) when an "
         "order breached the active mandate and the user may want to widen it."
     )
-    catalog_summary = "Propose 2-4 clamped live-trading mandate profiles for the user to pick; read-only, activates nothing."
+    catalog_summary = "Preview bounded live mandates without activating one."
     parameters = {
         "type": "object",
         "properties": {

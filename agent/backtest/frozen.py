@@ -18,6 +18,17 @@ from backtest.loaders.base import validate_ohlc
 BENCHMARK_PRICE_FILENAME = "benchmark_prices.csv"
 BENCHMARK_PRICE_ARTIFACT = f"artifacts/{BENCHMARK_PRICE_FILENAME}"
 
+# Canonical Binance USD-M fixed intraday bar opens are aligned to the UTC grid.
+# Daily/coarser and non-perpetual calendars deliberately retain existing behavior.
+_STRICT_PERPETUAL_STEPS = {
+    "1m": "1min",
+    "5m": "5min",
+    "15m": "15min",
+    "30m": "30min",
+    "1H": "1h",
+    "4H": "4h",
+}
+
 
 @dataclass(frozen=True)
 class FrozenBenchmarkInput:
@@ -286,7 +297,54 @@ def load_frozen_benchmark(manifest_path: str, manifest: dict, config: dict) -> F
     return FrozenBenchmarkInput(ticker, visible)
 
 
-def load_frozen_frames(manifest_path: str, config: dict, *, roots: FileRoots) -> tuple[dict, dict]:
+def _validate_strict_perpetual_coverage(
+    frame: pd.DataFrame, code: str, config: dict
+) -> None:
+    """Reject incomplete sealed USD-M intraday grids before simulation.
+
+    Strict perpetual accounting observes funding at the stored bar timestamps;
+    a missing bar can silently remove a settlement even when the CSV hash is
+    valid. Date-only bounds still refer to the frame's calendar, whereas a
+    timed bound identifies an inclusive instant. Legacy naive USD-M bar labels
+    are UTC, as in the CCXT loader before its intraday clock normalization.
+    """
+    interval = config.get("interval", "1D")
+    if (
+        not config.get("perpetual_strict")
+        or config.get("engine", "daily") != "daily"
+        or not re.fullmatch(r"[A-Z0-9]+-USDT-PERP", code, re.I)
+        or interval not in _STRICT_PERPETUAL_STEPS
+    ):
+        return
+
+    step = pd.Timedelta(_STRICT_PERPETUAL_STEPS[interval])
+    index = frame.index
+    # The frame is sorted, sliced, nonempty, and checked for distinct dates.
+    # Check the venue's phase and every adjacent interval directly; don't
+    # allocate a date_range proportional to untrusted requested dates.
+    utc = index.tz_localize("UTC") if index.tz is None else index.tz_convert("UTC")
+    aligned = utc[0] == utc[0].floor(step)
+    continuous = ((utc[1:] - utc[:-1]) == step).all()
+
+    # Probe the immediately preceding and following grid openings using the
+    # very same calendar selection as the real input. This catches truncated
+    # leading/trailing coverage without reinterpreting partial date strings,
+    # offset bounds, or local calendar days across DST. Timedelta arithmetic
+    # on aware timestamps advances elapsed time, not local wall-clock time.
+    adjacent = pd.DataFrame(index=pd.DatetimeIndex([index[0] - step, index[-1] + step]))
+    uncovered = slice_calendar(adjacent, config["start_date"], config["end_date"])
+    if not aligned or not continuous or len(uncovered.index):
+        raise ValueError(
+            f"incomplete strict perpetual frozen data coverage for {code}: "
+            f"expected a continuous {interval} UTC grid over the requested window; "
+            f"got {len(utc)} bars from {utc[0].isoformat()} to {utc[-1].isoformat()}. "
+            "Provide the complete snapshot or request a covered window."
+        )
+
+
+def load_frozen_frames(
+    manifest_path: str, config: dict, *, roots: FileRoots
+) -> tuple[dict, dict]:
     """Read sealed price inputs, filtering before a strategy sees any rows.
 
     Args:
@@ -325,6 +383,7 @@ def load_frozen_frames(manifest_path: str, config: dict, *, roots: FileRoots) ->
         if not {"open", "high", "low", "close"}.issubset(frame.columns):
             raise ValueError(f"frozen input lacks OHLC fields: {code}")
         validate_ohlc(frame, strategy="raise", allow_nonpositive_prices=config.get("allow_nonpositive_prices", False))
+        _validate_strict_perpetual_coverage(frame, code, config)
         frame.attrs.update(frame_attrs(entry, code))
         frames[code] = frame
     return frames, manifest

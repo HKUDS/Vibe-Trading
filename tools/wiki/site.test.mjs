@@ -51,7 +51,7 @@ test("sitemap has all docs, core pages and articles without duplicate or redirec
     const urls = [...dom.window.document.querySelectorAll("url > loc")].map((e) => e.textContent);
     const articleCount = ["tutorials", "research-lab/posts"].reduce((count, directory) =>
       count + readdirSync(path.join(wiki, directory)).filter((name) => name.endsWith(".html") && name !== "index.html").length, 0);
-    assert.equal(urls.length, pages.en.length + pages.zh.length + 4 + articleCount);
+    assert.equal(urls.length, pages.en.length + pages.zh.length + 5 + articleCount);
     assert.equal(new Set(urls).size, urls.length);
     assert.ok(urls.every((url) => url.startsWith(`${site}/`) && !url.endsWith(".html")));
     for (const [lang, entries] of Object.entries(pages)) {
@@ -135,7 +135,7 @@ test("404 title, metadata, explanation and recovery links translate and restore 
     assert.equal(document.title, "页面未找到 | Vibe-Trading Wiki");
     assert.equal(document.querySelector('meta[name="robots"]').content, "noindex, follow");
     assert.deepEqual([...document.querySelectorAll("main a")].map((a) => a.getAttribute("href")),
-      ["/home/", "/docs/", "/tutorials/", "/alpha-library/", "/research-lab/", "https://github.com/HKUDS/Vibe-Trading"]);
+      ["/home/", "/docs/", "/tutorials/", "/alpha-library/", "/research-lab/", "/projects/", "https://github.com/HKUDS/Vibe-Trading"]);
     document.getElementById("lang-toggle").click();
     await until(() => document.documentElement.lang === "en");
     for (const [index, element] of marked.entries()) {
@@ -169,6 +169,43 @@ test("static JSON-LD serialization preserves text without terminating the script
   try {
     assert.equal(dom.window.document.querySelectorAll("h1").length, 0);
     assert.deepEqual(JSON.parse(dom.window.document.querySelector("script").textContent), metadata.structuredData);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("projects sort by stars, combine filters and retain state across languages", async () => {
+  const dom = await loadPage("projects/index.html", "/projects/", { entry: "projects/projects.js" });
+  try {
+    const { document, Event } = dom.window;
+    const get = id => document.getElementById(id);
+    const cards = () => [...document.querySelectorAll("#cards article")];
+    const query = value => {
+      get("search").value = value;
+      get("search").dispatchEvent(new Event("input"));
+    };
+    const total = Number(get("categories").querySelector("span").textContent);
+    assert.ok(total > cards().length);
+    while (!get("more").hidden && cards().length < total) get("more").click();
+    assert.equal(cards().length, total);
+    assert.equal(new Set(cards().map(c => c.querySelector("h2 a").href)).size, total);
+    const stars = cards().map(c => Number(c.querySelector(".card-meta span").textContent.slice(2)));
+    assert.deepEqual(stars, [...stars].sort((a, b) => b - a));
+    query("51bodila Gemini");
+    assert.equal(cards().length, 1);
+    get("lang-toggle").click();
+    await until(() => document.documentElement.lang === "zh-CN");
+    assert.match(cards()[0].textContent, /投资委员会/);
+    get("relation").value = "inspired";
+    get("relation").dispatchEvent(new Event("change"));
+    assert.equal(cards().length, 0);
+    get("reset").click();
+    document.querySelector('[data-key="data"]').click();
+    assert.ok(cards().length > 0);
+    assert.ok(cards().every(c => c.querySelector("strong").textContent === "数据源"));
+    get("shuffle").click();
+    assert.equal(get("sort").value, "random");
+    assert.ok(cards().every(c => c.querySelector("strong").textContent === "数据源"));
   } finally {
     dom.window.close();
   }

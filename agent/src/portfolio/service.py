@@ -1613,7 +1613,16 @@ class PortfolioService:
             "privacy": "No account numbers, credentials, order IDs, names, or local paths included.",
         }
 
-    def rebalance(self, snapshot_id: str, target_weights: dict[str, Any]) -> dict[str, Any]:
+    def review(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Review a pinned book and optional evidence without broker requests."""
+        from src.portfolio.review import review
+
+        try:
+            return review(self, payload)
+        except (KeyError, TypeError, ArithmeticError, IndexError) as exc:
+            raise ValueError("Check input fields, units and snapshot completeness.") from exc
+
+    def rebalance(self, snapshot_id: str, target_weights: dict[str, Any], *, candidates=()) -> dict[str, Any]:
         """Return value-only allocation changes against one explicitly pinned snapshot."""
         from src.portfolio.rebalance import propose_rebalance
 
@@ -1636,7 +1645,9 @@ class PortfolioService:
         if view.get("display_currency") != currency:
             raise ValueError(f"Snapshot has no {currency} rate. Select a captured currency or refresh the portfolio.")
         return {
-            **propose_rebalance(dict(view, warnings=self._analysis_warnings(snapshot)), target_weights),
+            **propose_rebalance(
+                dict(view, warnings=self._analysis_warnings(snapshot)), target_weights, candidates=candidates
+            ),
             "display_total": view["totals"]["display"],
             "captured_currency": snapshot["display_currency"],
         }

@@ -1,6 +1,6 @@
 ---
 name: pine-script
-description: "Export a strategy to TradingView Pine Script, TDX-style formulas (Tongdaxin, Tonghuashun, Eastmoney) or MT5 MQL5. Use when the user wants a strategy on a trading platform."
+description: "Export TradingView Pine Script, TDX formulas or MT5 MQL5."
 category: tool
 ---
 

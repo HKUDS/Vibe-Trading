@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { ResearchLab } from "../ResearchLab";
 
@@ -36,6 +36,23 @@ it("exposes training objective and windows with bounded constructor choices",asy
   fireEvent.click(screen.getByRole("button",{name:"Run study"}));
   await waitFor(()=>expect(mock.startResearchLabJob).toHaveBeenCalledWith("walk_forward",expect.objectContaining({objective:"total_return",training:"expanding",holdout_bars:20,
     candidates:[{name:"candidate-1",parameters:{fast:10,slow:40}},{name:"candidate-2",parameters:{fast:20,slow:40}}]})));
+});
+
+it("does not silently replay the first of several evaluation tasks", async () => {
+  mock.getResearchLabCatalog.mockResolvedValueOnce({ ...catalog, cases: [
+    ...catalog.cases, { ...catalog.cases[0], id: "other", prompt: "Second task" },
+  ] });
+  render(<ResearchLab />, { wrapper: MemoryRouter });
+  await screen.findByRole("option", { name: /AAPL.US/ });
+  fireEvent.click(screen.getByRole("tab", { name: "Task replay" }));
+  const task = screen.getByLabelText("Evaluation task");
+  expect(task).toBeInvalid();
+  fireEvent.click(screen.getByRole("button", { name: "Run study" }));
+  expect(mock.startResearchLabJob).not.toHaveBeenCalled();
+  fireEvent.change(task, { target: { value: "other" } });
+  expect(screen.getByText("Second task")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Run study" }));
+  await waitFor(() => expect(mock.startResearchLabJob).toHaveBeenCalledWith("replay", { run_dir: "research-run", case_ids: ["other"] }));
 });
 
 it("replays actual trace runs and keeps the selected task prompt",async()=>{
@@ -212,11 +229,13 @@ it("restores measured source cash alongside an explicit capacity scenario", asyn
     ] },
     result: { kind: "cost_sensitivity", break_even_brackets: [], rows: [
       { name: "baseline", initial_cash: 100000, replay: { identical: true, changed: [] } },
-      { name: "scaled", initial_cash: 1000000 },
+      { name: "scaled", initial_cash: 1000000, capacity: { status: "limited",
+        first: { day: "2025-02-03", symbol: "AAPL.US", reason: "volume_limit", requested: 120, filled: 99 } } },
     ] },
   });
   render(<ResearchLab />, { wrapper: MemoryRouter });
   expect(await screen.findByText("Frozen replay matched")).toBeTruthy();
+  expect(screen.getByText(/Requested 120.*Filled 99.*Unfilled 21/)).toBeTruthy();
   expect(screen.getByLabelText(/Initial cash levels/)).toHaveValue("100000, 1000000");
 });
 
@@ -349,4 +368,88 @@ it("keeps large tapes available and pages both fill lists together", async () =>
   expect(screen.getAllByText("125 USD")).toHaveLength(2);
   fireEvent.click(screen.getByRole("button", { name: /Expand.*JSON/ }));
   expect(JSON.parse((screen.getByRole("textbox") as HTMLTextAreaElement).value)).toEqual(request);
+});
+
+it("ignores a saved study that arrives after switching tabs", async () => {
+  history.replaceState(null, "", "/?job=saved");
+  let finish!: (value: unknown) => void;
+  mock.getResearchLabJob.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  render(<ResearchLab />, { wrapper: MemoryRouter });
+  await waitFor(() => expect(mock.getResearchLabJob).toHaveBeenCalledWith("saved"));
+  const tab = screen.getByRole("tab", { name: "Out-of-sample testing" });
+  fireEvent.click(tab);
+  await act(async () => finish({ id: "saved", action: "factor_audit", status: "completed" }));
+  expect(tab).toHaveAttribute("aria-selected", "true");
+});
+
+it("waits for a slow status read before polling the study again", async () => {
+  history.replaceState(null, "", "/?job=saved");
+  const running = { id: "saved", action: "factor_audit", status: "running" };
+  let finish!: (value: unknown) => void;
+  mock.getResearchLabJob.mockResolvedValueOnce(running)
+    .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce({ ...running, status: "completed" });
+  vi.useFakeTimers();
+  try {
+    await act(async () => { render(<ResearchLab />, { wrapper: MemoryRouter }); });
+    await act(async () => vi.advanceTimersByTimeAsync(4000));
+    expect(mock.getResearchLabJob).toHaveBeenCalledTimes(2);
+    await act(async () => finish(running));
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(mock.getResearchLabJob).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each([true, false])("only links a verified source matching both run and pin (%s)", async (valid) => {
+  history.replaceState(null, "", "/?job=capital");
+  const pin = "a".repeat(64);
+  mock.getResearchLabCatalog.mockResolvedValue({ ...catalog, runs: [{ ...catalog.runs[0], source_card_sha256: pin }] });
+  mock.getResearchLabJob.mockResolvedValue({
+    id:"capital", action:"cost_sensitivity", status:"completed",
+    request:{ run_dir:"/isolated/runs/baseline", scenarios:[{ name:"small",initial_cash:100000 }] },
+    source_check:{status:"verified"}, input_hashes:{source_card_sha256:valid ? pin : "b".repeat(64)},
+    result:{kind:"cost_sensitivity",rows:[{name:"small",initial_cash:100000,final_value:99050.49}],break_even_brackets:[]},
+  });
+  render(<MemoryRouter><ResearchLab /></MemoryRouter>);
+  await screen.findByText(/99,050.49/);
+  const link = screen.queryByRole("link", {name:/baseline/});
+  if (valid) expect(link).toHaveAttribute("href", "/runs/baseline?report_sha256="+pin);
+  else expect(link).toBeNull();
+});
+
+it("opens the verified child card instead of the differently archived parent", async () => {
+  history.replaceState(null, "", "/?job=capital");
+  const pin = "d".repeat(64);
+  mock.getResearchLabCatalog.mockResolvedValue(catalog);
+  mock.getResearchLabJob.mockResolvedValue({
+    id:"capital", action:"cost_sensitivity", status:"completed",
+    request:{run_dir:"/isolated/runs/baseline/ema_full"},
+    source_check:{status:"verified", variant:{run:"baseline",name:"ema_full",sha256:pin,version:"cardVersion"}},
+    input_hashes:{source_card_sha256:pin},
+    result:{kind:"cost_sensitivity",rows:[],break_even_brackets:[]},
+  });
+  render(<MemoryRouter><ResearchLab /></MemoryRouter>);
+  expect(await screen.findByRole("link",{name:/baseline .*ema_full/})).toHaveAttribute("href",
+    "/runs/baseline?report_sha256="+pin+"&variant=ema_full&version=cardVersion");
+});
+
+it("uses checked history observations while retaining the original archived report", async () => {
+  history.replaceState(null, "", "/research-lab?job=history");
+  mock.getResearchLabJob.mockResolvedValue({
+    id: "history", action: "walk_forward", status: "completed",
+    evidence_check: { status: "verified", checked_files: 90 },
+    history_observations: { later_start: { "target_positions.csv": {
+      samples: 10, different_samples: 1, max_delta: 1,
+      first_change: { day: "2025-04-07", symbol: "AAPL.US", full: 1, changed: 0 },
+      last_change: { day: "2025-04-07" },
+    }}},
+    result: { kind: "walk_forward", oos_total_return: .1, folds: [], holdout: null,
+      history_audit: { later_start: { "target_positions.csv": {samples:10,max_delta:1} } } },
+  });
+  render(<ResearchLab />, { wrapper: MemoryRouter });
+  expect(await screen.findByText(/2025-04-07.*AAPL.US/, {selector:"strong"})).toBeVisible();
+  expect(screen.getByText(/n = 10/)).toHaveTextContent("Periods with differences 1");
+  expect(screen.getByRole("button",{name:"Download JSON"})).toBeEnabled();
 });

@@ -734,6 +734,7 @@ class HistoryStore:
                 path = self._path(job, chunk["idx"])
                 if not path.exists() or file_sha256(path) != chunk["digest"]:
                     raise ValueError("Chunk integrity failed; resume to repair")
+                first = len(output)
                 with gzip.open(path, "rt", encoding="utf-8") as handle:
                     for line in handle:
                         if skip:
@@ -746,6 +747,8 @@ class HistoryStore:
                 meta = info["meta"] or {}
                 provenance.setdefault(info["symbol"], []).append(
                     {
+                        "page_start": first,
+                        "page_stop": len(output),
                         "start_date": info["start"],
                         "end_date": info["end"],
                         **{

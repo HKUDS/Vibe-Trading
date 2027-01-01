@@ -53,7 +53,7 @@ class CashFlowPerformanceTool(BaseTool):
         "fees are internal, already inside the valuations. Research only; places "
         "no orders."
     )
-    catalog_summary = "Compute time-weighted return, Modified Dietz and XIRR for an account with mid-period contributions or withdrawals."
+    catalog_summary = "TWR, Modified Dietz and XIRR with deposits or withdrawals."
     repeatable = True
     is_readonly = True
     parameters = {

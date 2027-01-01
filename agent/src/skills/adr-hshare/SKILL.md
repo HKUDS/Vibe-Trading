@@ -1,6 +1,6 @@
 ---
 name: adr-hshare
-description: "Cross-listing premiums between US ADRs, HK H-shares and A-shares: arbitrage signals, dual-listing valuation, delisting risk. Use for dual-listed companies."
+description: "ADR, H-share and A-share premiums and arbitrage."
 category: flow
 ---
 # ADR / H-Share / A-Share Cross-Listing Analysis

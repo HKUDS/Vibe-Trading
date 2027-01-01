@@ -53,6 +53,12 @@ TEMPLATE_STEPS = {
     "value_investing_committee": ("chair", ("buffett munger duan_yongping li_lu",)),
 }
 
+# Only templates whose explicitly pinned original-reading roles moved to v3.
+ORIGINAL_READER_TEMPLATE_V3 = {
+    "earnings_research_desk", "factor_research_committee", "fundamental_research_team",
+    "investment_committee", "quant_strategy_desk", "statistical_arbitrage_desk",
+}
+
 
 def test_snapshots_cover_all_packaged_templates(desk_home):
     assert len(TEMPLATE_STEPS) == 31
@@ -64,7 +70,8 @@ def test_template_step_snapshots(name, desk_home):
     document = load_definition_document(f"builtin/{name}")
     values = {variable["name"]: f"fixture:{variable['name']}" for variable in document["variables"]}
     playbook = compile_playbook(document, values, "zh-Hant")
-    assert (playbook.definition_id, playbook.revision, playbook.language) == (document["definition_id"], 1, "zh-Hant")
+    revision = 3 if name in ORIGINAL_READER_TEMPLATE_V3 else 1
+    assert (playbook.definition_id, playbook.revision, playbook.language) == (document["definition_id"], revision, "zh-Hant")
     source_roles = [node for node in document["nodes"] if node["kind"] not in ("collect", "report")]
     steps_by_id = {step.step_id: step for step in playbook.steps}
     for node in source_roles:

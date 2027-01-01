@@ -5,7 +5,8 @@ from src.config.accessor import get_env_config
 
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -47,6 +48,38 @@ def test_real_exported_monte_carlo_result_stays_within_budget():
     assert leaves(result["result"]) <= _MAX_RESULT_LEAVES
     assert all(row == [100, 100] for row in result["result"])
     assert len(result["result"]) == _MAX_RESULT_LEAVES // 2
+
+
+def test_split_generators_respect_the_budget_even_when_saving(tmp_path):
+    roots = replace(FileRoots.from_config(get_env_config().api), runs=str(tmp_path))
+    tool = QuantlibCallTool(roots=roots)
+
+    def splits(size, run_dir=None):
+        return json.loads(
+            tool.execute(
+                action="call",
+                module="crossvalidation",
+                function="purged_kfold_splits",
+                kwargs={"n_samples": size, "n_folds": 2, "embargo_fraction": 0},
+                run_dir=run_dir,
+            )
+        )
+
+    # Each fold contains every index once plus two counts and two bounds.
+    size = _MAX_RESULT_LEAVES // 2 - 4
+    full = splits(size)
+    assert leaves(full["result"]) == _MAX_RESULT_LEAVES
+    assert not full.get("truncated")
+    saved = splits(size, str(tmp_path / "complete"))
+    assert json.loads(Path(saved["_result_file"]["path"]).read_text()) == full
+
+    preview = splits(size + 1)
+    assert preview["truncated"] and preview["truncation_note"]
+    assert leaves(preview["result"]) <= _MAX_RESULT_LEAVES
+    refused = splits(size + 1, str(tmp_path / "oversized"))
+    assert not refused["ok"]
+    assert str(_MAX_RESULT_LEAVES) in refused["error"]
+    assert not (tmp_path / "oversized").exists()
 
 
 @pytest.mark.parametrize(

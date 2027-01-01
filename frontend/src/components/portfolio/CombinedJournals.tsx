@@ -1,3 +1,4 @@
+import { JournalEvidence, journalLabel } from "./JournalEvidence";
 import { AttributionError, SessionAmounts, type SessionPoint } from "./SessionAttribution";
 import { ReturnPeriods, type ReturnPeriod } from "./ReturnPeriods";
 import { useState } from "react";
@@ -11,7 +12,7 @@ type Totals = Record<typeof columns[number], number>;
 type Allocation = Pick<Contributions, "positions" | "cash_fx">;
 type Daily = Totals & Allocation & {
   date: string;
-  accounts: (Totals & {
+  accounts: (Totals & Partial<Allocation> & {
     version: string; market: string; native_currency: string;
     source_opening: string; source_close: string; native_opening: string; native_closing: string;
     opening_rate: string; closing_rate: string;
@@ -20,7 +21,7 @@ type Daily = Totals & Allocation & {
 type Combined = Totals & Allocation & {
   daily_detail?: Daily;
   status: "ok";
-  accounts: (Totals & { version: string; market: string; native_currency: string })[];
+  accounts: (Totals & Partial<Allocation> & { version: string; market: string; native_currency: string })[];
   currency: string;
   twr: number | null;
   max_drawdown: number | null;
@@ -29,12 +30,15 @@ type Combined = Totals & Allocation & {
 };
 const field = "rounded-md border bg-background px-2 py-1.5";
 
-function CombinedResult({ report, inputs }: { report: Combined; inputs: object }) {
+function CombinedResult({ report, inputs, labels }: { report: Combined; inputs: object; labels: Map<string, string> }) {
+  const [version, choose] = useState("");
   const [date, select] = useState(report.curve[report.curve.length - 1].date);
   const [detail, show] = useState<Daily>();
   const [pending, wait] = useState(false);
   const [failed, fail] = useState<string>();
   const active = detail?.date === date ? detail : undefined;
+  const period = active ?? report;
+  const breakdown = period.accounts.find(row => row.version === version) ?? period;
   async function inspect() {
     wait(true);
     fail(undefined);
@@ -86,7 +90,7 @@ function CombinedResult({ report, inputs }: { report: Combined; inputs: object }
           {columns.map(key => <th key={key}>{key === "fx_effect" ? t("paper.fxEffect") : t(`portfolio.attribution.${key}`)}</th>)}
         </tr></thead>
         <tbody>{(active ?? report).accounts.map(row => <tr key={row.version}>
-          <th scope="row" title={row.version}><bdi>{row.market.toUpperCase()} · {row.native_currency} · {row.version.slice(0, 10)}</bdi>
+          <th scope="row" title={row.version}><bdi>{labels.get(row.version) ?? row.version} · {row.market.toUpperCase()} · {row.native_currency}</bdi>
             {"source_close" in row && <div dir="ltr" className="text-start font-normal text-muted-foreground">
               <div>{row.source_opening} · {native(row.native_opening)} {row.native_currency} × {row.opening_rate}</div>
               <div>{row.source_close} · {native(row.native_closing)} {row.native_currency} × {row.closing_rate}</div>
@@ -97,8 +101,18 @@ function CombinedResult({ report, inputs }: { report: Combined; inputs: object }
         <tfoot className="font-semibold"><tr><th>{report.currency}</th>{cells(active ?? report)}</tr></tfoot>
       </table>
     </div>
-    {(active ?? report).positions && <ContributionTable
-      report={{ currency: report.currency, positions: (active ?? report).positions, cash_fx: (active ?? report).cash_fx }}
+    {period.accounts.some(row => row.positions) && <label className="flex flex-wrap items-center gap-2">
+      {t("runtime.account")}
+      <select className={field} value={version} onChange={event => choose(event.target.value)}>
+        <option value="">{t("portfolio.attribution.combine")} · {report.currency}</option>
+        {period.accounts.map(row => <option key={row.version} value={row.version}>
+          {labels.get(row.version) ?? row.version} · {row.market.toUpperCase()} · {row.native_currency}
+        </option>)}
+      </select>
+      <bdi className="font-medium tabular-nums">{money.format(breakdown.net)}</bdi>
+    </label>}
+    {breakdown.positions && <ContributionTable
+      report={{ currency: report.currency, positions: breakdown.positions, cash_fx: breakdown.cash_fx }}
       caption={t("portfolio.attribution.byInstrument") + " · " + (active?.date ?? t("portfolio.attribution.fullPeriod"))}
     />}
     <p className="text-muted-foreground">{t("portfolio.attribution.fxMethod")}</p>
@@ -112,6 +126,7 @@ export function CombinedJournals({ rows, currencies }: { rows: PersonalVersion[]
   const [template, setTemplate] = useState("");
   const [error, fail] = useState("");
   const [report, show] = useState<{ data: Combined; inputs: object }>();
+  const labels = new Map(rows.map((row, index) => [row.version, t("portfolio.attribution.recordLabel", { index: index + 1 })]));
   const sources = new Set(rows.filter(r => versions.includes(r.version)).map(r => r.source_id));
   return <details className="rounded-lg border p-3 text-xs">
     <summary className="cursor-pointer font-semibold">{t("portfolio.attribution.combine")}</summary>
@@ -127,7 +142,7 @@ export function CombinedJournals({ rows, currencies }: { rows: PersonalVersion[]
       show(undefined);
       try {
         const inputs = {
-          versions, currency: data.get("currency"), anchor: data.get("anchor") || undefined,
+          versions, account_breakdown: true, currency: data.get("currency"), anchor: data.get("anchor") || undefined,
           through: data.get("through") || undefined, fx_csv: data.get("rates") ?? undefined,
         };
         const result = await request<Combined | { status: "rates_required"; template: string }>(
@@ -141,13 +156,16 @@ export function CombinedJournals({ rows, currencies }: { rows: PersonalVersion[]
       <fieldset className="grid min-w-0 gap-3" disabled={busy}>
         <legend className="mb-2 text-muted-foreground">{t("portfolio.attribution.combineHint")}</legend>
         <div className="grid max-h-44 gap-2 overflow-auto lg:grid-cols-2">
-          {rows.map(row => {
+          {rows.map((row, index) => {
             const checked = versions.includes(row.version);
-            return <label className="flex items-center gap-2 has-disabled:opacity-50" key={row.version}>
-              <input type="checkbox" checked={checked} disabled={!checked && (sources.has(row.source_id) || versions.length >= 20)}
-                onChange={() => select(checked ? versions.filter(v => v !== row.version) : [...versions, row.version])} />
-              <bdi title={`${row.source_id} / ${row.version}`}>{row.market.toUpperCase()} · {row.through} · {row.source_id.slice(0, 6)} / {row.version.slice(0, 10)}</bdi>
-            </label>;
+            return <div key={row.version} className="min-w-0">
+              <label className="flex items-center gap-2 has-disabled:opacity-50">
+                <input type="checkbox" checked={checked} disabled={!checked && (sources.has(row.source_id) || versions.length >= 20)}
+                  onChange={() => select(checked ? versions.filter(v => v !== row.version) : [...versions, row.version])} />
+                <bdi title={`${row.source_id} / ${row.version}`}>{journalLabel(row, index, t)}</bdi>
+              </label>
+              <JournalEvidence row={row} />
+            </div>;
           })}
         </div>
         <div className="flex flex-wrap gap-3">
@@ -169,6 +187,6 @@ export function CombinedJournals({ rows, currencies }: { rows: PersonalVersion[]
       </fieldset>
       {error && <p role="alert" className="text-warning"><AttributionError message={error} /></p>}
     </form>
-    {report && <CombinedResult report={report.data} inputs={report.inputs} />}
+    {report && <CombinedResult labels={labels} report={report.data} inputs={report.inputs} />}
   </details>;
 }

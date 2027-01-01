@@ -36,7 +36,8 @@ def register_global_arguments(parser: argparse.ArgumentParser) -> None:
 
     parser.add_argument("--version", action="version", version="vibe-trading " + __version__)
     _register_prompt_arguments(parser)
-    parser.add_argument("--continue", dest="cont", nargs=2, metavar=("RUN_ID", "PROMPT"), help="Continue a run")
+    parser.add_argument("--continue", dest="cont", nargs="+", metavar="ID_OR_PROMPT",
+                        help="Continue a session or run: --continue ID PROMPT or --continue ID -p PROMPT")
     parser.add_argument("--project", dest="project", metavar="PROJECT_ID",
                         help="Work in this research project (pinned) with a prompt, --continue or --session-chat")
     parser.add_argument("--code", metavar="RUN_ID", help="Show generated code")

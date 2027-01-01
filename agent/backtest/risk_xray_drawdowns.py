@@ -11,7 +11,7 @@ from backtest.loaders.base import bar_label
 from src.quantlib.risk import drawdown_distribution_analysis
 
 _EPISODE_LIMIT = 5
-_RECOVERY_RTOL = 1e-12
+RECOVERY_RTOL = 1e-12
 
 
 def _label(value: object) -> str | None:
@@ -40,7 +40,7 @@ def describe_drawdown_episodes(
         "reason": None,
         "basis": "constant_weight_model",
         "duration_unit": "bars",
-        "recovery_rtol": _RECOVERY_RTOL,
+        "recovery_rtol": RECOVERY_RTOL,
         "total": 0,
         "limit": _EPISODE_LIMIT,
         "items": [],
@@ -67,7 +67,7 @@ def describe_drawdown_episodes(
     # only values within the declared comparison tolerance of a running peak.
     values = path.to_numpy(dtype=float)
     peaks = np.maximum.accumulate(values)
-    near_peak = np.isclose(values, peaks, rtol=_RECOVERY_RTOL, atol=0.0)
+    near_peak = np.isclose(values, peaks, rtol=RECOVERY_RTOL, atol=0.0)
     path = pd.Series(np.where(near_peak, peaks, values), index=path.index)
     analysis = drawdown_distribution_analysis(path)
     items = [

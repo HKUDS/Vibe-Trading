@@ -291,6 +291,47 @@ def test_update_rejects_malformed_upstream_payload(local_client, monkeypatch, pa
     assert result.json() == {"detail": "Could not check for updates. Try again later."}
 
 
+def test_readiness_reports_environment_override_and_applied_save(local_client, monkeypatch, tmp_path):
+    """Readiness follows the process now and the saved provider on the next request."""
+    from src.config.accessor import reset_env_config
+    from src.providers import settings
+
+    path = tmp_path / ".env"
+    path.write_text("LANGCHAIN_PROVIDER=openrouter\nLANGCHAIN_MODEL_NAME=deepseek/deepseek-v3.2\n")
+    monkeypatch.setattr(api_server, "ENV_PATH", path)
+    monkeypatch.setattr(settings, "_ensure_dotenv", lambda: None)
+    monkeypatch.setenv("LANGCHAIN_PROVIDER", "moonshot")
+    monkeypatch.setenv("LANGCHAIN_MODEL_NAME", "kimi-k2.6")
+    for key in ("MOONSHOT_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "OPENROUTER_BASE_URL",
+                "LANGCHAIN_TEMPERATURE", "MAX_RETRIES", "TIMEOUT_SECONDS"):
+        monkeypatch.setenv(key, "")
+    try:
+        path_readiness = "/api/system/llm-readiness"
+        runtime = local_client.get(path_readiness).json()
+        assert (runtime["provider"], runtime["model"]) == ("moonshot", "kimi-k2.6")
+        assert (runtime["ready"], runtime["source"], runtime["reason"]) == (
+            False, "process_environment", "missing_key",
+        )
+        assert runtime["failure"]["kind"] == "llm_not_configured"
+        explicit = local_client.get(path_readiness, params={"provider": "moonshot", "model": ""}).json()
+        assert (explicit["source"], explicit["reason"]) == ("session", "missing_model")
+
+        saved = local_client.get("/settings/llm").json()
+        assert (saved["provider"], saved["model_name"]) == ("moonshot", "kimi-k2.6")
+        update = local_client.put("/settings/llm", json={
+            "provider": "openrouter", "model_name": "deepseek/deepseek-v3.2", "api_key": "fixture-key",
+        })
+        assert update.status_code == 200
+        applied = local_client.get(path_readiness)
+        assert applied.json() == {
+            "provider": "openrouter", "model": "deepseek/deepseek-v3.2", "source": "saved_settings",
+            "ready": True, "reason": None, "failure": None,
+        }
+        assert "fixture-key" not in applied.text
+    finally:
+        reset_env_config()
+
+
 def test_host_alias_is_resolved_at_call_time(monkeypatch):
     import sys
     from types import SimpleNamespace

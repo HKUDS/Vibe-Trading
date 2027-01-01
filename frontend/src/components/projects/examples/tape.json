@@ -1,0 +1,53 @@
+{
+  "origin": "execution",
+  "order": "leg1",
+  "initial_cash": 10000,
+  "source": "Synthetic depth",
+  "depth": {
+    "tick": 0.01,
+    "fee_per_unit": 0.01,
+    "observations": [
+      {
+        "at": "1797865320000001000",
+        "decided_at": "1797865320000000000",
+        "target": 10,
+        "bids": [
+          [
+            100,
+            5
+          ]
+        ],
+        "asks": [
+          [
+            101,
+            50
+          ]
+        ]
+      }
+    ],
+    "passive": {
+      "cancel_at": "1797865320000006000",
+      "latency_ns": 1000,
+      "trades": [
+        {
+          "at": "1797865320000002000",
+          "price": 100,
+          "size": 8,
+          "aggressor": "seller"
+        },
+        {
+          "at": "1797865320000003000",
+          "price": 100,
+          "size": 3,
+          "aggressor": "seller"
+        },
+        {
+          "at": "1797865320000008000",
+          "price": 100,
+          "size": 20,
+          "aggressor": "seller"
+        }
+      ]
+    }
+  }
+}

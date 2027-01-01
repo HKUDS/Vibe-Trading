@@ -10,16 +10,12 @@ from urllib.parse import urlparse
 from src.providers.stream_guard import _stream_retry_wait
 
 
-try:
-    import httpx
-except ImportError:
-    httpx = None  # type: ignore
-
-
 def _build_http_clients(proxy: str | None = None, *, sdk: Any = None) -> tuple[Any, Any]:
     """Build owned HTTPX clients with explicit proxy routing (None means direct)."""
-    if httpx is None:
-        raise RuntimeError("Explicit provider transport requires the httpx package")
+    try:
+        import httpx
+    except ImportError as exc:
+        raise RuntimeError("Explicit provider transport requires the httpx package") from exc
     http = httpx
     if sdk is not None and not issubclass(sdk.DefaultHttpxClient, httpx.Client):
         http = import_module("httpx2")

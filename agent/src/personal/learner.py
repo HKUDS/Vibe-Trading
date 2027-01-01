@@ -4,7 +4,6 @@ from collections import Counter, defaultdict
 from hashlib import sha256
 
 import numpy as np
-from sklearn.tree import DecisionTreeClassifier
 
 from src.paper.ledger import encode
 from src.quantlib.personal import score
@@ -34,6 +33,9 @@ def _holding(spans, end):
 def _rules(x, y):
     if y.sum() < RULES["min_positives"] or y.mean() == 1:
         return []
+    # Keep the training stack out of API and Desktop startup.
+    from sklearn.tree import DecisionTreeClassifier
+
     classifier = DecisionTreeClassifier(max_depth=RULES["max_depth"], class_weight="balanced", random_state=0)
     classifier.fit(x, y)
     tree = classifier.tree_

@@ -1,21 +1,21 @@
-"""Classify tool responses and identify archived backtests and write targets."""
+"""Classify tool responses and identify archived backtests."""
 
 from __future__ import annotations
 
-from src.tools.path_utils import FileRoots
-
+import hashlib
 import json
 import logging
 import re
 import shutil
 from pathlib import Path
 
-from src.tools.path_utils import safe_run_dir
+from src.tools.path_utils import FileRoots, safe_run_dir
 
 # Track archive ownership so replacement removes only the prior archive’s files.
 ARCHIVE_MANIFEST = ".archived_backtest.json"
 
 logger = logging.getLogger(__name__)
+
 
 def parse_tool_payload(result: str) -> dict | None:
     """Decode a structured result while allowing plain text.
@@ -58,7 +58,7 @@ def _is_tool_success(result: str) -> bool:
 
 # Recognize plain XML and both ASCII and fullwidth DSML bar spellings.
 _FORCED_TEXT_TOOL_CALL_RE = re.compile(
-    r"<\s*/?\s*(?:invoke|parameter|tool_calls?|dsml)\b",
+    r"<\s*/?\s*(?:invoke|tool_calls?|dsml)\b",
     re.IGNORECASE,
 )
 _DSML_BAR_TOOL_CALL_RE = re.compile(
@@ -88,6 +88,8 @@ def _looks_like_tool_call_syntax(content: str) -> bool:
     """
     if not content:
         return False
+    # A quoted tag in an explanation is not a provider call.
+    content = re.sub(r"`+<[^<>\n]+>`+", "", content)
     return bool(
         _FORCED_TEXT_TOOL_CALL_RE.search(content)
         or _DSML_BAR_TOOL_CALL_RE.search(content)
@@ -95,47 +97,9 @@ def _looks_like_tool_call_syntax(content: str) -> bool:
     )
 
 
-# Allow spaces in Windows drive paths and stop at the first .md suffix.
-_TARGET_PATH_RE = re.compile(
-    r"[A-Za-z]:\\[^<>|?*\x22\x27\r\n]+?\.md\b"
-    r"|/[\w./\\-]+\.md\b"
-    r"|\b[\w./\\-]+\.md\b"
-)
-_TARGET_ACTION_RE = re.compile(
-    r"update|create|write|add|make|edit|generate|overwrite|append"
-    r"|更新|创建|写|添加|修改|生成|建立|编制",
-    re.IGNORECASE,
-)
-
-
-def _named_target_paths(text: str) -> list[Path]:
-    """Return unique .md paths, including Windows absolute paths with spaces."""
-    seen: set[str] = set()
-    paths: list[Path] = []
-    for match in _TARGET_PATH_RE.finditer(text or ""):
-        raw = match.group(0).strip().strip("\x22\x27")
-        try:
-            p = Path(raw)
-        except (ValueError, OSError):
-            continue
-        if p.suffix != ".md":
-            continue
-        key = str(p).casefold()
-        if key in seen:
-            continue
-        seen.add(key)
-        paths.append(p)
-    return paths
-
-
-
-def _previously_archived(target: Path) -> set[str]:
-    """Read the previous archive manifest, limiting deletion candidates to the resolved target."""
-    try:
-        payload = json.loads((target / ARCHIVE_MANIFEST).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return set()
-    files = payload.get("files") if isinstance(payload, dict) else None
+def _previously_archived(target: Path, payload: dict) -> set[str]:
+    """Limit the previous manifest's deletion candidates to the resolved target."""
+    files = payload.get("files")
     if not isinstance(files, list):
         return set()
     root = target.resolve()
@@ -174,7 +138,27 @@ def _archive_backtest_result(
         return False
 
     target.mkdir(parents=True, exist_ok=True)
-    previously_archived = _previously_archived(target)
+    # A run that produced its own backtest is already a report, not a mirror.
+    # Keep the detached run independently discoverable by its own ID/variant.
+    metrics = target / "artifacts" / "metrics.csv"
+    card = target / "run_card.json"
+    manifest = target / ARCHIVE_MANIFEST
+    if any(path.is_symlink() for path in (manifest, metrics, card, metrics.parent)):
+        return False
+    try:
+        previous = json.loads(manifest.read_text(encoding="utf-8")) if manifest.exists() else {}
+    except (OSError, ValueError):
+        return False
+    if not isinstance(previous, dict):
+        return False
+    previously_archived = _previously_archived(target, previous)
+    if metrics.exists() or card.exists():
+        if "artifacts/metrics.csv" not in previously_archived:
+            return False
+        # A native rerun can replace an earlier mirror without clearing its marker.
+        for path, field in ((metrics, "metrics_sha256"), (card, "card_sha256")):
+            if field in previous and previous[field] != _archive_digest(path):
+                return False
     archived: list[str] = []
     for directory in ("artifacts", "code", "logs"):
         source_dir = source / directory
@@ -187,15 +171,6 @@ def _archive_backtest_result(
             ]
     for stale in previously_archived - set(archived):
         (target / stale).unlink(missing_ok=True)
-    (target / ARCHIVE_MANIFEST).write_text(
-        json.dumps({
-            "source_run": source.name,
-            "source_run_dir": str(source.resolve()),
-            "source_call_id": source_call_id,
-            "files": sorted(archived),
-        }, indent=2),
-        encoding="utf-8",
-    )
     for filename in (
         "config.json",
         "design_spec.json",
@@ -209,4 +184,22 @@ def _archive_backtest_result(
         source_file = source / filename
         if source_file.is_file():
             shutil.copy2(source_file, target / filename)
-    return (target / "artifacts" / "metrics.csv").is_file()
+    manifest.write_text(
+        json.dumps({
+            "source_run": source.name,
+            "source_run_dir": str(source.resolve()),
+            "source_call_id": source_call_id,
+            "files": sorted(archived),
+            "metrics_sha256": _archive_digest(metrics),
+            "card_sha256": _archive_digest(card),
+        }, indent=2),
+        encoding="utf-8",
+    )
+    return metrics.is_file()
+
+
+def _archive_digest(path: Path) -> str | None:
+    if not path.is_file() or path.is_symlink():
+        return None
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()

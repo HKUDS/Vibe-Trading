@@ -2,7 +2,7 @@ import { errorText } from "./errors";
 import { randomBytes } from "node:crypto";
 import { link, mkdir, open, readFile, rename, rm, unlink } from "node:fs/promises";
 import path from "node:path";
-import { compareSemanticVersions } from "./update-verification";
+import { isDesktopUpgrade } from "./update-verification";
 
 export type UpdateAttemptPhase = "verified" | "backend-stopped" | "installer-launched";
 
@@ -49,8 +49,8 @@ export class UpdateRecoveryJournal {
     assertArtifactFileName(attempt.artifactFileName);
     assertSha256(attempt.artifactSha256, "artifact SHA-256");
     assertSha256(attempt.publisherCertificateSha256, "publisher certificate SHA-256");
-    if (compareSemanticVersions(attempt.toVersion, attempt.fromVersion) <= 0) {
-      throw new Error("An update attempt must target a newer semantic version");
+    if (!isDesktopUpgrade(attempt.toVersion, attempt.fromVersion)) {
+      throw new Error("An update attempt must target a newer desktop release");
     }
     await mkdir(this.stagingDirectory, { recursive: true });
     const now = new Date().toISOString();
@@ -186,7 +186,7 @@ function isUpdateAttempt(value: unknown): value is UpdateAttempt {
     if (
       typeof candidate.fromVersion !== "string"
       || typeof candidate.toVersion !== "string"
-      || compareSemanticVersions(candidate.toVersion, candidate.fromVersion) <= 0
+      || !isDesktopUpgrade(candidate.toVersion, candidate.fromVersion)
     ) {
       return false;
     }

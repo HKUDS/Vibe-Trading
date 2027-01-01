@@ -12,9 +12,10 @@ interface Props {
   data: EquityPoint[];
   height?: number;
   drawdownZones?: DrawdownZone[];
+  annotation?:{day:string;text:string};
 }
 
-export function EquityChart({ data, height = 300, drawdownZones }: Props) {
+export function EquityChart({ data, height = 300, drawdownZones,annotation }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const timeMode = useBarTimeMode();
 
@@ -75,6 +76,7 @@ export function EquityChart({ data, height = 300, drawdownZones }: Props) {
       series: [
         {
           name: "Equity", type: "line", xAxisIndex: 0, yAxisIndex: 0,
+          ...(annotation && dates.some(d=>d.slice(0,10)===annotation.day)?{markPoint:{symbolSize:32,label:{formatter:()=>annotation.text.slice(0,16),position:"bottom",color:t.infoColor},data:[{coord:[dates.find(d=>d.slice(0,10)===annotation.day),equity[dates.findIndex(d=>d.slice(0,10)===annotation.day)]]}]}}:{}),
           data: equity, smooth: false, symbol: "none",
           lineStyle: { color: t.infoColor, width: 2 },
           areaStyle: {
@@ -107,7 +109,7 @@ export function EquityChart({ data, height = 300, drawdownZones }: Props) {
         },
       ],
     };
-  }, [data, drawdownZones, timeMode]);
+  }, [data, drawdownZones, timeMode,annotation]);
 
   if (data.length === 0) {
     return <div className="text-muted-foreground text-sm p-4">{i18n.t("charts.noEquityData")}</div>;

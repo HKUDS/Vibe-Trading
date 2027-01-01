@@ -141,3 +141,22 @@ def test_serve_mounts_frontend_when_routes_include_router_without_path(
     response = TestClient(api_server.app).get("/")
     assert response.status_code == 200
     assert response.text == "<div>Vibe-Trading</div>\n"
+
+
+@pytest.mark.parametrize("platform,desktop,host,local", [
+    ("darwin", "1", "127.0.0.1", True),
+    ("darwin", "1", "0.0.0.0", False),
+    ("darwin", "0", "127.0.0.1", False),
+    ("linux", "1", "127.0.0.1", False),
+])
+def test_protocol_selection_only_for_local_mac_desktop(monkeypatch, platform, desktop, host, local):
+    """Keep normal server protocol selection outside the local Mac desktop."""
+    import sys
+    import uvicorn
+
+    monkeypatch.setenv("VIBE_TRADING_DESKTOP", desktop)
+    monkeypatch.setattr(sys, "platform", platform)
+    with mock.patch.object(uvicorn, "run") as run:
+        api_server.serve_main(["--host", host])
+    options = {k: v for k, v in run.call_args.kwargs.items() if k in {"loop", "http", "ws"}}
+    assert options == ({"loop": "asyncio", "http": "h11", "ws": "none"} if local else {})

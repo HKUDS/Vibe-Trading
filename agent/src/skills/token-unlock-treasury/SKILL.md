@@ -1,6 +1,6 @@
 ---
 name: token-unlock-treasury
-description: "Token unlock schedules and project treasuries: cliffs, vesting, team and investor releases, sell-pressure forecasts. Use before or around a token unlock."
+description: "Vesting, unlock cliffs, team allocations and treasuries."
 category: crypto
 ---
 # Token Unlock & Treasury Analysis

@@ -566,11 +566,25 @@ class RunDeskTool(DeskTool):
     """Expose the Desk launcher under its current name."""
 
     name = "run_desk"
-    catalog_summary = "Choose personas, compose an editable Desk workflow or launch background team research."
+    catalog_summary = "Choose roles, design workflows or launch team research."
     description = (
-        "Use roles to list personas, modes and lenses. Compose saves a new editable workflow without running it. "
+        "Use roles to list personas, modes, lenses and the configured public model ID. "
+        "Use that exact ID for execution.model_name or omit it to inherit configuration. "
+        "For a custom team, use roles then compose with the original request. "
+        "Compose saves an editable workflow without running it. Share the editor_url and stop for design-only requests. "
         "Provide a proposal to choose the team yourself or omit it for automatic planning. "
-        "Run its preset_name to start research. Return the editor_url and use desk_runs for results."
+        "Run the saved preset_name for research. Return the run ID and panel link. Use desk_runs for results. "
+        "Execution is asynchronous: a running status is a snapshot, not a wait operation. "
+        "Do not spend repeated turns polling an unchanged run; report pending work and use its "
+        "completion notification or the user's later continuation before reading the final result."
+        " For a source-controlled document comparison, resolve the official source URLs once with the "
+        "appropriate source tools before composing the arms. Pass their exact returned URLs to every arm; "
+        "do not invent a PDF link or substitute another reporting period. Inspect role reader capabilities "
+        "and preserve unavailable originals as gaps. "
+        "For a user's own real research question, compose task-specific workflows from that request; "
+        "no past session is needed. The separate desk-comparison/v1 evaluator accepts only its fixed "
+        "catalog tasks, so never relabel an arbitrary real question as one of those tasks. "
+        "Seat execution limits apply per seat; they are not a common whole-team budget."
     )
     parameters = {
         **DeskTool.parameters,
@@ -610,8 +624,32 @@ class RunDeskTool(DeskTool):
         from src.desk.compose import _SELECTION, _catalog, _library, compose_desk
 
         if action == "roles":
+            from src.config.accessor import get_env_config
+
+            config = get_env_config()
+            configured = config.llm
+            tuning = config.agent_tuning
             return json.dumps({
                 **_catalog(_library()),
+                "configured_execution": {
+                    "provider": configured.langchain_provider,
+                    "model_name": configured.langchain_model_name,
+                },
+                "model_instructions": "execution.model_name is an exact provider model ID, not a display name. "
+                                      "Omit it to inherit this configured model. No endpoint permission is "
+                                      "verified by this local configuration read.",
+                "comparison_scope": {
+                    "real_questions": "Compose workflows from the user's current question and retain their raw run receipts; no past session is required.",
+                    "fixed_evaluator": "desk-comparison/v1 accepts only its fixed catalog tasks. Do not substitute a real question or invent a score.",
+                    "worker_timeout_cap_seconds": tuning.subagent_timeout if tuning.subagent_timeout > 0 else None,
+                    "worker_default_iterations": tuning.subagent_max_iter,
+                    "execution_limits": (
+                        "A seat may override its default iterations. A worker gets the minimum of its "
+                        "requested timeout, positive host cap, allocation and remaining run deadline. "
+                        "A saved request is not an effective timeout. Report the separate shared token ceiling "
+                        "from the run receipt, not a sum of seat limits."
+                    ),
+                },
                 "instructions": (
                     "Each key in roles is a role, its list contains modes. Use only listed lens names. "
                     "Omit rounds except on debates and pairs. Choose your own seats and dependencies. "

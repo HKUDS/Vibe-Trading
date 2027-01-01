@@ -10,7 +10,15 @@ it("keeps the complete journal identity available behind the short label", () =>
     market: "us", source_id, version: "1234567890" + source_id, through: "2025-07-07",
   })) as PersonalVersion[];
   render(<CombinedJournals rows={rows} />);
-  expect(screen.getByTitle("source-b / 1234567890source-b")).toHaveTextContent("US");
+  expect(screen.getByTitle("source-b / 1234567890source-b")).toHaveTextContent("Journal 2 · US");
+  const details = screen.getAllByText("Source and version");
+  const identity = screen.getByText("source-b / 1234567890source-b");
+  expect(identity).not.toBeVisible();
+  fireEvent.click(screen.getByText("Combine journals", { selector: "summary" }));
+  fireEvent.click(details[1]);
+  expect(identity).toBeVisible();
+  expect(screen.getByText("source-a / 1234567890source-a")).not.toBeVisible();
+  for (const box of screen.getAllByRole("checkbox")) expect(box).not.toBeChecked();
 });
 
 it("keeps the FX template only for its accounts and clears stale totals on edit", async () => {
@@ -39,7 +47,7 @@ it("keeps the FX template only for its accounts and clears stale totals on edit"
   fireEvent.change(area, { target: { value: csv } });
   fireEvent.click(submit);
   const slider = await screen.findByRole("slider");
-  expect(JSON.parse(String(api.mock.calls[1][1]?.body))).toEqual({ currency: "USD", versions: ["0", "1"], fx_csv: csv });
+  expect(JSON.parse(String(api.mock.calls[1][1]?.body))).toEqual({ currency: "USD", versions: ["0", "1"], fx_csv: csv, account_breakdown: true });
   expect(screen.getByText("US · SPY.US")).toBeVisible();
   expect(screen.getByText("Cash FX effect").parentElement).toHaveTextContent("-1.00");
   fireEvent.change(slider, { target: { value: "1" } });
@@ -127,4 +135,28 @@ it("identifies the holiday record and clears the warning when the selection chan
   expect(error).toHaveTextContent("US · 2025-07-04");
   fireEvent.click(us);
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("drills into each journal without merging the same symbol or sending another request", async () => {
+  const rows = ["a", "b"].map(version => ({
+    market: "us", version, source_id: version, through: "2025-07-07",
+  })) as PersonalVersion[];
+  const position = (net: number) => ({ market: "us", symbol: "SPY.US", net, dividends: net, price: 0, fx_effect: 0, fees: 0 });
+  const accounts = rows.map(({ version }, i) => ({
+    ...position(i + 1), version, market: "us", native_currency: "USD", positions: [position(i + 1)], cash_fx: 0,
+  }));
+  vi.mocked(request).mockClear().mockResolvedValueOnce({
+    status: "ok", accounts, currency: "USD", net: 3, cash_fx: 0, opening: 200, positions: [position(3)],
+    curve: [{ date: "2025-07-03", nav: 200, closed: [] }, { date: "2025-07-07", nav: 203, closed: [] }],
+  });
+  const { container } = render(<CombinedJournals rows={rows} />);
+  container.querySelector("details")!.open = true;
+  for (const box of screen.getAllByRole("checkbox")) fireEvent.click(box);
+  fireEvent.click(screen.getByRole("button", { name: "Combine journals" }));
+  const select = await screen.findByRole("combobox", { name: /Account/ });
+  for (const [version, expected] of [["a", "1.00"], ["b", "2.00"], ["", "3.00"]]) {
+    fireEvent.change(select, { target: { value: version } });
+    expect(screen.getByText("US · SPY.US").closest("tr")?.lastElementChild).toHaveTextContent(expected);
+  }
+  expect(request).toHaveBeenCalledTimes(1);
 });

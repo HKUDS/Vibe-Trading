@@ -541,22 +541,22 @@ def probability_of_backtest_overfitting(
         out_scores = np.array(
             [sharpe_ratio(out_sample[:, j], ddof=ddof) for j in range(n_strategies)]
         )
-        finite_out = np.isfinite(out_scores)
-        if not finite_out[best] or finite_out.sum() < 2:
+        winner_score = out_scores[best]
+        finite_scores = out_scores[np.isfinite(out_scores)]
+        if not np.isfinite(winner_score) or finite_scores.size < 2:
             continue
 
-        # Relative rank of the selected strategy among all strategies OOS, on
-        # (0, 1). Ties are resolved by average rank so a plateau does not push
-        # the logit to an endpoint.
-        ranked = pd.Series(np.where(finite_out, out_scores, np.nan)).rank(
-            method="average"
-        )
-        omega = float(ranked.iloc[best] / (finite_out.sum() + 1))
+        # Only the winner's rank is needed. Ties occupy the one-based ranks
+        # from below + 1 through below + tied, so use their midpoint.
+        below = np.count_nonzero(finite_scores < winner_score)
+        tied = np.count_nonzero(finite_scores == winner_score)
+        rank = below + (tied + 1) / 2
+        omega = float(rank / (finite_scores.size + 1))
         omega = min(max(omega, 1e-12), 1.0 - 1e-12)
 
         logits.append(math.log(omega / (1.0 - omega)))
         in_sample_sharpes.append(float(in_scores[best]))
-        out_sample_sharpes.append(float(out_scores[best]))
+        out_sample_sharpes.append(float(winner_score))
 
     if not logits:
         raise ValueError(

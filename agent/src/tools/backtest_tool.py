@@ -19,6 +19,7 @@ from src.config.limits import TOOL_RESULT_LIMIT
 from src.core.runner import Runner
 from src.core.state import RunStateStore
 from src.projects.sdm_models import BENCH_TYPES
+from src.tools.backtest_progress import relay_progress
 from src.tools.backtest_summary import collect_ohlcv_paths, try_build_backtest_summary
 from src.tools.path_utils import safe_run_dir
 from src.tools.redaction import redact_text
@@ -292,11 +293,15 @@ def run_backtest(run_dir: str, *, roots: FileRoots) -> str:
     agent_root = Path(__file__).resolve().parents[2]
     entry_script = agent_root / "backtest" / "runner.py"
 
-    source = config.get("source", "?")
-    emit_progress(
-        "simulate",
-        message=f"running backtest engine (source={source})",
-    )
+    snapshot = None
+    if "history_job_id" in config:
+        from src.data_gateway.history_backtest import freeze_history
+
+        try:
+            snapshot = freeze_history(config, run_path)
+        except (OSError, ValueError, KeyError, TypeError, TimeoutError) as exc:
+            return status_error(f"Cannot use selected history: {exc}")
+
     launch = _bench_launch(config)
     inputs = None
     if launch:
@@ -306,12 +311,14 @@ def run_backtest(run_dir: str, *, roots: FileRoots) -> str:
             launch = None
     runner = Runner(timeout=_backtest_timeout_seconds())
     try:
-        result = runner.execute(
-            entry_script,
-            run_path,
-            cwd=agent_root,
-            cli_args=[str(run_path)],
-        )
+        snapshot_args = ["--history-snapshot", str(snapshot)] if snapshot else []
+        with relay_progress(run_path, config.get("codes")) as progress_args:
+            result = runner.execute(
+                entry_script,
+                run_path,
+                cwd=agent_root,
+                cli_args=[str(run_path), *progress_args, *snapshot_args],
+            )
     except subprocess.TimeoutExpired as exc:
         # The lifecycle block below is unreachable on a timeout, so record the
         # failure here — otherwise the run is indistinguishable from never-run
@@ -353,6 +360,9 @@ def run_backtest(run_dir: str, *, roots: FileRoots) -> str:
         "artifacts": artifacts_found,
         "run_dir": run_dir,
     }
+    if snapshot is not None:
+        envelope["history_job_id"] = config["history_job_id"]
+        envelope["history_manifest"] = str(snapshot.relative_to(run_path))
     if bench_record is not None:
         envelope["bench_record"] = bench_record
     if result.success:
@@ -422,12 +432,14 @@ class BacktestTool(FileBoundTool, BaseTool):
         "Run a backtest on a run directory: validate config.json and signal_engine.py, "
         "then invoke the built-in engine. For US stocks/ETFs use slippage_us for per-side "
         "slippage (5 bps = 0.0005); generic commission is not a US slippage setting. "
+        "To reuse verified Binance BASE-USDT-PERP 1H/4H history, set history_job_id in config.json "
+        "with source=binance and the exact job codes, dates and interval. "
         "Report the actual execution_costs; the returned metric_sources identify the "
         "underlying metric files. Use returned summary or run_facts directly for metrics. "
         "execution.first_bar/last_bar delimit evaluation after warmup. Distinguish fill_count "
         "(individual executions) from trade_count. Verify signal timing separately."
     )
-    catalog_summary = "Backtest a prepared run_dir or build and evaluate an Alpha Zoo cash portfolio from alpha_strategy."
+    catalog_summary = "Run a prepared strategy or evaluate an Alpha Zoo cash portfolio."
     parameters = {
         "type": "object",
         "properties": {

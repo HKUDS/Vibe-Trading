@@ -1,5 +1,5 @@
 import { MemoryRouter, Routes, Route, useLocation } from "react-router";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { PaperTrading } from "../PaperTrading";
 import { paperApi, personalApi, combineShadows } from "@/lib/api";
 
@@ -11,6 +11,7 @@ vi.mock("@/components/projects/LinkResearch", () => ({
     <output data-testid="paper-link" data-origin={JSON.stringify(origin)}>{JSON.stringify(evidence)}</output>,
 }));
 vi.mock("@/lib/api", () => ({
+  api: { reviewPortfolio: vi.fn().mockResolvedValue({preflight:{status:"compatible"}}) },
   combineShadows: vi.fn(),
   personalApi: { list: vi.fn(), execute: vi.fn() },
   paperApi: { list: vi.fn(), get: vi.fn(), write: vi.fn(), preview: vi.fn() },
@@ -45,15 +46,26 @@ it("keeps a small cash balance distinct from zero", async () => {
   expect(await screen.findByText("0.00000001")).toBeVisible();
 });
 
+it("labels the fill price in the instrument currency rather than the account currency", async () => {
+  vi.mocked(paperApi.get).mockResolvedValue({ ...account, fills: [
+    { id: "trade", session_date: "2026-01-06", symbol: "0700.HK", side: "buy", qty: 100, price: "512", fee: "2", currency: "HKD" },
+  ] });
+  renderPage();
+  expect(await screen.findByText("512 HKD")).toBeVisible();
+});
+
 function Draft() {
   const location = useLocation();
   return <p>{location.state.paperDraft}</p>;
+}
+function LocationProbe() {
+  return <output data-testid="paper-query">{useLocation().search}</output>;
 }
 function renderPage(path = "/paper-trading") {
   render(
     <MemoryRouter initialEntries={[path]}>
       <Routes>
-        <Route path="/paper-trading" element={<PaperTrading />} />
+        <Route path="/paper-trading" element={<><LocationProbe /><PaperTrading /></>} />
         <Route path="/" element={<Draft />} />
       </Routes>
     </MemoryRouter>,
@@ -74,7 +86,7 @@ test("empty accounts hand creation to a draft, never a write", async () => {
   vi.mocked(paperApi.list).mockResolvedValue([]);
   renderPage();
   fireEvent.click(screen.getByRole("link", { name: /paper.askAgent/ }));
-  expect(await screen.findByText("paper.newAccount")).toBeInTheDocument();
+  expect(await screen.findByText("paper.accountDraft")).toBeInTheDocument();
   expect(paperApi.write).not.toHaveBeenCalled();
 });
 const version = {
@@ -291,7 +303,7 @@ test("snapshot creation is explicit and scoped to a new account", async () => {
   fireEvent.click(screen.getByRole("button",{name:"paper.create"}));
   await screen.findByText(/paper.saved/);
   expect(paperApi.write).toHaveBeenCalledWith({action:"create",base_currency:"CNY",label:"Test",
-    interval:"1D",automatic:false,snapshot:{cash:100000,positions:[]},request_id:expect.any(String)});
+    interval:"1D",automatic:false,snapshot:{cash:"100000",positions:[]},request_id:expect.any(String)});
 });
 
 test("holdout links the generated report only for the selected journal version", async () => {
@@ -311,6 +323,8 @@ test("holdout links the generated report only for the selected journal version",
   });
   fireEvent.change(screen.getByRole("combobox", { name: /paper.personal/ }), { target: { value: "v2" } });
   expect(screen.queryByText(/reports.fullReport/)).toBeNull();
+  expect(screen.queryByText("journal / v1")).toBeNull();
+  expect(screen.getByText("journal / v2")).toBeInTheDocument();
   expect(paperApi.write).not.toHaveBeenCalled();
 });
 
@@ -375,6 +389,7 @@ test("a pending transfer date breaks the chart without plotting zero or an estim
   renderPage();
   expect(await screen.findByText("2026-12-08 · portfolio.comparison.pending")).toBeInTheDocument();
   expect(screen.getByText(/paper.dividendOutstanding/)).toHaveTextContent(/USD.*10.00/);
+  await waitFor(() => expect(equityOption).toHaveBeenCalled());
   expect(equityOption.mock.calls[0]?.[0].series[0]).toMatchObject({
     data: [100, null, 200], connectNulls: false,
   });
@@ -388,8 +403,8 @@ test("an invalid latest journal cannot supply a tracking balance or hide a valid
   renderPage();
   fireEvent.click(screen.getByRole("button", { name: "paper.personal" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("paper.journalUnavailable");
-  expect(screen.getByRole("alert")).toHaveTextContent("journa / bad");
-  expect(screen.getByRole("option", { name: /journa.*v1/ })).toBeInTheDocument();
+  expect(screen.getByRole("alert")).toHaveTextContent("journal / bad");
+  expect(screen.getByRole("option", { name: /portfolio.attribution.recordLabel/ })).toHaveValue("v1");
   expect(screen.queryByRole("option", { name: /bad|paper.journalExtend/ })).toBeNull();
   expect(screen.queryByRole("link", { name: /paper.track/ })).toBeNull();
   expect(screen.getByRole("button", { name: "paper.journalBacktest" })).toBeInTheDocument();
@@ -472,6 +487,7 @@ test("keeps a single verified close visible without carrying it into the latest 
   renderPage();
   expect(await screen.findByText("2026-12-08 · 101 USD")).toBeVisible();
   expect(screen.getByText("paper.nav").nextElementSibling).toHaveTextContent("—");
+  await waitFor(() => expect(equityOption).toHaveBeenCalled());
   const option = equityOption.mock.calls[0][0];
   expect(option.series[0]).toMatchObject({ data: [null, 101, null], showAllSymbol: true, connectNulls: false });
   expect(option.tooltip.valueFormatter(null)).toBe("—");
@@ -498,7 +514,10 @@ test("keeps an unavailable link unselected until the intended account is visible
   expect(screen.getByLabelText("paper.accounts")).toHaveValue("");
   expect(paperApi.get).not.toHaveBeenCalled();
   fireEvent.click(screen.getByLabelText("paper.showHidden"));
-  expect(await screen.findByText(target.id)).toBeVisible();
+  const code = await screen.findByText(target.id);
+  expect(code).not.toBeVisible();
+  fireEvent.click(code.closest("details")!.querySelector("summary")!);
+  expect(code).toBeVisible();
   expect(paperApi.get).toHaveBeenCalledTimes(1);
   expect(paperApi.get).toHaveBeenCalledWith(target.id);
   fireEvent.click(screen.getByLabelText("paper.showHidden"));
@@ -547,4 +566,87 @@ test("keeps the project and hypothesis for explicit linking after creation", asy
     JSON.stringify({ project: "prj_1", idea: "idea_2", run: "trial", report: pin })));
   expect(paperApi.write).toHaveBeenCalledTimes(1);
   expect(vi.mocked(paperApi.write).mock.calls[0][0]).not.toHaveProperty("project");
+});
+
+test("shows the funded drawdown for each date and keeps missing values distinct from zero", async () => {
+  const point = { cash_base: "100", provisional: 0, hindsight: 0, isolation_level: "builtin" };
+  vi.mocked(paperApi.get).mockResolvedValue({
+    ...account,
+    nav: ["01", "02", "03"].map(day => ({ ...point, date: "2026-12-" + day, nav_base: "100" })),
+    drawdowns: { "2026-12-02": 0, "2026-12-03": -0.25 },
+  });
+  renderPage();
+  fireEvent.click(await screen.findByText("paper.history"));
+  for (const [day, value] of [["01", "—"], ["02", "0%"], ["03", "-25%"]]) {
+    expect(screen.getByText("2026-12-" + day).closest("p")).toHaveTextContent("runDashboard.seriesDrawdown " + value);
+  }
+});
+
+test("replays account dates locally, pauses on seek and stops at the final observation", async () => {
+  const point = { cash_base: "100", provisional: 0, hindsight: 0, isolation_level: "builtin" };
+  vi.mocked(paperApi.get).mockResolvedValue({ ...account,
+    nav: ["01", "03", "04"].map(day => ({ ...point, date: "2026-12-" + day, nav_base: "100", provisional: day === "03" ? 1 : 0 })),
+    drawdowns: { "2026-12-01": 0, "2026-12-04": -0.25 },
+  });
+  renderPage();
+  fireEvent.click(await screen.findByText("paper.history"));
+  const slider = screen.getByRole("slider", { name: "paper.date" });
+  vi.useFakeTimers();
+  try {
+    const replay = () => fireEvent.click(screen.getByRole("button", { name: "paper.replay" }));
+    const tick = () => act(() => { vi.advanceTimersByTime(600); });
+    fireEvent.click(screen.getByRole("button", { name: "paper.replaySpeed" }));
+    replay();
+    expect(slider).toHaveValue("0");
+    tick();
+    expect(slider).toHaveAttribute("aria-valuetext", "2026-12-03");
+    expect(screen.getByText("— USD")).toBeVisible();
+    fireEvent.change(slider, { target: { value: "0" } });
+    tick();
+    expect(slider).toHaveValue("0");
+    replay();
+    tick();
+    tick();
+    expect(slider).toHaveValue("2");
+    expect(screen.getByRole("button", { name: "paper.replay" })).toBeVisible();
+    expect(paperApi.write).not.toHaveBeenCalled();
+    expect(paperApi.get).toHaveBeenCalledTimes(1);
+  } finally { vi.useRealTimers(); }
+});
+
+test.each([
+  ["us", "msft", "MSFT.US", "USD"],
+  ["us", "BRK.B", "BRK-B.US", "USD"],
+  ["hk", "700", "00700.HK", "HKD"],
+  ["cn_a", "600519", "600519.SH", "CNY"],
+  ["cn_a", "000001", "000001.SZ", "CNY"],
+])("starts daily tracking of %s %s from a holding and remaining cash without JSON", async (market, input, symbol, currency) => {
+  vi.mocked(paperApi.write).mockResolvedValueOnce({ id: account.id });
+  renderPage("/paper-trading?setup=tracking");
+  const fill = (name: RegExp, value: string) =>
+    fireEvent.change(screen.getByLabelText(name), { target: { value } });
+  fill(/^paper.label/, "My holdings");
+  fill(/^paper.market/, market);
+  fill(/^paper.remainingCash/, "5000");
+  fill(/^paper.symbol/, input);
+  fill(/^paper.quantity/, "5");
+  fill(/^paper.cost/, "458.76");
+  expect(screen.queryByText(/JSON/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "paper.create" }));
+  await waitFor(() => expect(paperApi.write).toHaveBeenCalledWith(expect.objectContaining({
+    action: "create", automatic: true, base_currency: currency, label: "My holdings",
+    snapshot: { cash: "5000", positions: [{ symbol, qty: 5, avg_cost: "458.76" }] },
+  })));
+});
+
+test("switching accounts persists the new selection without carrying over report pins", async () => {
+  const target = { ...account, id: "c".repeat(32), label: "Second" };
+  vi.mocked(paperApi.list).mockResolvedValue([account, target]);
+  vi.mocked(paperApi.get).mockImplementation(async id => id === target.id ? target : account);
+  renderPage("/paper-trading?account=" + account.id);
+  await screen.findByText(account.id);
+  fireEvent.change(screen.getByLabelText("paper.accounts"), { target: { value: target.id } });
+  expect(await screen.findByText(target.id)).toBeInTheDocument();
+  expect(screen.getByTestId("paper-query")).toHaveTextContent("?account=" + target.id);
+  expect(paperApi.write).not.toHaveBeenCalled();
 });

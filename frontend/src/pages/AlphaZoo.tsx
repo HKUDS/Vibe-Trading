@@ -1,3 +1,6 @@
+import { Ledger } from "@/components/portfolio/ReviewLedger";
+import { WorkspaceBook } from "@/components/projects/ResearchBook";
+import { deskPage } from "@/components/desk/ui";
 import { AlphaStrategyBuilder } from "./AlphaStrategyBuilder";
 import i18n from '@/i18n';
 /**
@@ -26,7 +29,6 @@ import {
   XCircle,
   Library,
 } from "lucide-react";
-import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import {
   api,
@@ -44,35 +46,9 @@ import type { AlphaReadiness } from "@/lib/api";
 
 /* ---------- Constants ---------- */
 
-interface ZooCard {
-  id: string;
-  approxCount: number;
-}
-
 // IMPORTANT: The Kakushadze 101 zoo must use the author's name as the label.
 // The legacy / trademark name is forbidden by a CI grep gate — do not add it.
-const ZOO_CARDS: ZooCard[] = [
-  {
-    id: "qlib158",
-    approxCount: 154,
-  },
-  {
-    id: "alpha101",
-    approxCount: 101,
-  },
-  {
-    id: "gtja191",
-    approxCount: 191,
-  },
-  {
-    id: "academic",
-    approxCount: 10,
-  },
-  {
-    id: "fundamental",
-    approxCount: 4,
-  },
-];
+const ZOO_CARDS = ["qlib158", "alpha101", "gtja191", "academic", "fundamental"] as const;
 
 // Factor-metadata universes for the browse filter; GET /alpha/list filters on
 // these directly (they are the values shown in each alpha's "universe" column).
@@ -133,8 +109,9 @@ function BrowseView() {
   const setZooFilter = (zooFilter: string) => setDraft((d) => ({ ...d, zooFilter, visibleCount: PAGE_SIZE }));
   const setThemeFilter = (themeFilter: string) => setDraft((d) => ({ ...d, themeFilter, visibleCount: PAGE_SIZE }));
   const setUniverseFilter = (universeFilter: string) => setDraft((d) => ({ ...d, universeFilter, visibleCount: PAGE_SIZE }));
-  const setSearch = (search: string) => setDraft((d) => ({ ...d, search }));
+  const setSearch = (search: string) => setDraft((d) => ({ ...d, search, visibleCount: PAGE_SIZE }));
   const setVisibleCount = (update: number | ((n: number) => number)) => setDraft((d) => ({ ...d, visibleCount: typeof update === "function" ? update(d.visibleCount) : update }));
+  const [failed, setFailed] = useState(false);
   const [total, setTotal] = useState(0);
   const toggleSelected = (id: string) => setDraft((d) => ({ ...d, selected: d.selected.includes(id) ? d.selected.filter((v) => v !== id) : [...d.selected, id] }));
 
@@ -150,6 +127,7 @@ function BrowseView() {
       : "/alpha-zoo/compare";
 
   useEffect(() => {
+    if (failed) return;
     let alive = true;
     setLoading(true);
     api
@@ -161,20 +139,14 @@ function BrowseView() {
         setAlphas(res.alphas);
         setTotal(res.total);
       })
-      .catch((err: unknown) => {
-        if (!alive) return;
-        const msg = err instanceof Error ? err.message : i18n.t("alphaZoo.failedToLoadAlphas" as any);
-        toast.error(msg);
-        setAlphas([]);
-        setTotal(0);
-      })
+      .catch(() => { if (alive) setFailed(true); })
       .finally(() => {
         if (alive) setLoading(false);
       });
     return () => {
       alive = false;
     };
-  }, []);
+  }, [failed]);
 
   const themeOptions = useMemo(() => {
     const set = new Set<string>();
@@ -182,25 +154,25 @@ function BrowseView() {
     return Array.from(set).sort();
   }, [alphas]);
 
-  const filtered = useMemo(() => {
+  const candidates = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return alphas.filter((a) => (!zooFilter || a.zoo === zooFilter)
-      && (!themeFilter || a.theme?.includes(themeFilter))
+    return alphas.filter((a) => (!themeFilter || a.theme?.includes(themeFilter))
       && (!universeFilter || a.universe?.includes(universeFilter))
       && (!q || a.id.toLowerCase().includes(q) || (a.nickname || "").toLowerCase().includes(q)));
-  }, [alphas, search, zooFilter, themeFilter, universeFilter]);
+  }, [alphas, search, themeFilter, universeFilter]);
+  const filtered = zooFilter ? candidates.filter(a => a.zoo === zooFilter) : candidates;
 
   const visible = filtered.slice(0, visibleCount);
 
   return (
-    <div className="p-4 md:p-8 max-w-6xl mx-auto space-y-8">
+    <div className={deskPage}>
       {/* Hero */}
       <div className="space-y-2">
         <div className="flex items-center gap-2 text-xs text-muted-foreground uppercase tracking-wide">
           <Layers className="h-3.5 w-3.5" aria-hidden="true" /> {i18n.t("alphaZoo.title")}
         </div>
         <h1 className="text-2xl font-semibold tracking-tight">
-          {loading
+          {loading || failed
             ? i18n.t("alphaZoo.prebuiltAlphaLoading")
             : i18n.t("alphaZoo.prebuiltAlpha", { count: total })}
         </h1>
@@ -210,14 +182,15 @@ function BrowseView() {
       </div>
 
       {/* Zoo cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {ZOO_CARDS.map((z) => {
-          const active = zooFilter === z.id;
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
+        {ZOO_CARDS.map((zoo) => {
+          const active = zooFilter === zoo;
           return (
             <button
-              key={z.id}
+              key={zoo}
+              aria-pressed={active}
               type="button"
-              onClick={() => setZooFilter(active ? "" : z.id)}
+              onClick={() => setZooFilter(active ? "" : zoo)}
               className={cn(
                 "text-left rounded-xl border border-border/60 bg-card p-4 space-y-2 shadow-sm transition",
                 "bg-none hover:bg-muted/60",
@@ -227,12 +200,12 @@ function BrowseView() {
               <div className="flex items-center justify-between">
                 <Library className="h-5 w-5 text-primary" aria-hidden="true" />
                 <span className="text-xs font-mono text-muted-foreground">
-                  {z.approxCount}
+                  {loading || failed ? "—" : candidates.filter(a => a.zoo === zoo).length}
                 </span>
               </div>
-              <h3 className="font-semibold text-sm leading-tight">{i18n.t("alphaZoo.zooCardTitle." + z.id as any)}</h3>
+              <h3 className="font-semibold text-sm leading-tight">{i18n.t(`alphaZoo.zooCardTitle.${zoo}`)}</h3>
               <p className="text-xs text-muted-foreground line-clamp-3">
-                {i18n.t("alphaZoo.zooCardDesc." + z.id as any)}
+                {i18n.t(`alphaZoo.zooCardDesc.${zoo}`)}
               </p>
             </button>
           );
@@ -253,9 +226,7 @@ function BrowseView() {
             <input
               id="alpha-search"
               value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                      }}
+              onChange={(e) => setSearch(e.target.value)}
               placeholder={i18n.t("alphaZoo.searchPlaceholder")}
               className="w-full pl-9 pr-3 py-2 rounded-lg border border-border/60 bg-background text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
             />
@@ -270,9 +241,9 @@ function BrowseView() {
             className="w-full px-3 py-2 rounded-lg border border-border/60 bg-background text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
           >
             <option value="">{i18n.t("alphaZoo.allZoos")}</option>
-            {ZOO_CARDS.map((z) => (
-              <option key={z.id} value={z.id}>
-                {i18n.t("alphaZoo.zooCardTitle." + z.id as any)}
+            {ZOO_CARDS.map((zoo) => (
+              <option key={zoo} value={zoo}>
+                {i18n.t(`alphaZoo.zooCardTitle.${zoo}`)}
               </option>
             ))}
           </select>
@@ -360,7 +331,12 @@ function BrowseView() {
               </tr>
             </thead>
             <tbody>
-              {loading ? (
+              {failed ? (
+                <tr><td colSpan={6} className="px-4 py-8 text-center">
+                  <span role="alert">{i18n.t("alphaZoo.failedToLoadAlphas")}</span>{" "}
+                  <button type="button" className="underline" onClick={() => setFailed(false)}>{i18n.t("runtime.retry")}</button>
+                </td></tr>
+              ) : loading ? (
                 <tr>
                   <td colSpan={6} className="px-4 py-8 text-center text-muted-foreground">
                     <Loader2 className="h-4 w-4 animate-spin inline mr-2" aria-hidden="true" />
@@ -371,6 +347,11 @@ function BrowseView() {
                 <tr>
                   <td colSpan={6} className="px-4 py-8 text-center text-muted-foreground">
                     {i18n.t("alphaZoo.noAlphasMatch")}
+                    {(zooFilter || themeFilter || universeFilter || search) && (
+                      <button type="button" className="ms-2 underline" onClick={() => setDraft(d => ({
+                        ...d, search: "", themeFilter: "", universeFilter: "", zooFilter: "", visibleCount: PAGE_SIZE,
+                      }))}>{i18n.t("reports.clearFilters")}</button>
+                    )}
                   </td>
                 </tr>
               ) : (
@@ -630,6 +611,7 @@ interface BenchProgress {
 }
 
 function BenchView() {
+  const [locates, setLocates] = useState("");
   // Read prefill from query string (set by Detail "Run bench" button).
   const { search: locSearch } = useLocation();
   const initial = useMemo(() => {
@@ -657,14 +639,23 @@ function BenchView() {
     event.preventDefault();
     const blocked = universeSubmitError(readiness, universe);
     if (blocked) { job.setFormError(blocked); return; }
+    let dates;
+    if (draft.simulateCosts && locates.trim()) {
+      try {
+        dates = JSON.parse(locates);
+        if (!Array.isArray(dates) || !dates.length) throw Error();
+      } catch {
+        job.setFormError(i18n.t("casebook.inputGap")); return;
+      }
+    }
     const costs = draft.simulateCosts
-      ? { capital: Number(draft.capital), borrow_rate: Number(draft.borrow) / 100 }
+      ? { capital: Number(draft.capital), borrow_rate: Number(draft.borrow) / 100, ...(dates && {locates: dates}) }
       : undefined;
     await job.submit({ zoo, universe, period, ...(costs && { costs }), top: Number.isFinite(top) && top > 0 ? Math.min(5, top) : 5, ...(alphaId ? { alpha_id: alphaId } : {}) });
   };
 
   return (
-    <div className="p-4 md:p-8 max-w-5xl mx-auto space-y-6">
+    <div className={deskPage}>
       <Link
         to="/alpha-zoo"
         className="text-sm text-muted-foreground hover:text-foreground inline-flex items-center gap-1"
@@ -698,9 +689,9 @@ function BenchView() {
             disabled={busy || Boolean(alphaId)}
             className="w-full px-3 py-2 rounded-lg border border-border/60 bg-background text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-50"
           >
-            {ZOO_CARDS.map((z) => (
-              <option key={z.id} value={z.id}>
-                {i18n.t("alphaZoo.zooCardTitle." + z.id as any)}
+            {ZOO_CARDS.map((zoo) => (
+              <option key={zoo} value={zoo}>
+                {i18n.t(`alphaZoo.zooCardTitle.${zoo}`)}
               </option>
             ))}
           </select>
@@ -779,6 +770,9 @@ function BenchView() {
                 <input type="number" required min="0" step="any" value={draft.borrow ?? ""}
                   className="w-24 rounded-lg border border-border bg-background px-2 py-1"
                   onChange={(e) => setDraft({ ...draft, borrow: e.target.value })} />
+              </label>
+              <label className="flex flex-wrap items-center gap-2">{i18n.t("portfolioReview.borrow")}
+                <input type="file" accept=".json" onChange={async e=>{const file=e.target.files?.[0];setLocates(file?await file.text():"")}} />
               </label>
             </>
           )}
@@ -927,6 +921,7 @@ function ResultPanel({ result }: { result: AlphaBenchResult }) {
                 <dd className="font-mono tabular-nums">{value}</dd></div>
             ))}
           </dl>
+          {replay.locates && <Ledger rows={replay.locates} columns="day symbol requested available recalled quantity rate fee reason"/>}
         </section>
       )}
       {/* Top tables */}
@@ -1079,7 +1074,7 @@ function CompareView() {
   };
 
   return (
-    <div className="p-4 md:p-8 max-w-5xl mx-auto space-y-6">
+    <div className={deskPage}>
       <Link
         to="/alpha-zoo"
         className="text-sm text-muted-foreground hover:text-foreground inline-flex items-center gap-1"
@@ -1099,6 +1094,7 @@ function CompareView() {
         </p>
       </div>
 
+      {universe === "sp500" && <WorkspaceBook entries={[]} factors={ids} />}
       <form onSubmit={startCompare} className="space-y-3 rounded-xl border border-border/60 bg-card p-4 shadow-sm">
         <div>
           <label htmlFor="compare-ids" className="text-xs text-muted-foreground block mb-1">

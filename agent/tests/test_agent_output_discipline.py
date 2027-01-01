@@ -687,7 +687,8 @@ class TestTheSemanticPrinciplesStayInThePrompt:
         """Evidence guidance does not promise automatic report censorship."""
         prompt = _rendered_prompt()
 
-        assert "Explain evidence and assumptions" in prompt
+        assert "Cite sources or artifacts" in prompt
+        assert "Distinguish observations, calculations and assumptions" in prompt
         assert "checked mechanically before your answer is released" not in prompt
         assert "```figures" not in prompt
 
