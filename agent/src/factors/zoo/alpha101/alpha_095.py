@@ -7,6 +7,8 @@
 """Kakushadze Alpha #95.
 
 Formula (paper appendix): rank(open-ts_min(open,12)) < Ts_Rank((rank(correlation(sum((high+low)/2,19), sum(adv40,19),13))^5), 12)
+Windows in the paper: ts_min 12.4105, both sums 19.1351, correlation 12.8742, Ts_Rank 11.7584.
+The paper rounds fractional windows down; this file rounds them to the nearest day.
 Source: Kakushadze (2015), "101 Formulaic Alphas", arXiv:1601.00991, eq. 95.
 """
 

@@ -7,6 +7,10 @@
 """Kakushadze Alpha #97.
 
 Formula (paper appendix): (rank(decay_linear(delta(IndNeutralize(0.721*low+0.279*vwap, industry),3),20)) - Ts_Rank(decay_linear(Ts_Rank(correlation(Ts_Rank(low,8), Ts_Rank(adv60,17), 5), 19), 16),7)) * -1
+Windows in the paper: delta 3.3705, decay_linear 20.4523, Ts_Rank(low) 7.87871, Ts_Rank(adv60) 17.255,
+correlation 4.97547, inner Ts_Rank 18.5925, decay_linear 15.7152, outer Ts_Rank 6.71659.
+The paper rounds fractional windows down; this file rounds them to the nearest day.
+So the outer Ts_Rank takes 7 days, where rounding down would give 6.
 Source: Kakushadze (2015), "101 Formulaic Alphas", arXiv:1601.00991, eq. 97.
 """
 

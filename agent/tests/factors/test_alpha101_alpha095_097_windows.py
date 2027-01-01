@@ -54,6 +54,7 @@ def test_alpha095_uses_the_12_day_low_of_the_open() -> None:
 
     got = alpha_095.compute(p)
 
+    assert got.iloc[:80].isna().all().all()
     assert got.iloc[80:].notna().all().all()
     pd.testing.assert_frame_equal(got.iloc[80:], expected.iloc[80:])
 
@@ -62,7 +63,7 @@ def test_alpha095_uses_the_12_day_low_of_the_open() -> None:
     gap.iloc[150, 0] = np.nan
     masked = alpha_095.compute({**p, "open": gap}).iloc[:, 0]
     assert masked.iloc[150:162].isna().all()
-    assert masked.iloc[162:].notna().all()
+    pd.testing.assert_series_equal(masked.iloc[162:], got.iloc[162:, 0])
 
 
 def test_alpha097_uses_a_7_day_outer_rank() -> None:
