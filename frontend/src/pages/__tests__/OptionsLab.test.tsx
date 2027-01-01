@@ -5,6 +5,8 @@ import type { OptionsLabParams, OptionsPayoffResponse } from "@/lib/options";
 import { OptionsLab } from "../OptionsLab";
 
 vi.mock("@/lib/api", () => ({ api: { analyzeOptionsPayoff: vi.fn() } }));
+const toastMock = vi.hoisted(() => ({ error: vi.fn() }));
+vi.mock("sonner", () => ({ toast: toastMock }));
 vi.mock("@/components/options/StrategyBuilder", () => ({ StrategyBuilder: ({ params, onParamsChange }: { params: OptionsLabParams; onParamsChange: (p: OptionsLabParams) => void }) => <button onClick={() => onParamsChange({ ...params, entry_spot: params.entry_spot + 10 })}>Edit spot</button> }));
 vi.mock("@/components/options/OptionsChainTable", () => ({ OptionsChainTable: () => <div>chain loaded</div> }));
 vi.mock("@/components/options/GreeksCards", () => ({ GreeksCards: () => null }));
@@ -62,6 +64,29 @@ it("exports the completed request snapshot after parameters change", async () =>
   expect(await csvBlob.text()).toContain("expiry,,100,7");
   expect(click).toHaveBeenCalledTimes(2);
   expect(revokeObjectURL).toHaveBeenCalledWith("blob:options-export");
+  click.mockRestore();
+});
+
+it("shows an export error instead of downloading a malformed scenario grid", async () => {
+  const malformed = {
+    ...output,
+    scenario_grid: { iv_values: [0.3], spot: [100], pnl: [[null]] },
+  } as unknown as OptionsPayoffResponse;
+  vi.mocked(api.analyzeOptionsPayoff).mockResolvedValue(malformed);
+  const createObjectURL = vi.fn(() => "blob:options-export");
+  Object.defineProperty(URL, "createObjectURL", { configurable: true, value: createObjectURL });
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  render(<OptionsLab />); await tick();
+
+  fireEvent.click(screen.getByRole("button", { name: "Export JSON" }));
+  expect(createObjectURL).not.toHaveBeenCalled();
+  expect(toastMock.error).toHaveBeenCalledWith("Unable to export.");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+  expect(createObjectURL).not.toHaveBeenCalled();
+  expect(click).not.toHaveBeenCalled();
+  expect(toastMock.error).toHaveBeenCalledTimes(2);
+  expect(toastMock.error).toHaveBeenLastCalledWith("Unable to export.");
   click.mockRestore();
 });
 

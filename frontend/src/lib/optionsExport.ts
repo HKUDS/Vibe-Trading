@@ -1,5 +1,11 @@
 import type { OptionsPayoffRequest, OptionsPayoffResponse } from "./options";
-import { assertFiniteNumbers, renderCsvRow } from "./exportUtils";
+import {
+  assertFiniteNumber,
+  assertFiniteNumberArray,
+  assertFiniteNumberGrid,
+  assertFiniteNumbers,
+  renderCsvRow,
+} from "./exportUtils";
 
 export const OPTIONS_ANALYSIS_FORMAT = "vibe-options-analysis-v1";
 
@@ -30,17 +36,47 @@ function validateGrids(result: Partial<GridResult>, name = "analysis"): asserts 
   if (!expiry || !scenario) {
     throw new Error(`${name} is missing curve data`);
   }
+  if (!Array.isArray(expiry.spot) || !Array.isArray(expiry.pnl)) {
+    throw new Error(`${name} expiry curve data must be arrays`);
+  }
   if (expiry.spot.length !== expiry.pnl.length) {
     throw new Error(`${name} expiry curve spot and P&L lengths differ`);
   }
+  assertFiniteNumberArray(expiry.spot, `${name} expiry curve spot`);
+  assertFiniteNumberArray(expiry.pnl, `${name} expiry curve pnl`);
+  if (expiry.delta_to_baseline !== undefined) {
+    assertFiniteNumberArray(expiry.delta_to_baseline, `${name} expiry curve delta_to_baseline`);
+    if (expiry.delta_to_baseline.length !== expiry.spot.length) {
+      throw new Error(`${name} expiry curve delta_to_baseline length differs from spot`);
+    }
+  }
+  if (!Array.isArray(scenario.iv_values) || !Array.isArray(scenario.spot) || !Array.isArray(scenario.pnl)) {
+    throw new Error(`${name} scenario grid data must be arrays`);
+  }
+  assertFiniteNumberArray(scenario.iv_values, `${name} scenario grid IV`);
+  assertFiniteNumberArray(scenario.spot, `${name} scenario grid spot`);
   if (scenario.iv_values.length === 0 && scenario.spot.length === 0 && scenario.pnl.length === 0) {
+    if (scenario.delta_to_baseline !== undefined) {
+      assertFiniteNumberGrid(scenario.delta_to_baseline, 0, 0, `${name} scenario grid delta_to_baseline`);
+    }
     return;
   }
   if (scenario.iv_values.length !== scenario.pnl.length) {
     throw new Error(`${name} scenario grid IV and P&L row counts differ`);
   }
-  if (scenario.pnl.some((row) => row.length !== scenario.spot.length)) {
+  if (scenario.pnl.some((row) => !Array.isArray(row) || row.length !== scenario.spot.length)) {
     throw new Error(`${name} scenario grid spot and P&L column counts differ`);
+  }
+  scenario.pnl.forEach((row, rowIndex) => {
+    assertFiniteNumberArray(row, `${name} scenario grid pnl[${rowIndex}]`);
+  });
+  if (scenario.delta_to_baseline !== undefined) {
+    assertFiniteNumberGrid(
+      scenario.delta_to_baseline,
+      scenario.iv_values.length,
+      scenario.spot.length,
+      `${name} scenario grid delta_to_baseline`,
+    );
   }
   if (
     scenario.spot.length !== expiry.spot.length
@@ -50,10 +86,24 @@ function validateGrids(result: Partial<GridResult>, name = "analysis"): asserts 
   }
 }
 
+function validateComparisonMetrics(result: Pick<OptionsPayoffResponse, "comparisons">, name = "analysis"): void {
+  for (const [comparisonIndex, comparison] of (result.comparisons ?? []).entries()) {
+    for (const [metric, values] of Object.entries(comparison.metrics ?? {})) {
+      for (const field of ["left_decimal", "right_decimal", "difference_percentage_points"] as const) {
+        const value = values[field];
+        if (value !== undefined) {
+          assertFiniteNumber(value, `${name} comparison ${comparisonIndex} ${metric}.${field}`);
+        }
+      }
+    }
+  }
+}
+
 function validateExport(request: OptionsPayoffRequest, result: OptionsPayoffResponse): void {
   assertFiniteNumbers(request, "request");
   assertFiniteNumbers(result, "result");
   validateGrids(result);
+  validateComparisonMetrics(result);
   for (const alternative of result.alternatives ?? []) {
     if (alternative.status === "ok") validateGrids(alternative, `alternative ${alternative.label}`);
   }
@@ -108,6 +158,7 @@ export function buildOptionsScenarioCsv(
 ): string {
   assertFiniteNumbers(result, "result");
   if (request) assertFiniteNumbers(request, "request");
+  validateComparisonMetrics(result);
   const rows: CsvRow[] = [];
   appendGridRows(rows, result, request?.label ?? "", false);
 
