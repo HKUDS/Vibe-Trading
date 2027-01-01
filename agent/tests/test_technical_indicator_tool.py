@@ -163,6 +163,61 @@ class TestVolume:
         assert result["sma_20"] is None
         assert result["ratio_20"] is None
 
+    @pytest.mark.parametrize("bad_value", [float("inf"), float("-inf")])
+    def test_volume_stats_reject_non_finite_latest(self, bad_value):
+        volume = pd.Series([1000.0] * 19 + [bad_value])
+        result = _compute_volume_stats(volume)
+        assert result == {"latest": None, "sma_20": None, "ratio_20": None}
+        json.dumps(result, allow_nan=False)
+
+    @pytest.mark.parametrize(
+        "window_tail",
+        [
+            [float("inf"), 1000.0],
+            [float("-inf"), 1000.0],
+            [float("inf"), float("-inf"), 1000.0],
+        ],
+    )
+    def test_volume_stats_reject_non_finite_in_window(self, window_tail):
+        prefix = [1000.0] * (20 - len(window_tail))
+        volume = pd.Series(prefix + window_tail)
+        result = _compute_volume_stats(volume)
+        assert result == {"latest": 1000.0, "sma_20": None, "ratio_20": None}
+        json.dumps(result, allow_nan=False)
+
+    def test_volume_stats_reject_overflowing_mean(self):
+        huge_mean = pd.Series([1e308] * 19 + [100.0])
+        result = _compute_volume_stats(huge_mean)
+        assert result == {"latest": 100.0, "sma_20": None, "ratio_20": None}
+        json.dumps(result, allow_nan=False)
+
+    def test_execute_rejects_non_finite_volume_without_emitting_nan_or_inf(
+        self, monkeypatch
+    ):
+        dates = pd.date_range("2024-01-01", periods=30, freq="B")
+        volumes = [1000.0] * 29 + [float("inf")]
+        df = pd.DataFrame(
+            {
+                "close": [float(100 + i) for i in range(30)],
+                "volume": volumes,
+            },
+            index=dates,
+        )
+        monkeypatch.setattr(
+            "src.tools.technical_indicator_tool.fetch_market_data",
+            lambda **kw: {"AAPL": df},
+        )
+        raw = TechnicalIndicatorTool().execute(symbol="AAPL", lookback=30)
+        parsed = json.loads(raw)
+        json.dumps(parsed, allow_nan=False)
+        assert parsed["ok"] is True
+        assert parsed["indicators"]["volume"] == {
+            "latest": None,
+            "sma_20": None,
+            "ratio_20": None,
+            "unit": None,
+        }
+
 
 class TestMACD:
     def test_macd_normal(self):

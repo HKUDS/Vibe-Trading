@@ -14,6 +14,7 @@ import math
 from datetime import date, datetime, timedelta
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from src.agent.tools import BaseTool
@@ -133,14 +134,26 @@ def _compute_volume_stats(
         return {"latest": None, "sma_20": None, "ratio_20": None}
 
     latest_raw = volume.iloc[-1]
-    latest = float(latest_raw) if pd.notna(latest_raw) else None
+    latest = (
+        float(latest_raw)
+        if pd.notna(latest_raw) and math.isfinite(float(latest_raw))
+        else None
+    )
     window = volume.iloc[-period:]
     sma = None
     ratio = None
-    if len(window) == period and window.notna().all():
-        sma = float(window.mean())
-        if latest is not None and sma != 0:
-            ratio = float(latest / sma)
+    if len(window) == period and all(
+        pd.notna(v) and math.isfinite(float(v)) for v in window
+    ):
+        with np.errstate(over="ignore", invalid="ignore"):
+            sma_val = float(window.mean())
+        if math.isfinite(sma_val):
+            sma = sma_val
+            if latest is not None and sma != 0:
+                with np.errstate(over="ignore", invalid="ignore"):
+                    ratio_val = float(latest / sma)
+                if math.isfinite(ratio_val):
+                    ratio = ratio_val
 
     return {"latest": latest, "sma_20": sma, "ratio_20": ratio}
 
