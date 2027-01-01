@@ -395,19 +395,40 @@ def test_custom_zoo_root_does_not_shadow_the_bundled_module(tmp_path: Path) -> N
     pd.testing.assert_frame_equal(bundled, again)
 
 
-def test_registry_compute_rejects_impure_alpha(mini_zoo: Path) -> None:
+@pytest.mark.parametrize(
+    "body",
+    [
+        'import os\n\ndef compute(panel):\n    return panel["close"]\n',
+        "import dataclasses\n\ndef compute(panel):\n    return getattr(dataclasses, 'sys')\n",
+        "def deco(fn):\n    return fn\n\n@deco\ndef compute(panel):\n    return panel['close']\n",
+        "def compute(panel, window=len([1])):\n    return panel['close']\n",
+        'import pandas as pd\n\ndef compute(panel):\n    return pd.read_pickle("x")\n',
+    ],
+    ids=["import", "getattr", "decorator", "default", "io-attribute"],
+)
+def test_registry_compute_rejects_impure_alpha(mini_zoo: Path, body: str) -> None:
     """The purity gate is enforced at load time, not only in CI tests."""
-    _write_alpha(
-        mini_zoo / "fakezoo",
-        "alpha_006",
-        "fakezoo",
-        body="""
-        import os
-
-        def compute(panel):
-            return panel["close"]
-        """,
-    )
+    _write_alpha(mini_zoo / "fakezoo", "alpha_006", "fakezoo", body=body)
     reg = Registry(zoo_root=mini_zoo)
     with pytest.raises(RegistryError, match="purity"):
         reg.compute("fakezoo_006", _panel())
+
+
+def test_registry_validates_each_alpha_once(
+    mini_zoo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cached module must not re-parse its source on every compute()."""
+    from src.factors import registry as registry_module
+
+    seen: list[str] = []
+    real = registry_module.validate_alpha_source
+
+    def spy(source: str, filename: str = "<alpha>") -> list[str]:
+        seen.append(filename)
+        return real(source, filename=filename)
+
+    monkeypatch.setattr(registry_module, "validate_alpha_source", spy)
+    reg = Registry(zoo_root=mini_zoo)
+    reg.compute("fakezoo_001", _panel())
+    reg.compute("fakezoo_001", _panel())
+    assert len(seen) == 1
