@@ -124,8 +124,18 @@ class ToolExecution:
         Returns:
             Whether compaction was requested and its focus topic, which may be empty.
         """
-        # Keep the explicit resolver’s provider call ID when moving it ahead of the read.
         tool_calls = list(tool_calls)
+        # Every segment re-enters here after the preceding mutation or resolver.
+        # Complete the provider protocol without planning or replaying stale intent.
+        if self.delivery.waiting_user is not None:
+            skipped = json.dumps({
+                "status": "error", "error_code": "waiting_user", "skipped": True,
+                "message": "Not executed. Reconsider this call after the user answers.",
+            })
+            for tc in tool_calls:
+                self.delivery.deliver_blocked_call(tc, skipped, context, messages, trace, iteration)
+            return False, ""
+
         window = self.env.data_window
         if window is not None:
             for index, tc in enumerate(tool_calls):
@@ -150,6 +160,9 @@ class ToolExecution:
                 continue
             for later in range(index + 1, len(tool_calls)):
                 other = tool_calls[later]
+                # Never promote a later resolver across a pending decision.
+                if other.name == "ask_user":
+                    break
                 if other.name == "search_symbol" and str(other.arguments.get("query", "")).strip().casefold() == query.casefold():
                     tool_calls.insert(index, tool_calls.pop(later))
                     break
