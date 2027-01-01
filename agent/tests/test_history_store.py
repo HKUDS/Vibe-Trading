@@ -287,6 +287,7 @@ def test_tool_wide_rows_page_whole_records_with_provenance_and_no_missing_tail(s
         page = json.loads(encoded)["data"]
         assert page["rows"] and not page["sampled"]
         assert page["provenance"]["AAPL.US"][0]["quote_currency"] == "USD"
+        assert page["provenance"]["AAPL.US"][-1]["page_stop"] == len(page["rows"])
         rows.extend(page["rows"])
         pages += 1
         if page["next_offset"] is None:
