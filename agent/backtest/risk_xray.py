@@ -28,7 +28,7 @@ import pandas as pd
 from src.utils.json_values import finite_float
 from backtest.loaders.base import bar_label
 from backtest.metrics import effective_bars_per_year
-from backtest.risk_xray_drawdowns import describe_drawdown_episodes
+from backtest.risk_xray_drawdowns import RECOVERY_RTOL, describe_drawdown_episodes
 
 MIN_HISTORY_DAYS = 30
 PERIODS_PER_YEAR = 252
@@ -348,11 +348,16 @@ def _drawdown(
     peak = equity.cummax().clip(lower=1.0)
     dd = (equity - peak) / peak
     trough_idx = dd.idxmin()
-    pre_trough = equity.loc[:trough_idx]
-    if float(pre_trough.max()) < 1.0:
-        start_idx = initial_label if initial_label is not None else port.index[0]
+    # A recovery ends the previous episode, even when the high is revisited
+    # rather than exceeded. Use the same tolerance as the episode report.
+    pre_trough = equity.loc[:trough_idx].iloc[:-1]
+    at_peak = np.isclose(pre_trough, peak.loc[trough_idx], rtol=RECOVERY_RTOL, atol=0.0)
+    if dd.loc[trough_idx] == 0:
+        start_idx = trough_idx
+    elif at_peak.any():
+        start_idx = pre_trough.index[at_peak][-1]
     else:
-        start_idx = pre_trough.idxmax()
+        start_idx = initial_label if initial_label is not None else port.index[0]
     return {
         "max_drawdown": finite_float(float(dd.loc[trough_idx])),
         "max_drawdown_start": bar_label(start_idx),
