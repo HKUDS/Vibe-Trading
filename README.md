@@ -82,6 +82,10 @@
 
 ## 📰 News
 
+- **2027-01-01** 📊 **Strategy Comparison now shows P/L Ratio and Profit Factor separately.** Two wins of $100 each and one loss of $50 give a P/L Ratio of 2 (average win divided by average loss) and a Profit Factor of 4 (total gains divided by total losses).
+  - When the Agent asks you a question, it skips the rest of that batch of tool calls and waits for your answer.
+  - Workspace edits and saved tool results preserve the original line endings.
+
 - **2026-12-31** ⚡ **A simpler Agent loop with fewer repeated searches and tool calls.** We shortened the system prompt and the tool and skill lists. The Agent now loads task-specific instructions with the relevant skill.
   - **Fewer redundant checks.** The Agent recognizes repeated search results and can finish a comparison once it has the requested figures. It checks other sources when you ask or when sources disagree on the same metric.
   - **Complete financial statement pages.** We removed the 200-column cutoff. The Agent and MCP can show selected metrics while keeping the full page locally for follow-up questions.
@@ -94,15 +98,15 @@
   - **Check the numbers as you read.** Open a report or tap a holding for its breakdown. Switch back to Chat and the long answer stays where you left it. Unsent drafts stay on that device.
   - **Use an existing server.** [Connect Desktop](guides/cli-and-api.md#connect-desktop) and your phone browser to the same authenticated HTTPS server. Desktop can open the remote workspace without starting a second local service.
 
+<details>
+<summary>Earlier news</summary>
+
 - **2026-12-29** 📊 **26 updates to portfolio management and trade review.** Your strategy calls for a 35% position, but your portfolio limit is 25% and your ETFs already give you 4% exposure. Your direct position can be at most 21%, including shares you already own. You can now trace a research idea all the way to a feasible share count and review what actually happened.
   - **See what you already own.** Combine investment theses and strategy targets, look through disclosed ETF holdings and spot overlapping exposure. Compare ETFs tracking the same benchmark and see which holdings lack data.
   - **Compare ways to rebalance.** Keep the portfolio unchanged, invest only new cash or rebalance within your limits. Compare share counts, fees, turnover and the gap to your target after accounting for lot sizes, account restrictions and settlement dates.
   - **Test risk and cash needs together.** Stress stocks and options as prices, exchange rates, volatility and time change. Check sector limits and projected tracking error. Use the 30- or 90-day cash calendar to see whether settled funds cover upcoming withdrawals.
   - **Explain the result.** Break down performance relative to a benchmark. Trace the original recommendation, your edits, the feasible plan and recorded fills to see how sizing, timing, execution prices and fees affected the outcome.
   - **Replay one decision in a Shadow Account.** Compare your trade history with an independent simulation, locate the first observable difference and change one rule to replay from the same starting point. Missing evidence stays visible. [Try a read-only portfolio review](guides/portfolio-2026-12-27.md#start-with-one-decision).
-
-<details>
-<summary>Earlier news</summary>
 
 - **2026-12-28** 🧠 **Quantamental Research — From Investment Ideas to Testable Strategies.** 26 updates to quantitative research and paper trading. Combine qualitative insights with quantitative evidence. Turn investment theses into trading rules, test them against historical data, and bring the results back to challenge your original assumptions.
   - **Connect fundamental and quantitative research.** Turn financial statements, earnings calls, analyst expectations and corporate events into testable signals. Start with an investment thesis or a quantitative anomaly, investigate competing explanations and refine your conclusions as new evidence arrives.
