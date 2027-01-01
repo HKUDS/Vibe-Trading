@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.portfolio.normalization import normalize_position
+from src.portfolio.normalization import listing_symbol, normalize_position
 from src.portfolio.service import PortfolioService
 
 
@@ -86,6 +86,36 @@ def test_unknown_or_conflicting_listing_does_not_enter_us_basket(symbol, market,
     row = _futu(symbol, market, currency)
     assert PortfolioService._risk_xray_symbol(row) is None
     assert PortfolioService._combine_holdings([row])[0]["canonical_id"].startswith("UNRESOLVED:")
+
+
+def test_stockholm_listing_suffix_and_currency_conflict() -> None:
+    bare = normalize_position(
+        "sample",
+        {"symbol": "VOLV-B", "market": "ST", "currency": "SEK", "quantity": 10},
+    )
+    suffixed = normalize_position(
+        "sample",
+        {"symbol": "VOLV-B.ST", "market": "ST", "currency": "SEK", "quantity": 10},
+    )
+    suffixed_smart = normalize_position(
+        "sample",
+        {"symbol": "VOLV-B.ST", "market": "SMART", "currency": "SEK", "quantity": 10},
+    )
+    conflicting_bare = normalize_position(
+        "sample",
+        {"symbol": "VOLV-B", "market": "ST", "currency": "EUR", "quantity": 10},
+    )
+    conflicting_suffixed = normalize_position(
+        "sample",
+        {"symbol": "VOLV-B.ST", "market": "ST", "currency": "USD", "quantity": 10},
+    )
+
+    assert listing_symbol(bare) == "VOLV-B.ST"
+    assert suffixed["symbol"] == "VOLV-B.ST"
+    assert listing_symbol(suffixed) == "VOLV-B.ST"
+    assert listing_symbol(suffixed_smart) == "VOLV-B.ST"
+    assert listing_symbol(conflicting_bare) is None
+    assert listing_symbol(conflicting_suffixed) is None
 
 
 def test_legacy_merged_snapshot_is_preserved_but_cannot_drive_allocation(tmp_path, monkeypatch):
