@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18n from "@/i18n";
 import { MessageBubble } from "../MessageBubble";
@@ -112,6 +112,53 @@ describe("MessageBubble", () => {
   });
 
   describe("answer messages", () => {
+    it("keeps phone copy, duration and fork in one secondary menu", async () => {
+      vi.spyOn(window, "matchMedia").mockReturnValue({
+        matches: true,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      } as unknown as MediaQueryList);
+      userEvent.setup();
+      const onFork = vi.fn();
+      render(<MessageBubble msg={makeMsg({ content: "Phone analysis", elapsed_ms: 2340 })} onFork={onFork} />);
+      const trigger = screen.getByLabelText("More options", { selector: "summary" });
+      expect(screen.getByRole("button", { name: "Copy" })).not.toBeVisible();
+      expect(screen.getByText("2.3 s")).not.toBeVisible();
+
+      fireEvent.click(trigger);
+      expect(screen.getByRole("button", { name: "Copy" })).toBeVisible();
+      expect(screen.getByText("2.3 s")).toBeVisible();
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Copy" })); });
+      expect(await navigator.clipboard.readText()).toBe("Phone analysis");
+      expect(screen.getByRole("button", { name: "Copied" })).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: i18n.t("agent.forkFromHere") }));
+      expect(onFork).toHaveBeenCalledOnce();
+      expect(trigger.parentElement).not.toHaveAttribute("open");
+    });
+
+    it("returns keyboard focus from the phone action menu on Escape", () => {
+      vi.spyOn(window, "matchMedia").mockReturnValue({
+        matches: true,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      } as unknown as MediaQueryList);
+      render(<MessageBubble msg={makeMsg({ content: "Analysis" })} />);
+      const trigger = screen.getByLabelText("More options", { selector: "summary" });
+      fireEvent.click(trigger);
+      expect(trigger.parentElement).toHaveAttribute("open");
+      const copy = screen.getByRole("button", { name: "Copy" });
+      copy.focus();
+      fireEvent.keyDown(copy, { key: "Escape" });
+      expect(trigger).toHaveFocus();
+      expect(trigger.parentElement).not.toHaveAttribute("open");
+    });
+
+    it("leaves the desktop fork control to its existing owner", () => {
+      render(<MessageBubble msg={makeMsg()} onFork={vi.fn()} />);
+      expect(screen.getByRole("button", { name: "Copy" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: i18n.t("agent.forkFromHere") })).not.toBeInTheDocument();
+    });
+
     it("renders markdown content", () => {
       render(<MessageBubble msg={makeMsg({ type: "answer", content: "Here is the **analysis**" })} />);
       expect(screen.getByTestId("markdown")).toHaveTextContent("Here is the **analysis**");

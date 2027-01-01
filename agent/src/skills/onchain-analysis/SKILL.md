@@ -1,6 +1,6 @@
 ---
 name: onchain-analysis
-description: "On-chain metrics: active addresses, whales, TVL, DEX liquidity, MVRV, NVT and SOPR valuation. Use for crypto views based on blockchain activity."
+description: "Active addresses, whales, TVL, DEX liquidity, MVRV and SOPR."
 category: crypto
 ---
 

@@ -14,13 +14,12 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncIterator
 
-from fastapi import FastAPI, HTTPException, Request, status  # noqa: F401
+from fastapi import Depends, FastAPI, HTTPException, Request, status  # noqa: F401
 from fastapi.responses import FileResponse  # noqa: F401
 from fastapi.middleware.cors import CORSMiddleware
-from rich.console import Console
 
-from cli._version import __version__ as APP_VERSION
-from src.ui_services import build_run_analysis, load_run_context  # noqa: F401
+from src._version import __version__ as APP_VERSION
+from src.config.accessor import get_env_value
 
 # UTF-8 on Windows
 import sys as _sys
@@ -58,13 +57,14 @@ from src.api.security import (  # noqa: F401, E402
     require_settings_write_auth,
 )
 
-from src.api.models import (  # noqa: F401, E402
-    Artifact,
-    BacktestMetrics,
-    RAGSelection,
-    RunInfo,
-    RunResponse,
-)
+from src.api._compat import _resolve_export  # noqa: E402
+
+
+def __getattr__(name: str):
+    value = _resolve_export(name)
+    globals()[name] = value
+    return value
+
 
 from src.api.helpers import (  # noqa: F401, E402
     AGENT_DIR,
@@ -98,7 +98,6 @@ from src.api.state import (  # noqa: F401, E402
     _session_service,
 )
 
-console = Console()
 logger = logging.getLogger(__name__)
 
 from src.api.channels_routes import (  # noqa: F401, E402
@@ -112,6 +111,47 @@ from src.api.scheduled_routes import (  # noqa: F401, E402
 )
 
 
+def _no_desktop_presets() -> bool:
+    """Skip only absent sources and empty migration output from older builds."""
+    from src.config.paths import get_runtime_root
+    from src.desk.presets import USER_PRESETS_DIR
+
+    root = get_runtime_root()
+    desk = root / "desk"
+    try:
+        for path in (USER_PRESETS_DIR, root / "swarm" / "presets"):
+            if path.parent.is_symlink():
+                return False
+            try:
+                path.lstat()
+            except FileNotFoundError:
+                continue
+            return False
+        if root.is_symlink() or desk.is_symlink():
+            return False
+        # A previous launch wrote an empty report even without any presets.
+        # Any other entry (especially receipts with removed sources) needs a scan.
+        try:
+            return all(
+                item.name in {".migration.lock", "migration_report.md"}
+                and not item.is_symlink() and item.is_file()
+                for item in desk.iterdir()
+            )
+        except FileNotFoundError:
+            return True
+    except OSError:
+        return False  # Let the migration report inaccessible paths as usual.
+
+
+def _migrate_startup_presets() -> None:
+    """Avoid loading the Desk compiler on an empty desktop installation."""
+    if get_env_value("VIBE_TRADING_DESKTOP") == "1" and _no_desktop_presets():
+        return
+    from src.desk.entry import migrate_presets_best_effort
+
+    migrate_presets_best_effort()
+
+
 async def _run_startup_preflight() -> None:
     """Run preflight checks on server startup."""
     from src.preflight import run_preflight
@@ -122,10 +162,11 @@ async def _run_startup_preflight() -> None:
         _migrate.migrate_legacy_state()  # one-time pre-#904 state move; must never block startup
     except Exception:  # pragma: no cover — best-effort
         logging.getLogger(__name__).warning("Legacy state migration failed", exc_info=True)
-    from src.desk.entry import migrate_presets_best_effort
-
-    await asyncio.to_thread(migrate_presets_best_effort)
-    run_preflight(console)
+    await asyncio.to_thread(_migrate_startup_presets)
+    if _desktop:
+        run_preflight(plain=True)
+    else:
+        run_preflight(None)
     # Sole scheduler start point (single-writer invariant, scheduler-unification
     # T12): this lifespan call is the only production site that starts the
     # scheduled-research kernel, exactly once per process, and it seeds the
@@ -176,6 +217,44 @@ async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
                 logger.warning("Background cleanup incomplete at shutdown: %s", pending)
 
 
+from src.api.route_groups import (  # noqa: E402
+    _register_auxiliary_routes,
+    _register_goal_routes,
+    _register_history_routes,
+    _register_market_routes,
+    _register_settings_routes,
+    _register_workspace_routes,
+)
+
+
+def _register_analysis_routes(app: FastAPI) -> None:
+    """Attach routes that pull in numerical libraries and exchange calendars."""
+    # These endpoints already pass through the same deferred dispatcher.
+    # Keep construction off the event loop alongside the analysis routes.
+    if _desktop:
+        _register_auxiliary_routes(app)
+    # Custom endpoint testing imports the HTTP stack and its native decoders.
+    from src.api.custom_provider_routes import register_custom_provider_routes
+    register_custom_provider_routes(app, require_local_or_auth, require_settings_write_auth)
+
+    from src.api.research_lab_routes import register_research_lab_routes
+    register_research_lab_routes(app, require_auth, require_settings_write_auth)
+
+    from src.api.paper_trade_routes import register_paper_trade_routes
+    register_paper_trade_routes(app)
+
+    # --- Alpha Zoo ---
+    from src.api.alpha_routes import register_alpha_routes
+    register_alpha_routes(app, require_write_auth=require_settings_write_auth)
+
+    # --- Options analysis ---
+    from src.api.options_routes import register_options_routes
+    register_options_routes(app, include_gateway=False)
+
+    from src.api.shannon_routes import register_shannon_routes
+    register_shannon_routes(app, require_auth)
+
+
 app = FastAPI(
     title="Vibe-Trading API",
     description="Vibe-Trading API: natural-language finance research, backtesting, and swarm workflows",
@@ -185,6 +264,30 @@ app = FastAPI(
     openapi_url=None,
     lifespan=_lifespan,
 )
+
+# Keep the normal security and CORS stack outside delayed route construction.
+_desktop = get_env_value("VIBE_TRADING_DESKTOP") == "1"
+if _desktop:
+    from src.api.desktop_routes import DeferredRoutes
+    from src.api.session_http import prepare_desktop_chat
+
+    # Internal hint only. The message route always prepares the runtime too.
+    app.add_api_route("/_desktop/prepare-chat", prepare_desktop_chat, methods=["POST"],
+                      dependencies=[Depends(require_auth)], include_in_schema=False)
+
+    @app.get("/_desktop/ready", dependencies=[Depends(require_auth)], include_in_schema=False, status_code=204)
+    async def _desktop_ready():
+        # Like /live, this can run only after lifespan startup. Unlike /live,
+        # a successful request also verifies the desktop bearer credential.
+        return None
+
+    app.add_middleware(DeferredRoutes, host=app, register=_register_analysis_routes,
+                       settings=_register_settings_routes, history=_register_history_routes, goals=_register_goal_routes,
+                       workspace=_register_workspace_routes, market=_register_market_routes)
+else:
+    _register_analysis_routes(app)
+    _register_market_routes(app)
+    _register_workspace_routes(app)
 
 app.add_middleware(
     CORSMiddleware,
@@ -200,23 +303,9 @@ app.middleware("http")(_apply_security_headers)
 
 # Route registration + re-exports
 
-# --- Runs ---
-from src.api.runs_routes import register_runs_routes  # noqa: E402
-register_runs_routes(app)
-
-from src.api.runs_routes import _build_response_from_run_dir  # noqa: F401, E402
-from src.api.attribution_routes import register_attribution_routes  # noqa: E402
-register_attribution_routes(app)
-
 # --- Sessions ---
 from src.api.sessions_routes import register_sessions_routes  # noqa: E402
-register_sessions_routes(app)
-
-from src.api.research_lab_routes import register_research_lab_routes  # noqa: E402
-register_research_lab_routes(app, require_auth, require_settings_write_auth)
-
-from src.api.project_routes import register_project_routes  # noqa: E402
-register_project_routes(app, require_auth, require_settings_write_auth)
+register_sessions_routes(app, include_goals=not _desktop)
 
 # --- System ---
 from src.api.system_routes import register_system_routes  # noqa: E402
@@ -224,53 +313,17 @@ register_system_routes(app)
 
 from src.api.system_routes import _terminate_current_process  # noqa: F401, E402
 
-# --- Settings ---
-from src.api.settings_routes import register_settings_routes  # noqa: E402
-register_settings_routes(app)
-
-from src.api.settings_routes import (  # noqa: F401, E402
-    _baostock_supported,
-    _baostock_installed,
-)
-
-from src.api.custom_provider_routes import register_custom_provider_routes  # noqa: E402
-register_custom_provider_routes(app, require_local_or_auth, require_settings_write_auth)
-
-# --- Uploads ---
-from src.api.uploads_routes import register_uploads_routes  # noqa: E402
-register_uploads_routes(app)
-
-from src.api.uploads_routes import (  # noqa: F401, E402
-    MAX_UPLOAD_SIZE,
-    _UPLOAD_CHUNK_SIZE,
-)
-
-# --- Channels ---
-from src.api.channels_routes import register_channels_routes  # noqa: E402
-register_channels_routes(app)
-from src.api.channels_config_routes import register_channels_config_routes  # noqa: E402
-register_channels_config_routes(app)
-
+if not _desktop:
+    _register_settings_routes(app)
 
 # --- Swarm ---
 from src.api.desk_run_routes import register_desk_run_routes  # noqa: E402
 register_desk_run_routes(app)
-from src.api.desk_routes import register_desk_routes  # noqa: E402
-register_desk_routes(app)
 
 
 # --- Live trading ---
 from src.api.live_routes import register_live_routes  # noqa: E402
 register_live_routes(app)
-
-# --- Read-only portfolio dashboard ---
-from src.api.portfolio_routes import register_portfolio_routes  # noqa: E402
-register_portfolio_routes(app)
-from src.api.paper_trade_routes import register_paper_trade_routes  # noqa: E402
-register_paper_trade_routes(app)
-
-from src.api.connection_routes import register_connection_routes  # noqa: E402
-register_connection_routes(app)
 
 from src.api.live_routes import (  # noqa: F401, E402
     CommitMandateRequest,
@@ -294,19 +347,9 @@ from src.api.live_routes import (  # noqa: F401, E402
     _check_connector_status,
 )
 
-# --- Alpha Zoo ---
-from src.api.alpha_routes import register_alpha_routes  # noqa: E402
-register_alpha_routes(app, require_write_auth=require_settings_write_auth)
-
-# --- Options analysis ---
-from src.api.options_routes import register_options_routes  # noqa: E402
-register_options_routes(app)
-
-from src.api.market_routes import router as market_router  # noqa: E402
-app.include_router(market_router)
-
-from src.api.shannon_routes import register_shannon_routes  # noqa: E402
-register_shannon_routes(app, require_auth)
+# The data gateway owns startup recovery and shutdown, including on desktop.
+from src.data_gateway.api import register_gateway_routes  # noqa: E402
+register_gateway_routes(app, require_auth, include_history=not _desktop)
 
 # --- Auth helpers (SSE tickets) ---
 from src.api.auth_routes import register_auth_routes  # noqa: E402
@@ -317,10 +360,10 @@ register_auth_routes(app)
 from src.openbb_bridge import try_register_openbb_routes  # noqa: E402  # OPENBB-WORKSPACE-INTEGRATION
 try_register_openbb_routes(app)
 
-# --- Scheduled research ---
-from src.api.scheduled_routes import register_scheduled_routes  # noqa: E402
-register_scheduled_routes(app)
+if not _desktop:
+    _register_auxiliary_routes(app)
 
+# --- Scheduled research ---
 from src.api.scheduled_routes import (  # noqa: E402, F401
     CreateScheduledRunRequest,
     ScheduledRunResponse,

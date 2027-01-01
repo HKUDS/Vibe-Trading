@@ -64,9 +64,11 @@ class Results:
                 log.warning("Notification source unavailable: %s", name)
 
     def _desk(self):
+        root = get_swarm_runs_dir()
+        if not root.exists():
+            return
         from src.run_store.store import SwarmStore
 
-        root = get_swarm_runs_dir()
         store = SwarmStore(root)
         for path in root.glob("*/run.json"):
             if path.is_symlink() or path.parent.is_symlink():

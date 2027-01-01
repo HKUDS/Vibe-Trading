@@ -135,3 +135,28 @@ def cmd_migrate_sessions() -> int:
             f"[red]Not migrated[/red] {common.rich_escape(session_id)}: {common.rich_escape(reason)}"
         )
     return 1 if failures else 0
+
+
+def cmd_merge_history(primary: str, incoming: str, output: str, apply: bool) -> int:
+    """Preview or write an offline merge and print a machine-readable report.
+
+    Args:
+        primary: Runtime root whose conflicting memories stay active.
+        incoming: Runtime root to import.
+        output: Destination for the new copy.
+        apply: Whether to write the copy.
+
+    Returns:
+        Zero on success, one on an unsafe or failed merge.
+    """
+    import json
+    from pathlib import Path
+
+    from src.product.history_merge import merge_history
+
+    try:
+        report = merge_history(Path(primary), Path(incoming), Path(output), dry_run=not apply)
+    except (OSError, ValueError) as exc:
+        report = {"ready": False, "created": False, "error": str(exc)}
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0 if report["ready"] else 1

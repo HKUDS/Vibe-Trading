@@ -793,16 +793,13 @@ class TradeJournalTool(FileBoundTool, BaseTool):
         "diagnostics — disposition effect, overtrading, chasing momentum, anchoring (each with "
         "severity + numeric evidence)."
     )
-    catalog_summary = (
-        "Parse a broker trade-journal export into a trading profile and behavior diagnostics such "
-        "as the disposition effect."
-    )
+    catalog_summary = "Broker CSV/Excel performance and behavior via file_path=\"uploads/<name>\"."
     parameters = {
         "type": "object",
         "properties": {
             "file_path": {
                 "type": "string",
-                "description": "Path to the uploaded CSV/Excel file.",
+                "description": "Original uploads/<name> CSV/Excel handle. Pass it directly without opening the file first.",
             },
             "analysis_type": {
                 "type": "string",

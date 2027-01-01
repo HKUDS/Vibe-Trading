@@ -58,7 +58,7 @@ def _usable(value):
     return not incomplete(value)
 
 
-def read(gateway, operation, params, acquire, *, cacheable=True):
+def read(gateway, operation, params, acquire, *, cacheable=True, multi_source=False):
     """Acquire an existing reader using the shared bounded queues and cache.
 
     Args:
@@ -68,6 +68,7 @@ def read(gateway, operation, params, acquire, *, cacheable=True):
         acquire: Zero-argument provider operation with its existing return type.
         cacheable: Whether successful JSON snapshots may be reused. Opaque
             results pass through without truncation or persistent retention.
+        multi_source: Allow a provider chain to use the remaining request budget.
 
     Returns:
         The original reader result, or a fresh decoded cached JSON value.
@@ -81,17 +82,14 @@ def read(gateway, operation, params, acquire, *, cacheable=True):
 
     if owned_source.get():
         return acquire()
+    budget = gateway.config.request_timeout if multi_source else gateway.config.source_timeout
     # A source probe invoked by an existing coordinator must use that gateway's
     # source pool directly, not queue behind its own occupied coordinator.
     if current_gateway.get() is gateway:
         from .scheduling import deadline
 
         until = deadline.get()
-        remaining = (
-            gateway.config.source_timeout
-            if until is None
-            else min(gateway.config.source_timeout, until - time.monotonic())
-        )
+        remaining = budget if until is None else min(budget, until - time.monotonic())
         if remaining <= 0:
             raise TimeoutError("Data request expired before nested acquisition")
         return gateway.invoke(lambda: acquire(), {}, remaining)
@@ -131,7 +129,7 @@ def read(gateway, operation, params, acquire, *, cacheable=True):
         remaining = until - time.monotonic()
         if remaining <= 0:
             raise TimeoutError("Data request expired in queue")
-        value = gateway.invoke(lambda: acquire(), {}, min(remaining, gateway.config.source_timeout))
+        value = gateway.invoke(lambda: acquire(), {}, min(remaining, budget))
         fits = not isinstance(value, str) or len(value) <= gateway.config.entry_bytes
         if cacheable and fits and _usable(value):
             # iterencode avoids building an oversized serialized duplicate of
@@ -172,7 +170,7 @@ def read(gateway, operation, params, acquire, *, cacheable=True):
         raise TimeoutError("Data gateway deadline exceeded; retry shortly") from exc
 
 
-def public_data_read(*, cacheable=True):
+def public_data_read(*, cacheable=True, multi_source=False):
     """Decorate a public JSON data tool without changing its public schema."""
 
     def decorate(function):
@@ -196,6 +194,7 @@ def public_data_read(*, cacheable=True):
                     params,
                     lambda: function(self, *args, **kwargs),
                     cacheable=cacheable,
+                    multi_source=multi_source,
                 )
             except (GatewayError, TimeoutError) as exc:
                 return json.dumps(

@@ -13102,7 +13102,8 @@
    },
    {
     "choices": [
-     "migrate"
+     "migrate",
+     "merge"
     ],
     "const": "None",
     "default": "None",
@@ -13136,6 +13137,105 @@
    }
   ],
   "help": "Manage chat sessions"
+ },
+ "/sessions/merge": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "primary",
+    "help": "Primary runtime root (wins conflicting memories)",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [],
+    "required": null,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "incoming",
+    "help": "Second runtime root",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [],
+    "required": null,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "output",
+    "help": "New directory outside both inputs",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--output"
+    ],
+    "required": true,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "True",
+    "default": "False",
+    "dest": "apply",
+    "help": "Create the merged copy after validation",
+    "kind": "_StoreTrueAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "--apply"
+    ],
+    "required": false,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [
+     "primary",
+     "incoming"
+    ],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help",
+     "output",
+     "apply"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Preview a merge of two offline runtime histories"
  },
  "/sessions/migrate": {
   "arguments": [

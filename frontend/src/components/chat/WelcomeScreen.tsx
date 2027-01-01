@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { useSessionsStore } from "@/stores/sessions";
 import { FoldMark } from "@/components/ui/FoldMark";
 import { useContentHeight } from "@/hooks/useContentHeight";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Search, ChartPie, FileText, History, ArrowUpRight, TrendingUp, Globe, Sparkles, Users, UserCircle2, NotebookPen, Landmark, Gem } from "lucide-react";
 
@@ -19,12 +19,12 @@ const CATEGORIES = [
   { name: "shadowAccount", icon: UserCircle2, examples: ["trainShadow", "shadowDelta", "shadowReport"] },
 ] as const;
 
-const FEATURED = [
+export const FEATURED = [
   { example: "crossMarketPortfolio", category: "multiMarketBacktest" },
   { example: "thesisTracker", category: "valueInvesting" },
 ] as const;
 
-const QUICK_ACTIONS = [
+export const QUICK_ACTIONS = [
   {
     titleKey: "welcome.tasks.research",
     promptKey: "welcome.tasks.researchPrompt",
@@ -50,6 +50,13 @@ interface Props {
 
 export function WelcomeScreen({ onExample, showWelcome = true, children }: Props) {
   const { t } = useTranslation();
+  // The overview posts a read to /data/bars. Desktop rejects POSTs before
+  // the service is ready, so subscribe before mounting its refresh loop.
+  // Let the first history snapshot finish before market provider imports
+  // compete with chat. Later list refreshes must not remount the overview.
+  const historyPending = useSessionsStore(state => state.phase === "initial");
+  const [online, setOnline] = useState(!window.vibeDesktop?.onAvailability);
+  useEffect(() => window.vibeDesktop?.onAvailability?.(setOnline), []);
   const [selected, setSelected] = useState<string>();
   const fillExample = (prompt: string) => {
     setSelected(prompt);
@@ -64,7 +71,7 @@ export function WelcomeScreen({ onExample, showWelcome = true, children }: Props
       {children}
       {showWelcome && <>
         <Suggestions selected={selected} onExample={fillExample} />
-        <MarketPulse overview onAsk={fillExample} />
+        {online && (!window.vibeDesktop || !historyPending) && <MarketPulse overview onAsk={fillExample} />}
         <div className="mt-10">
           <RecentWork />
         </div>
@@ -86,11 +93,11 @@ function RecentWork() {
   </section>;
 }
 
-function Suggestions({ onExample, selected }: Pick<Props, "onExample"> & { selected?: string }) {
+export function Suggestions({ onExample, selected, libraryOnly = false }: Pick<Props, "onExample"> & { selected?: string; libraryOnly?: boolean }) {
   const { t, i18n } = useTranslation();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(libraryOnly);
   const library = useContentHeight(open);
-  const [visited, setVisited] = useState(false);
+  const [visited, setVisited] = useState(libraryOnly);
   const [category, setCategory] = useState(0);
   const tabs = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -104,14 +111,14 @@ function Suggestions({ onExample, selected }: Pick<Props, "onExample"> & { selec
 
   return (
     <div className="welcome-suggestions mt-3 [container-type:inline-size]" onKeyDown={(event) => {
-      if (open && event.key === "Escape") {
+      if (!libraryOnly && open && event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
         setOpen(false);
         trigger.current?.focus();
       }
     }}>
-      <div className="task-launchers">
+      {!libraryOnly && <div className="task-launchers">
         <div className="contents" role="group" aria-label={t("welcome.quickActions")} aria-describedby="suggestion-hint">
           {QUICK_ACTIONS.map(({ titleKey, promptKey, icon }) => (
             <button key={titleKey} type="button" title={t(promptKey)} aria-pressed={selected === t(promptKey)}
@@ -126,7 +133,7 @@ function Suggestions({ onExample, selected }: Pick<Props, "onExample"> & { selec
           {t("welcome.browseAllExamples")}
           <FoldMark />
         </button>
-      </div>
+      </div>}
       <p id="suggestion-hint" className="sr-only">{t("welcome.tasks.hint")}</p>
       <div id="welcome-examples" inert={!open} aria-hidden={!open} className="overflow-hidden motion-safe:transition-[height,opacity] motion-safe:duration-200 aria-hidden:opacity-0">
         <div ref={library} className="pt-4">

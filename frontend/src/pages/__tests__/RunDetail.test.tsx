@@ -10,6 +10,8 @@ const apiMock = vi.hoisted(() => ({
   getRunCode: vi.fn(),
   getRunFactor: vi.fn(),
 }));
+const viewport = vi.hoisted(() => ({ phone: false }));
+vi.mock("@/hooks/usePhoneLayout", () => ({ usePhoneLayout: () => viewport.phone }));
 
 vi.mock("@/lib/api", () => ({ api: apiMock }));
 vi.mock("@/components/charts/FactorResearchPanel", () => ({
@@ -54,9 +56,46 @@ function renderRunDetail(path = "/runs/old") {
 
 describe("RunDetail page", () => {
   beforeEach(() => {
+    viewport.phone = false;
     apiMock.getRun.mockReset();
     apiMock.getRunCode.mockReset();
     apiMock.getRunFactor.mockReset();
+  });
+
+  it("puts the phone result before optional context while keeping all metrics and trade columns available", async () => {
+    viewport.phone = true;
+    apiMock.getRun.mockResolvedValue({
+      status: "success", run_id: "old", chart_symbols: [], prompt: "Research with every original observation.",
+      metrics: { total_return: 0, max_drawdown: -0.08, sharpe: 1.3, trade_count: 42, win_rate: 0.55 },
+      artifacts_equity_csv: [{ timestamp: "2026-01-02", equity: "100" }, { timestamp: "2026-01-05", equity: "100" }],
+      artifacts_trades_csv: [{ timestamp: "2026-01-05", code: "AAPL.US", side: "BUY", price: "110.25", qty: "10", fee: "1.25" }],
+      run_card: { annualisation: { bars_per_year: 252 } },
+    });
+    apiMock.getRunCode.mockResolvedValue({});
+    renderRunDetail();
+    const sample = await screen.findByText(/2 observations.*short samples/);
+    expect(sample).toBeVisible();
+    const quickMetrics = document.querySelector(".report-primary-metrics")!;
+    expect(quickMetrics).toHaveTextContent("0.00%");
+    expect(quickMetrics).toHaveTextContent("-8.00%");
+    expect(quickMetrics).toHaveTextContent("1.30");
+    expect(quickMetrics.querySelectorAll("dt")).toHaveLength(3);
+    const options = document.querySelector<HTMLDetailsElement>(".report-detail-options")!;
+    expect(options.open).toBe(false);
+    const expandPrompt = within(options).getByText("Show full prompt");
+    expect(expandPrompt).not.toBeVisible();
+    fireEvent.click(options.querySelector("summary")!);
+    expect(expandPrompt).toBeVisible();
+    expect(within(options).getByText("Research with every original observation.")).toBeVisible();
+    expect(within(options).getByText("42")).toBeVisible();
+    expect(within(options).getByText("+55.00%")).toBeVisible();
+    fireEvent.click(screen.getByRole("tab", { name: "Trades" }));
+    const table = screen.getByRole("region", { name: "Trades" });
+    expect(table).toHaveAttribute("tabindex", "0");
+    expect(table).toHaveTextContent("AAPL.US");
+    expect(table).toHaveTextContent("110.25");
+    expect(table).toHaveTextContent("1.25");
+    expect(screen.getByRole("button", { name: i18n.t("runDetail.goBack") })).toBeVisible();
   });
 
   it.each([

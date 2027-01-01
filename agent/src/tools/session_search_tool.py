@@ -18,10 +18,7 @@ class SessionSearchTool(BaseTool):
         "with context snippets. Use when the user references past work, previous "
         "strategies, or earlier conversations."
     )
-    catalog_summary = (
-        "Search past conversation sessions by keyword when the user refers to earlier work; saved "
-        "notes are in remember."
-    )
+    catalog_summary = "Find prior conversations by keyword."
     parameters = {
         "type": "object",
         "properties": {

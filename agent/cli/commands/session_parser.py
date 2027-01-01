@@ -9,6 +9,10 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         subparsers: Parent subparser collection for the sessions command.
     """
     sessions = subparsers.add_parser("sessions", help="Manage chat sessions")
-    sessions.add_subparsers(dest="sessions_command").add_parser(
-        "migrate", help="Migrate pre-thread sessions"
-    )
+    commands = sessions.add_subparsers(dest="sessions_command")
+    commands.add_parser("migrate", help="Migrate pre-thread sessions")
+    merge = commands.add_parser("merge", help="Preview a merge of two offline runtime histories")
+    merge.add_argument("primary", help="Primary runtime root (wins conflicting memories)")
+    merge.add_argument("incoming", help="Second runtime root")
+    merge.add_argument("--output", required=True, help="New directory outside both inputs")
+    merge.add_argument("--apply", action="store_true", help="Create the merged copy after validation")

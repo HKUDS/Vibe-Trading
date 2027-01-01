@@ -2,10 +2,35 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
+from importlib import import_module
 from typing import Optional
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
+
+from src.config.accessor import get_env_value
+
+
+_chat_imported = False
+
+
+async def prepare_desktop_chat() -> None:
+    """Import the chat runtime off the API loop, without creating a client.
+
+    Desktop requests this on the first edit. If the first send overlaps
+    it, Python's import lock is waited on by a worker, never by the API loop.
+    """
+    global _chat_imported
+    if _chat_imported or get_env_value("VIBE_TRADING_DESKTOP") != "1":
+        return
+    try:
+        await asyncio.to_thread(import_module, "src.agent.runtime")
+        _chat_imported = True
+    except Exception:
+        # The normal attempt path remains responsible for reporting a failed import.
+        logging.getLogger(__name__).warning("Desktop chat preparation failed", exc_info=True)
 
 
 class ModelSelectionResponse(BaseModel):

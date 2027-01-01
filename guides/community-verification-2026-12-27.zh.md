@@ -1,6 +1,8 @@
 # 12 月 27 日至 29 日更新 · 22 项社区验证指南
 
-截至本轮复验，99 项中 77 项通过，以下 22 项缺少完成验证所需的外部证据。10、52 未纳入这 99 项。**02、03、26、96、97、98 已通过开户、绑定和重开检查**，仍各算一个待验证项。本文保留原问题的日期和条件，方便复核历史记录。参考实现为 `91d62b72e` 所在的 12 月 27 日分支。
+[English guide](community-verification-2026-12-27.md) · [验证回报模板](#report)
+
+截至本轮复验，99 项中 77 项通过，以下 22 项缺少完成验证所需的外部证据。10、52 未纳入这 99 项。**02、03、26、96、97、98 已通过开户、绑定和重开检查**，仍各算一个待验证项。本文保留原问题的日期和条件，方便复核历史记录。原始复验记录来自本地开发版本 `91d62b72e`。合并后可按[三天更新的主线版本](https://github.com/HKUDS/Vibe-Trading/tree/30accc2bdba99a27b91a76a8223b1df18f91ae41)复现。
 
 ## 先选自己能验证的项
 
@@ -23,7 +25,7 @@
 
 ```sh
 # macOS / Linux，在已安装本分支 CLI 的环境中运行。首次创建后记下目录。
-export VIBE_TRADING_HOME="$(mktemp -d)"
+export VIBE_TRADING_HOME="$(mktemp -d "$HOME/vibe-verification.XXXXXXXX")"
 printf '%s\n' "$VIBE_TRADING_HOME"
 export VIBE_TRADING_ENABLE_SCHEDULER=0 VIBE_TRADING_PAPER_AUTO_SETTLE=0
 export VIBE_TRADING_CHANNELS_AUTO_START=0
@@ -276,7 +278,7 @@ vibe-trading serve --port 8899
 
 ## 验证回报模板
 
-每项一份。可以只保留在本地。社区反馈仅分享获准披露的脱敏结论。若同一数据集验证多项，分别给出各项证据和判定。
+每项一份。可以只保留在本地。GitHub 公开评论会显示用户名。社区反馈仅分享获准披露的脱敏结论。若同一数据集验证多项，分别给出各项证据和判定。
 
 ```text
 编号 / 原个案或同类复现 / 通过、未通过或仍缺条件

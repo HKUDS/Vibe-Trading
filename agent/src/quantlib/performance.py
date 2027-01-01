@@ -65,6 +65,7 @@ optional numerical dependency missing elsewhere cannot break this module.
 from __future__ import annotations
 
 import math
+from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -494,7 +495,7 @@ def _assign_flows_to_periods(
                     "valuations one period earlier."
                 )
             # First interval whose closing date is at or after the flow.
-            index = next(k for k in range(1, len(dates)) if dates[k] >= when) - 1
+            index = bisect_left(dates, when) - 1
         else:
             if when == last:
                 raise ValueError(
@@ -504,7 +505,7 @@ def _assign_flows_to_periods(
                     f"{FLOW_TIMING_END!r}, or extend the valuations."
                 )
             # Last interval whose opening date is at or before the flow.
-            index = max(k for k in range(len(dates) - 1) if dates[k] <= when)
+            index = bisect_right(dates, when) - 1
         buckets[index] += amount
     return buckets
 

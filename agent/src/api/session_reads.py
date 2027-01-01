@@ -261,14 +261,54 @@ def _project_attached_frame_from_tool_result(event: Any) -> Optional[str]:
     return frame.to_sse()
 
 
+async def _session_list_changes(bus):
+    """Announce dirtiness only. Each client reads its own authorized snapshot."""
+    loop = asyncio.get_running_loop()
+    pending = asyncio.Event()
+
+    def changed(event):
+        if event.event_type in {
+            "session.created", "session.forked", "sessions.changed", "message.received",
+            "run.completed", "run.failed", "run.cancelled",
+        }:
+            loop.call_soon_threadsafe(pending.set)
+
+    bus.add_listener(changed)
+    try:
+        # Subscribe before asking for a new snapshot, including on reconnect.
+        # No thread data, titles, session IDs or memory travel on this stream.
+        pending.set()
+        while True:
+            try:
+                await asyncio.wait_for(pending.wait(), timeout=bus.heartbeat_interval_s)
+            except asyncio.TimeoutError:
+                yield "event: heartbeat\ndata: {}\n\n"
+                continue
+            pending.clear()
+            yield "event: sessions.changed\ndata: {}\n\n"
+    finally:
+        bus.remove_listener(changed)
+
+
 def register_session_reads(app: FastAPI, host) -> None:
     """Register reads with the host authentication dependencies."""
     @app.get("/sessions", response_model=List[SessionResponse], dependencies=[Depends(host.require_auth)])
     async def list_sessions(limit: int = Query(50, ge=1, le=200)):
         """List sessions."""
         svc = session_service(host)
-        sessions = svc.list_sessions(limit=limit)
+        # The limit is applied after reading and sorting every session.json.
+        # Keep the singleton lookup above on the loop, but not the disk scan.
+        sessions = await asyncio.to_thread(svc.list_sessions, limit=limit)
         return [SessionResponse.model_validate(session) for session in sessions]
+
+    @app.get("/sessions/list/changes", dependencies=[Depends(host.require_event_stream_auth)])
+    async def session_list_changes():
+        """Invalidate the session list on this host's other connected clients."""
+        return StreamingResponse(
+            _session_list_changes(session_service(host).event_bus),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        )
 
     @app.post("/api/sessions/search", dependencies=[Depends(host.require_auth)])
     def search_sessions(request: SessionSearchRequest):

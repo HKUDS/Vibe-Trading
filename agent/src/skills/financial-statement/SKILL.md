@@ -1,6 +1,6 @@
 ---
 name: financial-statement
-description: "Financial statement analysis: three-statement links, earnings quality (accruals against cash), DuPont, fraud red flags. Use to judge the quality of reported numbers."
+description: "Three statements, cash conversion, DuPont and fraud signals."
 category: flow
 ---
 

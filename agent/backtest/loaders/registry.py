@@ -14,9 +14,14 @@ import re
 from threading import Lock
 from typing import Any, Type
 
-from backtest.loaders.base import NoAvailableSourceError
-
 logger = logging.getLogger(__name__)
+
+
+# Request validation reads VALID_SOURCES on the API loop. Keep this module
+# independent of the pandas-based loader implementations.
+class NoAvailableSourceError(Exception):
+    """Raised when no data source is available for a given market."""
+
 
 # ---------------------------------------------------------------------------
 # Global registry: source_name -> loader class

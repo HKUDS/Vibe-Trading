@@ -8,7 +8,6 @@ from typing import Literal
 from pydantic import Field
 from .thesis_case import _Model, Text, _ref
 from .thesis_review import instant
-from . import panel_feed
 from .trained import digest, train, load, Sample, Input, predict
 from .store import idea_definition_sha256, canonical_json, ProjectStore
 
@@ -16,7 +15,8 @@ ROLL = "rolling-model/v1"
 ALERT = "sequence-alert/v1"
 WORKFLOW = "evidence-workflow/v1"
 
-KINDS = (ROLL, ALERT, WORKFLOW, panel_feed.FEED)
+FEED = "panel-feed/v1"
+KINDS = (ROLL, ALERT, WORKFLOW, FEED)
 _OWNER = object()
 
 
@@ -373,9 +373,11 @@ def evaluate(store, idea, schema, data):
     if not rule or c.action == "preview" and c.previous:
         raise ValueError("select a rule")
     enabled = c.action != "preview"
-    result = {ROLL: rolling, ALERT: sequence, WORKFLOW: publication, panel_feed.FEED: panel_feed.evaluate}[schema](
-        store, idea, rule, at, old, enabled
-    )
+    if schema == FEED:
+        from .panel_feed import evaluate as evaluator
+    else:
+        evaluator = {ROLL: rolling, ALERT: sequence, WORKFLOW: publication}[schema]
+    result = evaluator(store, idea, rule, at, old, enabled)
     key = old.get("key") or digest([idea.idea_id, schema, rule])
     tickets = dict(old.get("tickets", {}))
     if schema == ALERT and rule.get("migrate"):
@@ -404,7 +406,9 @@ def evaluate(store, idea, schema, data):
 def write(store, idea, schema, data, source, *, worker=False):
     if source != "user" and data.get("action", "preview") != "preview" or (data.get("action") == "tick") != worker:
         raise ValueError("owner confirmation required")
-    if schema == panel_feed.FEED:
+    if schema == FEED:
+        from . import panel_feed
+
         if source != "user" and data.get("rule", {}).get("directory"):
             raise ValueError("choose local imports in Projects")
         with panel_feed.prepare(store, idea, data, source, now()):

@@ -1118,14 +1118,17 @@ export const api = {
   listRuns: (limit?: number) => request<RunListItem[]>(`/runs${limit ? `?limit=${encodeURIComponent(String(limit))}` : ""}`),
   getRun: (id: string, params: RunDetailParams = {}) =>
     request<RunData>(`/runs/${encodeURIComponent(id)}${reportQuery(params)}`),
-  getRunPreview: (id: string) => request<RunPreview>(`/runs/${id}/preview`),
+  getRunPreview: (id: string) => request<RunPreview>(`/runs/${encodeURIComponent(id)}/preview?include_pine=true`),
+  getRunSummaries: (ids: string[]) => request<Record<string, RunPreview | null>>(
+    `/runs/cards/summary?${new URLSearchParams(ids.map(id => ["ids", id]))}`,
+  ),
   getRunCode: (id: string, pin?: string, result?: RunDetailParams) =>
     request<Record<string, string>>(`/runs/${encodeURIComponent(id)}/code${reportQuery({...result, report_sha256: pin})}`),
   getRunFactor: (id: string, scope?: RunDetailParams) =>
     reportPart<FactorReportPayload>(id, "factor", scope),
   getRunAttribution: (id: string, scope?: RunDetailParams) =>
     reportPart<AttributionResponse>(id, "attribution", scope),
-  getRunPine: (id: string) => request<PineScriptResult>(`/runs/${id}/pine`),
+  getRunPine: (id: string) => request<PineScriptResult>(`/runs/${encodeURIComponent(id)}/pine`),
   searchSessions: (q: string, signal?: AbortSignal) =>
     request<Pick<SessionItem, "session_id" | "title">[]>("/api/sessions/search", {
       method: "POST", body: JSON.stringify({ q }), signal,
@@ -1950,6 +1953,8 @@ export interface EquityPoint extends EquitySample {
 
 /** What a chat run card needs from `GET /runs/{id}/preview`. */
 export interface RunPreview {
+  pine_exists?: boolean;
+  curve_deferred?: boolean;
   metrics: BacktestMetrics | null;
   equity_curve: EquityPoint[];
   /** False for plain chat replies, which own a run directory but no report. */
@@ -2354,13 +2359,13 @@ export interface RunCardArtifact {
 
 export interface BacktestMetrics {
   final_value: number;
-  total_return: number;
-  annual_return: number;
-  max_drawdown: number;
-  sharpe: number;
+  total_return: number | null;
+  annual_return: number | null;
+  max_drawdown: number | null;
+  sharpe: number | null;
   win_rate: number;
   trade_count: number;
-  [key: string]: number;
+  [key: string]: number | null;
 }
 
 

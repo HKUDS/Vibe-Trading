@@ -1,6 +1,43 @@
-import { defineConfig, loadEnv } from "vite";
+import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import path from "path";
+
+// Electron opens chat on every local launch. Let Chromium discover the chat
+// graph while it parses the document, without preloading it on web deep links.
+function desktopEntry(): Plugin {
+  return {
+    name: "desktop-chat-entry",
+    apply: "build",
+    enforce: "post",
+    generateBundle(_, bundle) {
+      const html = bundle["index.html"];
+      const chat = Object.values(bundle).find(chunk =>
+        chunk.type === "chunk" && chunk.facadeModuleId?.endsWith("/src/pages/Agent.tsx"));
+      if (html?.type !== "asset" || typeof html.source !== "string" || chat?.type !== "chunk") {
+        this.error("Expected the HTML and chat entries for desktop startup");
+      }
+      const source = html.source;
+      const seen = new Set<string>();
+      const links: string[] = [];
+      function preload(file: string) {
+        if (seen.has(file)) return;
+        seen.add(file);
+        const chunk = bundle[file];
+        if (chunk?.type !== "chunk") return;
+        if (!source.includes(`"/${file}"`)) {
+          links.push(`<link rel="modulepreload" crossorigin href="/${file}">`);
+        }
+        for (const dependency of chunk.imports) preload(dependency);
+      }
+      preload(chat.fileName);
+      for (const css of chat.viteMetadata?.importedCss ?? []) {
+        links.push(`<link rel="preload" as="style" href="/${css}" crossorigin>`);
+      }
+      this.emitFile({ type: "asset", fileName: "desktop.html",
+        source: source.replace("</head>", links.join("\n") + "\n</head>") });
+    },
+  };
+}
 
 const PROXY_PATHS = [
   "/api",
@@ -33,7 +70,7 @@ export default defineConfig(({ mode }) => {
   };
 
   return {
-    plugins: [react()],
+    plugins: [react(), desktopEntry()],
     resolve: {
       alias: { "@": path.resolve(import.meta.dirname, "./src") },
     },
@@ -59,6 +96,7 @@ export default defineConfig(({ mode }) => {
       rollupOptions: {
         output: {
           manualChunks: (id: string) => {
+            if (id.includes("/node_modules/lucide-react/")) return "vendor-icons";
             if (/node_modules\/(react|react-dom|react-router)\//.test(id)) return "vendor-react";
             if (/node_modules\/echarts\/lib\/chart\//.test(id)) return "vendor-series";
             if (/node_modules\/zrender\//.test(id)) return "vendor-renderer";

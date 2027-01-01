@@ -64,11 +64,13 @@ def test_read_url_allows_public_http_targets(monkeypatch: pytest.MonkeyPatch) ->
     assert result["status"] == "ok"
     assert result["title"] == "Example"
     assert result["url"] == "https://example.com/docs?x=1"
+    from src.data_gateway import get_gateway
+
+    assert 0 < calls[0].pop("timeout") <= get_gateway().config.source_timeout
     assert calls == [
         {
             "url": "https://r.jina.ai/https://example.com/docs?x=1",
             "headers": {"Accept": "text/markdown"},
-            "timeout": 30,
         }
     ]
 
@@ -94,3 +96,17 @@ def test_continue_transcript_without_mixing_versions(monkeypatch):
     assert fresh["snapshot"] != page["snapshot"]
     assert "changed" in reader.execute(url="https://example.com/different", offset=8000, snapshot=page["snapshot"])
     assert "error" in reader.execute(url=url, offset=8000)
+
+
+def test_late_reader_body_is_not_published_as_a_snapshot(monkeypatch):
+    from backtest.loaders.acquisition import source_deadline
+    from src.data_gateway import get_gateway
+
+    def late_body(*args, **kwargs):
+        source_deadline.set(0.0)
+        return SimpleNamespace(status_code=200, text="Title: Too late")
+
+    monkeypatch.setattr(web_reader_tool.requests, "get", late_body)
+    monkeypatch.setattr(get_gateway().cache, "put", lambda *args: pytest.fail("late snapshot"))
+    result = json.loads(web_reader_tool.read_url("https://example.com/late"))
+    assert result["status"] == "error" and "deadline" in result["error"]

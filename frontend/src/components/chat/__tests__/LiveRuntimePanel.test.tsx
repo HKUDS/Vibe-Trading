@@ -39,3 +39,27 @@ it("marks a failed poll stale, keeps the halt button and recovers on retry", asy
   expect(await screen.findByText("agent.connectorHalted")).toBeInTheDocument();
   expect(screen.queryByText("runtime.statusUnavailable")).toBeNull();
 });
+
+it("pauses hidden display polling and picks up a halt on return", async () => {
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const read = vi.spyOn(api, "getLiveStatus").mockClear()
+    .mockResolvedValueOnce({ global_halted: false, brokers: [] })
+    .mockResolvedValue({ global_halted: true, brokers: [] });
+  try {
+    const view = render(<LiveRuntimePanel sessionId="a" hasLiveItems><LiveRuntimeControl /></LiveRuntimePanel>);
+    await act(async () => {});
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await act(async () => vi.advanceTimersByTimeAsync(90_000));
+    expect(read).toHaveBeenCalledTimes(1);
+    hidden.mockReturnValue(false);
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("agent.connectorHalted")).toBeInTheDocument();
+    view.unmount();
+  } finally {
+    hidden.mockRestore();
+    vi.useRealTimers();
+  }
+});

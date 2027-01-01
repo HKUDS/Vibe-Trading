@@ -1,19 +1,24 @@
 """Desk report locale and bounded model submission."""
 
+from __future__ import annotations
+
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
 import re
+from typing import TYPE_CHECKING
 
 import yaml
 
 from src.kernel.contracts import LLMResponse
-from src.providers.chat import ChatLLM
 from src.providers.settings import ProviderConfig
 
 from .lead_receipts import _chat_with_usage
+
+if TYPE_CHECKING:
+    from src.providers.chat import ChatLLM
 
 
 @dataclass(frozen=True, slots=True)

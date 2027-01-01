@@ -36,7 +36,7 @@ from src.tools._result_paging import clamp_limit
 from src.tools.tool_errors import tool_error as _error
 from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
-from src.market_data import FIAT_CODES, canonical_fx_pair, china_delivery
+from src.market_data import FIAT_CODES, USDT_PERPETUAL, canonical_fx_pair, china_delivery
 
 # Back-compat alias: the search tool's historical name for the shared
 # fiat-pair canonicalizer (search, fetch and grounding share one definition).
@@ -245,10 +245,7 @@ class SymbolSearchTool(BaseTool):
         "an ambiguous name into a concrete symbol before calling get_market_data "
         'or get_sec_filings. Example: search_symbol(query="apple", limit=5).'
     )
-    catalog_summary = (
-        "Resolve a company name or ticker fragment to candidate trading symbols with market, "
-        "before calling data tools."
-    )
+    catalog_summary = "Resolve names and tickers to symbols and markets before data calls."
     parameters = {
         "type": "object",
         "properties": {
@@ -311,6 +308,15 @@ class SymbolSearchTool(BaseTool):
         candidates: List[Dict[str, Any]] = []
         sources: Dict[str, str] = {}
 
+        if USDT_PERPETUAL.fullmatch(query):
+            # The selected broker catalog is spot-only. An unavailable swap
+            # listing must never fall through to that catalog or fuzzy search.
+            hits, source, status = _search_public_exchanges(query.upper())
+            return json.dumps({
+                "ok": True, "market": "multi", "source": "symbol_search",
+                "data": {"query": query, "count": len(hits), "candidates": hits,
+                         "sources": {source or "public_exchange": status or "ccxt unavailable"}},
+            })
         crypto_pair = _canonical_crypto_pair(query)
         connector_hits, connector_source, connector_status = (
             _search_selected_connector(query, limit)
@@ -578,10 +584,12 @@ def _search_public_exchanges(
         ``(candidates, source, status)``; ``source`` is ``None`` only when
         ccxt itself is unavailable.
     """
-    base, quote = crypto_pair.split("-", 1)
-    ccxt_symbol = f"{base}/{quote}"
+    from backtest.loaders.ccxt_loader import _parse_ccxt_symbol
+
+    ccxt_symbol, kind = _parse_ccxt_symbol(crypto_pair)
+    swap = kind == "swap"
     failures: List[str] = []
-    for exchange_id in _PUBLIC_CRYPTO_EXCHANGES:
+    for exchange_id in (("binanceusdm",) if swap else _PUBLIC_CRYPTO_EXCHANGES):
         try:
             markets = _load_public_markets(exchange_id)
         except ImportError:
@@ -593,7 +601,11 @@ def _search_public_exchanges(
         market = markets.get(ccxt_symbol) if isinstance(markets, dict) else None
         if not isinstance(market, dict) or market.get("active") is False:
             continue
-        if market.get("spot") is False:
+        if swap:
+            if not (market.get("swap") is True and market.get("linear") is True
+                    and market.get("settle") == "USDT" and market.get("active") is True):
+                continue
+        elif market.get("spot") is False:
             continue
         return (
             [
@@ -602,7 +614,7 @@ def _search_public_exchanges(
                     "name": None,
                     "market": "crypto",
                     "type": "cryptocurrency",
-                    "exchange": exchange_id.upper(),
+                    "exchange": "BINANCE" if swap else exchange_id.upper(),
                     "source": "public_exchange",
                 }
             ],

@@ -12,8 +12,8 @@ import sys
 from pathlib import Path
 from typing import Any, Optional, TYPE_CHECKING
 
-from src.config.env_schema import EnvConfig, LLMConfig
 if TYPE_CHECKING:
+    from src.config.env_schema import EnvConfig, LLMConfig
     from src.tools.path_utils import FileRoots
     from src.tools.sandbox import SandboxSettings
 

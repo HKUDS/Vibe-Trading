@@ -1,6 +1,6 @@
 ---
 name: harmonic
-description: "Harmonic pattern signal engine (Gartley, Bat, Butterfly, Crab) trading the reversal zone. Use to backtest harmonic patterns."
+description: "Gartley, Bat, Butterfly and Crab reversal signals."
 category: strategy
 ---
 # Harmonic Patterns

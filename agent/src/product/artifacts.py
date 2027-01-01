@@ -30,9 +30,6 @@ class ToolDelivery:
         record_write: Callback recording successful writes and their provenance.
     """
 
-    raw_event_arguments = False
-    truncate_preview_with_ellipsis = False
-
     def __init__(self, env, replay, conversation, emit, activity, record_write):
         self.env = env
         self.replay = replay
@@ -142,8 +139,7 @@ class ToolDelivery:
                     "type": "tool_result",
                     "tool_call_id": tc.id,
                     "name": tc.name,
-                    "arguments": redacted if self.raw_event_arguments else
-                    {key: str(value)[:200] for key, value in redacted.items()},
+                    "arguments": {key: str(value)[:200] for key, value in redacted.items()},
                     **({"blocked": True} if blocked else {}),
                 },
                 "iter": iteration,
@@ -243,20 +239,33 @@ class ToolDelivery:
 
         pending = bool(payload and payload.get("background") and payload.get("status") == "running")
         success = _is_tool_success(result)
+
+        def deliver():
+            return deliver_tool_result(
+                result, self.env.memory.run_dir, self.env.registry, tool_name=tc.name, arguments=tc.arguments,
+            )
+
+        statement = deliver() if tc.name == "get_financial_statements" else None
         key = self.replay._identical_call_key(tc.name, tc.arguments) if update_memory or success else None
         if update_memory:
             get_tool = getattr(self.env.registry, "get", None)
             tool_def = get_tool(tc.name) if callable(get_tool) else None
-            self.progress.record(
+            advanced = self.progress.record(
                 tc.name,
                 key,
-                result,
+                statement or result,
                 success=success,
                 is_readonly=self.replay._is_tool_readonly(tc.name),
                 # A tool that leaves other reads valid (remember, history_data)
                 # cannot have fixed another tool's failing call either.
                 affects_other_tools=getattr(tool_def, "invalidates_readonly_cache", True),
             )
+            if tc.name == "web_search" and success and not advanced and payload and payload.get("results"):
+                payload["note"] = (
+                    "These hits already appeared in this turn. Stop rephrasing this search. "
+                    "Use the evidence available and state any remaining gap."
+                )
+                result = json.dumps(payload, ensure_ascii=False)
         if success and not pending:
             self.replay.record_success(tc.id, key)
             if tc.name == "backtest":
@@ -309,15 +318,12 @@ class ToolDelivery:
                                 "download_url": f"/api/reports/{report_id}"}
             except (ValueError, TypeError, AttributeError, OSError):
                 pass
-        truncated = deliver_tool_result(result, self.env.memory.run_dir, self.env.registry, tool_name=tc.name)
         self._append_tool_result(
-            messages, context, tc.id, tc.name, truncated,
+            messages, context, tc.id, tc.name, statement or deliver(),
             status=status, elapsed_ms=elapsed_ms, artifact=artifact,
             images=image_refs,
         )
         preview = result[:200]
-        if self.truncate_preview_with_ellipsis and len(result) > 200:
-            preview = result[:200] + "..."
         self._emit_tool_completed(tc, status, elapsed_ms, preview, artifact=artifact)
 
 

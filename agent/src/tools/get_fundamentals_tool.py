@@ -52,7 +52,7 @@ class GetFundamentalsTool(BaseTool):
         "date. Returns {field: date x symbol records}. Unknown fields are reported "
         "while supported fields still load. Default freq is ttm and PIT mode is on."
     )
-    catalog_summary = "Fetch US point-in-time fundamentals as daily date-by-symbol panels; for filed statements use get_financial_statements."
+    catalog_summary = "US point-in-time fundamentals as daily panels."
     parameters = {
         "type": "object",
         "properties": {

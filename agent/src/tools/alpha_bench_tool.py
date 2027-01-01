@@ -795,7 +795,7 @@ class AlphaBenchTool(FileBoundTool, BaseTool):
         "period: IC mean/std/IR/positive-ratio per alpha, plus an HTML report. "
         "Returns aggregate stats only, no per-stock per-date payloads."
     )
-    catalog_summary = "Benchmark one alpha or a whole zoo by IC/IR and write an HTML report; for a named subset use alpha_compare."
+    catalog_summary = "Benchmark one alpha or a whole zoo by IC/IR with HTML output."
     parameters = {
         "type": "object",
         "properties": {

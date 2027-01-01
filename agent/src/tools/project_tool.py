@@ -140,10 +140,7 @@ class ProjectTool(_ProjectStoreAccess, BaseTool):
         "revisions of a note by number (default: previous against latest), no get needed first. export renders a note series as Markdown or JSON. decay_check recommends a "
         "lifecycle change for an idea without applying it."
     )
-    catalog_summary = (
-        "Search ideas by Sharpe and regime, check decay, "
-        "read notes. Research inputs via action=research,query=list."
-    )
+    catalog_summary = "Search ideas by Sharpe or regime, inspect decay, notes and inputs."
     is_readonly = True
     repeatable = True
     parameters = {
@@ -672,9 +669,7 @@ class ProjectWriteTool(_ProjectStoreAccess, FileBoundTool, BaseTool):
         "adapt derives a strategy with fresh, sufficient evidence. refresh_evidence rebuilds regime evidence. "
         "enable/disable change lifecycle. scan checks decay."
     )
-    catalog_summary = (
-        "Projects, workbook, consensus, Form 4, model training, factor search, chart notes, alerts, recovery, workflows."
-    )
+    catalog_summary = "Save research, revisions, workflows, alerts and chart notes."
     is_readonly = False
     repeatable = True
     parameters = {

@@ -151,7 +151,7 @@ class ToolInvocation:
         call_id: str,
     ) -> tuple[str, int]:
         """Screen effective arguments, run hooks and invoke with the bound wait policy."""
-        if self.stop_on_unknown is not None and self.cancelled():
+        if self.cancelled():
             return json.dumps({"status": "error", "error_code": "tool_cancelled", "skipped": True}), 0
         readonly = self.replay._is_tool_readonly(tool_name)
         order_tool = self._is_order_tool(tool_name)
@@ -265,7 +265,10 @@ class ToolInvocation:
                     from src.product.result_artifacts import deliver_tool_result
 
                     def deliver(value):
-                        return deliver_tool_result(value, self.env.memory.run_dir, self.env.registry, tool_name=tool_name)
+                        return deliver_tool_result(
+                            value, self.env.memory.run_dir, self.env.registry,
+                            tool_name=tool_name, arguments=effective_args,
+                        )
 
                     return bg.adopt(tool_name, results, deadline, elapsed, finish,
                                     tuning.vibe_trading_background_limit, stop, fingerprint, deliver, work_id=work_id)
@@ -274,7 +277,7 @@ class ToolInvocation:
                     handoff = transfer
 
         def invoke():
-            if self.stop_on_unknown is not None and self.cancelled():
+            if self.cancelled():
                 return json.dumps({"status": "error", "error_code": "tool_cancelled", "skipped": True})
             if getattr(bg, "duplex", None) is True and bg.steering.is_set():
                 return json.dumps({"status": "error", "error_code": "instructions_changed", "skipped": True})

@@ -7,6 +7,13 @@ import tempfile
 from pathlib import Path
 from typing import Dict
 
+# Shared lookup order for provider settings and the read-only desktop preview.
+ENV_CANDIDATES = [
+    Path.home() / ".vibe-trading" / ".env",
+    Path(__file__).resolve().parents[2] / ".env",
+    Path.cwd() / ".env",
+]
+
 
 def load_cli_env() -> None:
     """Load dotenv before CLI configuration reads when the provider is available."""

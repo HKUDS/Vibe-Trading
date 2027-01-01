@@ -1,6 +1,6 @@
 ---
 name: factor-research
-description: "Test cross-sectional factors, bounded candidate search and duplicate expressions. Use Projects for saved trials or factor_analysis for prepared wide CSVs."
+description: "Test cross-sectional factors and screen for duplicates."
 category: analysis
 tools: [factor_analysis, quantlib_call, project, project_write]
 ---

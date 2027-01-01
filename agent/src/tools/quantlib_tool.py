@@ -307,7 +307,7 @@ class QuantlibCallTool(FileBoundTool, BaseTool):
         'Example: quantlib_call(action="call", module="risk", '
         'function="historical_var", kwargs={"returns": [0.01, -0.02], "confidence": 0.95}).'
     )
-    catalog_summary = "Run tested finance-math functions: options, bonds, VaR, attribution, event studies, factor models, fund returns, DCF."
+    catalog_summary = "Finance math for bonds, options, VaR, factors, attribution, funds and DCF."
     is_readonly = True
     repeatable = True
     parameters = {

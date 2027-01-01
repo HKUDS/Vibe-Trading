@@ -1,9 +1,11 @@
 ---
 name: strategy-generate
-description: "Create and backtest strategies; inspect saved reports, larger-capital capacity, execution costs, startup sensitivity and Paper compatibility."
+description: "Build, backtest and optimize strategies or review saved runs."
 category: strategy
 tools: [backtest, read_run_artifact, project, project_write, research_lab, portfolio_summary]
 ---
+
+For a completed run, answer follow-ups from its artifacts unless the user changes parameters. Report total_return, sharpe, max_drawdown, trade_count, validation warnings and limitations when available. Only run attribution on request.
 
 If a tool fails, use the returned recovery instructions, its schema or this skill. Use project and report references for prior results. Keep shell calculations in this run. Never search the host or other sessions to debug a tool.
 

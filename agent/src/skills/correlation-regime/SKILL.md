@@ -1,6 +1,6 @@
 ---
 name: correlation-regime
-description: "Detects when a correlation structure changes: regime states, de-grossing context, crisis first-mover attribution, rewiring leaderboard. Use for crisis or regime questions; for static pairs use correlation-analysis."
+description: "Detect correlation shifts, crises and exposure changes."
 category: analysis
 ---
 

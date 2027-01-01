@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 
 export async function startUnrelatedPythonSentinel() {
-  const executable = process.env.VIBE_TRADING_DESKTOP_TEST_PYTHON || "python.exe";
+  const executable = process.env.VIBE_TRADING_DESKTOP_TEST_PYTHON || (process.platform === "win32" ? "python.exe" : "python3");
   const child = spawn(
     executable,
     ["-c", "import time; time.sleep(600)"],
