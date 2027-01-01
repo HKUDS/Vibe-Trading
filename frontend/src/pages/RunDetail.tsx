@@ -456,7 +456,10 @@ export function RunDetail() {
           </div>
   );
   const primaryMetrics = displayedMetrics ? ["total_return", "max_drawdown", "sharpe", "annual_return", "win_rate", "trade_count", "final_value"]
-    .filter(key => displayedMetrics[key] != null).slice(0, 3) : [];
+    .flatMap(key => {
+      const value = displayedMetrics[key];
+      return value == null ? [] : [{ key, value }];
+    }).slice(0, 3) : [];
 
   return (
     <div className={cn("report-detail flex flex-col", phoneLayout ? "min-h-full" : "h-full")}>
@@ -476,8 +479,8 @@ export function RunDetail() {
         </div>
         {sampleNote}
         {primaryMetrics.length > 0 && <dl className="report-primary-metrics">
-          {primaryMetrics.map(key => <div key={key}>
-            <dt>{getMetricLabel(key)}</dt><dd>{formatMetricVal(key, displayedMetrics![key])}</dd>
+          {primaryMetrics.map(({ key, value }) => <div key={key}>
+            <dt>{getMetricLabel(key)}</dt><dd>{formatMetricVal(key, value)}</dd>
           </div>)}
         </dl>}
         <details className="report-detail-options">
