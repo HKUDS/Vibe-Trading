@@ -47,6 +47,106 @@ DEFAULT_USER_AGENT = (
 # the instant the interval elapses.
 _JITTER_MAX_S = 0.4
 
+_REDACTED = "[redacted]"
+
+# Query-string parameter names that carry API keys, OAuth tokens, or session
+# credentials. Lower-cased for case-insensitive matching.
+_SENSITIVE_QUERY_KEYS = frozenset(
+    {
+        "api_key",
+        "api-key",
+        "apikey",
+        "x-api-key",
+        "token",
+        "access_token",
+        "auth",
+        "auth_token",
+        "client_secret",
+        "crumb",
+        "key",
+        "passwd",
+        "password",
+        "pwd",
+        "secret",
+        "subscription-key",
+    }
+)
+
+_URL_SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
+_URL_USERINFO_RE = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*://)[^\s/?#\"'<>]*@")
+
+
+def _redact_single_url(url: str) -> str:
+    """Redact URL userinfo and sensitive query-parameter values in one URL."""
+    cleaned = _URL_USERINFO_RE.sub(rf"\1{_REDACTED}@", url, count=1)
+    base, sep_hash, fragment = cleaned.partition("#")
+    path_part, sep_q, query = base.partition("?")
+    if not sep_q:
+        return cleaned
+    redacted_parts: list[str] = []
+    for part in query.split("&"):
+        if "=" in part:
+            key, _, value = part.partition("=")
+            if key.lower() in _SENSITIVE_QUERY_KEYS and value and value != _REDACTED:
+                part = f"{key}={_REDACTED}"
+        redacted_parts.append(part)
+    return f"{path_part}?{'&'.join(redacted_parts)}{sep_hash}{fragment}"
+
+
+def redact_url_credentials(text: str) -> str:
+    """Scrub userinfo and sensitive query-parameter values from URLs in *text*.
+
+    Linear-time and idempotent: non-sensitive query parameters, URL paths, and
+    surrounding error text stay intact so failures remain diagnosable.
+    """
+    if "://" not in text:
+        return text
+    matches = list(_URL_SCHEME_RE.finditer(text))
+    if not matches:
+        return text
+    out: list[str] = []
+    pos = 0
+    for idx, match in enumerate(matches):
+        start = match.start()
+        end = matches[idx + 1].start() if idx + 1 < len(matches) else len(text)
+        # Stop the URL span at the first whitespace or enclosing delimiter.
+        while end > start and text[end - 1] in " \t\r\n\"'<>":
+            end -= 1
+        stop = start
+        while stop < end and text[stop] not in " \t\r\n\"'<>":
+            stop += 1
+        out.append(text[pos:start])
+        out.append(_redact_single_url(text[start:stop]))
+        pos = stop
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def _raise_for_status_redacted(response: requests.Response) -> None:
+    """Invoke ``response.raise_for_status()`` without leaking URL credentials.
+
+    Raises the replacement :class:`requests.HTTPError` outside the ``except``
+    block so Python does not attach the unredacted original exception as
+    ``__context__``.
+    """
+    redacted_msg: str | None = None
+    exc_response: requests.Response | None = None
+    exc_request: Any = None
+    try:
+        response.raise_for_status()
+    except requests.HTTPError as exc:
+        original = str(exc)
+        candidate = redact_url_credentials(original)
+        if candidate == original:
+            raise
+        redacted_msg = candidate
+        exc_response = exc.response
+        exc_request = exc.request
+    if redacted_msg is not None:
+        raise requests.HTTPError(
+            redacted_msg, response=exc_response, request=exc_request
+        )
+
 
 class HostThrottle:
     """Process-wide minimum-spacing gate keyed by an arbitrary host bucket.
@@ -272,7 +372,7 @@ def throttled_get_json(
         headers=headers,
         timeout=timeout,
     )
-    response.raise_for_status()
+    _raise_for_status_redacted(response)
     try:
         return response.json()
     except ValueError:
@@ -310,7 +410,7 @@ def throttled_browser_get_json(
     _THROTTLE.wait(host_key, min_interval)
     with browser_requests.Session(impersonate="chrome") as session:
         response = session.get(url, params=params, timeout=_acquisition_timeout(timeout))
-        response.raise_for_status()
+        _raise_for_status_redacted(response)
         decoded = decode_jsonp_body(response.text)
     if decoded is None:
         raise ValueError("Browser transport returned neither JSON nor JSONP")
@@ -343,5 +443,5 @@ def throttled_post_json(
     response = session.post(
         url, json=json_body, params=params, headers=merged_headers, timeout=_acquisition_timeout(timeout)
     )
-    response.raise_for_status()
+    _raise_for_status_redacted(response)
     return response.json()

@@ -23,7 +23,11 @@ import logging
 from functools import partial
 from typing import Any
 
-from backtest.loaders._http import resolve_min_interval, throttled_get_json
+from backtest.loaders._http import (
+    redact_url_credentials,
+    resolve_min_interval,
+    throttled_get_json,
+)
 from src.tools._result_paging import clamp_limit
 from src.tools.report_cells import clean_date
 from src.tools.tool_errors import tool_error as _error
@@ -181,7 +185,7 @@ class FredMacroTool(BaseTool):
             )
         except Exception as exc:  # noqa: BLE001 - surface any fetch failure as envelope
             # requests puts the full URL, api_key included, in HTTPError text.
-            detail = str(exc).replace(api_key, "[redacted]")
+            detail = redact_url_credentials(str(exc)).replace(api_key, "[redacted]")
             return _error(f"fred observations request failed: {detail}")
 
         observations = _parse_observations(payload)
