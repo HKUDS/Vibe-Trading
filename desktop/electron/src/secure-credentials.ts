@@ -163,6 +163,12 @@ export class SecureCredentialStore {
   // The server saves the endpoint before the renderer replaces the encrypted
   // credential. A crash between those writes must never replay the old key.
   async backendEnvironment(ambient: NodeJS.ProcessEnv = process.env): Promise<NodeJS.ProcessEnv> {
+    // Read, bind and persist in the same queue as set(), so neither can save or
+    // roll back the other's half-finished change.
+    return this.serialize(() => this.bindAndBuildEnvironment(ambient));
+  }
+
+  private async bindAndBuildEnvironment(ambient: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv> {
     const output = this.environment();
     const settings = await this.readSettings();
     const bindings = this.endpointBindings(settings);
@@ -175,6 +181,7 @@ export class SecureCredentialStore {
       if (value !== undefined) effective.set(name, value);
     }
     const runtime = this.endpointBindings(effective);
+    const previousEndpoints = { ...this.endpoints };
     let changed = false;
     for (const name of Object.keys(output)) {
       if (!bindings[name]) continue;
@@ -193,7 +200,14 @@ export class SecureCredentialStore {
       // A provider-only edit must not activate the generic legacy fallback.
       delete output.OPENAI_API_KEY;
     }
-    if (changed) await this.serialize(() => this.persist());
+    if (changed) {
+      try {
+        await this.persist();
+      } catch (error) {
+        this.endpoints = previousEndpoints;
+        throw error;
+      }
+    }
     return output;
   }
 
