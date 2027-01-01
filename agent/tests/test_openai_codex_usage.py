@@ -193,7 +193,7 @@ def test_completed_event_without_usage_stays_unreported() -> None:
     assert chunk.usage_metadata is None
 
 
-def _stream_through(monkeypatch, events):
+def _stream_through(monkeypatch, events, *, transport=None):
     """Serve ``events`` over a 200 SSE response and stream them through the adapter."""
     import json as _json
 
@@ -207,7 +207,7 @@ def _stream_through(monkeypatch, events):
     real_client = httpx.Client
 
     def client(**kwargs):
-        kwargs["transport"] = httpx.MockTransport(lambda request: httpx.Response(
+        kwargs["transport"] = transport or httpx.MockTransport(lambda request: httpx.Response(
             200, text=body, headers={"Content-Type": "text/event-stream"}))
         return real_client(**kwargs)
 
@@ -232,3 +232,28 @@ def test_a_stream_with_a_terminal_event_still_completes(monkeypatch) -> None:
     ])
     assert "".join(chunk.content for chunk in chunks) == "Answer"
     assert chunks[-1].response_metadata["finish_reason"] == "stop"
+
+
+def test_stream_redirects_stay_on_provider_origin(monkeypatch):
+    import httpx
+    import pytest
+    from src.providers.request_guards import ProviderRedirectError
+
+    for status, target in [(307, "https://other.invalid/"), (308, "//other.invalid/"), (307, "/same")]:
+        sent = []
+
+        def handle(request):
+            sent.append(request)
+            if len(sent) == 1:
+                return httpx.Response(status, headers={"Location": target})
+            return httpx.Response(200, text='data: {"type":"response.completed","response":{"status":"completed"}}\n\n')
+
+        with monkeypatch.context() as patch:
+            transport = httpx.MockTransport(handle)
+            if target == "/same":
+                _stream_through(patch, [], transport=transport)
+                assert len(sent) == 2 and sent[1].content == sent[0].content
+            else:
+                with pytest.raises(ProviderRedirectError):
+                    _stream_through(patch, [], transport=transport)
+                assert len(sent) == 1

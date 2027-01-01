@@ -1,4 +1,4 @@
-import type { SoftwareUpdate } from "@/lib/api";
+import type { SessionItem, SoftwareUpdate } from "@/lib/api";
 export {};
 
 export interface DesktopCredentialStatus {
@@ -11,11 +11,16 @@ declare global {
   interface Window {
     vibeDesktop?: {
       isDesktop: boolean;
+      devices?: () => Promise<void>;
+      insetWindowControls?: boolean;
+      onAvailability?: (listener: (online: boolean) => void) => () => void;
+      initialHistory?: () => Promise<SessionItem[] | undefined>;
+      whenReady?: () => Promise<boolean>;
       checkForUpdates: () => Promise<SoftwareUpdate>;
       installUpdate: () => Promise<void>;
       restartBackend: () => Promise<boolean>;
-      getCredentialStatus: () => Promise<DesktopCredentialStatus>;
-      setCredential: (
+      getCredentialStatus?: () => Promise<DesktopCredentialStatus>;
+      setCredential?: (
         name: string,
         value: string | null,
       ) => Promise<DesktopCredentialStatus>;

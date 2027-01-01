@@ -1,12 +1,14 @@
 import * as downloads from "@/lib/download";
 import { setBarTimeMode } from "@/lib/barTime";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
 import { Reports } from "../Reports";
 
 const apiMock = vi.hoisted(() => ({
   reports: vi.fn(), reportFile: vi.fn(),
 }));
+const viewport = vi.hoisted(() => ({ phone: false }));
+vi.mock("@/hooks/usePhoneLayout", () => ({ usePhoneLayout: () => viewport.phone }));
 
 vi.mock("@/lib/api", () => ({
   api: apiMock,
@@ -17,6 +19,7 @@ describe("Reports page", () => {
   beforeAll(async () => { await import("../ReportPreview"); });
 
   beforeEach(() => {
+    viewport.phone = false;
     // jsdom has the element but no modal methods.
     HTMLDialogElement.prototype.showModal = function () { this.open = true; };
     HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event("close")); };
@@ -234,5 +237,125 @@ describe("Reports page", () => {
     fireEvent.click(screen.getByRole("button", {name: "Agent"}));
     expect(await screen.findByText("Memo")).toBeInTheDocument();
     expect(screen.getByRole("option", {name: "PDF"})).toBeVisible();
+  });
+
+  describe("phone report library", () => {
+    beforeEach(() => { viewport.phone = true; });
+
+    it("shows search and reports before secondary controls, with a direct reading link", async () => {
+      apiMock.reports.mockResolvedValue(page([row]));
+      render(<Reports />, { wrapper: MemoryRouter });
+      expect(await screen.findByRole("link", { name: "Old report" })).toHaveAttribute("href",
+        "/runs/old-report?version=abc&report_sha256=def&variant=child");
+      expect(screen.getByRole("textbox", { name: "Search" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "Filters" })).toHaveAttribute("aria-expanded", "false");
+      expect(screen.queryByRole("combobox", { name: "Status" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Backtest" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Refresh" })).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+      expect(screen.getByRole("button", { name: "Filters" })).toHaveAttribute("aria-expanded", "true");
+      expect(screen.getByRole("combobox", { name: "Status" })).toBeVisible();
+      expect(screen.getByRole("combobox", { name: "Sort" })).toBeVisible();
+      expect(screen.getByLabelText("Start date")).toBeVisible();
+    });
+
+    it("keeps export and exact report identity available inside each phone row", async () => {
+      apiMock.reports.mockResolvedValue(page([row]));
+      render(<Reports />, { wrapper: MemoryRouter });
+      const title = await screen.findByRole("link", { name: "Old report" });
+      expect(title).toHaveAttribute("href", "/runs/old-report?version=abc&report_sha256=def&variant=child");
+      expect(screen.getByText("0.00%")).toBeVisible();
+      expect(screen.getByText("-")).toBeVisible();
+      const options = title.closest("article")!.querySelector<HTMLDetailsElement>("details")!;
+      const format = within(options).getByLabelText("Export", { selector: "select" });
+      expect(format).not.toBeVisible();
+      fireEvent.click(options.querySelector("summary")!);
+      expect(format).toBeVisible();
+      expect(screen.getByText("old-report / child")).toBeVisible();
+      apiMock.reportFile.mockRejectedValue(new Error("409"));
+      fireEvent.change(screen.getByRole("combobox", { name: "Export" }), { target: { value: "equity" } });
+      fireEvent.click(screen.getByRole("button", { name: "Export" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("Export failed");
+      expect(apiMock.reportFile).toHaveBeenCalledWith(row, "equity");
+    });
+
+    it("keeps an empty phone library actionable without hiding its search and filters", async () => {
+      apiMock.reports.mockResolvedValue(page([]));
+      render(<Reports />, { wrapper: MemoryRouter });
+      expect(await screen.findByText("No reports yet")).toBeVisible();
+      expect(screen.getByRole("link", { name: "Start with the research assistant" })).toBeVisible();
+      expect(screen.getByRole("textbox", { name: "Search" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "Filters" })).toBeVisible();
+      fireEvent.change(screen.getByRole("textbox", { name: "Search" }), { target: { value: "missing" } });
+      expect(await screen.findByText("No matching reports")).toBeVisible();
+      expect(screen.getByRole("button", { name: "Clear filters" })).toBeVisible();
+    });
+
+    it("keeps applied source, status, dates and sort visible when folded and clears them together", async () => {
+      apiMock.reports.mockResolvedValue(page([row]));
+      render(<Reports />, { wrapper: MemoryRouter });
+      await screen.findByRole("link", { name: "Old report" });
+      fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+      fireEvent.click(screen.getByRole("button", { name: "Backtest" }));
+      fireEvent.change(screen.getByRole("combobox", { name: "Status" }), { target: { value: "unknown" } });
+      fireEvent.change(screen.getByLabelText("Start date"), { target: { value: "2026-05-01" } });
+      fireEvent.change(screen.getByLabelText("End date"), { target: { value: "2026-06-01" } });
+      fireEvent.change(screen.getByRole("combobox", { name: "Sort" }), { target: { value: "sharpe_desc" } });
+      fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+      await screen.findByRole("link", { name: "Old report" });
+      expect(screen.queryByRole("combobox", { name: "Status" })).toBeNull();
+      const active = document.getElementById("report-active-filters")!;
+      expect(active).toHaveTextContent("Backtest");
+      expect(active).toHaveTextContent("Unknown");
+      expect(active).toHaveTextContent("2026-05-01 to 2026-06-01");
+      expect(active).toHaveTextContent("Sharpe high to low");
+      expect(screen.getByRole("button", { name: "Filters" })).toHaveAttribute("aria-describedby", active.id);
+      fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+      await screen.findByRole("link", { name: "Old report" });
+      const params = apiMock.reports.mock.calls.at(-1)![0] as URLSearchParams;
+      expect(params.get("source")).toBe("");
+      expect(params.get("order")).toBe("created_desc");
+      expect(params.has("status") || params.has("since") || params.has("until")).toBe(false);
+      expect(document.getElementById("report-active-filters")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+    });
+
+    it("returns from reading to the same search, source and scrolled report list with fresh results", async () => {
+      function Detail() {
+        const navigate = useNavigate();
+        return <button onClick={() => navigate(-1)}>Back</button>;
+      }
+      let revision = "first";
+      apiMock.reports.mockImplementation(async (params: URLSearchParams) => page([
+        { ...row, prompt: `${params.get("search") || "all"} ${revision}` },
+      ]));
+      render(<MemoryRouter initialEntries={["/reports"]}>
+        <main>
+          <Routes>
+            <Route path="/reports" element={<Reports />} />
+            <Route path="/runs/:id" element={<Detail />} />
+          </Routes>
+        </main>
+      </MemoryRouter>);
+      await screen.findByRole("link", { name: "all first" });
+      fireEvent.change(screen.getByRole("textbox", { name: "Search" }), { target: { value: "MSFT" } });
+      await screen.findByRole("link", { name: "MSFT first" });
+      fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+      fireEvent.click(screen.getByRole("button", { name: "Backtest" }));
+      fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+      const title = await screen.findByRole("link", { name: "MSFT first" });
+      const main = screen.getByRole("main");
+      main.scrollTop = 450;
+      fireEvent.click(title);
+      const back = await screen.findByRole("button", { name: "Back" });
+      main.scrollTop = 0;
+      revision = "updated";
+      fireEvent.click(back);
+      expect(await screen.findByRole("link", { name: "MSFT updated" })).toBeVisible();
+      expect(screen.getByRole("textbox", { name: "Search" })).toHaveValue("MSFT");
+      expect(document.getElementById("report-active-filters")).toHaveTextContent("Backtest");
+      expect(screen.getByRole("button", { name: "Filters" })).toHaveAttribute("aria-expanded", "false");
+      await waitFor(() => expect(main.scrollTop).toBe(450));
+    });
   });
 });

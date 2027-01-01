@@ -12,7 +12,7 @@ interface Props {
   onChanged: () => Promise<void>;
 }
 
-const fieldClass = "w-full rounded-md border bg-background px-3 py-2 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20";
+const fieldClass = "min-h-11 min-w-0 max-w-full w-full rounded-md border bg-background px-3 py-2 text-base outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 sm:min-h-0 sm:text-sm";
 type TestResult = { ok: boolean; neutral?: boolean; message: string };
 
 /**
@@ -184,14 +184,14 @@ export function ConnectionCenter({ open, onClose, onChanged }: Props) {
 
   if (!open) return null;
 
-  return <div className="fixed inset-0 z-[60] flex justify-end bg-black/40" role="presentation">
-    <section className="flex h-full w-full max-w-2xl flex-col border-l bg-background shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="connection-center-title">
-      <header className="flex items-start justify-between border-b p-5">
-        <div><h2 id="connection-center-title" className="text-lg font-semibold">{t("portfolio.connections.title")}</h2><p className="mt-1 text-xs text-muted-foreground">{t("portfolio.connections.subtitle")}</p></div>
-        <button type="button" autoFocus onClick={onClose} className="rounded-md p-2 hover:bg-muted" aria-label={t("portfolio.connections.close")}><X className="h-4 w-4" /></button>
+  return <div className="fixed inset-0 z-[60] flex justify-end bg-black/40 max-md:bottom-auto max-md:top-[var(--phone-top,0px)] max-md:h-[var(--phone-height,100dvh)]" role="presentation">
+    <section data-portfolio-dialog="connections" className="flex h-full min-w-0 w-full max-w-2xl flex-col border-s bg-background shadow-2xl [overflow-wrap:anywhere] [&_label]:min-w-0 max-md:pb-[env(safe-area-inset-bottom)] max-md:pt-[env(safe-area-inset-top)] max-sm:[&_button]:min-h-11" role="dialog" aria-modal="true" aria-labelledby="connection-center-title">
+      <header className="flex items-start justify-between gap-2 border-b p-4 sm:p-5">
+        <div className="min-w-0"><h2 id="connection-center-title" className="text-lg font-semibold">{t("portfolio.connections.title")}</h2><p className="mt-1 text-xs text-muted-foreground">{t("portfolio.connections.subtitle")}</p></div>
+        <button type="button" autoFocus onClick={onClose} className="flex min-w-11 shrink-0 items-center justify-center rounded-md p-2 hover:bg-muted sm:min-w-0" aria-label={t("portfolio.connections.close")}><X className="h-4 w-4" /></button>
       </header>
 
-      <div className="flex-1 space-y-6 overflow-y-auto p-5">
+      <div className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain p-4 sm:p-5">
         {message ? <div className="rounded-md border bg-muted/30 p-3 text-xs break-words">{message}</div> : null}
         {data?.duplicate_ids?.length ? (
           <div role="alert" className="rounded-md border border-danger/30 bg-danger/5 p-3 text-sm text-danger">
@@ -306,8 +306,8 @@ function ConnectionCard({ connection, busy, deleteError, testResult, onTest, onD
       setBusy(null);
     }
   }
-  return <article className="rounded-xl border bg-card p-4">
-    <div className="flex items-start justify-between gap-3"><div><div className="font-medium">{connection.label}</div><div className="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground"><span>{connection.connector.toUpperCase()}</span><span>·</span><span>{t("portfolio.connections.profile")} · {connection.environment === "live" ? t("portfolio.env.live") : t("portfolio.env.paper")}</span><span>·</span><span>{connection.transport}</span></div></div><div className="flex flex-col items-end gap-2"><span className="inline-flex items-center gap-1 rounded-full bg-positive/10 px-2 py-1 text-xs text-positive"><ShieldCheck className="h-3 w-3" />{t("portfolio.connections.readOnly")}</span><PortfolioCompatibilityBadge compatibility={connection.portfolio_compatibility} /></div></div>
+  return <article className="min-w-0 rounded-xl border bg-card p-4">
+    <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><div className="font-medium">{connection.label}</div><div className="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground"><span>{connection.connector.toUpperCase()}</span><span>·</span><span>{t("portfolio.connections.profile")} · {connection.environment === "live" ? t("portfolio.env.live") : t("portfolio.env.paper")}</span><span>·</span><span>{connection.transport}</span></div></div><div className="flex flex-col items-end gap-2"><span className="inline-flex items-center gap-1 rounded-full bg-positive/10 px-2 py-1 text-xs text-positive"><ShieldCheck className="h-3 w-3" />{t("portfolio.connections.readOnly")}</span><PortfolioCompatibilityBadge compatibility={connection.portfolio_compatibility} /></div></div>
     {connection.margin_limits_only && <p className="text-sm text-warning">{t("runtime.marginLimitsOnly")}</p>}
     {connection.paper_reads_unverified && <p className="text-sm text-warning">{t("runtime.unverifiedPaperReads")}</p>}
     {connection.onboarding ? <SetupContract onboarding={connection.onboarding} /> : null}

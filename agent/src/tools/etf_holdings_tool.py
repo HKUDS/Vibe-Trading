@@ -1691,7 +1691,7 @@ class EtfHoldingsTool(BaseTool):
         'Example: {"mode": "holdings", "symbol": "510300.SH", "disclosure": "full", '
         '"top_n": 400}.'
     )
-    catalog_summary = "Look through an ETF to its constituent holdings (US and A-share funds) or search funds by ticker, name or theme."
+    catalog_summary = "US and A-share ETF constituents and fund search."
     parameters = {
         "type": "object",
         "properties": {

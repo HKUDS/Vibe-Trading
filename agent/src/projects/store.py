@@ -31,7 +31,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterable
 
-from src.config.paths import get_runtime_root
+from src.config.paths import get_projects_dir
 from src.memory.store import find_sensitive
 from src.research_lab.provenance import evidence_json
 from src.projects.sdm_models import (
@@ -100,7 +100,7 @@ def default_root() -> Path:
     Returns:
         The store root.
     """
-    return get_runtime_root() / "projects"
+    return get_projects_dir()
 
 
 def _no_nan(value: Any) -> Any:

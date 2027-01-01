@@ -71,10 +71,7 @@ class SecFilingsTool(BaseTool):
         "Markets: United States only. "
         'Example: {"ticker": "AAPL", "form": "10-K", "limit": 5}.'
     )
-    catalog_summary = (
-        "Fetch SEC EDGAR filing lists, XBRL financial series and citable filing excerpts for "
-        "US-listed companies only."
-    )
+    catalog_summary = "US SEC EDGAR filings, XBRL series and citable excerpts."
     parameters = {
         "type": "object",
         "properties": {

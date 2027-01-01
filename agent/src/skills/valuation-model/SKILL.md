@@ -1,6 +1,6 @@
 ---
 name: valuation-model
-description: "Valuation: DCF, DDM, SOTP, PE bands, PB-ROE, EV/EBITDA, sensitivity and value-trap checks. Use to value a listed company."
+description: "DCF, DDM, SOTP, multiples, PB-ROE and sensitivity."
 category: analysis
 tools: [project, project_write, quantlib_call, get_financial_statements, get_sec_filings]
 ---

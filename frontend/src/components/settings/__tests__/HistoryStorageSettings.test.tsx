@@ -46,6 +46,7 @@ it("exposes auto routing and keeps one-minute data and unverified coverage expli
   vi.mocked(api.historyJobs).mockResolvedValue([{id: "one", state: "downloaded", pinned: 0, error: null, spec: {codes: ["AAPL.US"], start_date: "2026-11-12", end_date: "2026-11-12", interval: "1m"}}]);
   render(<HistoryStorageSettings />);
   await screen.findByText(/1 registered sources/);
+  expect(await screen.findByText("one")).toHaveClass("select-all");
   expect(screen.getByLabelText("Data source")).toHaveValue("auto");
   fireEvent.change(screen.getByLabelText("Interval"), {target: {value: "1m"}});
   expect(screen.getByLabelText("Interval")).toHaveValue("1m");

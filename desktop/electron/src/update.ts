@@ -5,6 +5,7 @@ import { pipeline } from "node:stream/promises";
 import { randomBytes } from "node:crypto";
 import {
   compareSemanticVersions,
+  isDesktopUpgrade,
   verifyWindowsUpdateCandidate,
 } from "./update-verification";
 
@@ -51,7 +52,7 @@ export async function checkDesktopUpdate(policy: DesktopUpdatePolicy): Promise<D
 export async function stageDesktopUpdate(
   release: DesktopRelease, policy: DesktopUpdatePolicy, currentVersion: string, directory: string,
 ) {
-  if (compareSemanticVersions(release.version, currentVersion) <= 0) throw new Error("The update version is not newer");
+  if (!isDesktopUpgrade(release.version, currentVersion)) throw new Error("The update version is not newer");
   await mkdir(directory, { recursive: true });
   const artifactPath = path.join(directory, `update-${randomBytes(12).toString("hex")}.exe`);
   try {

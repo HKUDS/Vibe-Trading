@@ -1,413 +1,276 @@
-import { errorText } from "./errors";
+// CommonJS entry point. Measure from before the first application require.
+const entryAt = Date.now();
 import { randomBytes } from "node:crypto";
-import { spawn } from "node:child_process";
-import { rm } from "node:fs/promises";
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import os from "node:os";
-import {
-  app,
-  BrowserWindow,
-  dialog,
-  ipcMain,
-  Menu,
-  nativeTheme,
-  shell,
-} from "electron";
+import { app, dialog, ipcMain, protocol, shell } from "electron";
+import { desktopHandler, isAppUrl } from "./desktop-protocol";
 import { BackendManager } from "./backend-manager";
-import {
-  DesktopLocale,
-  getDesktopMessages,
-  getRendererLocale,
-  resolveDesktopLocale,
-} from "./locales";
-import { SecureCredentialStore } from "./secure-credentials";
-import { assertDataOutsideInstallation, checkDesktopUpdate, stageDesktopUpdate, DesktopRelease, DesktopUpdatePolicy } from "./update";
-import { UpdateRecoveryJournal, UpdateRecoveryResult } from "./update-recovery";
-import { assertVerifiedUpdateArtifactUnchanged, compareSemanticVersions } from "./update-verification";
+import { inspectExit } from "./lifecycle";
+import { getDesktopMessages, getRendererLocale, resolveDesktopLocale } from "./locales";
+import type { SecureCredentialStore } from "./secure-credentials";
+import { ServiceHost } from "./service-host";
+import { createUpdater } from "./updater";
+import { hasSharedStartup, startShared } from "./shared";
+import { devices } from "./devices";
+import { openWorkspace } from "./workspace";
 
-let mainWindow: BrowserWindow | undefined;
-let backend: BackendManager | undefined;
-let bootPromise: Promise<void> | undefined;
-let quitting = false;
-let updateBusy = false;
-let updateCandidate: DesktopRelease | undefined;
-let updateRecovery: UpdateRecoveryResult | undefined;
-let updateJournal: UpdateRecoveryJournal;
-let updatePolicy: DesktopUpdatePolicy;
-let desktopLocale: DesktopLocale = "en";
-let desktopMessages = getDesktopMessages(desktopLocale);
-const apiAuthKey = randomBytes(32).toString("base64url");
-const productName = "Vibe-Trading Desktop (Unofficial Community Build)";
-const testUserData = process.env.VIBE_TRADING_DESKTOP_TEST_USER_DATA;
-let keepRunning = false;
-let credentialStore: SecureCredentialStore | undefined;
+const mainAt = Date.now();
+const mainClock = performance.now();
+const profile = process.env.VIBE_TRADING_DESKTOP_TEST_USER_DATA;
+const smoke = process.env.VIBE_TRADING_DESKTOP_PARENT_DEATH_SMOKE_FILE;
+if (process.platform === "linux") {
+  app.commandLine.removeSwitch("no-sandbox");
+  app.enableSandbox();
+}
+protocol.registerSchemesAsPrivileged([{ scheme: "vibe-app", privileges: {
+  standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true,
+} }]);
+// Keep the single-instance lock and UI preferences across the product rename.
+const oldProfile = path.join(app.getPath("appData"), "Vibe-Trading Desktop (Unofficial Community Build)");
+if (profile) app.setPath("userData", path.resolve(profile));
+else if (existsSync(oldProfile)) app.setPath("userData", oldProfile);
+app.setName("Vibe-Trading");
+// Apply development branding before choosing a shared or local workspace.
+// Installed builds already have the signed bundle icon.
+if (process.platform === "darwin" && !app.isPackaged) {
+  app.dock?.setIcon(path.join(__dirname, "dock.png"));
+}
+const osVault = process.platform !== "darwin";
+// No provider keys in Chromium. Keep optional native UI off for its cookie store.
+if (!osVault) {
+  try { require("./keychain-ui.node"); }
+  catch { console.warn("Optional macOS cookie prompt control unavailable"); }
+}
+if (!app.requestSingleInstanceLock()) app.exit(0);
+else if (process.platform === "darwin" && !hasSharedStartup()) void run(true).catch(fatal);
+else void app.whenReady().then(() => run()).catch(fatal);
 
-if (testUserData) app.setPath("userData", path.resolve(testUserData));
-app.setName(productName);
-if (!app.requestSingleInstanceLock()) {
-  app.quit();
-} else {
-  app.on("second-instance", () => {
-    if (!mainWindow) return;
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.show();
-    mainWindow.focus();
-  });
-  void app.whenReady().then(ready).catch((error) => {
-    dialog.showErrorBox(desktopMessages.startupFailureTitle, errorText(error));
-    app.quit();
-  });
+function fatal(error: unknown) {
+  if (profile || smoke) console.error(error);
+  else dialog.showErrorBox(app.name, String(error));
+  app.exit(1);
 }
 
-async function ready(): Promise<void> {
-  desktopLocale = resolveDesktopLocale(
-    process.env.VIBE_TRADING_DESKTOP_LOCALE ?? app.getLocale(),
-  );
-  desktopMessages = getDesktopMessages(desktopLocale);
-  nativeTheme.themeSource = "dark";
+async function run(forceLocal = false) {
+  const locale = resolveDesktopLocale(process.env.VIBE_TRADING_DESKTOP_LOCALE
+    ?? (app.isReady() ? app.getLocale() : app.getPreferredSystemLanguages()[0]));
+  const messages = getDesktopMessages(locale);
+  if (!forceLocal && !smoke && startShared(locale, () => void run(true).catch(fatal))) return;
+  if (process.platform === "win32") app.setAppUserModelId("io.github.vibetrading.community.desktop");
   app.setAppLogsPath();
-  updateJournal = new UpdateRecoveryJournal(path.join(app.getPath("userData"), "updates"));
-  updatePolicy = JSON.parse(readFileSync(path.join(app.getAppPath(), "package.json"), "utf8")).desktopUpdates;
-  credentialStore = new SecureCredentialStore({ messages: desktopMessages });
-  await credentialStore.initialize();
-  createWindow();
-  registerIpc();
-  createMenu();
-  await showLoadingPage();
-  void boot();
-}
-
-function createWindow(): void {
-  const parentDeathSmoke = Boolean(process.env.VIBE_TRADING_DESKTOP_PARENT_DEATH_SMOKE_FILE);
-  mainWindow = new BrowserWindow({
-    width: 1280,
-    height: 820,
-    minWidth: 960,
-    minHeight: 640,
-    show: false,
-    backgroundColor: "#0b0f14",
-    title: productName,
-    autoHideMenuBar: true,
-    webPreferences: {
-      preload: path.join(__dirname, "preload.js"),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      devTools: !app.isPackaged,
-      partition: "persist:vibe-trading-desktop",
-    },
-  });
-  const rendererSession = mainWindow.webContents.session;
-  rendererSession.setPermissionCheckHandler(() => false);
-  rendererSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
-  rendererSession.webRequest.onBeforeSendHeaders(
-    { urls: ["http://127.0.0.1/*"] },
-    (details, callback) => {
-      const backendOrigin = backend?.url ? new URL(backend.url).origin : undefined;
-      const requestOrigin = safeOrigin(details.url);
-      if (backendOrigin && requestOrigin === backendOrigin) {
-        details.requestHeaders.Authorization = `Bearer ${apiAuthKey}`;
+  const apiAuthKey = randomBytes(32).toString("base64url");
+  const frontend = app.isPackaged ? path.join(process.resourcesPath, "frontend")
+    : path.resolve(app.getAppPath(), "../../frontend/dist");
+  const timings: Record<string, number> = {};
+  const pythonCpuMs: Record<string, number> = {};
+  const mark = (name: string) => { timings[name] = Math.round(performance.now()); };
+  let firstFailure: string | undefined;
+  let stage = "startup";
+  let retries = 0;
+  let quitting = false;
+  let exclusive = false;
+  let store: SecureCredentialStore | undefined;
+  let painted!: () => void;
+  const interactive = new Promise<void>(resolve => { painted = resolve; });
+  const updater = createUpdater();
+  const handler = desktopHandler(frontend, request => host.route(request), apiAuthKey);
+  const phone = devices(locale, messages, handler, () => host.waitUntilReady());
+  let deliverHistory!: (rows?: unknown[]) => void;
+  let initialHistory: Promise<unknown[] | undefined> | undefined = new Promise(resolve => { deliverHistory = resolve; });
+  let ui!: ReturnType<typeof openWorkspace>;
+  const host: ServiceHost = new ServiceHost({
+    recover: updater.recover,
+    healthy: updater.healthy,
+    async prepare() {
+      if (osVault && !store) {
+        const { SecureCredentialStore } = await import("./secure-credentials");
+        const candidate = new SecureCredentialStore({ messages, homeDirectory: profile });
+        await candidate.initialize(() => interactive);
+        store = candidate;
       }
-      callback({ requestHeaders: details.requestHeaders });
-    },
-  );
-  if (!parentDeathSmoke) {
-    mainWindow.once("ready-to-show", () => mainWindow?.show());
-  }
-  mainWindow.on("close", (event) => {
-    if (quitting) return;
-    event.preventDefault();
-    if (keepRunning) {
-      mainWindow?.minimize();
-      return;
-    }
-    void shutdownAndQuit();
-  });
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (isSafeExternalUrl(url)) void shell.openExternal(url);
-    return { action: "deny" };
-  });
-  mainWindow.webContents.on("will-navigate", (event, url) => {
-    const currentOrigin = backend?.url ? new URL(backend.url).origin : undefined;
-    if (currentOrigin && safeOrigin(url) === currentOrigin) return;
-    event.preventDefault();
-    if (isSafeExternalUrl(url)) void shell.openExternal(url);
-  });
-}
-
-function registerIpc(): void {
-  ipcMain.handle("desktop:check-update", async (event) => {
-    assertMainWindowSender(event.sender);
-    if (updateBusy) throw new Error("An update is already in progress");
-    updateCandidate = undefined;
-    const method = process.platform !== "win32" || !app.isPackaged ? "desktop-manual"
-      : !updatePolicy?.feedUrl ? "desktop-unconfigured" : "desktop";
-    if (method === "desktop") updateCandidate = await checkDesktopUpdate(updatePolicy);
-    return {
-      current_version: app.getVersion(), latest_version: updateCandidate?.version ?? null,
-      available: Boolean(updateCandidate && compareSemanticVersions(updateCandidate.version, app.getVersion()) > 0),
-      method, recovery: updateRecovery?.disposition ?? "none",
-    };
-  });
-  ipcMain.handle("desktop:install-update", async (event) => {
-    assertMainWindowSender(event.sender);
-    if (event.senderFrame !== mainWindow?.webContents.mainFrame) throw new Error("Desktop request rejected");
-    await installUpdate();
-  });
-  ipcMain.on("desktop:retry", (event) => {
-    assertMainWindowSender(event.sender);
-    void boot();
-  });
-  ipcMain.on("desktop:open-logs", (event) => {
-    assertMainWindowSender(event.sender);
-    void shell.openPath(app.getPath("logs"));
-  });
-  ipcMain.handle("desktop:restart-backend", async (event) => {
-    assertMainWindowSender(event.sender);
-    await boot();
-    return true;
-  });
-  ipcMain.handle("desktop:get-credential-status", (event) => {
-    assertMainWindowSender(event.sender);
-    return requireCredentialStore().status();
-  });
-  ipcMain.handle("desktop:set-credential", async (event, name: unknown, value: unknown) => {
-    assertMainWindowSender(event.sender);
-    if (typeof name !== "string" || (typeof value !== "string" && value !== null)) {
-      throw new Error(desktopMessages.credentialRequestInvalid);
-    }
-    const store = requireCredentialStore();
-    await store.set(name, value);
-    return store.status();
-  });
-}
-
-async function showLoadingPage(): Promise<void> {
-  if (!mainWindow) return;
-  const localePayload = Buffer.from(
-    JSON.stringify(getRendererLocale(desktopLocale)),
-    "utf8",
-  ).toString("base64url");
-  await mainWindow.loadFile(path.join(__dirname, "loading.html"), {
-    query: { locale: localePayload },
-  });
-}
-
-function boot(): Promise<void> {
-  if (updateBusy) return Promise.resolve();
-  if (bootPromise) return bootPromise;
-  bootPromise = bootInternal().finally(() => { bootPromise = undefined; });
-  return bootPromise;
-}
-
-async function bootInternal(): Promise<void> {
-  if (!mainWindow) return;
-  await backend?.stop();
-  if (!mainWindow.webContents.getURL().startsWith("file:")) await showLoadingPage();
-
-  // Do not start an old backend while a previously launched installer may
-  // still be replacing its files. Completion requires a healthy new backend.
-  const recovery = await updateJournal.recover(app.getVersion(), false).catch((error) => ({
-    disposition: "manual-intervention-required" as const, detail: errorText(error),
-  }));
-  updateRecovery = recovery.disposition === "none" ? undefined : recovery;
-  if (recovery.disposition === "manual-intervention-required") {
-    await reportBootError(recovery.detail ?? "Resolve the pending update before restarting");
-    return;
-  }
-
-  try {
-    backend = new BackendManager({
-      appPath: app.getAppPath(),
-      resourcesPath: process.resourcesPath,
-      allowSourceDiscovery: !app.isPackaged,
-      logDirectory: app.getPath("logs"),
-      apiAuthKey,
-      messages: desktopMessages,
-      credentialEnvironment: await requireCredentialStore().backendEnvironment(),
-      onStatus: (message) => mainWindow?.webContents.send("desktop:status", message),
-      onUnexpectedExit: (message) => {
-        if (!quitting && !updateBusy) void reportBootError(message);
-      },
-    });
-    const url = await backend.start();
-    // A target version is only reported complete after its backend starts.
-    updateRecovery ??= await updateJournal.recover(app.getVersion()).catch((error) => ({
-      disposition: "manual-intervention-required" as const,
-      detail: errorText(error),
-    }));
-    await mainWindow.loadURL(url);
-    writeParentDeathSmokeRecord(url);
-  } catch (error) {
-    await backend?.stop();
-    await reportBootError(errorText(error));
-  }
-}
-
-function writeParentDeathSmokeRecord(url: string): void {
-  const target = process.env.VIBE_TRADING_DESKTOP_PARENT_DEATH_SMOKE_FILE;
-  if (!target) return;
-  const backendPid = backend?.processId;
-  if (!backendPid) throw new Error("Parent-death smoke test could not resolve the backend PID");
-  writeFileSync(path.resolve(target), JSON.stringify({
-    mainPid: process.pid,
-    backendPid,
-    backendOrigin: new URL(url).origin,
-  }), { encoding: "utf8", flag: "wx" });
-}
-
-async function reportBootError(message: string): Promise<void> {
-  if (!mainWindow) return;
-  if (!mainWindow.webContents.getURL().startsWith("file:")) await showLoadingPage();
-  mainWindow.webContents.send("desktop:error", message);
-}
-
-function createMenu(): void {
-  Menu.setApplicationMenu(Menu.buildFromTemplate([
-    {
-      label: desktopMessages.menuApplication,
-      submenu: [
-        { label: desktopMessages.menuRestartService, click: () => void boot() },
-        { label: desktopMessages.menuOpenLogs, click: () => void shell.openPath(app.getPath("logs")) },
-        { type: "separator" },
-        { label: desktopMessages.menuBackground, type: "checkbox", checked: keepRunning,
-          click: item => { keepRunning = item.checked; } },
-        { label: desktopMessages.menuQuit, accelerator: "CmdOrCtrl+Q", click: () => void shutdownAndQuit() },
-      ],
-    },
-    {
-      label: desktopMessages.menuView,
-      submenu: [
-        { role: "reload", label: desktopMessages.menuReload },
-        ...(!app.isPackaged
-          ? [{ role: "toggleDevTools" as const, label: desktopMessages.menuDeveloperTools }]
-          : []),
-        { type: "separator" },
-        { role: "resetZoom", label: desktopMessages.menuActualSize },
-        { role: "zoomIn", label: desktopMessages.menuZoomIn },
-        { role: "zoomOut", label: desktopMessages.menuZoomOut },
-        { role: "togglefullscreen", label: desktopMessages.menuFullscreen },
-      ],
-    },
-  ]));
-}
-
-function assertMainWindowSender(sender: Electron.WebContents): void {
-  if (sender !== mainWindow?.webContents) throw new Error("Desktop request rejected");
-}
-
-function requireCredentialStore(): SecureCredentialStore {
-  if (!credentialStore) throw new Error(desktopMessages.credentialStoreUnavailable);
-  return credentialStore;
-}
-
-async function shutdownAndQuit(): Promise<void> {
-  if (quitting || updateBusy) return;
-  quitting = true;
-  mainWindow?.webContents.send("desktop:status", desktopMessages.closingService);
-  await backend?.stop();
-  app.quit();
-}
-
-async function installUpdate(): Promise<void> {
-  if (updateBusy || bootPromise || !backend?.url || !updateCandidate
-    || !app.isPackaged || process.platform !== "win32"
-    || !updateRecovery || updateRecovery.disposition === "manual-intervention-required") {
-    throw new Error("Check updates after the service is ready; resolve any pending recovery first");
-  }
-  updateBusy = true;
-  let artifactPath: string | undefined;
-  let attemptStarted = false;
-  let stopped = false;
-  let launched = false;
-  try {
-    assertDataOutsideInstallation(path.dirname(app.getPath("exe")), [
-      app.getPath("userData"), path.join(os.homedir(), ".vibe-trading"),
-      ...(process.env.VIBE_TRADING_HOME ? [process.env.VIBE_TRADING_HOME] : []),
-    ]);
-    // Check again before downloading, but never silently change the reviewed target.
-    const release = await checkDesktopUpdate(updatePolicy);
-    if (release.version !== updateCandidate.version || release.url !== updateCandidate.url
-      || release.sha256 !== updateCandidate.sha256) {
-      throw new Error("The release changed. Check updates and review it again");
-    }
-    const staged = await stageDesktopUpdate(release, updatePolicy, app.getVersion(), updateJournal.stagingDirectory);
-    artifactPath = staged.artifactPath;
-    const attempt = await updateJournal.begin({
-      fromVersion: app.getVersion(), toVersion: staged.version,
-      artifactFileName: path.basename(artifactPath), artifactSha256: staged.sha256,
-      publisherCertificateSha256: staged.certificateSha256,
-    });
-    attemptStarted = true;
-    stopped = true;
-    await backend.stopForUpdate();
-    await updateJournal.advance(attempt.attemptId, "backend-stopped");
-    await assertVerifiedUpdateArtifactUnchanged(artifactPath, staged.sha256);
-    // Persist handoff intent first: a crash after spawn must not look safe to retry.
-    await updateJournal.advance(attempt.attemptId, "installer-launched");
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const child = spawn(artifactPath!, ["--updated", "/S", "--force-run"], {
-          detached: true, stdio: "ignore", windowsHide: true,
-        });
-        child.once("error", reject);
-        child.once("spawn", () => { launched = true; child.unref(); resolve(); });
+      const credentialEnvironment = await store?.backendEnvironment();
+      return onUnexpectedExit => new BackendManager({
+        appPath: app.getAppPath(), resourcesPath: process.resourcesPath,
+        allowSourceDiscovery: !app.isPackaged, logDirectory: app.getPath("logs"),
+        apiAuthKey, messages, credentialEnvironment, onUnexpectedExit,
+        onHistory: rows => {
+          if (host.state.phase === "backend") deliverHistory(rows);
+        },
+        onStartup: smoke && process.env.VT_BENCH_COMPOSER === "1" ? (name, at, cpu) => {
+          if (at === undefined) mark(name);
+          else timings[name] = mainClock + (at - mainAt);
+          if (cpu !== undefined) pythonCpuMs[name] = cpu;
+        } : undefined,
+        onStatus: () => mark("healthCheck"),
       });
-    } catch (error) {
-      // A rejected spawn is proof no installer started. A crash is not.
-      await updateJournal.advance(attempt.attemptId, "backend-stopped");
-      throw error;
-    }
-  } catch (error) {
-    appendFileSync(path.join(app.getPath("logs"), "updates.log"), `${new Date().toISOString()} ${errorText(error)}\n`);
-    throw error;
-  } finally {
-    updateCandidate = undefined;
-    if (launched) {
-      // Even a journal write failure must not restart a backend under the installer.
-      quitting = true;
-      app.quit();
-    } else {
-      try {
-        if (attemptStarted) updateRecovery = await updateJournal.recover(app.getVersion());
-        else if (artifactPath) await rm(artifactPath, { force: true });
-      } finally {
-        updateBusy = false;
-        if (stopped) await boot();
+    },
+    publish(state) {
+      if (state.phase === "failed") firstFailure ??= stage;
+      else stage = state.phase;
+      if (["stopping", "failed", "idle"].includes(state.phase)) phone.stop();
+      if (initialHistory && ["ready", "failed", "stopping"].includes(state.phase)) {
+        deliverHistory();
+        initialHistory = undefined;
       }
+      mark(state.phase);
+      if (ui && !ui.page.isDestroyed()) ui.page.send("desktop:service", snapshot());
+      if (smoke && state.phase === "failed") fatal(state.error);
+    },
+  });
+
+  function snapshot() {
+    const { phase, revision } = host.state;
+    // Backend tails may contain private data. Only send localized categories to the page.
+    const reason = stage === "credentials" && osVault ? messages.credentialStoreUnavailable
+      : stage === "backend" ? messages.backendNotStarted
+      : stage === "ready" ? messages.backendUnexpectedExit.replace("{code}", "—") : messages.startupFailureTitle;
+    return { phase, revision, reason, ...getRendererLocale(locale), diagnostics: messages.diagnostics };
+  }
+
+  async function diagnostics() {
+    const { filePath } = await dialog.showSaveDialog({ defaultPath: "vibe-diagnostics.json" });
+    if (!filePath) return;
+    try {
+      writeFileSync(filePath, JSON.stringify({ version: app.getVersion(), platform: process.platform,
+        arch: process.arch, firstFailure, stage, retries, milliseconds: timings }, null, 2));
+    } catch (error) { dialog.showErrorBox(app.name, String(error)); }
+  }
+
+  async function confirm() {
+    if (!host.online) return true;
+    const reason = await inspectExit(host.online, apiAuthKey);
+    if (reason === "idle") return true;
+    ui.showWindow();
+    return (await dialog.showMessageBox({
+      type: "warning", title: app.name, message: messages[reason],
+      buttons: [messages.cancel, messages.proceed], cancelId: 0, defaultId: 0,
+    })).response === 1;
+  }
+
+  function exit() {
+    quitting = true;
+    phone.stop();
+    ui.saveWindow();
+    app.quit();
+  }
+  async function quit() {
+    if (exclusive || quitting) return;
+    exclusive = true;
+    try {
+      if (!await confirm()) return;
+      painted();
+      await host.stop();
+      exit();
+    } catch (error) { dialog.showErrorBox(app.name, String(error)); }
+    finally { exclusive = false; }
+  }
+  async function restart() {
+    if (exclusive || quitting || host.busy) return false;
+    exclusive = true;
+    try {
+      if (!await confirm()) return false;
+      if (host.state.phase === "failed") retries++;
+      return host.start(true);
+    } finally { exclusive = false; }
+  }
+
+  // After the single-instance and remote checks, overlap update recovery and
+  // supervised local launch with Chromium initialization. Only UI needs ready.
+  const early = process.platform === "darwin" ? host.start() : undefined;
+  await app.whenReady();
+  if (process.platform === "darwin" && (smoke || profile)) app.setActivationPolicy("prohibited");
+  ui = openWorkspace(messages, handler, {
+    devices: phone.open, minimizePhone: phone.minimizePhone,
+    locale, restart, quit, quitting: () => quitting, mark, diagnostics, fatal: () => fatal(messages.rendererFailed),
+  });
+  app.on("activate", ui.showWindow);
+  app.on("second-instance", ui.showWindow);
+  app.on("before-quit", event => {
+    if (!quitting) { event.preventDefault(); void quit(); }
+  });
+  app.on("window-all-closed", () => void quit());
+
+  function handle(name: string, action: (...args: unknown[]) => unknown) {
+    ipcMain.handle("desktop:" + name, (event, ...args) => {
+      if (event.sender !== ui.page || event.senderFrame !== ui.page.mainFrame ||
+          !isAppUrl(new URL(event.senderFrame.url))) throw Error("Desktop request rejected");
+      return action(...args);
+    });
+  }
+  handle("devices", phone.open);
+  handle("state", snapshot);
+  handle("initial-history", () => initialHistory);
+  handle("painted", () => { ui.painted(); painted(); mark("interactive"); });
+  handle("retry", () => host.state.phase === "failed" && restart());
+  handle("restart-backend", () => restart());
+  handle("open-logs", () => shell.openPath(app.getPath("logs")));
+  handle("diagnostics", diagnostics);
+  if (osVault) {
+    handle("get-credential-status", () => {
+      if (!store) throw Error(messages.credentialStoreUnavailable);
+      return store.status();
+    });
+    handle("set-credential", async (name, value) => {
+      if (!store || !host.online || typeof name !== "string" || (typeof value !== "string" && value !== null))
+        throw Error(messages.credentialRequestInvalid);
+      await store.set(name, value);
+      return store.status();
+    });
+  }
+  handle("check-update", () => {
+    if (exclusive) throw Error("Desktop is busy");
+    return updater.check();
+  });
+  handle("install-update", async () => {
+    if (exclusive || host.busy || !host.online) throw Error(messages.backendNotStarted);
+    exclusive = true;
+    try {
+      await updater.install({ confirm, stop: () => host.stop(false), resume: () => host.start(),
+        quit: exit, cancel: messages.cancel });
+    } finally { exclusive = false; }
+  });
+  ui.navigate();
+  const started = early ?? host.start();
+  const probeComposer = smoke && profile && process.platform === "darwin"
+    && process.argv.includes("--use-mock-keychain") && process.env.VT_BENCH_COMPOSER === "1";
+  const composer = probeComposer ? interactive.then(async () => {
+    const page = ui.page;
+    const waitFor = (selector: string) => page.executeJavaScript(`
+      new Promise(resolve => {
+        function check() {
+          const element = document.querySelector(${JSON.stringify(selector)});
+          if (!element) return;
+          observer.disconnect();
+          element.focus();
+          resolve(true);
+        }
+        const observer = new MutationObserver(check);
+        observer.observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["disabled"] });
+        check();
+      })
+    `);
+    await waitFor("form textarea:enabled");
+    if (await page.executeJavaScript('document.activeElement.value !== ""')) throw Error("Expected an empty test composer");
+    await page.insertText("benchmark");
+    mark("input");
+    await waitFor("form .composer-send:enabled");
+    if (!host.online || !await page.executeJavaScript('document.querySelector("form textarea").value === "benchmark"')) {
+      throw Error("Composer probe lost the draft or service");
     }
-  }
+    mark("sendEnabled");
+  }) : undefined;
+  if (smoke) void Promise.all([Promise.all([started, interactive]).then(async () => {
+    const ok = await ui.page.executeJavaScript('fetch("/sessions").then(async r => r.ok && Array.isArray(await r.json()))');
+    if (!ok) throw Error("Authenticated session probe failed");
+    mark("sessions");
+  }), composer]).then(() => {
+    if (!host.pid || !host.online) throw Error("Service stopped during the launch probe");
+    // The external launcher owns time zero. Chromium's internal clock misses
+    // the first load of the macOS executable and its embedded framework.
+    const milestones = Object.fromEntries(Object.entries(timings).map(([name, value]) =>
+      [name, mainAt + Math.round(value - mainClock)]));
+    writeFileSync(smoke, JSON.stringify({ mainPid: process.pid, backendPid: host.pid, entryAt, mainAt, milestones, pythonCpuMs,
+      backendOrigin: new URL(host.online).origin }), { flag: "wx" });
+  }).catch(fatal);
 }
-
-function isSafeExternalUrl(rawUrl: string): boolean {
-  try {
-    const protocol = new URL(rawUrl).protocol;
-    return protocol === "https:" || protocol === "http:";
-  } catch {
-    return false;
-  }
-}
-
-function safeOrigin(rawUrl: string): string | undefined {
-  try {
-    return new URL(rawUrl).origin;
-  } catch {
-    return undefined;
-  }
-}
-
-app.on("before-quit", (event) => {
-  if (!quitting && !updateBusy) {
-    event.preventDefault();
-    void shutdownAndQuit();
-  }
-});
-
-app.on("window-all-closed", () => {
-  if (process.platform !== "darwin") void shutdownAndQuit();
-});
-
-process.on("uncaughtException", (error) => {
-  dialog.showErrorBox(productName, error.stack ?? error.message);
-});

@@ -28,6 +28,9 @@ def request_case(tmp_path, monkeypatch):
                 db.execute("INSERT INTO symbols VALUES(?, 'us', 'USD', NULL, 0)", (symbol,))
                 db.execute("INSERT INTO positions(account_id,symbol,market,currency,qty,available_qty,avg_cost) "
                            "VALUES(?,?,'us','USD',?,?, '0')", (aid, symbol, qty, qty))
+    # Keep the research revision visible at valuation and all planned sessions
+    # strictly later, even when the suite runs after the historical scenario.
+    monkeypatch.setattr("src.projects.store.now_iso", lambda: "2026-12-28T21:00:00+00:00")
     with closing(ProjectStore()) as store:
         project = store.create_project("Candidate request regression")
         idea = store.create_idea(project.project_id, kind="hypothesis", title="User's MSFT scenario", source="user",
@@ -37,7 +40,7 @@ def request_case(tmp_path, monkeypatch):
             tests=[dict(metric="close", op="gt", value=0)], cutoffs=["2026-12-24T21:00Z"],
             rows=[dict(symbol="MSFT.US", day="2026-12-24", available_at="2026-12-24T21:00Z",
                        values=dict(close=466.63))])), "user")["revision"]
-    at = datetime.now(UTC).isoformat()
+    at = "2026-12-29T21:00:00+00:00"
     payload = dict(paper_account=aid, paper_marks=dict(at=at, prices={"AAPL.US": 345.67, "SPY.US": 740.23},
                        source="Manual valuation using Yahoo 2026-12-24 closes; not live quotes"),
                    candidates=[dict(symbol="MSFT.US", currency="USD", account="account_1", minimum_fee_usd=0,

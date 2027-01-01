@@ -648,9 +648,10 @@ def test_cross_turn_compaction_is_recorded_and_the_next_turn_replays_from_it(tmp
     first = asyncio.run(turn("Read US and HK"))
     second_turn_request = len(llm.requests)
     # Force the existing layers on the next turn's first request.
-    monkeypatch.setattr("src.agent.tuning.TOKEN_THRESHOLD", 1, raising=False)
-    second = asyncio.run(turn("Summarise"))
-    monkeypatch.delattr("src.agent.tuning.TOKEN_THRESHOLD")
+    with monkeypatch.context() as patch:
+        for threshold in ("micro_at", "collapse_at", "compact_at"):
+            patch.setattr(f"src.session.context_budget.CompactionBudget.{threshold}", 1)
+        second = asyncio.run(turn("Summarise"))
     asyncio.run(turn("And now?"))
 
     thread = service.store.thread_log(sid)

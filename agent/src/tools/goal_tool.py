@@ -186,7 +186,7 @@ class StartResearchGoalTool(_GoalToolBase):
         "Use for long-running research tasks, multi-step market analysis, or "
         "evidence-driven conclusions. Research-only; live trading objectives are rejected."
     )
-    catalog_summary = "Start or replace the session's finance research goal for long multi-step analysis; research-only."
+    catalog_summary = "Start or replace a research-only session goal."
     is_readonly = False
     parameters = {
         "type": "object",
@@ -260,7 +260,7 @@ class UpdateResearchGoalStatusTool(_GoalToolBase):
         "cancel, block, pause, or mark as needing more evidence after an audit. "
         "Completion requires an audit row for every required criterion with verified evidence."
     )
-    catalog_summary = "Complete, cancel, block or pause the current research goal after an audit of its criteria."
+    catalog_summary = "Audit and complete, cancel, block or pause a research goal."
     is_readonly = False
     parameters = {
         "type": "object",
@@ -347,7 +347,7 @@ class UpdateResearchGoalTool(_GoalToolBase):
         "as research progresses; it keeps the same goal id, criteria, and evidence. "
         "To replace the goal entirely, use start_research_goal instead."
     )
-    catalog_summary = "Reword the current research goal's objective or summary in place; to replace it use start_research_goal."
+    catalog_summary = "Reword the current research goal or summary."
     is_readonly = False
     parameters = {
         "type": "object",
@@ -400,7 +400,7 @@ class GetResearchGoalTool(_GoalToolBase):
 
     name = "get_research_goal"
     description = "Read the current finance research goal, criteria, claims, and latest evidence."
-    catalog_summary = "Read the current research goal with its criteria, claims and latest evidence."
+    catalog_summary = "Read research criteria, claims and evidence."
     parameters = {
         "type": "object",
         "properties": {
@@ -441,7 +441,7 @@ class AddGoalEvidenceTool(_GoalToolBase):
         "tool_call_id; the returned evidence_id (ev_...) identifies the goal-ledger row and is "
         "not a source of research evidence."
     )
-    catalog_summary = "Attach an evidence note, artifact or tool result to the current research goal, linked to a criterion."
+    catalog_summary = "Link a note, artifact or tool result to a goal criterion."
     is_readonly = False
     parameters = {
         "type": "object",

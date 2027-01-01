@@ -7,7 +7,6 @@ import math
 from src.research_lab.provenance import evidence_json
 
 from src.paper.fees import decimal
-from src.paper.ledger import closing_cash_legs
 from src.portfolio.iso4217 import is_iso_currency
 
 
@@ -25,6 +24,8 @@ def cash_breakdown(total, base, evidence, *, paper_close=None):
     """
     try:
         if paper_close is not None:
+            from src.paper.ledger import closing_cash_legs
+
             return closing_cash_legs(evidence_json(evidence), total, base, paper_close)
         account, evidence = evidence
         if not account.get("include_cash") or evidence.get("stale") is not False:

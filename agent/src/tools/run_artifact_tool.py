@@ -657,9 +657,7 @@ class RunArtifactTool(FileBoundTool, BaseTool):
         "(int/float/null/string), never as raw CSV text, and every page stays "
         "within a bounded byte budget."
     )
-    catalog_summary = (
-        "Read equity, trades, metrics or OHLCV pages and export a verified report-only integrity package."
-    )
+    catalog_summary = "Read backtest metrics, trades, equity or OHLCV and export reports."
     parameters = {
         "type": "object",
         "properties": {

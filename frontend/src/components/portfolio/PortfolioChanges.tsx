@@ -102,12 +102,12 @@ export function PortfolioChanges({ snapshot, history, currency }: { currency: st
     ...effects.map(key => `changes.${key}_usd` as const),
   ] as const;
   const scale = data && Math.max(...effects.map(key => Math.abs(data[key] ?? 0))) || 1;
-  return <section className="rounded-xl border bg-card p-5">
+  return <section className="min-w-0 rounded-xl border bg-card p-4 [overflow-wrap:anywhere] sm:p-5 max-sm:[&_summary]:min-h-11 max-sm:[&_summary]:py-2">
     <header className="flex flex-wrap items-center justify-between gap-3">
       <h2 className="font-semibold">{t("portfolio.changes.title")} · {currency}</h2>
       <label className="flex max-w-full flex-wrap items-center gap-2 text-xs text-muted-foreground">
         {t("portfolio.changes.from")}
-        <select className="max-w-full rounded-md border bg-background px-2 py-1.5 text-foreground" value={start} onChange={event => select(event.target.value)}>
+        <select className="min-h-11 min-w-0 max-w-full rounded-md border bg-background px-2 py-1.5 text-base text-foreground sm:min-h-0 sm:text-xs" value={start} onChange={event => select(event.target.value)}>
           {earlier.map(row => <option key={row.id} value={row.id}>{stamp(row.created_at)}</option>)}
         </select>
         <span>→ {stamp(snapshot.created_at)}</span>
@@ -119,7 +119,7 @@ export function PortfolioChanges({ snapshot, history, currency }: { currency: st
           <div className="text-2xl font-semibold tabular-nums">{money.format(data.change)}</div>
           <p className="mt-2 max-w-sm text-xs leading-relaxed text-muted-foreground">{t("portfolio.changes.note")}</p>
         </div>
-        <dl className="grid grid-cols-[auto_minmax(2rem,1fr)_auto] items-center gap-x-3 gap-y-2 text-sm">
+        <dl className="grid min-w-0 grid-cols-[minmax(0,1fr)_1.5rem_minmax(0,1fr)] items-center gap-x-2 gap-y-2 text-sm sm:grid-cols-[auto_minmax(2rem,1fr)_auto] sm:gap-x-3">
           {effects.map(key => <div className="contents" key={key}>
             <dt>{key === "cash" && data.cash_scope === "partial"
               ? t("portfolio.changes.includedCash") : t(`portfolio.changes.${key}_usd`)}</dt>

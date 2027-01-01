@@ -1,4 +1,19 @@
 {
+  "mobile": {
+    "tools": "Sohbet araçları",
+    "jump": "Soruya git",
+    "chat": "Sohbet",
+    "portfolio": "Varlıklar",
+    "more": "Diğer",
+    "recent": "Son sohbetler",
+    "research": "Hisseler",
+    "backtest": "Geri test",
+    "review": "Portföy",
+    "examples": "Örnekler",
+    "filters": "Filtreler",
+    "ask": "Piyasalar hakkında soru sor",
+    "all": "Tümünü gör"
+  },
   "portfolioReview": {
     "explanation": "Neden",
     "timestamp": "Zaman",
@@ -814,6 +829,7 @@
     "noEquityData": "Henüz hesap değeri eğrisi yok; önce geriye dönük test çalıştırın"
   },
   "layout": {
+    "emptyHistory": "Henüz sohbet yok",
     "home": "Ana Sayfa",
     "agent": "Ajan",
     "runtime": "Çalışma Zamanı",
@@ -838,6 +854,10 @@
     "expand": "Genişlet",
     "skipToMain": "Ana içeriğe geç",
     "sidebar": "Vibe-Trading kenar çubuğu",
+    "devices": "Cihazlar",
+    "openWorkspace": "Çalışma alanını aç",
+    "workspaceHint": "Güvendiğiniz Vibe-Trading sunucusunu girin. Tarayıcı adresi hatırlayacak.",
+    "workspaceInvalid": "Yol, oturum bilgisi veya parametre içermeyen bir HTTPS adresi kullanın.",
     "mainNavigation": "Ana gezinme",
     "about": "Hakkında",
     "sessionsLoadFailed": "Konuşmalar yüklenemiyor.",
@@ -1589,6 +1609,7 @@
     "requestTimeoutMutation": "İstek zaman aşımına uğradı. Sunucu hâlâ işliyor olabilir; yeniden denemeden önce mevcut durumu kontrol edin."
   },
   "welcome": {
+    "researchQuestion": "Neyi araştırmak istersiniz?",
     "categories": {
       "multiMarketBacktest": "Çoklu piyasa geriye dönük testleri",
       "researchAnalysis": "Araştırma ve analiz",
@@ -1696,6 +1717,10 @@
     }
   },
   "settings": {
+    "archivedChats": "Arşivlenmiş sohbetler",
+    "noArchivedChats": "Henüz arşivlenmiş sohbet yok.",
+    "chatArchived": "Sohbet arşivlendi. Ayarlar → Arşivlenmiş sohbetler bölümünde bulabilirsiniz.",
+    "archiveError": "Arşivlenmiş sohbetler güncellenemedi. Tekrar deneyin.",
     "noMatches": "Eşleşen ayar bulunamadı",
     "findSetting": "Ayar ara",
     "title": "Ayarlar",
@@ -2810,6 +2835,7 @@
     "volatility": "Oynaklık",
     "winRate": "Kazanma oranı",
     "profitFactor": "Kâr faktörü",
+    "profitLossRatio": "Kâr/Zarar Oranı",
     "trades": "İşlemler",
     "maxConsecLosses": "En fazla ardışık zarar",
     "avgHoldingPeriod": "Ortalama elde tutma süresi",
@@ -4532,6 +4558,7 @@
     "autoSource": "Otomatik yönlendirme ve geçiş",
     "credentialsRequired": "Kimlik bilgileri gerekli",
     "downloaded": "İndirildi · kapsam doğrulanmadı",
+    "jobId": "Görev kimliği",
     "coverageHint": "Mevcut satırlar örnekleme yapılmadan kaydedilir. Yalnızca takvim veya zaman ızgarasıyla doğrulanan veriler tam olarak işaretlenir; eksik geçmiş yakın tarihli verilerle değiştirilmez."
   },
   "updates": {
@@ -4741,6 +4768,10 @@
     "backtestFollowUp": "Test hakkında soru sor…"
   },
   "shell": {
+    "pinned": "Sabitlenenler",
+    "pin": "Sohbeti sabitle",
+    "unpin": "Sabitlemeyi kaldır",
+    "pinError": "Sabitlenen sohbetler güncellenemedi.",
     "runtimeModel": "Kullanımda: {{provider}} / {{model}} ({{source}})",
     "modelSource": {
       "process_environment": "işlem ortamından",

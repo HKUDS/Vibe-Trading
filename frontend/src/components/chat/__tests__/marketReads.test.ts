@@ -38,13 +38,19 @@ it("suspends hidden polling and catches up once on return", () => {
   const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
   try {
     const update = vi.fn();
+    const before = vi.getTimerCount();
     const { unmount } = renderHook(() => useMarketRefresh(true, update));
+    expect(vi.getTimerCount()).toBe(before);
     act(() => vi.advanceTimersByTime(120000));
     expect(update).not.toHaveBeenCalled();
     hidden.mockReturnValue(false);
     document.dispatchEvent(new Event("visibilitychange"));
     window.dispatchEvent(new Event("online"));
     expect(update).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(before + 1);
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(vi.getTimerCount()).toBe(before);
     unmount();
     vi.advanceTimersByTime(60000);
     expect(update).toHaveBeenCalledTimes(1);

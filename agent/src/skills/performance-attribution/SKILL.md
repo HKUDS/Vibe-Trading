@@ -1,6 +1,6 @@
 ---
 name: performance-attribution
-description: "Performance attribution: Brinson allocation and selection, factor alpha and beta, market timing, benchmark comparison. Use to explain where a portfolio's return came from."
+description: "Brinson, factor alpha and beta, and market timing."
 category: analysis
 tools: [portfolio_summary, quantlib_call]
 ---

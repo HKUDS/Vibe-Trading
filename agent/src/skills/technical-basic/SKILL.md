@@ -1,6 +1,6 @@
 ---
 name: technical-basic
-description: "Core indicator signal engine voting across trend (EMA, ADX), mean reversion (Bollinger, RSI) and volume (OBV). Use for a standard technical-analysis backtest."
+description: "Trend, mean reversion and volume indicator voting."
 category: strategy
 ---
 # Core Technical Indicator Collection

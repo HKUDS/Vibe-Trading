@@ -66,18 +66,26 @@ export function useMarketRefresh(enabled: boolean, update: () => void) {
   useEffect(() => {
     if (!enabled) return;
     let last = Date.now();
-    const tick = () => {
-      if (document.hidden || !navigator.onLine || Date.now() - last < 60000) return;
-      last = Date.now();
-      latest.current();
+    let timer: number | undefined;
+    const schedule = () => {
+      window.clearTimeout(timer);
+      if (document.hidden || !navigator.onLine) return;
+      const now = Date.now();
+      if (now - last >= 60000) {
+        last = now;
+        latest.current();
+      }
+      timer = window.setTimeout(schedule, Math.min(60000, 60000 - (now - last)));
     };
-    const timer = window.setInterval(tick, 60000);
-    document.addEventListener("visibilitychange", tick);
-    window.addEventListener("online", tick);
+    schedule();
+    document.addEventListener("visibilitychange", schedule);
+    window.addEventListener("online", schedule);
+    window.addEventListener("offline", schedule);
     return () => {
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", tick);
-      window.removeEventListener("online", tick);
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", schedule);
+      window.removeEventListener("online", schedule);
+      window.removeEventListener("offline", schedule);
     };
   }, [enabled]);
 }

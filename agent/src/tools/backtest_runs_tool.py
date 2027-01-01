@@ -260,7 +260,7 @@ class BacktestRunsTool(FileBoundTool, BaseTool):
         "marker, then read artifacts with read_run_artifact(run_dir=...) instead of "
         "re-running the backtest. Defaults to the current session; scope='all' lists every run."
     )
-    catalog_summary = "List earlier backtest runs with their run_dir and headline metrics so a follow-up can reuse them via read_run_artifact."
+    catalog_summary = "Find prior runs, directories and headline metrics."
     parameters = {
         "type": "object",
         "properties": {

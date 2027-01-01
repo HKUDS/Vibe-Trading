@@ -1,6 +1,6 @@
 ---
 name: execution-model
-description: "Backtest execution costs: slippage (linear, square-root impact), VWAP and TWAP, market impact and fill assumptions. Use to make a backtest's trading costs realistic."
+description: "Slippage, VWAP, TWAP and market impact in backtests."
 category: strategy
 tools: [research_lab]
 ---

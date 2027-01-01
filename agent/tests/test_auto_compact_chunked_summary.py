@@ -147,7 +147,9 @@ def test_auto_compact_folds_all_head_chunks_and_preserves_empty_update(
     # The second response was empty; its predecessor must still be supplied to
     # the third fold and remain available after compaction.
     assert "summary-0" in llm.prompts[2]
-    assert agent._context_compactor.previous_summary == "summary-2"
+    summary = agent._context_compactor.previous_summary
+    assert summary.startswith("summary-2")
+    assert "compaction degraded" in summary and "1 of 3" in summary
 
     for marker in markers:
         assert sum(prompt.count(marker) for prompt in llm.prompts) == 1
@@ -159,14 +161,17 @@ def test_auto_compact_folds_all_head_chunks_and_preserves_empty_update(
     assert compact_entries[0]["summary_chunks"] == len(llm.prompts)
 
 
-def test_compaction_reattaches_verified_result_from_folded_head(tmp_path):
+def test_compaction_keeps_exact_calculator_results_only(tmp_path):
     """The handoff retains an exact calculation omitted by the model's summary."""
     agent = _build_agent(_CompactionLLM(["Earlier work."]))
     messages = [
         {"role": "system", "content": "system"},
         {"role": "assistant", "content": "", "tool_calls": [
+            {"id": "other", "function": {"name": "read_file", "arguments": "{}"}},
             {"id": "calc", "function": {"name": "financial_rigor", "arguments": "{}"}},
         ]},
+        {"role": "tool", "tool_call_id": "other", "name": "read_file",
+         "content": json.dumps({"status": "ok", "command": "calc", "expr": "1+1", "result_exact": "5"})},
         {"role": "tool", "tool_call_id": "calc", "name": "financial_rigor",
          "content": json.dumps({"status": "ok", "command": "calc", "expr": "1/8", "result_exact": "0.125"})},
         {"role": "assistant", "content": "The calculation is complete."},
@@ -180,7 +185,55 @@ def test_compaction_reattaches_verified_result_from_folded_head(tmp_path):
 
     assert "Earlier work." in messages[1]["content"]
     assert "calc 1/8 = 0.125" in messages[1]["content"]
+    assert "1+1" not in messages[1]["content"]
+    assert "Verified tool results" not in messages[1]["content"]
     assert not any(message.get("role") == "tool" for message in messages)
     assert [message["content"] for message in messages[2:]] == [
         "The calculation is complete.", "Continue the analysis.",
     ]
+
+
+def test_unread_batch_and_question_survive_all_three_layers(tmp_path, monkeypatch):
+    agent = _build_agent(_CompactionLLM(["old history"]))
+    compactor = agent._context_compactor
+    user = {"role": "user", "content": "a" * 1500 + "use revenue" + "b" * 1500}
+    agent._conversation.current_user = user
+    calls = [{"id": str(i), "function": {"name": "get_financial_statements", "arguments": "{}"}}
+             for i in range(6)]
+    batch = [{"role": "tool", "name": "get_financial_statements", "tool_call_id": call["id"],
+              "content": "x" * 3000 + "reported " + call["id"]} for call in calls]
+    messages = [{"role": "system", "content": "system"}, {"role": "user", "content": "history"},
+                user, {"role": "assistant", "tool_calls": calls}, *batch]
+    monkeypatch.setattr("src.session.context_budget.CompactionBudget.micro_at", 1)
+    monkeypatch.setattr("src.session.context_budget.CompactionBudget.collapse_at", 1)
+    trace = recorder_at(tmp_path)
+    try:
+        compactor.compact_if_needed(messages, tmp_path, trace, 2, 2, force=True)
+    finally:
+        trace.close()
+    assert "use revenue" in user["content"] and user in messages
+    assert [m["content"] for m in messages if m["role"] == "tool"] == [
+        "x" * 3000 + f"reported {i}" for i in range(6)
+    ]
+
+
+def test_statement_previews_survive_calculation_until_space_is_needed(tmp_path, monkeypatch):
+    agent = _build_agent(_CompactionLLM([]))
+    user = {"role": "user", "content": "Compare all six reports"}
+    agent._conversation.current_user = user
+    messages = [{"role": "system", "content": "system"}, user]
+    for i in range(6):
+        report = json.dumps({"_result_file": {"path": f"full-{i}.json"}, "profit": i, "extra": "x" * 300})
+        messages.append({"role": "tool", "name": "get_financial_statements",
+                         "tool_call_id": f"statement-{i}", "content": report})
+    messages.append({"role": "assistant", "tool_calls": [{"id": "calc"}]})
+    messages.append({"role": "tool", "name": "financial_rigor", "tool_call_id": "calc", "content": "1"})
+    monkeypatch.setattr("src.session.context_budget.CompactionBudget.micro_at", 1)
+    trace = recorder_at(tmp_path)
+    try:
+        agent._context_compactor.compact_if_needed(messages, tmp_path, trace, 3, 3)
+    finally:
+        trace.close()
+    assert [json.loads(m["content"])["profit"] for m in messages[2:8]] == list(range(6))
+    _owner_context_compact._microcompact(messages)
+    assert "CLEARED FROM CONTEXT" in messages[2]["content"] and "full-0.json" in messages[2]["content"]

@@ -1145,6 +1145,12 @@ export const api = {
       body: JSON.stringify({ project_id: projectId }),
     }),
   forkSession: (sid: string, turnId: string, title?: string) => request<SessionItem>(`/sessions/${encodeURIComponent(sid)}/fork`, { method: "POST", body: JSON.stringify({ turn_id: turnId, title: title || "" }) }),
+  listArchivedChats: (offset: number, limit: number) =>
+    request<SessionItem[]>(`/sessions?archived=true&offset=${offset}&limit=${limit}`, undefined, METADATA_TIMEOUT_MS),
+  pinChat: (sid: string, pinned: boolean) =>
+    request<{ pinned_at: string | null }>(`/sessions/${encodeURIComponent(sid)}/pin?pinned=${pinned}`, { method: "PUT" }),
+  archiveChat: (sid: string, archived: boolean) =>
+    request<{ status: string }>(`/sessions/${encodeURIComponent(sid)}/archive?archived=${archived}`, { method: "PUT" }),
   deleteSession: (sid: string) => request<{ status: string }>(`/sessions/${sid}`, { method: "DELETE" }),
   renameSession: (sid: string, title: string) => request<{ status: string }>(`/sessions/${sid}`, { method: "PATCH", body: JSON.stringify({ title }) }),
   // Codex-style LLM summary title from the first exchange; backend refuses to
@@ -2359,13 +2365,13 @@ export interface RunCardArtifact {
 
 export interface BacktestMetrics {
   final_value: number;
-  total_return: number;
-  annual_return: number;
-  max_drawdown: number;
-  sharpe: number;
+  total_return: number | null;
+  annual_return: number | null;
+  max_drawdown: number | null;
+  sharpe: number | null;
   win_rate: number;
   trade_count: number;
-  [key: string]: number;
+  [key: string]: number | null;
 }
 
 
@@ -2388,6 +2394,7 @@ export interface PineScriptResult {
 }
 
 export interface SessionItem {
+  pinned_at?: string | null;
   session_id: string;
   title?: string;
   status?: string;

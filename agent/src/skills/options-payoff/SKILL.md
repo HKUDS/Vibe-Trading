@@ -1,6 +1,6 @@
 ---
 name: options-payoff
-description: "Option P&L analysis: payoff diagrams, breakevens, multi-leg structures, Greek scenarios. Use to show what a position pays; to backtest options use options-strategy."
+description: "Multi-leg P&L diagrams, breakevens and Greek scenarios."
 category: asset-class
 tools: [options_payoff, portfolio_summary]
 ---

@@ -1,4 +1,19 @@
 {
+  "mobile": {
+    "tools": "Ferramentas da conversa",
+    "jump": "Ir para uma pergunta",
+    "chat": "Chat",
+    "portfolio": "Posições",
+    "more": "Mais",
+    "recent": "Conversas recentes",
+    "research": "Ações",
+    "backtest": "Backtest",
+    "review": "Carteira",
+    "examples": "Exemplos",
+    "filters": "Filtros",
+    "ask": "Pergunte sobre o mercado",
+    "all": "Ver tudo"
+  },
   "portfolioReview": {
     "explanation": "Motivo",
     "timestamp": "Hora",
@@ -854,6 +869,7 @@
     }
   },
   "layout": {
+    "emptyHistory": "Nenhuma conversa ainda",
     "home": "Início",
     "agent": "Assistente de pesquisa",
     "runtime": "Estado das operações",
@@ -878,6 +894,10 @@
     "expand": "Expandir",
     "skipToMain": "Pular para o conteúdo principal",
     "sidebar": "Barra lateral Vibe-Trading",
+    "devices": "Dispositivos",
+    "openWorkspace": "Abrir espaço de trabalho",
+    "workspaceHint": "Informe um servidor Vibe-Trading confiável. O navegador lembrará o endereço.",
+    "workspaceInvalid": "Use um endereço HTTPS sem caminho, credenciais ou parâmetros.",
     "mainNavigation": "Navegação principal",
     "about": "Sobre",
     "sessionsLoadFailed": "Não foi possível carregar as conversas.",
@@ -1629,6 +1649,7 @@
     "requestTimeoutMutation": "A solicitação excedeu o tempo limite. O servidor ainda pode estar processando; verifique o estado atual antes de tentar novamente."
   },
   "welcome": {
+    "researchQuestion": "O que você quer pesquisar?",
     "tasks": {
       "research": "Pesquisar uma ação",
       "backtest": "Testar uma estratégia",
@@ -1736,6 +1757,10 @@
     }
   },
   "settings": {
+    "archivedChats": "Conversas arquivadas",
+    "noArchivedChats": "Nenhuma conversa arquivada.",
+    "chatArchived": "Conversa arquivada. Veja em Configurações → Conversas arquivadas.",
+    "archiveError": "Não foi possível atualizar as conversas arquivadas. Tente novamente.",
     "noMatches": "Nenhuma configuração encontrada",
     "findSetting": "Buscar configuração",
     "title": "Configurações",
@@ -2850,6 +2875,7 @@
     "volatility": "Volatilidade",
     "winRate": "Taxa de acerto",
     "profitFactor": "Fator de lucro",
+    "profitLossRatio": "Relação lucro/prejuízo",
     "trades": "Operações",
     "maxConsecLosses": "Máx. de perdas consecutivas",
     "avgHoldingPeriod": "Período médio de retenção",
@@ -4532,6 +4558,7 @@
     "autoSource": "Automática · seleção e alternativa",
     "credentialsRequired": "Exige credenciais",
     "downloaded": "Baixado · cobertura não verificada",
+    "jobId": "ID da tarefa",
     "coverageHint": "As linhas disponíveis são salvas sem amostragem. Só dados verificados pelo calendário ou grade temporal são marcados como completos; lacunas históricas não são substituídas por dados recentes."
   },
   "updates": {
@@ -4741,6 +4768,10 @@
     "backtestFollowUp": "Pergunte sobre o backtest…"
   },
   "shell": {
+    "pinned": "Fixadas",
+    "pin": "Fixar conversa",
+    "unpin": "Desafixar conversa",
+    "pinError": "Não foi possível atualizar as conversas fixadas.",
     "runtimeModel": "Em uso: {{provider}} / {{model}} ({{source}})",
     "modelSource": {
       "process_environment": "do ambiente do processo",

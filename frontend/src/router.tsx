@@ -5,7 +5,10 @@ import { Layout } from "@/components/layout/Layout";
 
 const News = lazy(() => import("@/components/chat/Headlines").then(m => ({ default: m.NewsPage })));
 const Home = lazy(() => import("@/pages/Home").then((m) => ({ default: m.Home })));
-const Agent = lazy(() => import("@/pages/Agent").then((m) => ({ default: m.Agent })));
+// Start the desktop entry chunk alongside the locale. React Router can render
+// the resolved page directly without a second Suspense reveal on first load.
+const loadAgent = () => import("@/pages/Agent");
+const Agent = lazy(() => loadAgent().then((m) => ({ default: m.Agent })));
 const Desk = lazy(() => import("@/pages/Desk").then((m) => ({ default: m.Desk })));
 const DeskEdit = lazy(() => import("@/pages/DeskEdit").then((m) => ({ default: m.DeskEdit })));
 const DeskRun = lazy(() => import("@/pages/DeskRun").then((m) => ({ default: m.DeskRun })));
@@ -63,11 +66,18 @@ function wrap(Component: ComponentType) {
   );
 }
 
+const Connect = lazy(() => import("@/pages/Connect"));
+
+const initialChat = window.vibeDesktop && window.location.pathname === "/"
+  ? { lazy: () => loadAgent().then(({ Agent }) => ({ Component: Agent })), hydrateFallbackElement: <PageLoader /> }
+  : { element: wrap(Agent) };
+
 export const router = createBrowserRouter([
+  ...(!window.vibeDesktop ? [{ path: "/connect", element: wrap(Connect) }] : []),
   {
     element: <Layout />,
     children: [
-      { path: "/", element: wrap(Agent) },
+      { path: "/", ...initialChat },
       { path: "/about", element: wrap(Home) },
       { path: "/news", element: wrap(News) },
       { path: "/agent", element: wrap(Agent) },

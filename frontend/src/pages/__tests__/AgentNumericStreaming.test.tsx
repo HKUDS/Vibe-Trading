@@ -93,6 +93,28 @@ describe("Agent live stream", () => {
     expect(screen.queryByText(STATUS_TEXT)).not.toBeInTheDocument();
   });
 
+  it("batches reasoning tails without losing text, cursor or the last tail", async () => {
+    await renderStreamingAttempt("attempt-1");
+    const changes: string[] = [];
+    const unsubscribe = useAgentStore.subscribe((state, prev) => {
+      if (state.reasoningTail !== prev.reasoningTail) changes.push(state.reasoningTail);
+    });
+    try {
+      const delta = latestHandlers()["item.delta"];
+      act(() => {
+        for (let i = 0; i < 100; i++) {
+          delta({ turn_id: "attempt-1", kind: "reasoning.delta", tail: String(i) });
+        }
+        delta({ turn_id: "attempt-1", kind: "text.delta", delta: "Ready", cursor: 101 });
+      });
+      expect(await screen.findByText("Ready")).toBeVisible();
+      expect(changes).toEqual(["99"]);
+      expect(useAgentStore.getState().thread.cursor).toBe(101);
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it("hydrates the Desk chat card with the run's frozen name after swarm.started", async () => {
     const definitionId = "user/local";
     const detail = Promise.withResolvers<Record<string, unknown>>();

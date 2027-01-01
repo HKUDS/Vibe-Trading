@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 from src.kernel.contracts import LLMRuntimeSnapshot
 from src.tools.redaction import redact_text
@@ -17,7 +17,7 @@ from src.providers.content_filter import (
 
 @dataclass
 class OutcomeInputs:
-    """Supply terminal facts and defer the pending-write check until success."""
+    """Supply terminal facts for the current turn."""
 
     stall_reason: Optional[str]
     cancelled: bool
@@ -26,7 +26,6 @@ class OutcomeInputs:
     has_output: bool
     released_fallback: bool
     released_fallback_reason: Optional[str]
-    pending_write_directive: Callable[[], Optional[str]]
     empty_model_response_iter: Optional[int]
     empty_response_provider: str
     empty_response_model: str
@@ -83,13 +82,6 @@ def resolve_final_status(inputs: OutcomeInputs) -> RunOutcome:
         if inputs.released_fallback:
             reason = inputs.released_fallback_reason or (
                 "final response could not be delivered; a fallback was shown"
-            )
-            return RunOutcome("success", reason, "success", True)
-        pending_directive = inputs.pending_write_directive()
-        if pending_directive:
-            reason = (
-                "run ended without writing the task target file(s): "
-                + pending_directive
             )
             return RunOutcome("success", reason, "success", True)
         return RunOutcome("success", None, "success", False)
@@ -189,7 +181,7 @@ def build_result_dict(
     return result
 
 
-def finish_outcome(state, *, iterations, activity, runtime, max_iterations, budget_reason, waiting_user, pending_write):
+def finish_outcome(state, *, iterations, activity, runtime, max_iterations, budget_reason, waiting_user):
     """Commit the terminal status and event before the recorder flushes the turn.
 
     Args:
@@ -200,7 +192,6 @@ def finish_outcome(state, *, iterations, activity, runtime, max_iterations, budg
         max_iterations: Configured regular iteration limit.
         budget_reason: Goal budget stop reason, if any.
         waiting_user: Whether delivery paused to ask for user input.
-        pending_write: Callback that checks for unwritten targets using the user prompt and start time.
 
     Returns:
         The caller-facing result after terminal state and trace updates.
@@ -213,18 +204,17 @@ def finish_outcome(state, *, iterations, activity, runtime, max_iterations, budg
             cancelled=activity.cancel.is_set(),
             no_progress_reason=state.no_progress_reason,
             content_filter_circuit_breaker=state.content_filter_circuit_breaker,
-            has_output=(run_dir / "artifacts" / "metrics.csv").exists() or bool(state.final_content),
+            has_output=bool(state.final_content.strip()) or (
+                state.empty_model_response_iter is None and (run_dir / "artifacts" / "metrics.csv").exists()
+            ),
             released_fallback=state.released_fallback,
             released_fallback_reason=state.released_fallback_reason,
-            pending_write_directive=lambda: pending_write(
-                state.user_message, state.run_started_wall
-            ),
             empty_model_response_iter=state.empty_model_response_iter,
             empty_response_provider=runtime.provider,
             empty_response_model=runtime.configured_model or "(unset)",
             max_iterations=max_iterations,
             budget_reason=budget_reason,
-            answer_released=bool(state.final_content),
+            answer_released=bool(state.final_content.strip()),
             truncation_reason=state.truncation_reason,
             waiting_user=waiting_user,
         )

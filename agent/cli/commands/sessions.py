@@ -3,12 +3,47 @@ from __future__ import annotations
 
 from cli.commands import common
 
-def cmd_sessions() -> None:
-    """List chat sessions."""
+def cmd_archive(session_id: str, archived: bool) -> int:
+    """Change a stored chat's archive state offline.
+
+    Args:
+        session_id: Local conversation identifier.
+        archived: Whether to archive or restore.
+
+    Returns:
+        Zero on success, one for missing or busy sessions.
+    """
+    from src.session.models import AttemptStatus
     from src.session.store import SessionStore
 
     store = SessionStore(base_dir=common.SESSIONS_DIR)
-    sessions = store.list_sessions()
+    try:
+        chat = store.get_session(session_id)
+    except ValueError:
+        chat = None
+    if chat is None:
+        common.console.print("Session not found")
+        return 1
+    if chat.last_attempt_id:
+        attempt = store.get_attempt(session_id, chat.last_attempt_id)
+        if attempt and attempt.status in (AttemptStatus.PENDING, AttemptStatus.RUNNING):
+            common.console.print("Session is busy")
+            return 1
+    store.set_archived(chat, archived)
+    common.console.print(chat.status.value)
+    return 0
+
+
+def cmd_sessions(*, archived: bool = False) -> None:
+    """List chat sessions.
+
+    Args:
+        archived: Select the archive instead of recent chats.
+    """
+    from src.session.store import SessionStore
+
+    store = SessionStore(base_dir=common.SESSIONS_DIR)
+    sessions = store.list_sessions(archived=archived)
 
     if not sessions:
         common.console.print("[dim]No sessions yet[/dim]")
@@ -135,3 +170,28 @@ def cmd_migrate_sessions() -> int:
             f"[red]Not migrated[/red] {common.rich_escape(session_id)}: {common.rich_escape(reason)}"
         )
     return 1 if failures else 0
+
+
+def cmd_merge_history(primary: str, incoming: str, output: str, apply: bool) -> int:
+    """Preview or write an offline merge and print a machine-readable report.
+
+    Args:
+        primary: Runtime root whose conflicting memories stay active.
+        incoming: Runtime root to import.
+        output: Destination for the new copy.
+        apply: Whether to write the copy.
+
+    Returns:
+        Zero on success, one on an unsafe or failed merge.
+    """
+    import json
+    from pathlib import Path
+
+    from src.product.history_merge import merge_history
+
+    try:
+        report = merge_history(Path(primary), Path(incoming), Path(output), dry_run=not apply)
+    except (OSError, ValueError) as exc:
+        report = {"ready": False, "created": False, "error": str(exc)}
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0 if report["ready"] else 1

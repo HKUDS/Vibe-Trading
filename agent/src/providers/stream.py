@@ -92,10 +92,18 @@ def collect_stream(
             )
             with closing(stream_chunks):
                 for chunk in stream_chunks:
+                    # Some Chat Completions endpoints repeat the finish frame's
+                    # totals in an empty usage trailer. LangChain adds both.
+                    usage = getattr(chunk, "usage_metadata", None)
+                    if (usage and not chunk.content and not getattr(chunk, "additional_kwargs", None)
+                            and not getattr(chunk, "tool_call_chunks", None)
+                            and usage == getattr(accumulated, "usage_metadata", None)
+                            and (getattr(accumulated, "response_metadata", None) or {}).get("finish_reason")):
+                        continue
                     if should_cancel and should_cancel():
                         cancelled = True
                         # Keep billed usage from this chunk while discarding text and tool deltas.
-                        if getattr(chunk, "usage_metadata", None):
+                        if usage:
                             usage_chunk = chunk if accumulated is None else accumulated + chunk
                             cancelled_usage = usage_chunk.usage_metadata
                         break

@@ -14,10 +14,10 @@ from src.product.tool_policy import ToolPolicy
 
 from dataclasses import dataclass
 from importlib.util import find_spec
-from typing import List, Optional
+from typing import TYPE_CHECKING, List, Optional
 
-from rich.console import Console
-from rich.table import Table
+if TYPE_CHECKING:
+    from rich.console import Console
 
 from src.config.accessor import get_env_config, get_env_value, reset_env_config
 from src.providers.registry import get_provider_capabilities
@@ -275,18 +275,16 @@ _STATUS_DISPLAY = {
 }
 
 
-def run_preflight(console: Optional[Console] = None) -> List[CheckResult]:
+def run_preflight(console: Optional[Console] = None, *, plain: bool = False) -> List[CheckResult]:
     """Run all preflight checks and print results.
 
     Args:
         console: Rich console for output. Creates one if not provided.
+        plain: Write line-oriented diagnostics for a headless desktop worker.
 
     Returns:
         List of check results.
     """
-    if console is None:
-        console = Console()
-
     checks = [
         _check_llm_provider,
         _check_tushare,
@@ -298,6 +296,20 @@ def run_preflight(console: Optional[Console] = None) -> List[CheckResult]:
     results: List[CheckResult] = []
     for check_fn in checks:
         results.append(check_fn())
+
+    if plain:
+        for result in results:
+            impact = f" ({result.impact})" if result.impact and result.status in ("error", "not_configured") else ""
+            print(f"Preflight [{result.status}] {result.name}: {result.message}{impact}")
+        if any(r.critical and r.status != "ready" for r in results):
+            print("Critical check failed - configure a working LLM provider. See agent/.env.example")
+        return results
+
+    from rich.console import Console
+    from rich.table import Table
+
+    if console is None:
+        console = Console()
 
     # Build display table
     table = Table(show_header=False, show_edge=False, padding=(0, 1), expand=False)

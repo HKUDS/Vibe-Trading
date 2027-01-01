@@ -2,6 +2,8 @@ import { MemoryRouter } from "react-router";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18n from "../../../i18n";
+import { useSessionsStore } from "@/stores/sessions";
+import { PhoneWelcome } from "../PhoneWelcome";
 import { WelcomeScreen } from "../WelcomeScreen";
 
 describe("WelcomeScreen", () => {
@@ -200,5 +202,30 @@ describe("WelcomeScreen", () => {
     expect(screen.queryByText("Finance Skills Library")).not.toBeInTheDocument();
     expect(screen.queryByText("Swarm Agent Teams")).not.toBeInTheDocument();
     expect(screen.queryByText("Shadow Account Backtest")).not.toBeInTheDocument();
+  });
+});
+
+describe("PhoneWelcome", () => {
+  afterEach(() => useSessionsStore.getState().reset());
+
+  it("offers setup and editable prompt shortcuts on first use", async () => {
+    const onExample = vi.fn();
+    render(<MemoryRouter><PhoneWelcome newChat onExample={onExample} /></MemoryRouter>);
+    expect(screen.getByRole("link", { name: i18n.t("setup.title") })).toHaveAttribute("href", "/settings#setup");
+    const actions = screen.getByRole("group", { name: i18n.t("welcome.quickActions") });
+    expect(within(actions).getAllByRole("button")).toHaveLength(4);
+    await userEvent.setup().click(within(actions).getByRole("button", { name: i18n.t("welcome.tasks.research") }));
+    expect(onExample).toHaveBeenCalledExactlyOnceWith(i18n.t("welcome.tasks.researchPrompt"));
+  });
+
+  it("shows recent conversations without the setup prompt and expands older links", async () => {
+    useSessionsStore.setState({
+      sessions: ["A", "B", "C", "D"].map(title => ({ title, session_id: "chat " + title })),
+    });
+    render(<MemoryRouter><PhoneWelcome newChat onExample={vi.fn()} /></MemoryRouter>);
+    expect(screen.queryByRole("link", { name: i18n.t("setup.title") })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("link")).toHaveLength(3);
+    await userEvent.setup().click(screen.getByRole("button", { name: i18n.t("mobile.all") }));
+    expect(screen.getByRole("link", { name: "D" })).toHaveAttribute("href", "/agent?session=chat%20D");
   });
 });

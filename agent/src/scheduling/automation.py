@@ -11,7 +11,7 @@ import sqlite3
 from uuid import uuid4
 
 from src.config.accessor import get_env_config
-from src.config.paths import get_runtime_root
+from src.config.paths import get_projects_dir, get_runtime_root
 from src.scheduling._queue_db import open_queue
 from src.scheduling.kernel import SchedulerKernel
 
@@ -57,12 +57,14 @@ def _db():
 
 
 def _paper_rows(now):
-    from src.paper import daily
-    from src.paper.ledger import Ledger
-
     path = get_runtime_root() / "paper/paper.db"
     if not path.exists():
         return
+    # A fresh workspace has no ledger. Avoid loading exchange calendars
+    # and pandas on its first scheduler tick.
+    from src.paper import daily
+    from src.paper.ledger import Ledger
+
     with Ledger.open(path) as ledger:
         db = ledger.connection
         rows = db.execute("""SELECT a.*, t.enabled, s.source_id, r.report
@@ -379,6 +381,18 @@ def _work(owner, kind):
             )
 
 
+def _review_projects():
+    # A new workspace cannot have confirmed schedules. Check every review,
+    # including after a user creates the first project while the API runs.
+    try:
+        get_projects_dir().stat()
+    except FileNotFoundError:
+        return
+    from src.projects.cadence import tick
+
+    tick()
+
+
 class Worker:
     """One bounded lane per domain, with durable claims and independent renewal."""
 
@@ -415,10 +429,8 @@ class Worker:
         self.delay = HEARTBEAT
         if self.next_review <= _now() and enabled():
             self.next_review = _now() + 60
-            from src.projects.cadence import tick
-
             try:
-                await asyncio.to_thread(tick)
+                await asyncio.to_thread(_review_projects)
             except Exception:
                 log.exception("Unable to check confirmed research schedules")
         for kind, due in (await asyncio.to_thread(self._plan)).items():

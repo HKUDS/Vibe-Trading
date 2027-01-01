@@ -1,3 +1,8 @@
+import { MobileHeader, useMobileLayout } from "./MobileHeader";
+import { useSSE } from "@/hooks/useSSE";
+import { desktopLayout as inDesktop } from "@/lib/desktopLayout";
+import type { ReadingPosition } from "@/components/chat/reading";
+import "./desktop.css";
 import { sessionTitle } from "@/lib/presentation/sessionTitle";
 import { NewsPlayer } from "@/components/chat/NewsPlayer";
 import "./sidebar.css";
@@ -17,12 +22,15 @@ import { CommandPalette } from "@/components/command/CommandPalette";
 import { useDialogFocus } from "@/components/command/useDialogFocus";
 import { SessionList } from "./SessionList";
 import { SessionSearch } from "./SessionSearch";
-import { SidebarNavigation } from "./SidebarNavigation";
+import { SidebarNavigation, PhonePreferences } from "./SidebarNavigation";
 import { PageHelp } from "./PageHelp";
 import { isNavigationActive, NAVIGATION_ITEMS } from "./navigation";
 
 export function Layout() {
   const { t } = useTranslation();
+  const shellRef = useRef<HTMLDivElement>(null);
+  const reading = useRef<ReadingPosition | null>(null);
+  const mobile = useMobileLayout(shellRef);
   const { pathname, search, hash } = useLocation();
   const activeItem = NAVIGATION_ITEMS.find((entry) => isNavigationActive(entry.to, pathname));
   const pageTitle = activeItem ? t(activeItem.id === "desk" ? "desk.title" : `layout.${activeItem.id}`)
@@ -119,6 +127,10 @@ export function Layout() {
   const loadSessions = useCallback(() => { void refreshSessions(); }, [refreshSessions]);
 
   const isAgentPage = pathname === "/" || pathname.startsWith("/agent");
+  const openChatId = useAgentStore(s => s.sessionId);
+  const returnId = isAgentPage ? activeSessionId : openChatId;
+  const resumeChat = returnId && (isAgentPage || sessions.some(s => s.session_id === returnId))
+    ? `/agent?session=${encodeURIComponent(returnId)}` : "/agent";
   const listedTitle = isAgentPage && activeSessionId
     ? sessions.find(session => session.session_id === activeSessionId)?.title : null;
   const browserTitle = sessionTitle(listedTitle, t("scheduled.listTitle")) || (isAgentPage && !activeSessionId ? t("layout.newChat") : pageTitle);
@@ -134,10 +146,22 @@ export function Layout() {
     document.addEventListener("visibilitychange", visible);
     return () => document.removeEventListener("visibilitychange", visible);
   }, [browserTitle]);
+  // The local list stream always invalidates after installing its listener.
+  // Use that first snapshot instead of racing it with another full disk scan.
+  const initialStream = useRef(Boolean(window.vibeDesktop?.onAvailability
+    && typeof EventSource !== "undefined" && !document.hidden));
+  useEffect(() => {
+    let disposed = false;
+    void window.vibeDesktop?.initialHistory?.().then(rows => {
+      if (!disposed && rows) useSessionsStore.getState().preview(rows);
+    }).catch(() => { /* The regular HTTP refresh still runs. */ });
+    return () => { disposed = true; };
+  }, []);
   const previousRoute = useRef<{ isAgentPage: boolean; sessionId: string | null } | null>(null);
   useEffect(() => {
     const previous = previousRoute.current;
     previousRoute.current = { isAgentPage, sessionId: activeSessionId };
+    if (!previous && initialStream.current) return;
     // The initial list also covers a direct link to a session. Later route
     // changes fetch only for a different page or an unlisted session.
     if (previous?.isAgentPage !== isAgentPage || (
@@ -149,12 +173,80 @@ export function Layout() {
   }, [isAgentPage, activeSessionId, loadSessions]);
 
   useEffect(() => {
-    window.addEventListener("focus", loadSessions);
-    return () => window.removeEventListener("focus", loadSessions);
+    // On mobile the page can be restored without a focus event. Coalesce
+    // visibility + focus + online when the browser sends them together.
+    let pending = false;
+    const resume = () => {
+      if (document.hidden || pending) return;
+      pending = true;
+      loadSessions();
+      queueMicrotask(() => { pending = false; });
+    };
+    window.addEventListener("focus", resume);
+    window.addEventListener("online", resume);
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      window.removeEventListener("focus", resume);
+      window.removeEventListener("online", resume);
+      document.removeEventListener("visibilitychange", resume);
+    };
   }, [loadSessions]);
 
+  // The session stream only covers the open thread. Listen for list changes
+  // separately, using the same ticket refresh and reconnect logic.
+  const { connect: watchList, disconnect: unwatchList } = useSSE();
+  useEffect(() => {
+    if (typeof EventSource === "undefined") return;
+    let pending: ReturnType<typeof setTimeout> | undefined;
+    let disposed = false;
+    const refresh = async (attempt = 0) => {
+      pending = undefined;
+      if (document.hidden || disposed) return;
+      await refreshSessions();
+      // The notification contains no snapshot. If that read timed out,
+      // retry just the read without waiting for someone to edit again.
+      const { phase, error } = useSessionsStore.getState();
+      if (error && phase === "settled" && !disposed && !document.hidden && pending === undefined && attempt < 2) {
+        pending = setTimeout(() => void refresh(attempt + 1), 1500 * (attempt + 1));
+      }
+    };
+    let fallback: ReturnType<typeof setTimeout> | undefined;
+    const initialRead = () => {
+      if (!initialStream.current) return;
+      initialStream.current = false;
+      clearTimeout(fallback);
+      void refresh();
+    };
+    // Keep history usable if the event stream is unavailable. Start the
+    // timeout only once the local API is available, including after a retry.
+    const unsubscribe = initialStream.current && window.vibeDesktop?.onAvailability?.(online => {
+      clearTimeout(fallback);
+      if (online && initialStream.current) fallback = setTimeout(initialRead, 1000);
+    });
+    const invalidate = () => {
+      if (initialStream.current) return initialRead();
+      if (pending !== undefined || document.hidden) return;
+      pending = setTimeout(() => void refresh(), 150);
+    };
+    const subscribe = () => {
+      if (document.hidden) unwatchList();
+      else watchList("/sessions/list/changes", { "sessions.changed": invalidate });
+    };
+    subscribe();
+    document.addEventListener("visibilitychange", subscribe);
+    return () => {
+      disposed = true;
+      if (unsubscribe) unsubscribe();
+      clearTimeout(fallback);
+      clearTimeout(pending);
+      document.removeEventListener("visibilitychange", subscribe);
+      unwatchList();
+    };
+  }, [watchList, unwatchList, refreshSessions]);
+
   return (
-    <div className="app-shell flex h-dvh bg-background">
+    <div ref={shellRef} data-inset={window.vibeDesktop?.insetWindowControls || undefined}
+      className={cn("app-shell flex bg-background", mobile ? "phone-shell" : "h-dvh", inDesktop() && "desktop-shell")}>
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
       {drawerPresent && <div inert={!drawerOpen} className="overlay-shade fixed inset-0 z-40 bg-scrim/30" onClick={() => setDrawerOpen(false)} />}
       <a
@@ -164,7 +256,13 @@ export function Layout() {
         {t('layout.skipToMain', { defaultValue: 'Skip to main content' })}
       </a>
       {/* Sidebar */}
-      <aside
+      {mobile ? <MobileHeader resumeChat={resumeChat} title={listedTitle ?? undefined} refresh={loadSessions}
+        historyList={<div className="flex-1 overflow-y-auto">
+          <SessionSearch onNavigate={closeDrawer} />
+          <SessionList sessions={sessions} activeSessionId={activeSessionId} streamingSessionId={streamingSessionId} onNavigate={closeDrawer} />
+        </div>}
+        footer={<PhonePreferences />}
+      /> : <aside
         ref={sidebarRef}
         onClick={event => { if ((event.target as HTMLElement).closest("a[href]")) setDrawerOpen(false); }}
         role={drawerOpen ? "dialog" : undefined}
@@ -181,7 +279,7 @@ export function Layout() {
           onClose={() => setDrawerOpen(false)}
           onToggleColumn={() => setCollapsed(value => !value)}
           onSearch={() => { rememberFocus(); setDrawerOpen(false); setPaletteOpen(true); }}>
-        {columnOpen && <section id="sidebar-sessions" aria-label={t("layout.sessions")}>
+        {columnOpen && <section id="sidebar-sessions" data-phase={sessionsPhase} aria-label={t("layout.sessions")}>
           <p className="sidebar-history-label">{t("layout.sessions")}</p>
           <div className="px-1">
             <SessionSearch onNavigate={closeDrawer} />
@@ -203,15 +301,15 @@ export function Layout() {
           </div>
         </section>}
         </SidebarNavigation>
-      </aside>
+      </aside>}
 
       {/* Main */}
       <div className="relative min-h-0 min-w-0 flex-1 flex flex-col overflow-clip" inert={drawerOpen || paletteOpen ? true : undefined}>
-        <header className="flex h-12 shrink-0 items-center gap-1 border-b border-border/60 bg-background px-1.5 md:hidden">
+        {!mobile && <header className="flex h-12 shrink-0 items-center gap-1 border-b border-border/60 bg-background px-1.5 md:hidden">
           <button type="button" aria-label={t("shell.openNavigation")} aria-expanded={drawerOpen} aria-controls="shell-sidebar" onClick={openDrawer} className="rounded-md p-3 hover:bg-muted"><Menu className="h-4 w-4" /></button>
           <span className="truncate text-sm font-medium">{pageTitle}</span>
           {!desktopLayout && <PageHelp />}
-        </header>
+        </header>}
         {sessionsError ? (
           <div role="alert" className="flex flex-wrap items-center gap-2 border-b border-warning/30 bg-warning/10 px-4 py-2 text-xs">
             <span className="font-medium">{t("layout.sessionsLoadFailed")}</span>
@@ -222,9 +320,9 @@ export function Layout() {
             <Link to="/settings" className="text-primary underline">{t("layout.settings")}</Link>
           </div>
         ) : <ConnectionBanner status={sseStatus} retryAttempt={sseRetryAttempt} />}
-        <main id="main" className="flex-1 min-h-0 overflow-auto"
+        <main id="main" data-phone-page={mobile && !isAgentPage ? pathname.split("/")[1] : undefined} className="flex-1 min-h-0 overflow-auto"
           style={{ "--empty-date": JSON.stringify(t("reports.chooseDate")) } as React.CSSProperties}>
-            <ComposerDrafts><Outlet /></ComposerDrafts>
+            <ComposerDrafts><Outlet context={reading} /></ComposerDrafts>
         </main>
         <NewsPlayer/>
       </div>

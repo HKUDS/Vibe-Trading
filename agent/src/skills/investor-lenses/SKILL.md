@@ -1,6 +1,6 @@
 ---
 name: investor-lenses
-description: "Twelve named-investor reasoning lenses (Graham, Buffett, Munger, Lynch, Dalio and others) with priority signals, vetoes and failure modes. Use to stress-test a thesis after the evidence is gathered."
+description: "Apply named investor frameworks such as Buffett or Graham."
 category: analysis
 ---
 
