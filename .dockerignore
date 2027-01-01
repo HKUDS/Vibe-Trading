@@ -1,6 +1,10 @@
-# Version control & CI
-.git/
-.github/
+# Include only root inputs used by Dockerfile; VIBE_TRADING_HOME may be the checkout.
+*
+!agent/
+!frontend/
+!pyproject.toml
+!requirements-lock.txt
+!requirements-channels-lock.txt
 
 # IDE & editor
 .claude/
@@ -25,10 +29,11 @@ agent/sessions/
 agent/.swarm/runs/
 agent/.ui_runtime/
 agent/.tasks/
+agent/uploads/
 
 # Env files (mounted via docker-compose env_file)
-.env
-agent/.env
+**/.env
+**/.env.*
 
 # Frontend build (built inside Docker, don't copy local)
 frontend/dist/
