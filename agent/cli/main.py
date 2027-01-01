@@ -458,18 +458,18 @@ def _print_interactive_result(console: Any, result: Dict[str, Any], elapsed: flo
     from cli.ui.transcript import render_answer, render_elapsed_status
     from cli.commands.inspection import _read_metric_values
 
-    content = (result.get("content") or "").strip()
-    if content:
-        console.print(render_answer(content))
-        console.print()
     if result.get("status") == "failed":
-        reason = result.get("reason")
-        if reason and reason != content:
-            console.print(reason, markup=False)
+        from cli.commands.execution import failure_line
+
+        console.print(failure_line(result), markup=False)
         if result.get("run_id"):
             console.print(f"/show {result['run_id']}", markup=False)
         console.print(render_elapsed_status(elapsed))
         return
+    content = (result.get("content") or "").strip()
+    if content:
+        console.print(render_answer(content))
+        console.print()
     run_id = result.get("run_id")
     run_dir = result.get("run_dir")
     metrics = (

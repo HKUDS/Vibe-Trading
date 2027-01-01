@@ -95,7 +95,7 @@ export function JournalImport({ latest, busy, onBusy, onSaved }: {
   return <details ref={panel} className="rounded-lg border border-border p-4 text-sm">
     <summary className="cursor-pointer font-medium">{t("portfolio.imports.import")} · {t("paper.file")}</summary>
     <form className="mt-4 space-y-4" onSubmit={submit}>
-      <p className="max-w-3xl text-muted-foreground">{t("paper.journalHint")}</p>
+      <p className="max-w-3xl text-muted-foreground">{t("paper.journalHint")} {t("casebook.trainJournal")}</p>
       <details className="max-w-3xl rounded-md bg-muted/50 px-3 py-2 text-xs">
         <summary className="cursor-pointer font-medium">{t("paper.journalCurrency")}</summary>
         <p className="my-2 leading-relaxed">{t("paper.journalRates")}</p>

@@ -471,12 +471,12 @@ def parse_eastmoney(df: pd.DataFrame, *, strict_cash: bool = False) -> list[Trad
                     raw_date = ts.strftime("%Y-%m-%d")
         except (ValueError, OverflowError):
             pass
-        raw_time = str(row.get("成交时间", "")).strip()
         if len(raw_date) == 8 and raw_date.isdigit():
             iso_date = f"{raw_date[:4]}-{raw_date[4:6]}-{raw_date[6:8]}"
         else:
             iso_date = raw_date
-        dt = _generic_split_datetime(iso_date, raw_time) if raw_time else iso_date
+        # A blank clock reads as NaN; the helper then keeps the date alone.
+        dt = _generic_split_datetime(iso_date, row.get("成交时间"))
         qty = _to_float(row.get("成交数量"))
         price = _to_float(row.get("成交均价"))
         amount = _to_float(row.get("成交金额")) or qty * price
@@ -580,6 +580,12 @@ def _futu_datetime(date_val: Any, time_val: Any) -> str:
         else:
             if 0.0 <= fraction < 1.0:
                 return _generic_split_datetime(date, time)
+    if date:
+        # records_to_dataframe infers one format for the whole column, so a
+        # blank or HH:MM clock must be spelled like the other rows.
+        time = time or "00:00:00"
+        if re.fullmatch(r"\d{1,2}:\d{2}", time):
+            time = f"{time}:00"
     return f"{date} {time}".strip()
 
 
@@ -674,6 +680,11 @@ def parse_generic(df: pd.DataFrame, *, strict_cash: bool = False) -> list[TradeR
             "Generic trade journal requires a side, direction, or action column"
         )
 
+    stamp_col = dt_col or date_col
+    if stamp_col:
+        df = df.copy()
+        df[stamp_col] = _day_first_to_iso(df[stamp_col])
+
     fee_columns = _fee_columns(df.columns, strict_cash)
     records: list[TradeRecord] = []
     for _, row in df.iterrows():
@@ -715,6 +726,22 @@ def parse_generic(df: pd.DataFrame, *, strict_cash: bool = False) -> list[TradeR
             market=market,
         ))
     return records
+
+
+def _day_first_to_iso(column: pd.Series) -> pd.Series:
+    """Rewrite DD/MM/YYYY cells as ISO when the column proves the day leads.
+
+    Cells are parsed one at a time and pandas reads an ambiguous one as
+    MM/DD, so 05/01 and 20/01 in one file would land in May and January.
+    A first field above 12 settles the order for the whole column. Columns
+    without that evidence, or with contradicting rows, are returned unchanged.
+    """
+    parts = column.astype(str).str.extract(r"^\s*(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})(?!\d)(.*)$")
+    first, second = parts[0].astype(float), parts[1].astype(float)
+    if not (first > 12).any() or (second > 12).any():
+        return column
+    iso = parts[2] + "-" + parts[1].str.zfill(2) + "-" + parts[0].str.zfill(2) + parts[3]
+    return column.where(iso.isna(), iso)
 
 
 def _generic_split_datetime(date_val: Any, time_val: Any) -> str:

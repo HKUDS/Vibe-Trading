@@ -690,12 +690,22 @@ def _check_personal_report(root: Path) -> dict | None:
     return card
 
 
-def _render_run_preview(run_dir: Path) -> JSONResponse:
+def _run_preview_data(run_dir: Path, *, include_curve: bool, include_pine: bool) -> dict:
+    """Use the verified personal ledger or the published artifacts for this card."""
+    if not _check_personal_report(run_dir):
+        return build_run_preview(run_dir, include_curve=include_curve, include_pine=include_pine)
+    rows = preview_rows(run_dir / "artifacts/equity.csv") if include_curve else []
+    data = dict(metrics=None, equity_curve=equity_curve_from_rows(rows), report_worthy=True)
+    if not include_curve:
+        data["curve_deferred"] = True
+    if include_pine:
+        data["pine_exists"] = False
+    return data
+
+
+def _render_run_preview(run_dir: Path, include_pine: bool = False) -> JSONResponse:
     """Build and encode a run preview off the event loop."""
-    if _check_personal_report(run_dir):
-        rows = preview_rows(run_dir / "artifacts/equity.csv")
-        return JSONResponse(dict(metrics=None, equity_curve=equity_curve_from_rows(rows), report_worthy=True))
-    return JSONResponse(build_run_preview(run_dir))
+    return JSONResponse(_run_preview_data(run_dir, include_curve=True, include_pine=include_pine))
 
 
 def _personal_result(root, card, response, artifact_type):
@@ -948,12 +958,33 @@ def register_runs_routes(
             "content": pine_path.read_text(encoding="utf-8"),
         }
 
+    @app.get("/runs/cards/summary", dependencies=[Depends(require_auth)])
+    def run_card_summaries(ids: List[str] = Query(..., min_length=1, max_length=32)):
+        """Return lightweight run cards without curves or script bodies.
+
+        Args:
+            ids: Up to 32 identifiers from a chat history page.
+
+        Returns:
+            A summary per distinct ID, or null for an unavailable report.
+        """
+        result = {}
+        for run_id in dict.fromkeys(ids):
+            try:
+                _host_validate_path_param(run_id, "run_id")
+                root = _result_path(run_id, "", None)
+                result[run_id] = _run_preview_data(root, include_curve=False, include_pine=True)
+            except (HTTPException, OSError, ValueError):
+                result[run_id] = None
+        return result
+
     @app.get("/runs/{run_id}/preview", dependencies=[Depends(require_auth)])
-    async def get_run_preview(run_id: str):
+    async def get_run_preview(run_id: str, include_pine: bool = False):
         """Return the summary a chat card needs for a run.
 
         Args:
             run_id: Run identifier.
+            include_pine: Include a flag indicating a published Pine script.
 
         Returns:
             ``metrics``, ``equity_curve`` and ``report_worthy``; see
@@ -961,7 +992,7 @@ def register_runs_routes(
         """
         _host_validate_path_param(run_id, "run_id")
         run_dir = await run_in_threadpool(_result_path, run_id, "", None)
-        return await run_in_threadpool(_render_run_preview, run_dir)
+        return await run_in_threadpool(_render_run_preview, run_dir, include_pine)
 
     @app.get("/runs/{run_id}/factor", dependencies=[Depends(require_auth)])
     async def get_run_factor(run_id: str, version: Optional[str] = None, variant: str = "",

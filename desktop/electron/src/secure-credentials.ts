@@ -85,19 +85,32 @@ export class SecureCredentialStore {
     this.messages = options.messages ?? defaultMessages;
   }
 
-  async initialize(): Promise<void> {
-    if (!safeStorage.isEncryptionAvailable()) {
+  private available(): boolean {
+    return safeStorage.isEncryptionAvailable() &&
+      (process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text");
+  }
+
+  private requireEncryption(): void {
+    if (!this.available()) {
       throw new Error(this.messages.credentialEncryptionUnavailable);
     }
+  }
+
+  async initialize(beforeUnlock?: () => Promise<void>): Promise<void> {
     await this.load();
+    if (Object.keys(this.values).length) {
+      await beforeUnlock?.();
+      this.requireEncryption();
+    }
     // Verify existing ciphertext before removing any plaintext migration source.
     this.environment();
-    await this.migrateDotenv(path.join(this.homeDirectory, ".vibe-trading", ".env"));
+    await this.migrateDotenv(path.join(this.homeDirectory, ".vibe-trading", ".env"),
+      Object.keys(this.values).length ? undefined : beforeUnlock);
   }
 
   status(): CredentialStatus {
     return {
-      available: safeStorage.isEncryptionAvailable(),
+      available: this.available(),
       configured: Object.keys(this.values).sort(),
       migrated: [...this.migrated],
     };
@@ -113,6 +126,7 @@ export class SecureCredentialStore {
       delete this.values[name];
       delete this.endpoints[name];
     } else {
+      this.requireEncryption();
       this.values[name] = safeStorage.encryptString(normalized).toString("base64");
       if (bindings[name]) this.endpoints[name] = bindings[name];
     }
@@ -240,7 +254,7 @@ export class SecureCredentialStore {
     await fs.rename(temporary, this.filePath);
   }
 
-  private async migrateDotenv(filePath: string): Promise<void> {
+  private async migrateDotenv(filePath: string, beforeUnlock?: () => Promise<void>): Promise<void> {
     let text: string;
     try {
       text = await fs.readFile(filePath, "utf8");
@@ -265,6 +279,8 @@ export class SecureCredentialStore {
       }
     }
     if (changed) {
+      await beforeUnlock?.();
+      this.requireEncryption();
       // The last active assignment wins, including an explicit clear. Remove
       // all shadowed plaintext values without replacing an existing vault key.
       for (const [name, value] of settings) {

@@ -2,7 +2,7 @@
 name: management-deep-dive
 category: analysis
 tools: [web_search, get_stock_profile, get_sec_filings, get_stock_news, get_financial_statements, run_desk]
-description: "Management quality: integrity record, capital allocation and governance, with a weighted score. Use when management quality is uncertain or is the thesis itself."
+description: "Score management integrity, governance and capital allocation."
 ---
 
 # Management Deep Dive: Buying a Stock Is Buying a Person

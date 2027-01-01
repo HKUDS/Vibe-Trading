@@ -1,3 +1,4 @@
+import { SurfacePlot, unit } from "./SurfacePlot";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2, Plus, Trash2 } from "lucide-react";
@@ -31,6 +32,9 @@ export function VolatilitySurfaceGrid() {
   const [observations, setObservations] = useState<SurfaceObservationInput[]>(
     () => DEFAULT_SURFACE_OBSERVATIONS.map((observation) => ({ ...observation })),
   );
+  const [selected, select] = useState<VolatilitySurfacePoint>();
+  const [completedInputs, setCompletedInputs] = useState("");
+  const inputs = JSON.stringify([spot, observations, strikes, expiryDays]);
   const [result, setResult] = useState<VolatilitySurfaceResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -78,7 +82,11 @@ export function VolatilitySurfaceGrid() {
     setError(null);
     try {
       const next = await api.computeVolatilitySurface(request, controller.signal);
-      if (generation.current === currentGeneration) setResult(next);
+      if (generation.current === currentGeneration) {
+        select(undefined);
+        setCompletedInputs(inputs);
+        setResult(next);
+      }
     } catch (cause) {
       if (generation.current === currentGeneration && !controller.signal.aborted) {
         setResult(null);
@@ -95,7 +103,7 @@ export function VolatilitySurfaceGrid() {
   const maxIv = ivValues.length ? Math.max(...ivValues) : 0;
 
   const cellStyle = (point: VolatilitySurfacePoint) => {
-    const ratio = maxIv === minIv ? 0.5 : (point.implied_volatility - minIv) / (maxIv - minIv);
+    const ratio = unit(point.implied_volatility, minIv, maxIv);
     return {
       backgroundColor: `rgba(37, 99, 235, ${0.10 + ratio * 0.72})`,
       color: ratio > 0.62 ? "#ffffff" : undefined,
@@ -158,6 +166,9 @@ export function VolatilitySurfaceGrid() {
       {error && <div role="alert" className="mt-3 rounded border border-danger/30 bg-danger/5 p-3 text-sm text-danger">{error}</div>}
       {!result && !error && <p className="mt-3 text-xs text-muted-foreground">{t("options.surface.empty")}</p>}
 
+      {result && completedInputs !== inputs && <p role="status" className="mt-3 text-xs text-warning">{t("analysis.previousResult")}</p>}
+      {result && result.strikes.length > 1 && result.expiries.length > 1 && result.points.length > 0 &&
+        <SurfacePlot result={result} range={[minIv, maxIv]} active={selected ?? result.points[0]} select={select} />}
       {result && (
         <div className="mt-4 overflow-x-auto">
           <table className="w-full min-w-[32rem] border-separate border-spacing-1 text-center text-xs">
@@ -177,7 +188,8 @@ export function VolatilitySurfaceGrid() {
                     if (!point) return <td key={strike}>N/A</td>;
                     return (
                       <td className={cn("rounded-md p-2 tabular-nums", point.source === "observed" && "ring-1 ring-inset ring-primary/40")} key={strike} style={cellStyle(point)}>
-                        <div className="font-semibold">{formatPercent(point.implied_volatility)}</div>
+                        <button type="button" aria-label={[t("options.surface.strike"), strike, t("options.surface.expiryDays"), Number((expiry * 365).toPrecision(12)), formatPercent(point.implied_volatility), t(`options.surface.${point.source}`)].join(" ")}
+                          aria-pressed={(selected ?? result.points[0]) === point} className="font-semibold aria-pressed:underline" onClick={() => select(point)}>{formatPercent(point.implied_volatility)}</button>
                         <div className="mt-0.5 text-[10px] opacity-80">{t(`options.surface.${point.source}`)}</div>
                       </td>
                     );

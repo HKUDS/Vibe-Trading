@@ -1,6 +1,6 @@
 ---
 name: asset-allocation
-description: "Portfolio construction: MPT, Black-Litterman, risk budgeting, all-weather, the five built-in optimizers and rebalancing rules. Use to set weights across assets."
+description: "MPT, Black-Litterman, risk budgets and all-weather portfolios."
 category: asset-class
 ---
 

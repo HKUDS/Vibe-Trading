@@ -23,10 +23,10 @@ class BacktestMetrics(BaseModel):
     model_config = {"extra": "allow"}
 
     final_value: float = Field(..., description="Ending portfolio value")
-    total_return: float = Field(..., description="Total return")
-    annual_return: float = Field(..., description="Annualized return")
-    max_drawdown: float = Field(..., description="Max drawdown")
-    sharpe: float = Field(..., description="Sharpe ratio")
+    total_return: Optional[float] = Field(..., description="Total return")
+    annual_return: Optional[float] = Field(..., description="Annualized return")
+    max_drawdown: Optional[float] = Field(..., description="Max drawdown")
+    sharpe: Optional[float] = Field(..., description="Sharpe ratio")
     win_rate: float = Field(..., description="Win rate")
     trade_count: int = Field(..., description="Number of trades")
 

@@ -1,7 +1,7 @@
 """Optional OS-level sandboxing for shell tools.
 
-The sandbox is opt-in.  When enabled, an unsupported platform or missing
-backend fails closed before a command is started.
+Host settings control standalone tools. Agent research shells on macOS and
+Linux require a native backend and use a narrower set of readable paths.
 
 Backends: Seatbelt (``sandbox-exec``) on macOS; on Linux bubblewrap (``bwrap``), and Landlock
 when bwrap cannot run. A container usually cannot give bwrap its namespaces (Docker's default
@@ -286,6 +286,18 @@ class SandboxSettings:
     swarm_mode: str = "off"
     workspace: Path | None = None
     unavailable: str | None = None
+    research: bool = False
+
+    def _runtime_reads(self) -> list[str]:
+        # Libraries and interpreter, never the host home, runs or shared temp.
+        paths = ["/bin", "/sbin", "/usr", "/lib", "/lib64", "/etc/ld.so.cache", "/etc/localtime",
+                 "/etc/ssl", "/etc/resolv.conf", "/etc/hosts", "/etc/nsswitch.conf",
+                 sys.prefix, sys.base_prefix, str(Path(__file__).resolve().parents[1])]
+        if platform.system() == "Darwin":
+            paths.extend(["/System", "/private/var/db/timezone", "/dev", "/opt/homebrew/opt", "/opt/homebrew/Cellar"])
+        root = self.runtime_root.resolve()
+        resolved = {Path(path).resolve() for path in paths if Path(path).exists()}
+        return sorted(str(path) for path in resolved if path != Path("/") and not root.is_relative_to(path))
 
     @classmethod
     def from_config(cls, config: APIConfig, *, runtime_root: Path) -> "SandboxSettings":
@@ -385,6 +397,8 @@ class SandboxSettings:
         if not self.enabled:
             return "disabled"
         if self.unavailable is not None:
+            if self.research:
+                raise SandboxUnavailableError(f"Run isolation unavailable: {self.unavailable}. Use the dedicated research tools.")
             raise SandboxUnavailableError(f"a swarm node shell sandbox is required but unavailable: {self.unavailable}")
         candidates = self._candidate_backends()
         if "landlock" in candidates:
@@ -440,21 +454,24 @@ class SandboxSettings:
             "(allow process-fork)",
             "(allow signal)",
             "(allow sysctl-read)",
-            # Seatbelt's runtime needs the interpreter, dynamic libraries,
-            # locale files and device metadata.  The whole filesystem is
-            # readable, while writes remain limited and credential paths are
-            # denied below.
-            '(allow file-read* (subpath "/"))',
-            f'(allow file-read* (subpath "{Path(workspace).resolve()}"))',
-            f'(allow file-write* (subpath "{Path(workspace).resolve()}"))',
-            f'(allow file-write* (subpath "{SHARED_TMP.resolve()}"))',
+            f'(allow file-read* (subpath {json.dumps(str(Path(workspace).resolve()), ensure_ascii=False)}))',
+            f'(allow file-write* (subpath {json.dumps(str(Path(workspace).resolve()), ensure_ascii=False)}))',
             '(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper")'
             ' (literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd") (regex #"^/dev/tty"))',
         ]
+        if self.research:
+            # As in Paper's Seatbelt profile, dyld reads the root directory itself.
+            lines.extend(["(allow file-read-metadata)", '(allow file-read-data (literal "/"))'])
+            agent = json.dumps(str(Path(__file__).resolve().parents[2]), ensure_ascii=False)
+            lines.append(f'(allow file-read-data (literal {agent}))')
+            lines.extend(f'(allow file-read* (subpath {json.dumps(path, ensure_ascii=False)}))'
+                         for path in self._runtime_reads())
+        else:
+            lines.extend(['(allow file-read* (subpath "/"))', f'(allow file-write* (subpath "{SHARED_TMP.resolve()}"))'])
         if self.network:
             lines.append("(allow network*)")
         for protected in enumerate_protected_runtime_paths(root):
-            lines.append(f'(deny file-read* (subpath "{protected}"))')
+            lines.append(f'(deny file-read* (subpath {json.dumps(str(protected), ensure_ascii=False)}))')
         return "\n".join(lines) + "\n"
 
     def command_argv(self, command: str, workspace: Path) -> tuple[list[str], Path | None]:
@@ -483,7 +500,19 @@ class SandboxSettings:
                 handle.write(self.profile_text(workspace))
             return ["sandbox-exec", "-f", str(profile), "/bin/sh", "-c", command], profile
         if backend == "bwrap":
-            argv = ["bwrap", "--die-with-parent", "--new-session", "--ro-bind", "/", "/"]
+            argv = ["bwrap", "--die-with-parent", "--new-session"]
+            if self.research:
+                if not self.network:
+                    argv.append("--unshare-net")
+                for path in self._runtime_reads():
+                    argv.extend(["--ro-bind", path, path])
+                for alias in ("/bin", "/sbin", "/lib", "/lib64"):
+                    if Path(alias).is_symlink():
+                        argv.extend(["--symlink", str(Path(alias).resolve()), alias])
+                argv.extend(["--dev", "/dev", "--bind", str(workspace), str(workspace),
+                             "--chdir", str(workspace), "/bin/sh", "-c", command])
+                return argv, None
+            argv.extend(["--ro-bind", "/", "/"])
             if not self.network:
                 argv.append("--unshare-net")
             # The read-only root covers /dev and /tmp too: a fresh /dev (null, zero, urandom, shm,
@@ -518,6 +547,9 @@ class SandboxSettings:
             The spec ``landlock_exec.py`` reads.
         """
         workspace = Path(workspace).resolve()
+        if self.research:
+            return {"read": self._runtime_reads(), "read_dir": [], "write": [str(workspace)],
+                    "dev": ["/dev"], "net": self.network, "env": {"TMPDIR": str(workspace)}}
         hidden = {path.resolve() for path in enumerate_protected_runtime_paths(self.runtime_root)}
         return build_landlock_spec(hidden=hidden, writable=[workspace], network=self.network,
                                    private_tmp=workspace / ".tmp")

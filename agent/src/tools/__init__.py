@@ -221,7 +221,7 @@ def build_registry(
 
     for cls in classes:
         try:
-            if cls.name in _SHELL_TOOL_NAMES and not include_shell_tools:
+            if cls.name in _SHELL_TOOL_NAMES and (not include_shell_tools or policy.denies(cls.name)):
                 logger.info("Tool %s disabled by shell tool policy", cls.name)
                 continue
             if not cls.check_available():

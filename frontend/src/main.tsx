@@ -8,6 +8,15 @@ import { router } from "./router";
 import "highlight.js/styles/github-dark-dimmed.min.css";
 import "./index.css";
 
+// Only web clients are installable. The desktop protocol forwards unknown
+// assets to the local API, which must not be started by an install probe.
+if (!window.vibeDesktop) {
+  const manifest = document.createElement("link");
+  manifest.rel = "manifest";
+  manifest.href = "/manifest.webmanifest";
+  document.head.appendChild(manifest);
+}
+
 const prefetchMiniEquityChart = () => {
   void import("@/components/charts/MiniEquityChart");
 };
@@ -19,9 +28,9 @@ const idleWindow = window as Window & {
   ) => number;
 };
 
-if (typeof idleWindow.requestIdleCallback === "function") {
+if (!window.vibeDesktop && typeof idleWindow.requestIdleCallback === "function") {
   idleWindow.requestIdleCallback(prefetchMiniEquityChart, { timeout: 2000 });
-} else {
+} else if (!window.vibeDesktop) {
   window.setTimeout(prefetchMiniEquityChart, 0);
 }
 
@@ -33,9 +42,11 @@ function LocalizedRouter() {
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <ErrorBoundary>
-      <Suspense fallback={<div role="status" aria-busy="true" className="m-6 h-12 rounded-xl bg-muted motion-safe:animate-pulse" />}>
+      {/* The desktop locale and chat route load concurrently. Let React
+          commit them together instead of throttling a second reveal. */}
+      {window.vibeDesktop ? <LocalizedRouter /> : <Suspense fallback={<div role="status" aria-busy="true" className="m-6 h-12 rounded-xl bg-muted motion-safe:animate-pulse" />}>
         <LocalizedRouter />
-      </Suspense>
+      </Suspense>}
       <Toaster position="bottom-right" richColors closeButton duration={3500} />
     </ErrorBoundary>
   </StrictMode>

@@ -8,7 +8,6 @@ import re
 from typing import Any, Dict, List, Literal, Optional
 from urllib.parse import urlsplit
 
-import httpx
 from pydantic import BaseModel, Field
 
 from src.providers.registry import DEFAULT_REASONING_EFFORTS, provider_catalog
@@ -122,6 +121,8 @@ _CODEX_EFFORT_LEVELS = frozenset(
 
 async def _list_openai_codex_models(provider: LLMProviderOption) -> LLMModelsResponse:
     """Discover ChatGPT OAuth models without sharing the token with form URLs."""
+    import httpx
+
     from src.providers.openai_codex import _build_headers, _get_codex_token
 
     fallback = LLMModelsResponse(
@@ -227,6 +228,8 @@ async def _list_provider_models(
     headers = {"Accept": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
+    import httpx
+
     # Match chat’s direct transport and retain custom certificate authorities.
     client_options: dict[str, Any] = {}
     if disable_proxy:

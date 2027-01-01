@@ -126,13 +126,41 @@ def get_primary_document(url: str) -> str:
         raise ValueError(
             "Expected an HTML primary document in the official SEC Archives"
         )
+    return _read_document(url)
+
+
+def get_ownership_document(url: str) -> tuple[str, str]:
+    """Fetch the XML behind an indexed Form 4 presentation link.
+
+    Args:
+        url: Official SEC Archives XML or ownership stylesheet URL from submissions.
+
+    Returns:
+        Raw XML URL and UTF-8 document bytes decoded as text.
+
+    Raises:
+        ValueError: The location, format, size or redirect is unsupported.
+    """
+    match = re.fullmatch(
+        r"(https://www\.sec\.gov/Archives/edgar/data/[0-9]+/[0-9]{18}/)"
+        r"(?:xslF345X[0-9]+/)?([a-zA-Z0-9][a-zA-Z0-9._-]{0,249}\.(?i:xml))",
+        url,
+    )
+    if not match:
+        raise ValueError("Expected an ownership XML document in the official SEC Archives")
+    raw = match[1] + match[2]
+    return raw, _read_document(raw, ownership=True)
+
+
+def _read_document(url: str, *, ownership: bool = False) -> str:
+    types = ("application/xml", "text/xml") if ownership else ("text/html", "application/xhtml+xml")
     with throttled_get(
         url,
         host_key=_HOST_KEY,
         min_interval=_min_interval(),
         headers={
             "User-Agent": _user_agent(),
-            "Accept": "text/html, application/xhtml+xml",
+            "Accept": ", ".join(types),
         },
         allow_redirects=False,
         stream=True,
@@ -143,21 +171,22 @@ def get_primary_document(url: str) -> str:
             )
         response.raise_for_status()
         content_type = response.headers.get("Content-Type", "").lower()
-        if content_type.split(";", 1)[0].strip() not in {
-            "text/html",
-            "application/xhtml+xml",
-        }:
-            raise ValueError("The SEC primary document did not return HTML")
+        if content_type.split(";", 1)[0].strip() not in types:
+            raise ValueError("The SEC primary document did not return " + ("XML" if ownership else "HTML"))
         body = bytearray()
         deadline = source_deadline.get()
         for chunk in response.iter_content(chunk_size=64 * 1024):
             if deadline is not None and time.monotonic() >= deadline:
                 raise TimeoutError("SEC primary document exceeded the request deadline")
+            if ownership and len(body) + len(chunk) > 2 * 1024 * 1024:
+                raise ValueError("SEC ownership XML exceeds 2 MiB")
             if len(body) + len(chunk) > _MAX_DOCUMENT_BYTES:
                 raise ValueError(
                     "SEC primary document exceeds the 12 MiB download limit"
                 )
             body.extend(chunk)
+        if ownership:
+            return body.decode("utf-8-sig")
         if "charset=" in content_type and response.encoding:
             return body.decode(response.encoding)
         try:

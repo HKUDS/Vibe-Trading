@@ -446,6 +446,8 @@ class ScheduledResearchExecutor:
         if current is None or not self._same_record(current, job) or not is_due(current, now_ms):
             return
         job = current
+        if job.executor_kind == "prompt" and self._store.research_paused:
+            return
         if job.executor_kind == "prompt" and not job.consecutive_failures:
             # Skip stale briefings after downtime, never replay an entire backlog.
             if now_ms - job.next_run_at > get_env_config().agent_tuning.vibe_trading_research_grace_ms:
@@ -455,7 +457,7 @@ class ScheduledResearchExecutor:
                     pass
                 else:
                     job.execution_result = "skipped"
-                    self._store.update_current(job, validate=False)
+                    self._store.update_current(job, validate=False, dispatch=True)
                     return
 
         # A persisted schedule the current grammar rejects (an older release
@@ -489,7 +491,7 @@ class ScheduledResearchExecutor:
             job.execution_result = None
         # Lifecycle writes bypass validation: this record is already persisted,
         # and a write that cannot land would strand the job mid-flight.
-        if not self._store.update_current(job, validate=False):
+        if not self._store.update_current(job, validate=False, dispatch=True):
             return
 
         dispatch_error: Exception | None = None

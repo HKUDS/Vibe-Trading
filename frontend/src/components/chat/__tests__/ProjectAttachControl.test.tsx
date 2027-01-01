@@ -44,6 +44,16 @@ describe("ProjectAttachControl", () => {
     expect(await screen.findByText("No project")).toBeInTheDocument();
   });
 
+  it("distinguishes a failed project read from a confirmed empty session", async () => {
+    apiMock.getSessionProject.mockRejectedValueOnce(new Error("private path")).mockResolvedValue({ project: null });
+    renderControl();
+    expect(await screen.findByRole("alert")).toHaveTextContent(i18n.t("projects.loadError"));
+    expect(screen.queryByText("No project")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("No project")).toBeInTheDocument();
+    expect(apiMock.setSessionProject).not.toHaveBeenCalled();
+  });
+
   it("does not reopen a cancelled picker when its list arrives", async () => {
     let resolve!: (value: { projects: unknown[] }) => void;
     apiMock.listProjects.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
@@ -51,6 +61,7 @@ describe("ProjectAttachControl", () => {
     renderControl();
     fireEvent.click(await screen.findByRole("button", { name: "Attach a project" }));
     await waitFor(() => expect(apiMock.listProjects).toHaveBeenCalledOnce());
+    expect(screen.queryByText("No active projects")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await act(async () => resolve({ projects: [pinned] }));
     expect(screen.queryByRole("combobox")).toBeNull();

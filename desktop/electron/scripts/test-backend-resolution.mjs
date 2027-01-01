@@ -3,11 +3,12 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { resolveBackend } from "../dist/backend-manager.js";
+import { BackendManager, resolveBackend } from "../dist/backend-manager.js";
 
 const testRoot = await mkdtemp(path.join(os.tmpdir(), "vibe-desktop-resolution-"));
 
 try {
+  await checkBindDuringProbe();
   const explicit = await makeExecutable("explicit/vibe-trading.exe");
   const packagedResources = path.join(testRoot, "packaged/resources");
   const packagedPython = await makeExecutable("packaged/resources/backend/python.exe");
@@ -128,4 +129,34 @@ async function writeProjectMarker(root, projectName) {
 function assertResolution(resolution, expectedExecutable, message) {
   assert.ok(resolution, message);
   assert.equal(path.resolve(resolution.executable), path.resolve(expectedExecutable), message);
+}
+
+// The bind line can race a refused fetch. It can skip one backoff, but
+// cannot replace a successful authenticated probe or cause a busy loop.
+async function checkBindDuringProbe() {
+  const manager = new BackendManager({ apiAuthKey: "fixture" });
+  manager.watchdog = { exitCode: null, signalCode: null };
+  manager.baseUrl = "http://127.0.0.1:1/";
+  const originalTimer = globalThis.setTimeout;
+  const waits = [];
+  const requests = [];
+  let calls = 0;
+  try {
+    globalThis.setTimeout = (resolve, delay) => {
+      waits.push([calls, delay]);
+      queueMicrotask(resolve);
+    };
+    manager.probe = async url => {
+      calls++;
+      requests.push(url.pathname);
+      manager.capture("ERR", Buffer.from("Uvicorn running on http://127.0.0.1:1\n"));
+      if (calls === 1) throw new Error("Connection refused");
+      return calls >= 3;
+    };
+    await manager.waitUntilHealthy();
+    assert.deepEqual(requests, Array(3).fill("/live"));
+    assert.deepEqual(waits, [[2, 100]]);
+  } finally {
+    globalThis.setTimeout = originalTimer;
+  }
 }

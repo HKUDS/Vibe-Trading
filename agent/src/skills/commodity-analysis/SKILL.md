@@ -1,6 +1,6 @@
 ---
 name: commodity-analysis
-description: "Commodity fundamentals: oil supply and demand, gold pricing, copper as a growth gauge, inventory cycles, futures curve and seasonality. Use for directional commodity views."
+description: "Oil, gold, copper, inventories and supply-demand drivers."
 category: analysis
 ---
 # Commodity Analysis

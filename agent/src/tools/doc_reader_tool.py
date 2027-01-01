@@ -19,7 +19,9 @@ from src.tools.tool_errors import status_error
 from src.tools.path_utils import FileRoots
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
+from threading import RLock
 from typing import Any, Callable
 
 from src.kernel.progress import emit_progress
@@ -29,6 +31,7 @@ from src.tools.ocr import get_ocr_engine, get_ocr_install_hint
 from src.tools.path_utils import safe_document_path
 
 _MAX_CHARS = 15000
+_MAX_SHEET_ROWS = 100
 _MIN_TEXT_PER_PAGE = 50
 _ENCODING_FALLBACK = ("utf-8", "utf-8-sig", "gbk", "gb2312", "big5", "latin-1")
 
@@ -51,6 +54,7 @@ _TEXT_EXTS = {
 
 _cached_ocr_engine = None
 _cached_ocr_checked = False
+_PDFIUM_LOCK = RLock()
 
 
 def _err(msg: str) -> str:
@@ -88,15 +92,22 @@ def _truncate(text: str) -> tuple[str, bool]:
     return text[:_MAX_CHARS] + f"\n\n... (truncated, total {len(text)} chars)", True
 
 
-def _envelope(path: Path, fmt: str, text: str, **extra: Any) -> str:
-    """Build the standard JSON response."""
-    body, truncated = _truncate(text)
+def _envelope(
+    path: Path, fmt: str, text: str, *, omitted: bool = False, **extra: Any
+) -> str:
+    """Build the standard JSON response.
+
+    ``omitted`` marks content a handler already left out of ``text``.
+    """
+    body, clipped = _truncate(text)
     payload: dict[str, Any] = {
         "status": "ok",
         "file": path.name,
         "format": fmt,
+        "collected_at": datetime.now(UTC).isoformat(),
+        "time_basis": "Local read completed at collected_at; this is not the document publication time.",
         "char_count": len(text),
-        "truncated": truncated,
+        "truncated": clipped or omitted,
         "text": body,
     }
     payload.update(extra)
@@ -135,7 +146,13 @@ def _parse_pages(pages_str: str, total: int) -> list[int]:
 
 
 def _read_pdf(path: Path, pages: str, min_text_per_page: int = _MIN_TEXT_PER_PAGE) -> str:
-    """Extract PDF text; OCR pages with too little text."""
+    """Keep PDFium's process-global native state exclusive across reader calls."""
+    with _PDFIUM_LOCK:
+        return _read_pdf_locked(path, pages, min_text_per_page)
+
+
+def _read_pdf_locked(path: Path, pages: str, min_text_per_page: int) -> str:
+    """Extract PDF text and close native handles before releasing the lock."""
     try:
         import pypdfium2 as pdfium  # type: ignore
     except ImportError:
@@ -291,22 +308,55 @@ def _read_excel(path: Path) -> str:
     except ImportError:
         return _err("pandas not installed; cannot read Excel")
 
-    xls = pd.ExcelFile(path)
-    parts: list[str] = []
-    sheet_info: list[dict[str, Any]] = []
-    total_sheets = len(xls.sheet_names)
-    for idx, name in enumerate(xls.sheet_names, start=1):
-        emit_progress(
-            "reading_excel",
-            current=idx,
-            total=total_sheets,
-            message=f"sheet {name}",
-        )
-        df = xls.parse(name, dtype=str, keep_default_na=False, na_values=[""])
-        preview = df.head(100).to_string(index=False)
-        parts.append(f"--- Sheet: {name} ({len(df)} rows × {len(df.columns)} cols) ---\n{preview}")
-        sheet_info.append({"name": name, "rows": len(df), "cols": len(df.columns)})
-    return _envelope(path, "excel", "\n\n".join(parts), sheets=sheet_info)
+    from contextlib import ExitStack, closing
+
+    with ExitStack() as stack:
+        xls = stack.enter_context(pd.ExcelFile(path))
+        formulas = None
+        if path.suffix.lower() == ".xlsx":
+            from openpyxl import load_workbook
+
+            formulas = stack.enter_context(closing(load_workbook(
+                path, read_only=True, data_only=False, keep_links=False)))
+        parts: list[str] = []
+        sheet_info: list[dict[str, Any]] = []
+        omitted = False
+        total_sheets = len(xls.sheet_names)
+        for idx, name in enumerate(xls.sheet_names, start=1):
+            emit_progress(
+                "reading_excel",
+                current=idx,
+                total=total_sheets,
+                message=f"sheet {name}",
+            )
+            df = xls.parse(name, dtype=str, keep_default_na=False, na_values=[""])
+            preview = df.head(_MAX_SHEET_ROWS).to_string(index=False)
+            size = f"{len(df)} rows × {len(df.columns)} cols"
+            if len(df) > _MAX_SHEET_ROWS:
+                omitted = True
+                size += f", first {_MAX_SHEET_ROWS} rows shown"
+            parts.append(f"--- Sheet: {name} ({size}) ---\n{preview}")
+            sheet_info.append({"name": name, "rows": len(df), "cols": len(df.columns)})
+            if formulas is not None:
+                # pandas can omit an entire column if a formula lacks a cached value.
+                # Show formula text separately, within the normal untrusted-text budget.
+                lines = []
+                for cells in formulas[name].iter_rows(max_row=101, max_col=256):
+                    for cell in cells:
+                        if cell.data_type == "f":
+                            value = cell.value
+                            literal = value if isinstance(value, str) else "[special formula]"
+                            lines.append(f"{cell.coordinate}: {literal if len(literal) <= 300 else '[long formula]'}")
+                            if len(lines) > 20:
+                                break
+                    if len(lines) > 20:
+                        break
+                if lines:
+                    parts.append("Formulas in A1:IV101 (up to 20 shown, results unverified):\n"
+                                 + "\n".join(lines[:20]) + ("\n[more formulas]" if len(lines) > 20 else ""))
+    return _envelope(
+        path, "excel", "\n\n".join(parts), omitted=omitted, sheets=sheet_info
+    )
 
 
 # ---------------- PPTX ----------------
@@ -472,12 +522,13 @@ class DocReaderTool(FileBoundTool, BaseTool):
     name = "read_document"
     background_safe = True
     description = (
+        "Local file_path only. For public URLs try read_url. "
         "Read a document of any common format: PDF, Word (.docx), Excel "
         "(.xlsx/.xls), PowerPoint (.pptx), images (OCR), or plain text "
         "(txt/md/json/yaml/csv/html/code files). Returns extracted text in "
         "a unified JSON envelope. For PDFs, accepts an optional `pages` range."
     )
-    catalog_summary = "Extract text from a PDF, Word, Excel, PowerPoint, image (OCR) or plain-text file as a JSON envelope."
+    catalog_summary = "Extract PDF, Office, OCR image and text contents. Use portfolio_summary for TWAP."
     parameters = {
         "type": "object",
         "properties": {

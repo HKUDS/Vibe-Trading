@@ -11,7 +11,7 @@ import sqlite3
 from uuid import uuid4
 
 from src.config.accessor import get_env_config
-from src.config.paths import get_runtime_root
+from src.config.paths import get_projects_dir, get_runtime_root
 from src.scheduling._queue_db import open_queue
 from src.scheduling.kernel import SchedulerKernel
 
@@ -57,12 +57,14 @@ def _db():
 
 
 def _paper_rows(now):
-    from src.paper import daily
-    from src.paper.ledger import Ledger
-
     path = get_runtime_root() / "paper/paper.db"
     if not path.exists():
         return
+    # A fresh workspace has no ledger. Avoid loading exchange calendars
+    # and pandas on its first scheduler tick.
+    from src.paper import daily
+    from src.paper.ledger import Ledger
+
     with Ledger.open(path) as ledger:
         db = ledger.connection
         rows = db.execute("""SELECT a.*, t.enabled, s.source_id, r.report
@@ -379,6 +381,18 @@ def _work(owner, kind):
             )
 
 
+def _review_projects():
+    # A new workspace cannot have confirmed schedules. Check every review,
+    # including after a user creates the first project while the API runs.
+    try:
+        get_projects_dir().stat()
+    except FileNotFoundError:
+        return
+    from src.projects.cadence import tick
+
+    tick()
+
+
 class Worker:
     """One bounded lane per domain, with durable claims and independent renewal."""
 
@@ -386,6 +400,7 @@ class Worker:
         self.mode = mode
         self.owner = f"{os.getpid()}-{uuid4().hex}"
         self.active = {}
+        self.next_review = 0.0
         self.delay = HEARTBEAT
         self.kernel = SchedulerKernel(
             on_tick=self._tick, sleep_hint_fn=lambda _: int(self.delay * 1000), task_name="automation"
@@ -412,6 +427,12 @@ class Worker:
 
     async def _tick(self, _):
         self.delay = HEARTBEAT
+        if self.next_review <= _now() and enabled():
+            self.next_review = _now() + 60
+            try:
+                await asyncio.to_thread(_review_projects)
+            except Exception:
+                log.exception("Unable to check confirmed research schedules")
         for kind, due in (await asyncio.to_thread(self._plan)).items():
             if due is None or kind in self.active or (kind == "paper" and not _paper_allowed()):
                 continue

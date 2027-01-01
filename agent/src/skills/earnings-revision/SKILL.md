@@ -1,6 +1,6 @@
 ---
 name: earnings-revision
-description: "EPS forecasts against consensus, estimate revisions, guidance and post-earnings drift (SUE, PEAD) for US, HK and A-shares. Use around earnings or when estimates change."
+description: "EPS consensus, guidance, SUE and post-earnings drift."
 category: analysis
 ---
 # Earnings Revision & Guidance Analysis

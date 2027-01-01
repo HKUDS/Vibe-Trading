@@ -415,16 +415,75 @@ class SessionService:
             "focus": focus.strip(),
         }
 
-    def list_sessions(self, limit: int = 50) -> list[Session]:
+    def set_archived(self, session_id: str, archived: bool) -> Session:
+        """Move an idle session between the sidebar and archive on the API loop.
+
+        Args:
+            session_id: Existing chat identifier.
+            archived: True to archive, False to restore.
+
+        Returns:
+            Updated session metadata.
+
+        Raises:
+            SessionBusyError: A turn is active or queued.
+            ValueError: The session is missing.
+        """
+        return self._change_sidebar(session_id, archived=archived)
+
+    def set_pinned(self, session_id: str, pinned: bool) -> Session:
+        """Change sidebar placement without changing the conversation date.
+
+        Args:
+            session_id: Existing chat identifier.
+            pinned: Whether to pin the chat above the date groups.
+
+        Returns:
+            Updated session metadata.
+
+        Raises:
+            SessionBusyError: The chat is archived or a turn is active or queued.
+            ValueError: The session is missing.
+        """
+        return self._change_sidebar(session_id, pinned=pinned)
+
+    def _change_sidebar(
+        self, session_id: str, *, archived: bool | None = None, pinned: bool | None = None
+    ) -> Session:
+        self._reserve_session(session_id)
+        try:
+            session = self.store.get_session(session_id)
+            if session is None:
+                raise ValueError("Session not found")
+            if self._maintenance_busy_besides_claim(session_id):
+                raise SessionBusyError("Session is busy")
+            if archived is not None:
+                self.store.set_archived(session, archived)
+            elif pinned is not None:
+                if session.status == "archived":
+                    raise SessionBusyError("Restore the chat before pinning it")
+                if bool(session.pinned_at) != pinned:
+                    session.pinned_at = datetime.now(timezone.utc).isoformat() if pinned else None
+                    self.store.update_session(session)
+        finally:
+            self._release_session(session_id)
+        self.event_bus.emit("", "sessions.changed")
+        return session
+
+    def list_sessions(
+        self, limit: int = 50, *, archived: bool = False, offset: int = 0
+    ) -> list[Session]:
         """List sessions by most recent update.
 
         Args:
             limit: Maximum number of sessions to return.
+            archived: Select the archive rather than recent chats.
+            offset: Matching rows to skip.
 
         Returns:
             Stored sessions in descending update-time order.
         """
-        return self.store.list_sessions(limit)
+        return self.store.list_sessions(limit, archived=archived, offset=offset)
 
     def delete_session(self, session_id: str) -> bool:
         """Delete an idle session after purging its searchable text.

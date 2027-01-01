@@ -111,6 +111,11 @@ def build_backtest_summary(
     ohlcv_paths = {code: str(_contained(run_dir, Path(path))) for code, path in ohlcv_paths.items()}
     preview = _equity_preview(artifacts_dir / "equity.csv")
     execution = _execution_evidence(run_dir, preview)
+    if preview and _as_dict(card.get("metrics")).get("benchmark_return") is not None:
+        execution["return_basis"] = (
+            "Use metrics.total_return and metrics.benchmark_return for the evaluated period. "
+            "The equity preview starts at a bar close, not the opening capital."
+        )
     for field in ("data_sources", "signal_timing", "annualisation"):
         if card.get(field):
             execution[field] = card[field]

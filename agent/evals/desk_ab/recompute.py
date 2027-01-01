@@ -241,6 +241,8 @@ def audit(report: str, snapshot: dict) -> dict:
             errors.append({"code": "undeclared_prose_figure", "line": figure.line, "text": figure.text})
     text = unicodedata.normalize("NFKC", html.unescape(report))
     text = "".join(character for character in text if unicodedata.category(character) != "Cf")
+    # The offline audit counts leaked tags even inside Markdown code spans.
+    text = text.replace("`", " ")
     found_call = _looks_like_tool_call_syntax(text) or _SINGLE_BAR_DSML.search(text) or _JSON_CALL.search(text)
     leaks = ["unparsed_tool_call"] if found_call else []
     return {"major_errors": errors, "tool_leaks": leaks, "checked_metrics": checked}

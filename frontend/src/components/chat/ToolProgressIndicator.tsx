@@ -132,7 +132,8 @@ function ToolRow({ entries, eta }: RowProps): JSX.Element {
   const hasDeterminate = !!(progress && typeof progress.current === "number" && typeof progress.total === "number" && progress.total > 0);
   const phase = backtestStage(entry.tool, progress?.stage);
   const stage = phase || progress?.stage || "";
-  const message = phase ? "" : progress?.message || "";
+  const switching = entry.tool === "backtest" && progress?.stage === "fallback";
+  const message = phase && !switching && progress?.stage !== "fetch" ? "" : progress?.message || "";
 
   let elapsedSeconds: number | undefined;
   for (const item of entries) {
@@ -180,9 +181,9 @@ function ToolRow({ entries, eta }: RowProps): JSX.Element {
         <div className="flex items-center gap-2 min-w-0 sm:flex-1">
           {phase ? <ol className="flex min-w-0 flex-wrap gap-x-3 gap-y-1">
             {backtestStages.map(value => <li key={value}
-              aria-current={value === progress?.stage ? "step" : undefined}
+              aria-current={value === (switching ? "fetch" : progress?.stage) ? "step" : undefined}
               className="text-muted-foreground aria-[current=step]:font-semibold aria-[current=step]:text-primary">
-              {backtestStage(entry.tool, value)}
+              {switching && value === "fetch" ? phase : backtestStage(entry.tool, value)}
             </li>)}
           </ol> : stage && (
             <span className="text-foreground text-xs shrink-0 truncate max-w-[40%]">{stage}</span>

@@ -201,3 +201,18 @@ def test_answer_renders_unbordered_table_without_swallowing_prose() -> None:
     assert blocks[0].row_count == 1
     assert "A|B" in _render(blocks[0])
     assert "use a | b | c" in _render(blocks[1])
+
+
+def test_rail_counts_only_evicted_steps_and_keeps_failure_visible() -> None:
+    dash = RailRunDashboard("question", 15)
+    try:
+        for i in range(12):
+            item = {"name": "lookup", "tool_call_id": str(i)}
+            dash.handle_event("tool.started", {"item": item})
+        dash.handle_event("tool.failed", {"item": item})
+        assert dash.steps[-1].status == "error"
+        output = _render(dash.render())
+        assert "2 earlier steps" in output
+        assert output.count("•") == 10
+    finally:
+        dash.close()

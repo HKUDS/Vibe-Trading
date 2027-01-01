@@ -80,6 +80,8 @@ describe("MessageBubble LaTeX rendering", () => {
     const table = container.querySelector("table");
     expect(table).not.toBeNull();
     expect(table?.parentElement).toHaveClass("overflow-x-auto");
+    table?.parentElement?.focus();
+    expect(table?.parentElement).toHaveFocus();
   });
 
   it("opens markdown links in a separate, isolated tab", () => {
