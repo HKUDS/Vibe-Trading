@@ -9,6 +9,7 @@ export type AuthenticodeInspection = {
   artifactSha256?: string;
   signerSubject?: string;
   productVersion?: string;
+  installerMarker?: string;
   certificateSha256?: string;
 };
 
@@ -30,6 +31,7 @@ export type UpdateRejectionCode =
   | "artifact-inspection-failed"
   | "artifact-hash-mismatch"
   | "artifact-changed-during-verification"
+  | "artifact-channel-mismatch"
   | "artifact-version-mismatch"
   | "artifact-unsigned"
   | "artifact-signature-invalid"
@@ -123,6 +125,11 @@ export async function verifyWindowsUpdateCandidate(
     return reject("artifact-version-mismatch", "The signed installer version does not match the release.");
   }
 
+  // The marker is covered by Authenticode. Feed metadata cannot opt an old installer in.
+  if (signature.installerMarker !== "Vibe-Trading Desktop / project releases") {
+    return reject("artifact-channel-mismatch", "The signed installer is outside the project release channel.");
+  }
+
   const inspectedArtifactSha256 = normalizeSha256(signature.artifactSha256);
   if (!inspectedArtifactSha256 || inspectedArtifactSha256 !== actualHash) {
     return reject(
@@ -201,7 +208,8 @@ export function inspectAuthenticodeSignature(artifactPath: string): Authenticode
         "      $certificateFingerprint = ([System.BitConverter]::ToString($certificateBytes)).Replace('-', '').ToLowerInvariant()",
         "    } finally { $certificateHasher.Dispose() }",
         "  }",
-        "  @{ productVersion = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($artifactPath).ProductVersion; status = $signature.Status.ToString(); artifactSha256 = $artifactFingerprint; signerSubject = $signature.SignerCertificate.Subject; certificateSha256 = $certificateFingerprint } | ConvertTo-Json -Compress",
+        "  $versionInfo = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($artifactPath)",
+        "  @{ productVersion = $versionInfo.ProductVersion; installerMarker = $versionInfo.Comments; status = $signature.Status.ToString(); artifactSha256 = $artifactFingerprint; signerSubject = $signature.SignerCertificate.Subject; certificateSha256 = $certificateFingerprint } | ConvertTo-Json -Compress",
         "} finally { $stream.Dispose() }",
       ].join("\n"),
     ],
@@ -224,6 +232,7 @@ export function inspectAuthenticodeSignature(artifactPath: string): Authenticode
   const payload = parsed as Record<string, unknown>;
   return {
     status: payload.status as string,
+    installerMarker: typeof payload.installerMarker === "string" ? payload.installerMarker : undefined,
     productVersion: typeof payload.productVersion === "string" ? payload.productVersion : undefined,
     artifactSha256: typeof payload.artifactSha256 === "string"
       ? payload.artifactSha256
@@ -235,16 +244,8 @@ export function inspectAuthenticodeSignature(artifactPath: string): Authenticode
   };
 }
 
-// These four Desktop-only versions predate the unified product release.
-// Keep their old ordering for interrupted installations. Never let the feed
-// turn one of those signed installers into a forward update after migration.
-const legacyDesktop = /^0\.3\.[0-3](?:[-+]|$)/u;
-
 export function isDesktopUpgrade(candidate: string, installed: string): boolean {
-  const order = compareSemanticVersions(candidate, installed);
-  if (legacyDesktop.test(installed) && candidate === "0.1.21") return true;
-  if (legacyDesktop.test(candidate) && !legacyDesktop.test(installed)) return false;
-  return order > 0;
+  return compareSemanticVersions(candidate, installed) > 0;
 }
 
 export function compareSemanticVersions(left: string, right: string): number {

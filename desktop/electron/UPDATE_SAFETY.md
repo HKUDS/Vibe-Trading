@@ -2,12 +2,13 @@
 
 ## Version alignment
 
-Desktop uses the project version starting at 0.1.21. The old Desktop-only
-numbers 0.3.0 through 0.3.3 are reserved. The updater recognizes the exact
-migration target 0.1.21 and rejects replay of those legacy installers after
-migration. Normal updates follow SemVer. Publisher, artifact and signed version
-checks apply to every transition, including recovery. Existing binaries still
-run their original updater, so install the first aligned build manually.
+Desktop uses the project version and accepts only strictly newer SemVer
+releases. No version numbers are reserved. Install the first aligned build
+manually if switching from earlier Desktop-only numbering.
+
+Windows installers carry a release marker in the signed PE Comments resource
+set by `scripts/installer.nsh`. Only installers with this marker are eligible,
+even when a previous installer shares their version and publisher.
 
 ## Status
 
@@ -21,7 +22,7 @@ shutdown boundary. The release channel remains **unconfigured** in this checkout
 no publisher certificate or release endpoint has been invented. Developer builds
 and unsupported platforms show manual distributor instructions.
 
-The existing 0.3.0 build has no update entry. Users must install the first
+Users without an update entry must install the first
 update-capable build through their original distributor; it cannot add an update
 button to an already installed older binary.
 
@@ -41,14 +42,14 @@ SHA-256 fingerprint. The policy fails closed when the allowlist is empty.
 Checks run in this order:
 
 1. policy and release metadata are well formed;
-2. the candidate is a newer release under the Desktop version policy;
+2. the candidate is strictly newer under SemVer;
 3. the local file digest matches the expected SHA-256;
 4. PowerShell opens the artifact with a lock that permits readers but denies
    writers and deletion, hashes those locked bytes, and inspects Authenticode;
 5. the locked digest matches the initial and expected digests;
 6. Windows reports a `Valid` Authenticode signature;
 7. the SHA-256 hash of the signer certificate's raw bytes is allowlisted;
-8. the signed PE ProductVersion matches the advertised candidate version;
+8. the signed PE ProductVersion matches the advertised candidate version and Comments matches the project release marker;
 9. the file digest is confirmed again after the locked inspection.
 
 The launch path calls
@@ -72,6 +73,7 @@ is checked again before download. No installation URL comes from the renderer.
 | Unsigned artifact | Authenticode status is `NotSigned` | `artifact-unsigned` | Do not launch, even when the digest matches |
 | Invalid or damaged signature | Authenticode status is not `Valid` or `NotSigned` | `artifact-signature-invalid` | Do not launch; record the Windows status for diagnostics |
 | Wrong publisher | Signature is valid but certificate SHA-256 is not allowlisted | `publisher-not-allowed` | Do not launch; never trust the subject name alone |
+| Missing or incorrect signed marker | PE Comments differs | `artifact-channel-mismatch` | Reject before stopping the backend |
 | Signed version differs from feed | PE ProductVersion differs | `artifact-version-mismatch` | Reject before stopping the backend |
 | Equal or downgraded version | Candidate is not strictly newer | `version-not-newer` | Do not download or launch |
 | Missing publisher policy | Certificate allowlist is empty | `invalid-verification-policy` | Keep the updater disabled |
@@ -148,7 +150,7 @@ during and after verification to exercise both integrity gates.
 
 - maintainer-owned Authenticode identity and certificate lifecycle;
 - maintainer-owned release feed and authenticated metadata policy;
-- real signed `0.3.0 -> 0.3.1` clean-Windows upgrade;
+- real signed upgrade on a clean Windows installation;
 - preserved settings and `safeStorage` credential validation;
 - real interrupted NSIS recovery validation;
 - the rejection matrix repeated with real signed and tampered artifacts.

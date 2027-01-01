@@ -107,6 +107,7 @@
       ]
     },
     "nsis": {
+      "include": "scripts/installer.nsh",
       "oneClick": false,
       "useZip": false,
       "allowToChangeInstallationDirectory": true,

@@ -40,9 +40,14 @@ const policy = {
   currentVersion: "0.3.0",
   allowedPublisherCertificateSha256: [publisher],
 };
+const { build } = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+const installerScript = await readFile(new URL("../" + build.nsis.include, import.meta.url), "utf8");
+const installerMarker = installerScript.match(/^VIAddVersionKey \/LANG=1033 "Comments" "([^"]+)"$/mu)?.[1];
+assert.ok(installerMarker);
 const validSignature = () => ({
   status: "Valid",
   productVersion: candidate.version,
+  installerMarker,
   artifactSha256: fixtureHash,
   signerSubject: "CN=Vibe-Trading Test Publisher",
   certificateSha256: publisher,
@@ -70,29 +75,17 @@ try {
   globalThis.fetch = originalFetch;
 }
 
-const unified = { ...candidate, version: "0.1.21" };
-const legacyPolicy = { ...policy, currentVersion: "0.3.3" };
-const signedUnified = () => ({ ...validSignature(), productVersion: unified.version });
-assert.equal((await verifyWindowsUpdateCandidate(unified, legacyPolicy, signedUnified)).accepted, true);
-await expectRejection(unified, legacyPolicy, validSignature, "artifact-version-mismatch");
-await expectRejection(unified, legacyPolicy, () => ({status:"NotSigned"}), "artifact-unsigned");
-await expectRejection(unified, legacyPolicy, () => ({...signedUnified(), certificateSha256: otherPublisher}), "publisher-not-allowed");
-await expectRejection(candidate, { ...policy, currentVersion: unified.version }, validSignature, "version-not-newer");
-for (const version of ["0.3.0", "0.3.1", "0.3.2", "0.3.3"]) {
-  assert.equal(isDesktopUpgrade("0.1.21", version), true);
-  assert.equal(isDesktopUpgrade(version, "0.1.22"), false);
+// Identical public versions can belong to different installer generations.
+const next = { ...candidate, version: "0.3.0" };
+const previous = { ...policy, currentVersion: "0.2.9" };
+const signedNext = () => ({ ...validSignature(), productVersion: next.version });
+assert.equal((await verifyWindowsUpdateCandidate(next, previous, signedNext)).accepted, true);
+for (const installerMarker of [undefined, "other"]) {
+  await expectRejection(next, previous, () => ({ ...signedNext(), installerMarker }), "artifact-channel-mismatch");
 }
-for (const version of ["0.1.20", "0.1.21-beta.1", "0.3.1", "0.3.3"]) {
-  assert.equal(isDesktopUpgrade(version, "0.3.3"), false);
-}
-assert.equal(isDesktopUpgrade("0.1.21", "0.3.4"), false);
-assert.equal(isDesktopUpgrade("0.1.22", "0.1.21"), true);
-assert.equal(isDesktopUpgrade("0.1.21", "0.1.22"), false);
-const bridgeDir = await mkdtemp(path.join(testRoot, "migration-"));
-const bridge = new UpdateRecoveryJournal(bridgeDir);
-await writeFile(path.join(bridgeDir, "update.exe"), fixture);
-await bridge.begin({...newAttempt("update.exe"), fromVersion: "0.3.3", toVersion: "0.1.21"});
-assert.equal((await bridge.recover("0.1.21")).disposition, "completed");
+assert.equal(isDesktopUpgrade("0.1.21", "0.3.3"), false);
+assert.equal(isDesktopUpgrade("0.3.0", "0.3.0"), false);
+assert.equal(isDesktopUpgrade("0.3.0", "0.1.21"), true);
 
 const accepted = await verifyWindowsUpdateCandidate(candidate, policy, validSignature);
 assert.equal(accepted.accepted, true);
@@ -314,7 +307,7 @@ assert.equal(retainedManager.url, undefined);
 assert.equal(retainedManager.processId, undefined);
 
 console.log(JSON.stringify({
-  verificationCases: ["accepted", "tampered", "unsigned", "invalid-signature", "wrong-publisher", "signed-version-mismatch", "downgraded", "mutation-during-verification", "mutation-before-launch"],
+  verificationCases: ["accepted", "tampered", "unsigned", "invalid-signature", "wrong-publisher", "signed-version-mismatch", "signed-channel-mismatch", "downgraded", "mutation-during-verification", "mutation-before-launch"],
   recoveryPhases: ["verified", "backend-stopped", "installer-launched", "completed", "version-mismatch", "path-traversal", "concurrent-begin"],
   shutdownFailureRetryVerified: true,
   authenticodeAdapterVerified,
