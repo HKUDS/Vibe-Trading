@@ -59,7 +59,7 @@ dependencies = [
     "joserfc>=1.7.6",
     "urllib3>=2.8.0",
     # FastAPI 0.165.1 calls get_logger with positional arguments removed in 1.46.
-    "opentelemetry-api>=1.45.2,<1.46",
+    "opentelemetry-api>=1.45.2,<1.47",
     "fastapi>=0.104.0",
     "uvicorn[standard]>=0.24.0",
     "websockets>=12.0",
