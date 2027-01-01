@@ -669,3 +669,26 @@ def test_cancel_checks_bound_account_through_tap(monkeypatch, case):
     else:
         assert result["status"] == "blocked"
     assert calls == expected and "private failure" not in str(result)
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        lambda: al.place_order(_paper_cfg(), symbol="AAPL", side="buy", quantity=1),
+        lambda: al.cancel_order(_paper_cfg(), "ord-123"),
+    ],
+    ids=["place", "cancel"],
+)
+def test_rejected_proxy_url_never_falls_back_to_the_direct_broker(
+    monkeypatch, action
+) -> None:
+    monkeypatch.setenv("TAP_PROXY_URL", "http://tap.test.local")
+    monkeypatch.setenv("TAP_AGENT_KEY", "tap-agent-key-under-test")
+    reached: list = []
+    monkeypatch.setattr(al, "_trading_client", reached.append)
+    monkeypatch.setattr(al.tap_forward, "_http", lambda *a: reached.append(a))
+
+    result = action()
+
+    assert result["status"] == "error"
+    assert reached == []
