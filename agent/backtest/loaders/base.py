@@ -997,6 +997,10 @@ def _loader_cache_payload(
     if _ALLOW_NEGATIVE_OHLC.get():
         # Strict cache entries may already have dropped the signed bars.
         payload["allow_nonpositive_prices"] = True
+    if source == "yahoo" and not is_intraday_interval(timeframe):
+        # Older entries date these bars in UTC, a day early for venues east of
+        # it. Only they are refetched; every other entry keeps its key.
+        payload["date_basis"] = "exchange"
     return payload
 
 

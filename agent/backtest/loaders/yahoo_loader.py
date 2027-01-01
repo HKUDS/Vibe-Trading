@@ -168,10 +168,11 @@ def _rows_to_frame(
 ) -> pd.DataFrame:
     """Build the OHLCV frame from chart rows, clipped to the inclusive window.
 
-    For daily-and-coarser intervals the DatetimeIndex is normalized to midnight
-    so the dates line up with every other loader's midnight-indexed daily bars
-    (Yahoo stamps daily bars at the US market-open epoch, e.g. 14:30 UTC, which
-    would otherwise break fallback merge/join/dedup). Minute/hour bars go
+    For daily-and-coarser intervals the DatetimeIndex is the exchange-local date
+    at midnight, so the dates line up with every other loader's midnight-indexed
+    daily bars. Yahoo stamps each bar on the exchange's clock (the 14:30 UTC
+    open for New York, 23:00 UTC of the previous day for London forex in
+    summer), so the UTC date is not the bar's date. Minute/hour bars go
     through :func:`label_intraday_bars`: exchange-local, tz-aware bar opens,
     clipped to the window's local days.
 
@@ -183,8 +184,9 @@ def _rows_to_frame(
         interval: Backtest interval such as ``1D`` or ``1H``; selects whether the
             index is normalized to midnight.
         code: Project symbol; required for intraday bars, whose zone it decides.
-        declared_timezone: Exchange zone the chart meta declared, used when the
-            symbol's market names none (a ``^`` index).
+        declared_timezone: Exchange zone the chart meta declared. It dates the
+            daily bars (UTC when absent) and labels intraday bars of a symbol
+            whose market names no zone (a ``^`` index).
 
     Returns:
         DataFrame indexed by ``trade_date`` with float OHLCV columns: naive
@@ -203,7 +205,7 @@ def _rows_to_frame(
     frame = pd.DataFrame(rows)
     index = pd.to_datetime(frame["trade_date"], unit="s", utc=True)
     if not intraday:
-        index = index.dt.tz_convert(None).dt.normalize()
+        index = index.dt.tz_convert(declared_timezone or "UTC").dt.tz_localize(None).dt.normalize()
     frame = frame.drop(columns=["trade_date"])
     frame.index = pd.DatetimeIndex(index)
     frame.index.name = "trade_date"
@@ -234,17 +236,6 @@ def _rows_to_frame(
     frame = frame.astype(float).sort_index()
     frame.attrs.update(timezone="UTC", timestamp_basis="session_date")
     return frame
-
-
-def _market_names_zone(code: str) -> bool:
-    """Return whether the exchange-zone table decides ``code``'s clock alone."""
-    from src.data_gateway.calendars import exchange_timezone
-
-    try:
-        exchange_timezone(code)
-    except ValueError:
-        return False
-    return True
 
 
 @register
@@ -362,22 +353,21 @@ class DataLoader:
 
         # period2 is exclusive on Yahoo; extend one day past end_date so the
         # final inclusive bar is fetched, then clip precisely in _rows_to_frame.
-        # Intraday windows are exchange-local days, which can start or end
-        # up to a day either side of the UTC day; fetch that margin too.
+        # Windows are exchange-local days, which can start up to a day before the
+        # UTC day, so every request starts a day early. Only intraday ones also
+        # end a day later: Yahoo builds the last weekly or monthly bar from all
+        # sessions before period2, so a later end would leak prices into it.
         margin = 86400 if is_intraday_interval(interval) else 0
-        period1 = _epoch_seconds(start_date) - margin
+        period1 = _epoch_seconds(start_date) - 86400
         period2 = _epoch_seconds(end_date) + 86400 + margin
 
-        # Only an instrument whose market names no exchange (a ``^`` index)
-        # needs the zone the chart meta declares.
         meta: dict = {}
-        extra = {"meta_out": meta} if margin and not _market_names_zone(code) else {}
         rows, currency = yahoo_client.get_chart(
             code,
             interval=_to_yahoo_interval(interval),
             period1=period1,
             period2=period2,
-            **extra,
+            meta_out=meta,
         )
         if _is_a_share(code) and currency != "CNY":
             raise ValueError("Mainland A-share quotes must declare CNY")

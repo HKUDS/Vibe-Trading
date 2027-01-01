@@ -248,8 +248,10 @@ class TestFetch:
         # Symbol passes through to the client unchanged (client maps it).
         assert mock_chart.call_args.args[0] == "AAPL.US"
         # period1/period2 derived from the dates; period2 is exclusive (+1 day).
+        # The start reaches a day further back for exchanges ahead of UTC. The end
+        # must not: Yahoo would fold the extra session into the last weekly bar.
         kwargs = mock_chart.call_args.kwargs
-        assert kwargs["period1"] == _epoch("2024-01-01")
+        assert kwargs["period1"] == _epoch("2024-01-01") - 86400
         assert kwargs["period2"] == _epoch("2024-01-31") + 86400
         assert kwargs["interval"] == "1d"
 

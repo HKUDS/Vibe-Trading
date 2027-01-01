@@ -1,8 +1,9 @@
 """Forward-only manual FX orders and closed-bar translation of simulated balances."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from backtest.loaders.base import source_deadline
 from backtest.loaders import yahoo_client
@@ -132,16 +133,23 @@ def load_rates(ledger, currencies, start, now, deadline):
             continue
         token = source_deadline.set(deadline)
         try:
+            meta = {}
+            # The start day's bar is stamped at local midnight, which can be the
+            # previous UTC day; request a day more and clip by local date below.
             rows, unit = yahoo_client.get_chart(
-                "USD" + ccy + "=X", period1=int(start.timestamp()), period2=int(now.timestamp())
+                "USD" + ccy + "=X",
+                period1=int((start - timedelta(days=1)).timestamp()),
+                period2=int(now.timestamp()),
+                meta_out=meta,
             )
             if unit != ccy:
                 continue
+            zone = ZoneInfo(meta.get("exchange_timezone") or "UTC")
             with ledger.transaction():
                 for row in rows:
-                    day = datetime.fromtimestamp(row["trade_date"], UTC).date()
+                    day = datetime.fromtimestamp(row["trade_date"], zone).date()
                     rate = decimal(row["close"])
-                    if day <= last and rate > 0:
+                    if start.date() <= day <= last and rate > 0:
                         db.execute(
                             "INSERT OR IGNORE INTO fx_rates VALUES(?,?,?)", (ccy, day.isoformat(), str(rate))
                         )
