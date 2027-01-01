@@ -37,6 +37,7 @@ import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from src.factors.base import Alpha
+from src.factors.purity import validate_alpha_source
 
 logger = logging.getLogger(__name__)
 
@@ -377,7 +378,35 @@ class Registry:
                 result.iloc[: max(0, meta.get("min_warmup_bars", 1) - 1)] = np.nan
         return self._validate_output(alpha_id, result, panel)
 
+    def _check_source_purity(self, alpha: Alpha) -> None:
+        """Validate alpha source (and bundled zoo package inits) before import."""
+        py_file = self._py_paths.get(alpha.id)
+        if py_file is None:
+            return
+        paths = [py_file]
+        if not self._use_filesystem_loader:
+            for pkg_init in (
+                self._zoo_root / alpha.zoo / "__init__.py",
+                self._zoo_root / "__init__.py",
+            ):
+                if pkg_init.is_file():
+                    paths.append(pkg_init)
+        for path in paths:
+            try:
+                source = path.read_text(encoding="utf-8")
+            except OSError as exc:
+                raise RegistryError(
+                    f"{alpha.id}: cannot read source {path}: {exc}"
+                ) from exc
+            violations = validate_alpha_source(source, filename=str(path))
+            if violations:
+                raise RegistryError(
+                    f"{alpha.id}: purity gate rejected {path.name}: "
+                    + "; ".join(violations)
+                )
+
     def _load_module(self, alpha: Alpha) -> ModuleType:
+        self._check_source_purity(alpha)
         if not self._use_filesystem_loader:
             return importlib.import_module(alpha.module_path)
         py_file = self._py_paths[alpha.id]

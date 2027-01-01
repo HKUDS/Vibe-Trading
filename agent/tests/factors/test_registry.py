@@ -393,3 +393,21 @@ def test_custom_zoo_root_does_not_shadow_the_bundled_module(tmp_path: Path) -> N
 
     assert not (bundled.to_numpy() == 1.0).all()  # baseline is the real alpha
     pd.testing.assert_frame_equal(bundled, again)
+
+
+def test_registry_compute_rejects_impure_alpha(mini_zoo: Path) -> None:
+    """The purity gate is enforced at load time, not only in CI tests."""
+    _write_alpha(
+        mini_zoo / "fakezoo",
+        "alpha_006",
+        "fakezoo",
+        body="""
+        import os
+
+        def compute(panel):
+            return panel["close"]
+        """,
+    )
+    reg = Registry(zoo_root=mini_zoo)
+    with pytest.raises(RegistryError, match="purity"):
+        reg.compute("fakezoo_006", _panel())
