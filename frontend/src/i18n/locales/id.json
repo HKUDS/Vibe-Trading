@@ -1757,6 +1757,10 @@
     }
   },
   "settings": {
+    "archivedChats": "Obrolan diarsipkan",
+    "noArchivedChats": "Belum ada obrolan yang diarsipkan.",
+    "chatArchived": "Obrolan diarsipkan. Lihat di Pengaturan → Obrolan diarsipkan.",
+    "archiveError": "Gagal memperbarui arsip obrolan. Coba lagi.",
     "noMatches": "Tidak ada pengaturan yang cocok",
     "findSetting": "Cari pengaturan",
     "title": "Pengaturan",
@@ -4764,6 +4768,10 @@
     "backtestFollowUp": "Tanyakan hasil uji…"
   },
   "shell": {
+    "pinned": "Disematkan",
+    "pin": "Sematkan obrolan",
+    "unpin": "Lepas sematan",
+    "pinError": "Gagal memperbarui obrolan yang disematkan.",
     "runtimeModel": "Sedang digunakan: {{provider}} / {{model}} ({{source}})",
     "modelSource": {
       "process_environment": "dari lingkungan proses",

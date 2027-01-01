@@ -279,6 +279,24 @@ single-use tickets from `POST /auth/sse-ticket`. A `sessions.changed`
 event on connect, reconnect or a list change tells the client to re-read
 `GET /sessions`. The notification carries no titles or conversation data.
 
+### Pin or archive a chat
+
+Hover over a sidebar chat or focus it with the keyboard to pin or archive it.
+Pinned chats appear above the date groups on every client using the same server.
+Archiving clears the pin. Right-click a title or press F2 to rename it.
+Touch devices show the actions directly. Open **Settings → Archived chats**
+to read a conversation or restore it to the sidebar. Archived chats remain
+searchable. Archiving does not delete messages or stop scheduled jobs.
+Wait for running and queued turns to finish before archiving.
+
+Desktop and Web clients on the same server share archive changes.
+Use `GET /sessions?archived=true&limit=50&offset=0` to page through archived
+chats, `PUT /sessions/{session_id}/pin?pinned=true` to pin a chat, and `PUT /sessions/{session_id}/archive?archived=true` to archive
+one. Set `archived=false` to restore it. For offline use, close the service
+before running `vibe-trading sessions archive ID` or
+`vibe-trading sessions restore ID`. List archived chats with
+`vibe-trading sessions archived`.
+
 ### Connect Desktop
 
 If a server is already running, launch Desktop with `--choose-workspace`

@@ -12,7 +12,7 @@ import {
   DesktopUpdatePolicy,
 } from "./update";
 import { UpdateRecoveryJournal, UpdateRecoveryResult } from "./update-recovery";
-import { assertVerifiedUpdateArtifactUnchanged, compareSemanticVersions } from "./update-verification";
+import { assertVerifiedUpdateArtifactUnchanged, isDesktopUpgrade } from "./update-verification";
 
 export function createUpdater() {
   const updateJournal = new UpdateRecoveryJournal(path.join(app.getPath("userData"), "updates"));
@@ -42,7 +42,7 @@ export function createUpdater() {
       current_version: app.getVersion(),
       latest_version: updateCandidate?.version ?? null,
       available: Boolean(
-        updateCandidate && compareSemanticVersions(updateCandidate.version, app.getVersion()) > 0,
+        updateCandidate && isDesktopUpgrade(updateCandidate.version, app.getVersion()),
       ),
       method,
       recovery: updateRecovery?.disposition ?? "none",

@@ -1751,6 +1751,10 @@
     }
   },
   "settings": {
+    "archivedChats": "已归档聊天",
+    "noArchivedChats": "暂无已归档聊天。",
+    "chatArchived": "已归档，可在「设置 → 已归档聊天」中查看。",
+    "archiveError": "无法更新已归档聊天，请重试。",
     "noMatches": "没有匹配的设置",
     "findSetting": "查找设置",
     "title": "设置",
@@ -4764,6 +4768,10 @@
     "backtestFollowUp": "追问本次回测…"
   },
   "shell": {
+    "pinned": "已置顶",
+    "pin": "置顶",
+    "unpin": "取消置顶",
+    "pinError": "无法更新置顶聊天。",
     "runtimeModel": "当前使用：{{provider}} / {{model}}（{{source}}）",
     "modelSource": {
       "process_environment": "来自进程环境变量",

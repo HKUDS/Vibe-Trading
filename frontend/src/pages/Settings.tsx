@@ -1,3 +1,4 @@
+import { ArchivedChats } from "@/components/settings/ArchivedChats";
 import { NewsSettings } from "@/components/chat/NewsPlayer";
 import { SettingsSearch } from "@/components/settings/SettingsSearch";
 import { SetupGuide } from "@/components/settings/SetupGuide";
@@ -395,6 +396,7 @@ export function Settings() {
         <SettingsSearch />
       </div>
 
+      <ArchivedChats />
       <SetupGuide revision={revision} />
       {!isDesktop && localApiAccessSection}
       <section id="model" className="scroll-mt-6 space-y-6">

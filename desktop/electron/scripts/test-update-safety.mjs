@@ -13,6 +13,7 @@ import { UpdateRecoveryJournal } from "../dist/update-recovery.js";
 import {
   assertVerifiedUpdateArtifactUnchanged,
   compareSemanticVersions,
+  isDesktopUpgrade,
   inspectAuthenticodeSignature,
   verifyWindowsUpdateCandidate,
 } from "../dist/update-verification.js";
@@ -39,9 +40,14 @@ const policy = {
   currentVersion: "0.3.0",
   allowedPublisherCertificateSha256: [publisher],
 };
+const { build } = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+const installerScript = await readFile(new URL("../" + build.nsis.include, import.meta.url), "utf8");
+const installerMarker = installerScript.match(/^VIAddVersionKey \/LANG=1033 "Comments" "([^"]+)"$/mu)?.[1];
+assert.ok(installerMarker);
 const validSignature = () => ({
   status: "Valid",
   productVersion: candidate.version,
+  installerMarker,
   artifactSha256: fixtureHash,
   signerSubject: "CN=Vibe-Trading Test Publisher",
   certificateSha256: publisher,
@@ -68,6 +74,18 @@ try {
 } finally {
   globalThis.fetch = originalFetch;
 }
+
+// Identical public versions can belong to different installer generations.
+const next = { ...candidate, version: "0.3.0" };
+const previous = { ...policy, currentVersion: "0.2.9" };
+const signedNext = () => ({ ...validSignature(), productVersion: next.version });
+assert.equal((await verifyWindowsUpdateCandidate(next, previous, signedNext)).accepted, true);
+for (const installerMarker of [undefined, "other"]) {
+  await expectRejection(next, previous, () => ({ ...signedNext(), installerMarker }), "artifact-channel-mismatch");
+}
+assert.equal(isDesktopUpgrade("0.1.21", "0.3.3"), false);
+assert.equal(isDesktopUpgrade("0.3.0", "0.3.0"), false);
+assert.equal(isDesktopUpgrade("0.3.0", "0.1.21"), true);
 
 const accepted = await verifyWindowsUpdateCandidate(candidate, policy, validSignature);
 assert.equal(accepted.accepted, true);
@@ -289,7 +307,7 @@ assert.equal(retainedManager.url, undefined);
 assert.equal(retainedManager.processId, undefined);
 
 console.log(JSON.stringify({
-  verificationCases: ["accepted", "tampered", "unsigned", "invalid-signature", "wrong-publisher", "signed-version-mismatch", "downgraded", "mutation-during-verification", "mutation-before-launch"],
+  verificationCases: ["accepted", "tampered", "unsigned", "invalid-signature", "wrong-publisher", "signed-version-mismatch", "signed-channel-mismatch", "downgraded", "mutation-during-verification", "mutation-before-launch"],
   recoveryPhases: ["verified", "backend-stopped", "installer-launched", "completed", "version-mismatch", "path-traversal", "concurrent-begin"],
   shutdownFailureRetryVerified: true,
   authenticodeAdapterVerified,

@@ -1757,6 +1757,10 @@
     }
   },
   "settings": {
+    "archivedChats": "Archived chats",
+    "noArchivedChats": "No archived chats yet.",
+    "chatArchived": "Chat archived. Find it in Settings → Archived chats.",
+    "archiveError": "Couldn’t update archived chats. Please try again.",
     "noMatches": "No matching settings",
     "findSetting": "Find a setting",
     "title": "Settings",
@@ -4764,6 +4768,10 @@
     "backtestFollowUp": "Ask about this backtest…"
   },
   "shell": {
+    "pinned": "Pinned",
+    "pin": "Pin chat",
+    "unpin": "Unpin chat",
+    "pinError": "Could not update pinned chats.",
     "runtimeModel": "In use: {{provider}} / {{model}} — {{source}}",
     "modelSource": {
       "process_environment": "from the process environment",
