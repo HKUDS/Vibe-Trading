@@ -134,8 +134,13 @@ def load_rates(ledger, currencies, start, now, deadline):
         token = source_deadline.set(deadline)
         try:
             meta = {}
+            # The start day's bar is stamped at local midnight, which can be the
+            # previous UTC day; request a day more and clip by local date below.
             rows, unit = yahoo_client.get_chart(
-                "USD" + ccy + "=X", period1=int(start.timestamp()), period2=int(now.timestamp()), meta_out=meta
+                "USD" + ccy + "=X",
+                period1=int((start - timedelta(days=1)).timestamp()),
+                period2=int(now.timestamp()),
+                meta_out=meta,
             )
             if unit != ccy:
                 continue
@@ -144,7 +149,7 @@ def load_rates(ledger, currencies, start, now, deadline):
                 for row in rows:
                     day = datetime.fromtimestamp(row["trade_date"], zone).date()
                     rate = decimal(row["close"])
-                    if day <= last and rate > 0:
+                    if start.date() <= day <= last and rate > 0:
                         db.execute(
                             "INSERT OR IGNORE INTO fx_rates VALUES(?,?,?)", (ccy, day.isoformat(), str(rate))
                         )

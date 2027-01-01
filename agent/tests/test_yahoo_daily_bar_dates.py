@@ -28,14 +28,15 @@ def _utc(stamp: str) -> int:
 def _serve(
     monkeypatch: pytest.MonkeyPatch, zone: str | None, bars: list[tuple[str, float]], currency: str = "USD"
 ) -> None:
-    """Replace the chart request with ``(utc_stamp, close)`` bars in ``zone``."""
+    """Serve ``(utc_stamp, close)`` bars in ``zone`` with ``period1 <= stamp < period2``."""
 
-    def get_chart(symbol, *, meta_out=None, **_):
+    def get_chart(symbol, *, period1, period2, meta_out=None, **_):
         if meta_out is not None:
             meta_out["exchange_timezone"] = zone
         rows = [
             {"trade_date": _utc(stamp), "open": close, "high": close, "low": close, "close": close, "volume": 0}
             for stamp, close in bars
+            if period1 <= _utc(stamp) < period2
         ]
         return rows, currency
 
@@ -52,6 +53,8 @@ def test_window_keeps_its_first_day_and_excludes_the_day_after(monkeypatch: pyte
         monkeypatch,
         "Europe/London",
         [
+            ("2024-07-04T23:00", 1.06),  # Friday 5 July, before the window
+            ("2024-07-06T23:00", 1.07),  # Sunday 7 July, requested but clipped
             ("2024-07-07T23:00", 1.08),  # Monday 8 July
             ("2024-07-08T23:00", 1.09),  # Tuesday 9 July
             ("2024-07-09T23:00", 1.10),  # Wednesday 10 July, after the window
@@ -61,6 +64,23 @@ def test_window_keeps_its_first_day_and_excludes_the_day_after(monkeypatch: pyte
     out = DataLoader().fetch(["EURUSD=X"], "2024-07-08", "2024-07-09")
 
     assert _closes(out["EURUSD=X"]) == {"2024-07-08": 1.08, "2024-07-09": 1.09}
+
+
+@pytest.mark.parametrize(
+    ("zone", "stamp"),
+    [
+        ("Pacific/Auckland", "2024-01-07T11:00"),  # midnight, 13 hours ahead of UTC
+        ("Europe/London", "2024-01-08T00:00"),
+        ("America/Los_Angeles", "2024-01-08T08:00"),
+    ],
+)
+def test_single_day_window_includes_local_midnight(monkeypatch: pytest.MonkeyPatch, zone: str, stamp: str) -> None:
+    """The request covers a bar stamped at local midnight on either side of UTC."""
+    _serve(monkeypatch, zone, [(stamp, 100.0)])
+
+    out = DataLoader().fetch(["^TEST"], "2024-01-08", "2024-01-08")
+
+    assert _closes(out["^TEST"]) == {"2024-01-08": 100.0}
 
 
 @pytest.mark.parametrize(
@@ -109,6 +129,34 @@ def test_paper_fx_rates_are_stored_under_the_exchange_date(monkeypatch: pytest.M
 
     stored = ledger.connection.execute("SELECT day, rate FROM fx_rates ORDER BY day").fetchall()
     assert [(row["day"], row["rate"]) for row in stored] == [("2024-07-05", "7.81"), ("2024-07-08", "7.82")]
+
+
+def test_paper_fx_keeps_the_first_required_day_and_nothing_earlier(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The start day's own rate is fetched; the extra day requested is not stored."""
+    _serve(
+        monkeypatch,
+        "Europe/London",
+        [
+            ("2024-06-29T23:00", 7.79),  # Sunday 30 June, before the start
+            ("2024-06-30T23:00", 7.80),  # Monday 1 July, the start
+            ("2024-07-01T23:00", 7.81),  # Tuesday 2 July
+        ],
+        currency="HKD",
+    )
+    ledger = Ledger(sqlite3.connect(tmp_path / "paper.db"))
+
+    load_rates(
+        ledger,
+        {"HKD"},
+        dt.datetime(2024, 7, 1, tzinfo=dt.timezone.utc),
+        dt.datetime(2024, 7, 10, 12, tzinfo=dt.timezone.utc),
+        dt.datetime.now(dt.timezone.utc).timestamp() + 60,
+    )
+
+    stored = ledger.connection.execute("SELECT day, rate FROM fx_rates ORDER BY day").fetchall()
+    assert [(row["day"], row["rate"]) for row in stored] == [("2024-07-01", "7.8"), ("2024-07-02", "7.81")]
 
 
 @pytest.mark.parametrize(

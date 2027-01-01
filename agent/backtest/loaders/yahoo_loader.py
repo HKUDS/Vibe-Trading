@@ -353,10 +353,12 @@ class DataLoader:
 
         # period2 is exclusive on Yahoo; extend one day past end_date so the
         # final inclusive bar is fetched, then clip precisely in _rows_to_frame.
-        # Intraday windows are exchange-local days, which can start or end
-        # up to a day either side of the UTC day; fetch that margin too.
+        # Windows are exchange-local days, which can start up to a day before the
+        # UTC day, so every request starts a day early. Only intraday ones also
+        # end a day later: Yahoo builds the last weekly or monthly bar from all
+        # sessions before period2, so a later end would leak prices into it.
         margin = 86400 if is_intraday_interval(interval) else 0
-        period1 = _epoch_seconds(start_date) - margin
+        period1 = _epoch_seconds(start_date) - 86400
         period2 = _epoch_seconds(end_date) + 86400 + margin
 
         meta: dict = {}
