@@ -159,17 +159,27 @@ def test_a_symbol_halted_on_the_first_bar_enters_at_its_first_traded_open(tmp_pa
 def test_entry_falls_back_to_the_close_without_a_usable_open():
     close = pd.Series([10.0, 11.0, 12.1], index=_DATES[:3])
 
-    for opens in (None, pd.Series([np.nan, 9.0, 9.0], index=_DATES[:3]), pd.Series([0.0, 9.0, 9.0], index=_DATES[:3])):
+    for opens in (
+        None,
+        pd.Series([np.nan, 9.0, 9.0], index=_DATES[:3]),
+        pd.Series([0.0, 9.0, 9.0], index=_DATES[:3]),
+        pd.Series([pd.NA, 9.0, 9.0], dtype="Float64", index=_DATES[:3]),
+    ):
         ret = entry_returns(close, opens)
         assert ret.tolist() == pytest.approx([0.0, 0.1, 0.1])
 
     assert entry_returns(pd.Series([np.nan, np.nan], index=_DATES[:2])).tolist() == [0.0, 0.0]
 
 
-def test_external_total_and_per_bar_returns_agree():
+@pytest.mark.parametrize(("missing_open", "basis"), [(False, 230.0), (True, 240.0)])
+def test_external_total_and_per_bar_returns_agree(missing_open: bool, basis: float) -> None:
+    opens = pd.Series(_BENCH_OPEN, index=_DATES)
+    if missing_open:
+        opens = opens.astype("Float64")
+        opens.iloc[2] = pd.NA
     result = BenchmarkResult(
         ticker="SPY.US", ret_series=pd.Series(dtype=float), total_ret=0.0,
-        close=pd.Series(_BENCH_CLOSE, index=_DATES), open=pd.Series(_BENCH_OPEN, index=_DATES),
+        close=pd.Series(_BENCH_CLOSE, index=_DATES), open=opens,
     )
     window = _DATES[2:]
 
@@ -178,5 +188,5 @@ def test_external_total_and_per_bar_returns_agree():
     total = equity.iloc[-1] - 1
     per_bar = result.returns_over(window)
 
-    assert total == pytest.approx(300 / 230 - 1)
+    assert total == pytest.approx(300 / basis - 1)
     assert (1 + per_bar).prod() - 1 == pytest.approx(total)

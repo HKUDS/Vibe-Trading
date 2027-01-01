@@ -16,7 +16,7 @@ from backtest.engines._market_hooks import matched_market, strip_local_prefix
 from backtest.loaders.base import resample_bars, source_interval
 from backtest.loaders.registry import is_no_network_fallback_source
 from backtest.loaders.yfinance_loader import DataLoader as YfinanceLoader
-from backtest.metrics import bar_returns, buy_and_hold_return, entry_returns
+from backtest.metrics import _usable_entry_open, bar_returns, buy_and_hold_return, entry_returns
 
 
 # -------------------------------------------------------------------
@@ -96,8 +96,7 @@ class BenchmarkResult:
     def _entry_open(self, timestamp: Any) -> Optional[float]:
         if self.open is None or timestamp not in self.open.index:
             return None
-        value = float(self.open.loc[timestamp])
-        return value if np.isfinite(value) and value > 0 else None
+        return _usable_entry_open(self.open.loc[timestamp])
 
 
 def resolve_benchmark(
