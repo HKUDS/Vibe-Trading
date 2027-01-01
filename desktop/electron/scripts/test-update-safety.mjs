@@ -13,6 +13,7 @@ import { UpdateRecoveryJournal } from "../dist/update-recovery.js";
 import {
   assertVerifiedUpdateArtifactUnchanged,
   compareSemanticVersions,
+  isDesktopUpgrade,
   inspectAuthenticodeSignature,
   verifyWindowsUpdateCandidate,
 } from "../dist/update-verification.js";
@@ -68,6 +69,30 @@ try {
 } finally {
   globalThis.fetch = originalFetch;
 }
+
+const unified = { ...candidate, version: "0.1.21" };
+const legacyPolicy = { ...policy, currentVersion: "0.3.3" };
+const signedUnified = () => ({ ...validSignature(), productVersion: unified.version });
+assert.equal((await verifyWindowsUpdateCandidate(unified, legacyPolicy, signedUnified)).accepted, true);
+await expectRejection(unified, legacyPolicy, validSignature, "artifact-version-mismatch");
+await expectRejection(unified, legacyPolicy, () => ({status:"NotSigned"}), "artifact-unsigned");
+await expectRejection(unified, legacyPolicy, () => ({...signedUnified(), certificateSha256: otherPublisher}), "publisher-not-allowed");
+await expectRejection(candidate, { ...policy, currentVersion: unified.version }, validSignature, "version-not-newer");
+for (const version of ["0.3.0", "0.3.1", "0.3.2", "0.3.3"]) {
+  assert.equal(isDesktopUpgrade("0.1.21", version), true);
+  assert.equal(isDesktopUpgrade(version, "0.1.22"), false);
+}
+for (const version of ["0.1.20", "0.1.21-beta.1", "0.3.1", "0.3.3"]) {
+  assert.equal(isDesktopUpgrade(version, "0.3.3"), false);
+}
+assert.equal(isDesktopUpgrade("0.1.21", "0.3.4"), false);
+assert.equal(isDesktopUpgrade("0.1.22", "0.1.21"), true);
+assert.equal(isDesktopUpgrade("0.1.21", "0.1.22"), false);
+const bridgeDir = await mkdtemp(path.join(testRoot, "migration-"));
+const bridge = new UpdateRecoveryJournal(bridgeDir);
+await writeFile(path.join(bridgeDir, "update.exe"), fixture);
+await bridge.begin({...newAttempt("update.exe"), fromVersion: "0.3.3", toVersion: "0.1.21"});
+assert.equal((await bridge.recover("0.1.21")).disposition, "completed");
 
 const accepted = await verifyWindowsUpdateCandidate(candidate, policy, validSignature);
 assert.equal(accepted.accepted, true);

@@ -1,5 +1,14 @@
 # Signed Desktop updates
 
+## Version alignment
+
+Desktop uses the project version starting at 0.1.21. The old Desktop-only
+numbers 0.3.0 through 0.3.3 are reserved. The updater recognizes the exact
+migration target 0.1.21 and rejects replay of those legacy installers after
+migration. Normal updates follow SemVer. Publisher, artifact and signed version
+checks apply to every transition, including recovery. Existing binaries still
+run their original updater, so install the first aligned build manually.
+
 ## Status
 
 Settings now provides an explicit **Check for updates** action and, for a
@@ -32,7 +41,7 @@ SHA-256 fingerprint. The policy fails closed when the allowlist is empty.
 Checks run in this order:
 
 1. policy and release metadata are well formed;
-2. the candidate semantic version is strictly newer;
+2. the candidate is a newer release under the Desktop version policy;
 3. the local file digest matches the expected SHA-256;
 4. PowerShell opens the artifact with a lock that permits readers but denies
    writers and deletion, hashes those locked bytes, and inspects Authenticode;

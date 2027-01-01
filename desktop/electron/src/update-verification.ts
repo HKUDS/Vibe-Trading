@@ -74,7 +74,7 @@ export async function verifyWindowsUpdateCandidate(
   if (!parseSemanticVersion(policy.currentVersion)) {
     return reject("invalid-verification-policy", "The installed version is malformed.");
   }
-  if (compareSemanticVersions(candidate.version, policy.currentVersion) <= 0) {
+  if (!isDesktopUpgrade(candidate.version, policy.currentVersion)) {
     return reject(
       "version-not-newer",
       `Candidate ${candidate.version} is not newer than ${policy.currentVersion}.`,
@@ -233,6 +233,18 @@ export function inspectAuthenticodeSignature(artifactPath: string): Authenticode
       ? payload.certificateSha256
       : undefined,
   };
+}
+
+// These four Desktop-only versions predate the unified product release.
+// Keep their old ordering for interrupted installations. Never let the feed
+// turn one of those signed installers into a forward update after migration.
+const legacyDesktop = /^0\.3\.[0-3](?:[-+]|$)/u;
+
+export function isDesktopUpgrade(candidate: string, installed: string): boolean {
+  const order = compareSemanticVersions(candidate, installed);
+  if (legacyDesktop.test(installed) && candidate === "0.1.21") return true;
+  if (legacyDesktop.test(candidate) && !legacyDesktop.test(installed)) return false;
+  return order > 0;
 }
 
 export function compareSemanticVersions(left: string, right: string): number {

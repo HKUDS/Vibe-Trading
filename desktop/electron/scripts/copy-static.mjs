@@ -1,6 +1,13 @@
 import { Resvg } from "@resvg/resvg-js";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 
+const project = await readFile(new URL("../../../pyproject.toml", import.meta.url), "utf8");
+const version = project.match(/^version\s*=\s*"([^"]+)"/m)?.[1];
+const desktop = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+if (!version || desktop.version !== version) {
+  throw new Error("Align Desktop with pyproject.toml using npm version " + version + " --no-git-tag-version");
+}
+
 await mkdir(new URL("../dist/", import.meta.url), { recursive: true });
 await copyFile(
   new URL("../../../agent/src/providers/llm_providers.json", import.meta.url),
