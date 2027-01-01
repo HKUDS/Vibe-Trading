@@ -12,8 +12,8 @@ export function assertFiniteNumbers(value: unknown, path = "export"): void {
   }
 }
 
-function csvText(value: string): string {
-  const safe = /^\s*[=+\-@]/.test(value) ? `'${value}` : value;
+export function csvText(value: string): string {
+  const safe = /^(?:\s*[=+\-@]|[\t\r])/.test(value) ? `'${value}` : value;
   return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
