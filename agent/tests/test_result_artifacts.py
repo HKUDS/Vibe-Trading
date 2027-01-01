@@ -224,9 +224,30 @@ def test_large_text_result_keeps_its_text_preview(tmp_path):
     assert receipt['_preview'].endswith('tail line')
 
 
+def test_mixed_line_endings_survive_result_parts_and_reuse(tmp_path: Path) -> None:
+    registry = registry_with_reader()
+    line = "first\r\nsecond\rthird\n"
+    raw = line * (TOOL_RESULT_LIMIT // len(line) + 1)
+    delivered = deliver_tool_result(raw, tmp_path, registry)
+    artifact = json.loads(delivered)["_result_file"]
+    assert Path(artifact["path"]).read_bytes() == raw.encode()
+    assert artifact["part_count"] > 1
+    parts = []
+    for index in range(1, artifact["part_count"] + 1):
+        path = Path(artifact["parts_dir"]) / f"{index}.txt"
+        part = registry.execute(
+            "read_file", {"path": str(path), "run_dir": str(tmp_path)}
+        )
+        assert len(part) <= TOOL_RESULT_LIMIT
+        parts.append(json.loads(part)["content"])
+    assert "".join(parts) == raw
+    assert deliver_tool_result(raw, tmp_path, registry) == delivered
+
+
 def _numbered_source(tmp_path):
     source = tmp_path / 'source.txt'
-    source.write_text(''.join(f'line {i:06d} ' + 'x' * 40 + '\n' for i in range(2000)))
+    lines = "".join(f"line {i:06d} " + "x" * 40 + "\n" for i in range(2000))
+    source.write_text(lines, encoding="utf-8", newline="")
     return source
 
 
