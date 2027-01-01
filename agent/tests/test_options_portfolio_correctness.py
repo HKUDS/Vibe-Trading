@@ -308,6 +308,11 @@ def test_api_distinguishes_undefined_options_ratios_from_corrupt_rows(tmp_path):
     result = load_backtest_metrics(tmp_path)
     assert result.final_value == 100 and result.total_return == 0 and result.trade_count == 0
     assert result.model_dump()["sharpe"] is None
+    for field, value in [("annual_return", "inf"), ("sharpe", "NaN"), ("total_return", "-inf")]:
+        pd.DataFrame([{**row, field: value}]).to_csv(path, index=False)
+        result = load_backtest_metrics(tmp_path)
+        assert result.final_value == 100 and result.model_dump()[field] is None
+        json.dumps(result.model_dump(), allow_nan=False)
     for field, value in [("sharpe", "broken"), ("final_value", "inf"), ("trade_count", "")]:
         pd.DataFrame([{**row, field: value}]).to_csv(path, index=False)
         assert load_backtest_metrics(tmp_path) is None

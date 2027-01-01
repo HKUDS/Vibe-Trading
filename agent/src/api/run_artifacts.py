@@ -40,7 +40,8 @@ def load_backtest_metrics(run_dir: Path) -> Optional[BacktestMetrics]:
         return None
     parsed: Dict[str, Any] = {}
     for key, value in rows[0].items():
-        if value == "" and key in ("total_return", "annual_return", "max_drawdown", "sharpe"):
+        nullable_ratio = key in ("total_return", "annual_return", "max_drawdown", "sharpe")
+        if nullable_ratio and value == "":
             # Required column, explicitly undefined observation. Missing columns
             # and malformed values must still fail model validation.
             parsed[key] = None
@@ -50,6 +51,9 @@ def load_backtest_metrics(run_dir: Path) -> Optional[BacktestMetrics]:
         try:
             number = float(value)
             if not math.isfinite(number):
+                # Historical reports can encode an overflowing ratio as inf.
+                if nullable_ratio:
+                    parsed[key] = None
                 continue
             if key in ("trade_count", "max_consecutive_loss"):
                 if not number.is_integer():
