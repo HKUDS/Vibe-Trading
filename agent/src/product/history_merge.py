@@ -257,7 +257,7 @@ def _rebuild(root: Path) -> None:
     store = SessionStore(root / "sessions")
     index = SessionSearchIndex(root / "sessions.db")
     try:
-        for session in store.list_sessions(limit=1_000_000):
+        for session in store.list_sessions(limit=1_000_000, archived=None):
             try:
                 ts = datetime.fromisoformat(session.created_at.replace("Z", "+00:00")).timestamp()
             except ValueError:

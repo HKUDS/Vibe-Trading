@@ -55,6 +55,7 @@ class SessionResponse(BaseModel):
     status: str
     created_at: str
     updated_at: str
+    pinned_at: Optional[str] = None
     last_attempt_id: Optional[str] = None
     forked_from_session_id: Optional[str] = None
     forked_from_turn_id: Optional[str] = None

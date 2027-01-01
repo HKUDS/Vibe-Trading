@@ -27,7 +27,8 @@ def _read_preview():
     # Reuse the canonical ordering and corrupt-file handling. Never construct
     # SessionService here: only the HTTP owner may recover interrupted attempts.
     return [
-        {"session_id": row.session_id, "title": row.title, "updated_at": row.updated_at}
+        {"session_id": row.session_id, "title": row.title, "updated_at": row.updated_at,
+         **({"pinned_at": row.pinned_at} if row.pinned_at else {})}
         for row in SessionStore(root).list_sessions(limit=50)
         if all(isinstance(value, str) for value in (row.session_id, row.title, row.updated_at))
     ]

@@ -1757,6 +1757,10 @@
     }
   },
   "settings": {
+    "archivedChats": "Conversas arquivadas",
+    "noArchivedChats": "Nenhuma conversa arquivada.",
+    "chatArchived": "Conversa arquivada. Veja em Configurações → Conversas arquivadas.",
+    "archiveError": "Não foi possível atualizar as conversas arquivadas. Tente novamente.",
     "noMatches": "Nenhuma configuração encontrada",
     "findSetting": "Buscar configuração",
     "title": "Configurações",
@@ -4764,6 +4768,10 @@
     "backtestFollowUp": "Pergunte sobre o backtest…"
   },
   "shell": {
+    "pinned": "Fixadas",
+    "pin": "Fixar conversa",
+    "unpin": "Desafixar conversa",
+    "pinError": "Não foi possível atualizar as conversas fixadas.",
     "runtimeModel": "Em uso: {{provider}} / {{model}} ({{source}})",
     "modelSource": {
       "process_environment": "do ambiente do processo",

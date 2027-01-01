@@ -40,10 +40,7 @@ import { toast } from "sonner";
 import { api } from "@/lib/api";
 import type { UploadedAttachment } from "@/lib/attachments";
 import { buildChatPrompt, MAX_GOAL_CHARS, MAX_MESSAGE_CHARS, promptExceedsLimit } from "@/lib/chatPrompt";
-import {
-  LiveRuntimeControl,
-  LiveRuntimeStatus,
-} from "@/components/chat/LiveRuntimePanel";
+import { LiveRuntimeStatus } from "@/components/chat/LiveRuntimePanel";
 
 const ACCEPTED_FILE_TYPES =
   ".pdf,.docx,.xlsx,.xls,.pptx,.csv,.tsv,.txt,.md,.log,.json,.toml,.html,.xml,.rst,.png,.jpg,.jpeg,.gif,.bmp,.webp,.tiff";
@@ -456,7 +453,6 @@ export const Composer = memo(forwardRef<ComposerHandle, Props>(function Composer
       {panels}
       <LiveRuntimeStatus />
       <AttachmentTray files={files} locked={sending} remove={remove} retry={transfer} />
-      <LiveRuntimeControl />
       {voice.busy && <div className="flex items-center justify-between gap-2 px-3 text-xs" role="status">
         <span>{voice.recording ? t("home.listening") : t("desk.loading")}</span>
         <button type="button" className="rounded px-2 py-1 hover:bg-muted" onClick={voice.cancel}>{t("layout.cancel")}</button>
@@ -629,6 +625,7 @@ export const Composer = memo(forwardRef<ComposerHandle, Props>(function Composer
           ].join(" ")}
           readOnly={inputLocked}
         />
+        <LiveRuntimeStatus idle />
         {modelControl && <div className="welcome-model">{modelControl}</div>}
         {!inputLocked && <button type="button" aria-pressed={voice.recording}
           aria-label={voice.recording ? t("home.stopVoice") : t("home.dictate")}

@@ -10,6 +10,10 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     """
     sessions = subparsers.add_parser("sessions", help="Manage chat sessions")
     commands = sessions.add_subparsers(dest="sessions_command")
+    commands.add_parser("archived", help="List archived chats")
+    for action in ("archive", "restore"):
+        command = commands.add_parser(action, help=f"{action.capitalize()} an idle chat offline")
+        command.add_argument("session_id", help="Chat session ID")
     commands.add_parser("migrate", help="Migrate pre-thread sessions")
     merge = commands.add_parser("merge", help="Preview a merge of two offline runtime histories")
     merge.add_argument("primary", help="Primary runtime root (wins conflicting memories)")
