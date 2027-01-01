@@ -434,6 +434,19 @@ def test_lot_size_rejects_and_cancels() -> None:
     assert len(outcome.canceled_orders) == 1
 
 
+@pytest.mark.parametrize("limit,prices", [(11.0, [11.5]), (10.99, [11.5, 10.99])])
+def test_new_listing_band_checks_each_execution_price(limit: float, prices: list[float]) -> None:
+    bars = _flat_5m(_DAY, 10.2)
+    bars.loc[pd.Timestamp(f"{_DAY} 09:35"), ["open", "high", "low", "close"]] = 11.5
+    outcome = _outcome(orders=[_buy(), _buy(limit=limit)], five={_SYM: bars})
+    assert outcome.error is None
+    assert [fill.price for fill in outcome.fills] == prices
+    assert [order.detail for order in outcome.canceled_orders] == (
+        ["unfilled day order canceled at session end"] if limit == 11.0 else []
+    )
+    assert sum("estimated limit" in warning for warning in outcome.warnings) == 1
+
+
 def test_limit_up_buy_cancels_with_a_price_limit_event() -> None:
     daily = {_SYM: _daily([(_PREV, 10.00), (_DAY, 11.00)])}
     five = {_SYM: _flat_5m(_DAY, 11.00)}

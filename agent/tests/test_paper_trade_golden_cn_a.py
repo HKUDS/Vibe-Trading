@@ -17,6 +17,7 @@ from src.paper.matching import engine
 from src.paper.matching.data import fetch_market_data
 from src.paper.matching.rules import MarketRules
 from src.paper.matching.schema import parse_request
+from tests.test_paper_trade_limits_cn_a import FakeLimitsClient
 
 # §4 cn_a default fee matrix (state_hash._DEFAULT_FEE_MODELS terminal values).
 _FEE_MODEL = {
@@ -100,6 +101,143 @@ def _match(request, market_data, **kwargs) -> engine.MatchOutcome:
 
 # 600519.SH: prev close 1418.0 (heuristic band 1276.20..1559.80), target 1421.0.
 _FRAMES = {"600519.SH": _frame([(_PREV, 1418.0), (_DAY, 1421.0)])}
+
+
+@pytest.mark.parametrize("symbol", ["300059.SZ", "302132.SZ"])
+@pytest.mark.parametrize(
+    "previous,day,prices,reasons",
+    [
+        ("2020-08-20", "2020-08-21", [], ["limit_up"]),
+        ("2020-08-21", "2020-08-24", [11.5], []),
+    ],
+)
+def test_chinext_without_limits_client(
+    symbol: str, previous: str, day: str, prices: list[float], reasons: list[str]
+) -> None:
+    frames = {symbol: _frame([(previous, 10.0), (day, 11.5)])}
+    request = _request(
+        10000.0, [], [{"symbol": symbol, "side": "buy", "qty": 100}], day
+    )
+    outcome = _match(
+        request,
+        _fetch(frames, [symbol], day),
+        calendar_client=FakeCalendarClient((day,)),
+        limits_client=None,
+    )
+    assert outcome.error is None
+    assert [fill.price for fill in outcome.fills] == prices
+    assert [order.reason_code for order in outcome.rejected_orders] == reasons
+
+
+def test_without_limits_client_uses_the_ordinary_main_board_limit() -> None:
+    symbol, day = "600519.SH", "2026-07-03"
+    # Six earlier sessions, so the symbol cannot pass for a new listing.
+    earlier = pd.bdate_range(end="2026-07-02", periods=6).strftime("%Y-%m-%d")
+    frames = {symbol: _frame([(stamp, 10.0) for stamp in earlier] + [(day, 10.7)])}
+    request = _request(10000.0, [], [{"symbol": symbol, "side": "buy", "qty": 100}], day)
+    calendar_client = FakeCalendarClient((day,))
+    outcome = _match(
+        request, _fetch(frames, [symbol], day), calendar_client=calendar_client, limits_client=None
+    )
+    assert outcome.error is None
+    assert [fill.price for fill in outcome.fills] == [10.7]
+
+
+@pytest.mark.parametrize(
+    "symbol,session,source,price,released",
+    [
+        ("600519.SH", 2, "heuristic", 11.5, True),
+        ("600519.SH", 2, "stk_limit", 11.5, False),
+        ("600519.SH", 6, "heuristic", 11.5, False),
+        ("600519.SH", 2, "heuristic", 11.1, False),
+        ("510300.SH", 2, "heuristic", 11.5, False),
+    ],
+)
+def test_estimated_new_listing_limit(
+    symbol: str, session: int, source: str, price: float, released: bool
+) -> None:
+    days = pd.bdate_range(end=_PREV, periods=session - 1).strftime("%Y-%m-%d")
+    frames = {symbol: _frame([(day, 10.0) for day in days] + [(_DAY, price)])}
+    request = _request(10000.0, [], [{"symbol": symbol, "side": "buy", "qty": 100}] * 2)
+    rows = [{"up_limit": 11.0, "down_limit": 9.0}] if source == "stk_limit" else []
+    outcome = _match(request, _fetch(frames, [symbol]), limits_client=FakeLimitsClient(stk_limit=rows))
+    assert outcome.error is None
+    assert f"{symbol}@{_DAY}:limits:{source}" in outcome.limit_provenance
+    assert [fill.price for fill in outcome.fills] == ([price, price] if released else [])
+    assert [order.reason_code for order in outcome.rejected_orders] == ([] if released else ["limit_up"] * 2)
+    warnings = [warning for warning in outcome.warnings if "estimated limit" in warning]
+    assert len(warnings) == int(released)
+    assert all(symbol in warning and _DAY in warning for warning in warnings)
+
+
+@pytest.mark.parametrize("price,fills,reasons", [(8.5, [8.5], []), (8.9, [], ["limit_down"])])
+def test_new_listing_sell_below_an_estimated_limit(
+    price: float, fills: list[float], reasons: list[str]
+) -> None:
+    symbol = "600519.SH"
+    positions = [{"symbol": symbol, "qty": 100, "avg_cost": 10.0}]
+    request = _request(10000.0, positions, [{"symbol": symbol, "side": "sell", "qty": 100}])
+    frames = {symbol: _frame([(_PREV, 10.0), (_DAY, price)])}
+    outcome = _match(request, _fetch(frames, [symbol]), limits_client=FakeLimitsClient())
+    assert outcome.error is None
+    assert [fill.price for fill in outcome.fills] == fills
+    assert [order.reason_code for order in outcome.rejected_orders] == reasons
+
+
+@pytest.mark.parametrize("source", ["heuristic", "stk_limit"])
+@pytest.mark.parametrize(
+    "side,close,detail",
+    [
+        ("buy", 1.102, ""),
+        ("buy", 1.103, "close 1.103 at or above up limit 1.103; buy rejected"),
+        ("sell", 0.904, ""),
+        ("sell", 0.903, "close 0.903 at or below down limit 0.903; sell rejected"),
+    ],
+)
+def test_fund_band_matching(source: str, side: str, close: float, detail: str) -> None:
+    symbol = "510300.SH"
+    frames = {symbol: _frame([(_PREV, 1.003), (_DAY, close)])}
+    positions = [{"symbol": symbol, "qty": 100, "avg_cost": 1.003}]
+    request = _request(10000.0, positions, [{"symbol": symbol, "side": side, "qty": 100}])
+    client = FakeLimitsClient(stk_limit=[{"up_limit": 1.103, "down_limit": 0.903}])
+    outcome = _match(
+        request, _fetch(frames, [symbol]), limits_client=client if source == "stk_limit" else None
+    )
+    assert outcome.error is None
+    assert f"{symbol}@{_DAY}:limits:{source}" in outcome.limit_provenance
+    assert [fill.price for fill in outcome.fills] == ([] if detail else [close])
+    assert [order.detail for order in outcome.rejected_orders] == ([detail] if detail else [])
+
+
+@pytest.mark.parametrize(
+    "symbol,previous,close,limit,detail",
+    [
+        ("510300.SH", 1.003, 1.102, 1.101, "close 1.102 > limit 1.101"),
+        ("600519.SH", 10.05, 11.06, None, "close 11.06 at or above up limit 11.06; buy rejected"),
+    ],
+)
+def test_rejection_price_precision(
+    symbol: str, previous: float, close: float, limit: float | None, detail: str
+) -> None:
+    frames = {symbol: _frame([(_PREV, previous), (_DAY, close)])}
+    order = {"symbol": symbol, "side": "buy", "qty": 100, "limit": limit}
+    outcome = _match(_request(10000.0, [], [order]), _fetch(frames, [symbol]))
+    assert outcome.error is None
+    assert [order.detail for order in outcome.rejected_orders] == [detail]
+
+
+def test_missing_dated_limit_warns_without_blaming_previous_close() -> None:
+    symbol, day = "300059.SZ", "2009-10-29"
+    frames = {symbol: _frame([("2009-10-28", 10.0), (day, 11.0)])}
+    request = _request(10000.0, [], [{"symbol": symbol, "side": "buy", "qty": 100}], day)
+    outcome = _match(
+        request, _fetch(frames, [symbol], day), calendar_client=FakeCalendarClient((day,)), limits_client=None
+    )
+    assert outcome.error is None
+    assert [fill.price for fill in outcome.fills] == [11.0]
+    assert f"{symbol}@{day}:limits:unavailable" in outcome.limit_provenance
+    assert any("no applicable dated rule" in warning for warning in outcome.warnings)
+    assert all("no previous close" not in warning for warning in outcome.warnings)
 
 
 def test_cn_a_buy_golden_fee_hand_computed_to_the_cent() -> None:

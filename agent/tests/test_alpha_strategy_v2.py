@@ -252,6 +252,7 @@ def test_factor_portfolio_available_at_each_cutoff(local_universe, method):
         spec["weights"] = dict(zip(spec["alpha_ids"], [1, -1], strict=True))
     config, source = AlphaStrategyRequest(**spec, method=method, window=5).compile()
     recipe = config["alpha_portfolio"]
+    assert "execution/price_limits.py" in recipe["versions"]
     bars = {c: frame.set_index("date") for c, frame in frames.items()}
     complete = compute_portfolio(bars, recipe, 2, 5)
     prefix = compute_portfolio({k: v.iloc[:35] for k, v in bars.items()}, recipe, 2, 5)
