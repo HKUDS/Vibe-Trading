@@ -642,7 +642,7 @@
       "minimum_bars": 81,
       "policy": "full_window",
       "basis": "Nested full-window reach: input requires one bar; delay/delta adds lag; a complete n-row operator adds n-1. A recursive statistic seeds at its first observed input and skips missing observations.",
-      "source_sha256": "b9f3459ce892260b284a1d8838e94bbd3f6269f55056a0d78198f5e1f629a4a0"
+      "source_sha256": "ecebc77c024a15bf71ac5903afd5a8d512f18ff1607469f7addadf7c9d1a6a14"
     },
     "alpha101_096": {
       "minimum_bars": 103,
@@ -651,10 +651,10 @@
       "source_sha256": "d3b52f8e2475187cedb6fb95d24b1056949fab2f584a8498b0dbb5d27c8d26f5"
     },
     "alpha101_097": {
-      "minimum_bars": 128,
+      "minimum_bars": 119,
       "policy": "full_window",
       "basis": "Nested full-window reach: input requires one bar; delay/delta adds lag; a complete n-row operator adds n-1. A recursive statistic seeds at its first observed input and skips missing observations.",
-      "source_sha256": "23ba53c77848ed241b8773112e43416e6d0afc20be1839224c7c2c2963396cf9"
+      "source_sha256": "96db619a83cbae0941365faa0dac0a0123978b9ca7fae7dc16e15099b02d04fc"
     },
     "alpha101_098": {
       "minimum_bars": 56,
