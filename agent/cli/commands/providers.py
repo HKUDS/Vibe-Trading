@@ -27,6 +27,29 @@ def _provider_env(provider: str | None) -> tuple[str | None, str | None, bool]:
     return caps.api_key_env, caps.base_url_env, provider_requires_key(name)
 
 
+def _display_base_url(raw: str) -> str:
+    """Return a base URL that is safe to print: no userinfo, query or fragment.
+
+    The URL is split as text because a hand-edited value may be too malformed for ``urlsplit``.
+
+    Args:
+        raw: Configured base URL.
+
+    Returns:
+        The scheme, host, port and path, or ``<base-url>`` when an ``@`` after the host means the
+        credentials cannot be separated reliably.
+    """
+    value = raw.strip()
+    scheme, separator, rest = value.partition("://")
+    if not separator:
+        scheme, rest = "", value
+    location = rest.partition("?")[0].partition("#")[0]
+    authority, slash, path = location.partition("/")
+    if "@" in rest[len(authority):]:
+        return "<base-url>"
+    return f"{scheme}{separator}{authority.rpartition('@')[2]}{slash}{path}"
+
+
 def _show_settings() -> None:
     """Show current runtime settings."""
     dotenv.load_cli_env()
@@ -38,14 +61,16 @@ def _show_settings() -> None:
     model = _cfg.llm.langchain_model_name or "(not set)"
     provider_key_env, provider_base_env, key_required = _provider_env(provider)
     provider_key = common.os.getenv(provider_key_env or "")  # noqa: env-gate — dynamic provider key display
-    provider_base_url = common.os.getenv(provider_base_env or "") or common.os.getenv("OPENAI_BASE_URL") or common.os.getenv("OPENAI_API_BASE") or "(not set)"  # noqa: env-gate — dynamic provider URL display
+    provider_base_url = common.os.getenv(provider_base_env or "") or common.os.getenv("OPENAI_BASE_URL") or common.os.getenv("OPENAI_API_BASE")  # noqa: env-gate — dynamic provider URL display
 
     provider_table = common.Table.grid(expand=True)
     provider_table.add_column(width=12, style="dim")
     provider_table.add_column(ratio=1)
     provider_table.add_row("Provider", f"[bold]{provider}[/bold]")
     provider_table.add_row("Model", inspection._clip_inline(model, value_limit))
-    provider_table.add_row("Base URL", inspection._clip_inline(provider_base_url, value_limit))
+    # Redact before clipping: a clipped URL can lose the "@" that marks its credentials.
+    shown_base_url = _display_base_url(provider_base_url) if provider_base_url else "(not set)"
+    provider_table.add_row("Base URL", inspection._clip_inline(shown_base_url, value_limit))
 
     runtime_table = common.Table.grid(expand=True)
     runtime_table.add_column(width=13, style="dim")

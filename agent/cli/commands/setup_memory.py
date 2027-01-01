@@ -363,6 +363,7 @@ def cmd_init() -> int:
     tushare_token = common.Prompt.ask(
         "(Optional) Enter Tushare token for China A-share data",
         default="",
+        password=True,
         show_default=False,
     ).strip()
     if tushare_token:

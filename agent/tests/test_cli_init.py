@@ -180,3 +180,22 @@ def test_init_rejects_non_codex_address_before_saving(tmp_path, monkeypatch):
     monkeypatch.setattr(_cmd_common.Prompt, "ask", lambda *a, **kw: "https://example.invalid/v1")
     assert _cmd_setup_memory.cmd_init() == _cmd_common.EXIT_USAGE_ERROR
     assert not path.exists()
+
+
+def test_init_hides_every_credential_prompt(tmp_path, monkeypatch):
+    hidden: dict[str, bool] = {}
+    answers = iter(["sk-or-test-key", "https://openrouter.ai/api/v1", "deepseek/deepseek-v4-pro", "ts-token"])
+
+    def ask(prompt: str, **kwargs) -> str:
+        hidden[prompt] = kwargs.get("password", False)
+        return next(answers)
+
+    monkeypatch.setattr(_cmd_common, "_INIT_ENV_PATH", tmp_path / ".env")
+    monkeypatch.setattr(_cmd_common.IntPrompt, "ask", lambda *a, **kw: _provider_choice_number("openrouter"))
+    monkeypatch.setattr(_cmd_common.Prompt, "ask", ask)
+
+    assert _cmd_setup_memory.cmd_init() == 0
+    assert [prompt for prompt, is_hidden in hidden.items() if is_hidden] == [
+        "Enter your Openrouter API key (blank to cancel)",
+        "(Optional) Enter Tushare token for China A-share data",
+    ]
