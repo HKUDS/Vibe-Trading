@@ -155,3 +155,65 @@ def test_loops_do_not_share_schema_state_when_given_the_same_wrapper():
     assert len(request_definitions(first.registry)) == 2
     assert len(request_definitions(second.registry)) == 1
     assert len(request_definitions(shared)) == 1
+
+
+def test_deferred_skill_delivery_reconstructs_sections_and_documents():
+    from src.config.limits import TOOL_RESULT_LIMIT
+    from src.product.resources.skills import split_sections
+    from src.product.result_artifacts import deliver_tool_result
+    from src.tools.load_skill_tool import LoadSkillTool
+
+    source = registry()
+    tool = LoadSkillTool()
+    source.register(tool)
+    deferred = DeferredToolRegistry(source)
+    name = "strategy-generate"
+    text = tool._loader.get_content(name)
+    heading = "`config.json` Format"
+    section = next(s for s in split_sections(text) if s.title == heading)
+    for selection, expected in [({"section": heading}, text[section.start:section.end]), ({}, text)]:
+        for opening in ({}, {"offset": 0}):
+            args = {"name": name, **selection, **opening}
+            received = ""
+            while len(received) < len(expected):
+                raw = deferred.execute("load_skill", args)
+                assert len(raw) <= TOOL_RESULT_LIMIT
+                page = json.loads(deliver_tool_result(raw, None, deferred, tool_name="load_skill"))
+                assert page["offset"] == len(received) and page["content"]
+                assert ("unavailable_tools" in page) == (not received)
+                received += page["content"]
+                if page["complete"]:
+                    assert page["next_offset"] is None and "next_call" not in page
+                    break
+                args = {"name": name, **selection, "offset": len(received)}
+                assert page["next_call"] == {"name": "load_skill", "arguments": args}
+            assert received == expected
+
+
+def test_deferred_page_counts_escapes_and_preserves_qualified_section():
+    from src.config.limits import TOOL_RESULT_LIMIT
+    from src.tools.load_skill_tool import LoadSkillTool
+
+    body = '## Same\n' + '"\\\n雪' * 1300
+    tools = ["read_observation_1", "x" * 1800]
+    loader = SimpleNamespace(
+        skills=[SimpleNamespace(name="demo", metadata={"tools": tools})],
+        get_content=lambda _: "# A\n## Same\nother\n# B\n" + body,
+    )
+    source = registry()
+    source.register(LoadSkillTool(skills_loader=loader))
+    deferred = DeferredToolRegistry(source)
+    args = {"name": "demo", "section": "B > Same"}
+    raw = deferred.execute("load_skill", args)
+    assert len(raw) <= TOOL_RESULT_LIMIT
+    first = json.loads(raw)
+    assert first["loaded_tools"] == tools[:1] and first["unavailable_tools"] == tools[1:]
+    assert first["next_call"]["arguments"] == dict(args, offset=len(first["content"]))
+    last = json.loads(deferred.execute("load_skill", first["next_call"]["arguments"]))
+    assert last["complete"] and first["content"] + last["content"] == body
+
+    tools[1] = "x" * TOOL_RESULT_LIMIT
+    deferred.reset_exposure()
+    error = deferred.execute("load_skill", args)
+    assert len(error) <= TOOL_RESULT_LIMIT and json.loads(error)["status"] == "error"
+    assert tools[0] not in deferred.exposed_names()
