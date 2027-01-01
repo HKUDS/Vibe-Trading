@@ -4768,6 +4768,10 @@
     "backtestFollowUp": "Test hakkında soru sor…"
   },
   "shell": {
+    "pinned": "Sabitlenenler",
+    "pin": "Sohbeti sabitle",
+    "unpin": "Sabitlemeyi kaldır",
+    "pinError": "Sabitlenen sohbetler güncellenemedi.",
     "runtimeModel": "Kullanımda: {{provider}} / {{model}} ({{source}})",
     "modelSource": {
       "process_environment": "işlem ortamından",

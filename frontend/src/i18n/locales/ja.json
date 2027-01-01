@@ -4768,6 +4768,10 @@
     "backtestFollowUp": "この検証について質問…"
   },
   "shell": {
+    "pinned": "ピン留め済み",
+    "pin": "ピン留め",
+    "unpin": "ピン留めを解除",
+    "pinError": "ピン留めを更新できませんでした。",
     "runtimeModel": "使用中：{{provider}} / {{model}}（{{source}}）",
     "modelSource": {
       "process_environment": "プロセスの環境変数",

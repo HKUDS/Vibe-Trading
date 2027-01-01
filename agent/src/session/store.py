@@ -169,6 +169,7 @@ class SessionStore:
         """
         if (session.status == SessionStatus.ARCHIVED) == archived:
             return
+        session.pinned_at = None
         session.status = SessionStatus.ARCHIVED if archived else SessionStatus.ACTIVE
         session.updated_at = datetime.now(timezone.utc).isoformat()
         self.update_session(session)
@@ -207,7 +208,7 @@ class SessionStore:
                     session_dir.name,
                     exc,
                 )
-        sessions.sort(key=lambda s: s.updated_at, reverse=True)
+        sessions.sort(key=lambda s: (s.pinned_at or "", s.updated_at), reverse=True)
         return sessions[offset:offset + limit]
 
     # Derived message views

@@ -4768,6 +4768,10 @@
     "backtestFollowUp": "Zum Backtest fragen…"
   },
   "shell": {
+    "pinned": "Angeheftet",
+    "pin": "Chat anheften",
+    "unpin": "Chat lösen",
+    "pinError": "Angeheftete Chats konnten nicht aktualisiert werden.",
     "runtimeModel": "Aktiv: {{provider}} / {{model}} ({{source}})",
     "modelSource": {
       "process_environment": "aus der Prozessumgebung",

@@ -4768,6 +4768,10 @@
     "backtestFollowUp": "Ask about this backtest…"
   },
   "shell": {
+    "pinned": "Pinned",
+    "pin": "Pin chat",
+    "unpin": "Unpin chat",
+    "pinError": "Could not update pinned chats.",
     "runtimeModel": "In use: {{provider}} / {{model}} — {{source}}",
     "modelSource": {
       "process_environment": "from the process environment",

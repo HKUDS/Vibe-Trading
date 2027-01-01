@@ -4768,6 +4768,10 @@
     "backtestFollowUp": "追问本次回测…"
   },
   "shell": {
+    "pinned": "已置顶",
+    "pin": "置顶",
+    "unpin": "取消置顶",
+    "pinError": "无法更新置顶聊天。",
     "runtimeModel": "当前使用：{{provider}} / {{model}}（{{source}}）",
     "modelSource": {
       "process_environment": "来自进程环境变量",

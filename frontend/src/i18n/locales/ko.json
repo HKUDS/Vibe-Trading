@@ -4768,6 +4768,10 @@
     "backtestFollowUp": "백테스트에 대해 질문…"
   },
   "shell": {
+    "pinned": "고정됨",
+    "pin": "채팅 고정",
+    "unpin": "고정 해제",
+    "pinError": "고정된 채팅을 업데이트할 수 없습니다.",
     "runtimeModel": "사용 중: {{provider}} / {{model}} ({{source}})",
     "modelSource": {
       "process_environment": "프로세스 환경 변수",

@@ -296,6 +296,18 @@ def register_session_actions(app: FastAPI, host) -> None:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return {"project": _attached_project(svc, session_id)}
 
+    @app.put("/sessions/{session_id}/pin", dependencies=[Depends(host.require_auth)])
+    async def pin_session(session_id: str, pinned: bool):
+        """Pin or unpin a conversation on clients sharing this server."""
+        host._validate_path_param(session_id, "session_id")
+        try:
+            session = session_service(host).set_pinned(session_id, pinned)
+        except SessionBusyError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"session_id": session_id, "pinned_at": session.pinned_at}
+
     @app.put("/sessions/{session_id}/archive", dependencies=[Depends(host.require_auth)])
     async def archive_session(session_id: str, archived: bool):
         """Archive or restore an idle conversation and notify other clients."""

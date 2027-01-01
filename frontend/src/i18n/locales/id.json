@@ -4768,6 +4768,10 @@
     "backtestFollowUp": "Tanyakan hasil uji…"
   },
   "shell": {
+    "pinned": "Disematkan",
+    "pin": "Sematkan obrolan",
+    "unpin": "Lepas sematan",
+    "pinError": "Gagal memperbarui obrolan yang disematkan.",
     "runtimeModel": "Sedang digunakan: {{provider}} / {{model}} ({{source}})",
     "modelSource": {
       "process_environment": "dari lingkungan proses",

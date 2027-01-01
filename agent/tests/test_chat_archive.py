@@ -44,7 +44,18 @@ def test_archive_round_trip(tmp_path, monkeypatch):
             assert client.put(path).status_code == 409
         finally:
             service._release_session(sid)
+        pin = f"/sessions/{first}/pin?pinned="
+        modified = service.get_session(first).updated_at
+        assert client.put(pin + "true").json()["pinned_at"]
+        assert client.get("/sessions?limit=1").json()[0]["session_id"] == first
+        assert _read_preview()[0]["pinned_at"]
+        assert SessionStore(root).get_session(first).updated_at == modified
+        assert client.put(pin + "false").json()["pinned_at"] is None
+        assert client.get("/sessions?limit=1").json()[0]["session_id"] == sid
+        assert client.put(f"/sessions/{sid}/pin?pinned=true").status_code == 200
         assert client.put(path).json()["status"] == "archived"
+        assert client.put(f"/sessions/{sid}/pin?pinned=true").status_code == 409
+        assert service.get_session(sid).pinned_at is None
         assert client.get("/sessions?limit=1").json()[0]["session_id"] == first
         assert [x["session_id"] for x in _read_preview()] == [first]
         assert client.get("/sessions?archived=true").json()[0]["session_id"] == sid

@@ -4768,6 +4768,10 @@
     "backtestFollowUp": "دربارهٔ این آزمون بپرسید…"
   },
   "shell": {
+    "pinned": "سنجاق‌شده",
+    "pin": "سنجاق کردن گفتگو",
+    "unpin": "برداشتن سنجاق",
+    "pinError": "به‌روزرسانی گفتگوهای سنجاق‌شده انجام نشد.",
     "runtimeModel": "در حال استفاده: {{provider}} / {{model}} ({{source}})",
     "modelSource": {
       "process_environment": "از محیط فرایند",

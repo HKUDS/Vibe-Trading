@@ -4768,6 +4768,10 @@
     "backtestFollowUp": "اسأل عن هذا الاختبار…"
   },
   "shell": {
+    "pinned": "المثبّتة",
+    "pin": "تثبيت المحادثة",
+    "unpin": "إلغاء تثبيت المحادثة",
+    "pinError": "تعذّر تحديث المحادثات المثبّتة.",
     "runtimeModel": "قيد الاستخدام: {{provider}} / {{model}} — {{source}}",
     "modelSource": {
       "process_environment": "من بيئة العملية",

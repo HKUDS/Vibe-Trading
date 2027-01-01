@@ -4768,6 +4768,10 @@
     "backtestFollowUp": "Pregunta sobre la prueba…"
   },
   "shell": {
+    "pinned": "Fijados",
+    "pin": "Fijar chat",
+    "unpin": "Desfijar chat",
+    "pinError": "No se pudieron actualizar los chats fijados.",
     "runtimeModel": "En uso: {{provider}} / {{model}} ({{source}})",
     "modelSource": {
       "process_environment": "del entorno del proceso",

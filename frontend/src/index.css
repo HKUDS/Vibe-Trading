@@ -265,11 +265,30 @@
   background: hsl(var(--muted-foreground) / .42);
 }
 
-.session-entry[data-session-actions-open] .session-recency { opacity:0; }
+.session-actions { display:flex; align-items:center; color:hsl(var(--muted-foreground)); }
+.session-actions button {
+  display:grid; place-items:center; width:2.5rem; height:2.75rem; border-radius:.45rem;
+}
+.session-actions svg { width:1rem; height:1rem; stroke-width:1.7; }
+.session-actions button:disabled { opacity:.42; }
+.session-actions button:enabled:is(:hover,:focus-visible) {
+  color:hsl(var(--foreground)); background:hsl(var(--foreground) / .08);
+}
+.session-entry:is(:hover,:focus-within) { background:hsl(var(--foreground) / .04); border-radius:.5rem; }
 @media (hover: hover) {
-  /* The time and the controls occupy the same trailing space; the status stays visible. */
-  .session-entry .session-recency { min-width: 3.25rem; }
-  .session-entry:is(:hover, :focus-within) .session-recency { opacity: 0; }
+  .session-actions {
+    position:absolute; inset-inline-end:.25rem; top:50%; transform:translateY(-50%);
+    opacity:0; pointer-events:none;
+  }
+  .session-actions button { width:1.75rem; height:1.75rem; }
+  .session-actions .touch-rename { display:none; }
+  .session-entry .session-recency { min-width:3.25rem; }
+  .session-entry:is(:hover,:focus-within) .session-recency { opacity:0; }
+  .session-entry:is(:hover,:focus-within) .session-actions { opacity:1; pointer-events:auto; }
+}
+@media (hover:none) {
+  .session-entry .session-recency { display:none; }
+  .session-entry .session-title { white-space:normal; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; }
 }
 
 /* Solid first, including WebViews without either backdrop-filter implementation. */

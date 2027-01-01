@@ -13,6 +13,7 @@ interface SessionListState {
   refresh: () => Promise<void>;
   upsert: (session: SessionItem) => void;
   rename: (sid: string, title: string) => Promise<void>;
+  pin: (sid: string, pinned: boolean) => Promise<void>;
   archive: (sid: string, archived: boolean) => Promise<void>;
   remove: (sid: string) => Promise<void>;
   has: (sid: string) => boolean;
@@ -83,6 +84,13 @@ export const useSessionsStore = create<SessionListState>((set, get) => {
         sessions: s.sessions.map((item) => item.session_id === sid ? { ...item, title } : item),
       }));
       supersedeInFlight();
+    },
+
+    pin: async (sid, pinned) => {
+      const { pinned_at } = await api.pinChat(sid, pinned);
+      set(state => ({ sessions: state.sessions.map(item =>
+        item.session_id === sid ? { ...item, pinned_at } : item) }));
+      await get().refresh();
     },
 
     archive: async (sid, archived) => {

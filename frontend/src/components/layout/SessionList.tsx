@@ -1,9 +1,9 @@
 import { sessionTitle } from "@/lib/presentation/sessionTitle";
 import { userError } from "@/lib/presentation/errors";
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
-import { Archive, Ellipsis, Pencil, Trash2 } from "lucide-react";
+import { Archive, Pin, PinOff, Pencil } from "lucide-react";
 import { toast } from "sonner";
 import { useSessionsStore } from "@/stores/sessions";
 import { cn } from "@/lib/utils";
@@ -15,33 +15,22 @@ export const SessionList = memo(function SessionList({ sessions, activeSessionId
 }) {
   const { t, i18n } = useTranslation();
   const pendingSessionActions = useRef(new Set<string>());
-  const [menuTarget, setMenuTarget] = useState<string | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [renameTarget, setRenameTarget] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
 
-  const archiveSession = async (sid: string) => {
+  const changePlacement = async (sid: string, action: "pin" | "unpin" | "archive") => {
     if (pendingSessionActions.current.has(sid)) return;
     pendingSessionActions.current.add(sid);
     try {
-      await useSessionsStore.getState().archive(sid, true);
-      setMenuTarget(null);
-      toast.success(t("settings.chatArchived"));
+      const store = useSessionsStore.getState();
+      if (action === "archive") {
+        await store.archive(sid, true);
+        toast.success(t("settings.chatArchived"));
+      } else {
+        await store.pin(sid, action === "pin");
+      }
     } catch {
-      toast.error(t("settings.archiveError"));
-    } finally {
-      pendingSessionActions.current.delete(sid);
-    }
-  };
-
-  const deleteSession = async (sid: string) => {
-    if (pendingSessionActions.current.has(sid)) return;
-    pendingSessionActions.current.add(sid);
-    try {
-      await useSessionsStore.getState().remove(sid);
-      setDeleteTarget(null);
-    } catch (error) {
-      toast.error(userError(error, t("topbar.deleteFailed")));
+      toast.error(t(action === "archive" ? "settings.archiveError" : "shell.pinError"));
     } finally {
       pendingSessionActions.current.delete(sid);
     }
@@ -63,23 +52,6 @@ export const SessionList = memo(function SessionList({ sessions, activeSessionId
   };
 
   const listRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!menuTarget) return;
-
-    const dismiss = (event: Event) => {
-      if (!(event.target instanceof Element) || !event.target.closest('[data-session-actions-open="true"]')) {
-        setMenuTarget(null);
-        setDeleteTarget(null);
-      }
-    };
-    document.addEventListener("pointerdown", dismiss);
-    document.addEventListener("focusin", dismiss);
-    return () => {
-      document.removeEventListener("pointerdown", dismiss);
-      document.removeEventListener("focusin", dismiss);
-    };
-  }, [menuTarget]);
-
   const selectedRef = useRef<HTMLDivElement>(null);
   const highlightRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -105,12 +77,12 @@ export const SessionList = memo(function SessionList({ sessions, activeSessionId
   const today = midnight.getTime();
   const yesterday = midnight.setDate(midnight.getDate() - 1);
   const week = midnight.setDate(midnight.getDate() - 6);
-  const groups: Record<"today" | "yesterday" | "previous7Days" | "earlier", SessionItem[]> = {
-    today: [], yesterday: [], previous7Days: [], earlier: [],
+  const groups: Record<"pinned" | "today" | "yesterday" | "previous7Days" | "earlier", SessionItem[]> = {
+    pinned: [], today: [], yesterday: [], previous7Days: [], earlier: [],
   };
   for (const session of sessions) {
     const date = sessionDate(session).getTime();
-    const key = date >= today ? "today" : date >= yesterday ? "yesterday" : date >= week ? "previous7Days" : "earlier";
+    const key = session.pinned_at ? "pinned" : date >= today ? "today" : date >= yesterday ? "yesterday" : date >= week ? "previous7Days" : "earlier";
     groups[key].push(session);
   }
   return <div className="relative" ref={listRef}>
@@ -121,25 +93,27 @@ export const SessionList = memo(function SessionList({ sessions, activeSessionId
         <h3 className="px-3 pb-1 pt-3 text-[11px] font-medium text-muted-foreground">{t(`shell.${key}`)}</h3>
         {groups[key].map((s) => {
           const isActive = s.session_id === activeSessionId;
-          const isDeleting = deleteTarget === s.session_id;
+          const pinned = !!s.pinned_at;
+          const pinLabel = t(pinned ? "shell.unpin" : "shell.pin");
           const isRenaming = renameTarget === s.session_id;
           const displayTitle = sessionTitle(s.title, t("scheduled.listTitle")) || t("shell.untitled");
-          const menuOpen = menuTarget === s.session_id;
+          const startRename = () => {
+            setRenameTarget(s.session_id);
+            setRenameValue(s.title ? displayTitle : "");
+          };
           return (
-            <div key={s.session_id} ref={isActive ? selectedRef : undefined} data-session-actions-open={menuOpen || undefined}
+            <div key={s.session_id} ref={isActive ? selectedRef : undefined}
               onKeyDown={event => {
-                if ((!isRenaming && !menuOpen) || event.key !== "Escape" ||
-                    event.nativeEvent.isComposing || event.keyCode === 229) return;
-                event.preventDefault();
-                event.stopPropagation();
-                const row = event.currentTarget;
-                if (isRenaming) {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                if (isRenaming && event.key === "Escape") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  const row = event.currentTarget;
                   setRenameTarget(null);
-                  queueMicrotask(() => row.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true }));
-                } else {
-                  setMenuTarget(null);
-                  setDeleteTarget(null);
-                  row.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
+                  queueMicrotask(() => row.querySelector("a")?.focus({ preventScroll: true }));
+                } else if (!isRenaming && event.key === "F2") {
+                  event.preventDefault();
+                  startRename();
                 }
               }}
               className="session-entry group relative flex min-h-8 flex-wrap items-center">
@@ -157,6 +131,8 @@ export const SessionList = memo(function SessionList({ sessions, activeSessionId
                 <Link
                   to={`/agent?session=${encodeURIComponent(s.session_id)}`}
                   onClick={onNavigate}
+                  aria-keyshortcuts="F2"
+                  onContextMenu={event => { event.preventDefault(); startRename(); }}
                   aria-current={isActive ? "page" : undefined}
                   className={cn(
                     "block min-w-0 flex-1 rounded-lg py-1.5 ps-3 pe-2 text-[13px] transition-colors",
@@ -169,38 +145,22 @@ export const SessionList = memo(function SessionList({ sessions, activeSessionId
                   <SessionRow session={s} streamingSessionId={streamingSessionId} title={displayTitle} />
                 </Link>
               )}
-              {!isRenaming && <>
-                <div className={cn(
-                  "session-actions absolute end-1 top-0 flex shrink-0 items-center rounded-md",
-                  !menuOpen && "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"
-                )}>
-                  <button type="button" aria-label={`${t("topbar.actions")} · ${displayTitle}`}
-                    title={t("topbar.actions")} aria-expanded={menuOpen}
-                    onClick={() => { setMenuTarget(menuOpen ? null : s.session_id); setDeleteTarget(null); }}
-                    className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground">
-                    <Ellipsis className="h-4 w-4" />
-                  </button>
-                </div>
-                {menuOpen && <div role="group" aria-label={displayTitle}
-                  className="mb-2 mt-1 w-full basis-full rounded-lg border bg-background p-2 shadow-sm">
-                  <p className="break-words px-1 pb-2 text-xs leading-relaxed text-foreground">{displayTitle}</p>
-                  <div className="flex flex-wrap gap-1">
-                    {isDeleting ? <>
-                      <button type="button" title={t("layout.confirm")} aria-label={t("layout.confirm") + " · " + t("layout.delete")}
-                        aria-description={displayTitle} onClick={() => deleteSession(s.session_id)}
-                        className="min-h-11 rounded-md px-3 text-xs font-medium text-danger hover:bg-danger/10">{t("layout.delete")}</button>
-                      <button type="button" title={t("layout.cancel")} onClick={() => setDeleteTarget(null)} className="min-h-11 rounded-md px-3 text-xs text-muted-foreground hover:bg-muted">{t("layout.cancel")}</button>
-                    </> : <>
-                      <button type="button" onClick={() => { setMenuTarget(null); setRenameTarget(s.session_id); setRenameValue(s.title ? displayTitle : ""); }}
-                        className="flex min-h-11 items-center gap-2 rounded-md px-3 text-xs hover:bg-muted"><Pencil className="h-3.5 w-3.5" />{t("layout.rename")}</button>
-                      <button type="button" disabled={streamingSessionId === s.session_id} onClick={() => void archiveSession(s.session_id)}
-                        className="flex min-h-11 items-center gap-2 rounded-md px-3 text-xs hover:bg-muted disabled:opacity-50"><Archive className="h-3.5 w-3.5" />{t("projects.archive")}</button>
-                      <button type="button" onClick={event => { event.currentTarget.focus({ preventScroll: true }); setDeleteTarget(s.session_id); }}
-                        className="flex min-h-11 items-center gap-2 rounded-md px-3 text-xs text-danger hover:bg-danger/10"><Trash2 className="h-3.5 w-3.5" />{t("layout.delete")}</button>
-                    </>}
-                  </div>
-                </div>}
-              </>}
+              {!isRenaming && <div className="session-actions">
+                <button type="button" title={t("layout.rename")} aria-label={t("layout.rename")}
+                  aria-description={displayTitle} className="touch-rename" onClick={startRename}>
+                  <Pencil aria-hidden />
+                </button>
+                <button type="button" title={pinLabel} aria-label={pinLabel} aria-description={displayTitle}
+                  disabled={streamingSessionId === s.session_id}
+                  onClick={() => void changePlacement(s.session_id, pinned ? "unpin" : "pin")}>
+                  {pinned ? <PinOff aria-hidden /> : <Pin aria-hidden />}
+                </button>
+                <button type="button" title={t("projects.archive")} aria-label={t("projects.archive")}
+                  aria-description={displayTitle} disabled={streamingSessionId === s.session_id}
+                  onClick={() => void changePlacement(s.session_id, "archive")}>
+                  <Archive aria-hidden />
+                </button>
+              </div>}
             </div>
           );
         })}
