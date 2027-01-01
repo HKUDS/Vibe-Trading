@@ -27,11 +27,14 @@ reasoning as ``TraceWriter.__init__``: the directory ENTRY for a brand new
 file is itself not durable until the directory is fsynced).
 
 **Concurrency.** A POSIX ``flock`` (``msvcrt`` byte-range lock on Windows)
-is held across the read-tail + append critical section so two writers
-cannot compute conflicting ``seq``/``prev_record_hash`` values for the same
-next slot. This is a liveness optimization against accidental forks, not
-the source of the tamper-evidence guarantee — :func:`verify_chain` would
-still catch a fork or a corrupted tail even if the lock were bypassed.
+on a stable sidecar ``<ledger>.lock`` is held across each append's
+read-tail/verify/append critical section and across rotation's
+verify/link/unlink critical section, so writers cannot compute conflicting
+``seq``/``prev_record_hash`` values for the same slot or append into a file
+being retired (the sidecar is used because rotation unlinks the active file). This
+is a liveness optimization against accidental forks, not the source of the
+tamper-evidence guarantee — :func:`verify_chain` would still catch a fork or a
+corrupted tail even if the lock were bypassed.
 
 **Refuse-to-extend-a-broken-chain.** :func:`append_record` verifies the
 ENTIRE existing chain (not just its last line) before appending, and raises
@@ -54,6 +57,7 @@ import json
 import logging
 import os
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, Iterable, Iterator, Mapping
@@ -352,6 +356,22 @@ def _unlock(handle: BinaryIO) -> None:
         msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
 
 
+@contextmanager
+def _ledger_lock(path: Path) -> Iterator[None]:
+    """Serialize appends and rotation on a sidecar ``<ledger>.lock``.
+
+    Rotation unlinks the active file, so a lock on that file cannot cover it:
+    Windows refuses to delete an open file, and a POSIX waiter would be left
+    holding the sealed inode. The sidecar stays put. Not re-entrant.
+    """
+    with open(path.with_name(f"{path.name}.lock"), "a+b") as handle:
+        _lock_exclusive(handle)
+        try:
+            yield
+        finally:
+            _unlock(handle)
+
+
 def _fsync_dir(directory: Path) -> None:
     """Fsync a directory so a new file's directory entry survives a crash."""
     try:
@@ -411,11 +431,10 @@ def append_record(
         raise ValueError(f"payload must not set reserved chain fields: {sorted(reserved_used)}")
 
     path.parent.mkdir(parents=True, exist_ok=True, mode=dir_mode)
-    created = not path.exists()
+    with _ledger_lock(path):
+        created = not path.exists()
 
-    handle = open(path, "a+b")
-    try:
-        _lock_exclusive(handle)
+        handle = open(path, "a+b")
         try:
             handle.seek(0)
             existing_text = handle.read().decode("utf-8")
@@ -462,12 +481,10 @@ def append_record(
                 except OSError as exc:
                     _warn_fsync_failure(exc, path)
         finally:
-            _unlock(handle)
-    finally:
-        handle.close()
+            handle.close()
 
-    if created and fsync:
-        _fsync_dir(path.parent)
+        if created and fsync:
+            _fsync_dir(path.parent)
 
     return full_record
 
@@ -640,7 +657,10 @@ def rotate_if_needed(
     and the next record appended to the fresh active file continues from the
     sealed segment's final ``record_hash`` -- so a deletion of an entire segment
     is as detectable as an edit within one. Use
-    :func:`verify_chain_with_archives` to check the whole history.
+    :func:`verify_chain_with_archives` to check the whole history. The whole
+    check-and-seal sequence holds the same exclusive ledger lock as
+    :func:`append_record`, so an append cannot interleave with verification or
+    land in the active file while it is being unlinked.
 
     Args:
         path: Active ledger path.
@@ -661,26 +681,30 @@ def rotate_if_needed(
     if not path.exists() or path.stat().st_size < max_bytes:
         return None
 
-    # The whole history, not just the active file: after an earlier rotation
-    # the active file legitimately starts mid-chain (its first record carries
-    # the sealed segment's seq+1 and prev_record_hash), so a single-file walk
-    # reads that healthy continuation as a seq_gap and would refuse every
-    # rotation after the first.
-    result = verify_chain_with_archives(path)
-    if not result.ok:
-        raise LedgerCorruptionError(result.first_break)
+    with _ledger_lock(path):
+        if not path.exists() or path.stat().st_size < max_bytes:
+            return None
 
-    segments = archive_segments(path)
-    counter = int(segments[-1].stem.rsplit(".", 1)[1]) + 1 if segments else 1
-    archive = path.with_name(f"{path.stem}.{counter:0{ARCHIVE_SUFFIX_WIDTH}d}{path.suffix}")
-    # link() fails atomically if the destination exists; rename() can replace
-    # a sealed segment on POSIX. A crash between link and unlink retains both
-    # copies and is detected as a duplicate sequence rather than losing data.
-    os.link(path, archive)
-    path.unlink()
-    if fsync:
-        _fsync_dir(path.parent)
-    return archive
+        # The whole history, not just the active file: after an earlier rotation
+        # the active file legitimately starts mid-chain (its first record carries
+        # the sealed segment's seq+1 and prev_record_hash), so a single-file walk
+        # reads that healthy continuation as a seq_gap and would refuse every
+        # rotation after the first.
+        result = verify_chain_with_archives(path)
+        if not result.ok:
+            raise LedgerCorruptionError(result.first_break)
+
+        segments = archive_segments(path)
+        counter = int(segments[-1].stem.rsplit(".", 1)[1]) + 1 if segments else 1
+        archive = path.with_name(f"{path.stem}.{counter:0{ARCHIVE_SUFFIX_WIDTH}d}{path.suffix}")
+        # link() fails atomically if the destination exists; rename() can replace
+        # a sealed segment on POSIX. A crash between link and unlink retains both
+        # copies and is detected as a duplicate sequence rather than losing data.
+        os.link(path, archive)
+        path.unlink()
+        if fsync:
+            _fsync_dir(path.parent)
+        return archive
 
 
 def _iter_all_segment_lines(
