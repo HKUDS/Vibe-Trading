@@ -24,8 +24,9 @@ document that fits by one character is never turned into a map.
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List
 
+from src.product.resources.skill_pages import encode_skill_page
 from src.product.resources.skills import (
     SkillSection,
     SkillsLoader,
@@ -39,10 +40,6 @@ from src.config.limits import TOOL_RESULT_LIMIT
 # Characters of skill body per page. The cap applies to the whole serialized
 # envelope, so this leaves room for the surrounding JSON keys and counters.
 _PAGE_CHARS = TOOL_RESULT_LIMIT - 600
-
-# Floor on the shrink loop so a pathologically escape-heavy document still makes
-# forward progress rather than paging one character at a time.
-_MIN_PAGE_CHARS = 1_000
 
 # Ceiling on the rendered heading map, so the skeleton never crowds out the
 # document text that ships alongside it.
@@ -103,45 +100,6 @@ def _render_outline(name: str, sections: List[SkillSection], total: int) -> str:
     return text[: _OUTLINE_CHARS - 40].rstrip() + "\n… outline truncated."
 
 
-def _paged(base: Dict[str, Any], body: str, offset: int, budget: int) -> Tuple[str, bool]:
-    """Serialize ``base`` plus the page of ``body`` at ``offset``.
-
-    The cap applies to the serialized envelope and JSON escaping is
-    content-dependent — a newline-dense page costs two characters per line
-    break — so the page is sized by what it actually serializes to.
-
-    Args:
-        base: Envelope keys other than the page and its counters.
-        body: Text being paged (a whole document, or one section of one).
-        offset: Character offset into ``body``.
-        budget: First guess at the page size.
-
-    Returns:
-        A JSON envelope of at most :data:`TOOL_RESULT_LIMIT` characters, and
-        whether it carried ``body`` to its end.
-    """
-    size = max(budget, _MIN_PAGE_CHARS)
-    while True:
-        page = body[offset : offset + size]
-        next_offset = offset + len(page)
-        complete = next_offset >= len(body)
-        envelope = json.dumps(
-            {
-                **base,
-                "content": page,
-                "offset": offset,
-                "next_offset": None if complete else next_offset,
-                "complete": complete,
-            },
-            ensure_ascii=False,
-        )
-        if len(envelope) <= TOOL_RESULT_LIMIT or size <= _MIN_PAGE_CHARS:
-            return envelope, complete
-        # Shrink proportionally to the overflow, then a little further so a
-        # page dense in escapes still converges in a couple of rounds.
-        size = max(_MIN_PAGE_CHARS, int(size * TOOL_RESULT_LIMIT / len(envelope)) - 64)
-
-
 def _error(message: str) -> str:
     """Return the shared error envelope."""
     return json.dumps({"status": "error", "content": message}, ensure_ascii=False)
@@ -157,7 +115,7 @@ class LoadSkillTool(BaseTool):
         "fits comes back complete. A long one comes back as an outline of its "
         "sections plus its opening text: call again with section=\"<title from "
         "the outline>\" for that section in full, or with offset=next_offset to "
-        "read straight through. The first read also lists the skill's reference "
+        "read straight through. Follow next_call for partial pages. The first read lists reference "
         "files under resources; read them with read_file when a step needs them."
     )
     catalog_summary = "Read a workflow or a specific section."
@@ -270,20 +228,12 @@ class LoadSkillTool(BaseTool):
                     f"Error: offset {offset} is past the end of section "
                     f"{section.title!r} ({len(body)} characters)"
                 )
-            envelope, _ = _paged(
-                {
-                    "status": "ok",
-                    "mode": "section",
-                    "section": section.title,
-                    "section_start": section.start,
-                    "total_chars": len(body),
-                    "document_chars": total,
-                },
-                body,
-                offset,
-                _PAGE_CHARS,
-            )
-            return envelope
+            return encode_skill_page({
+                "status": "ok", "mode": "section", "section": section.title,
+                "section_start": section.start, "total_chars": len(body),
+                "document_chars": total, "offset": offset,
+                "content": body[offset : offset + _PAGE_CHARS],
+            }, name, section_name) or _error("Skill section metadata exceeds the delivery limit.")
 
         if offset >= total and total:
             return _error(
@@ -299,36 +249,19 @@ class LoadSkillTool(BaseTool):
             if resources:
                 opening["resources"] = resources
 
-        document, complete = _paged(
-            {"status": "ok", "mode": "document", "total_chars": total, **opening},
-            content,
-            offset,
-            _PAGE_CHARS,
-        )
-
-        # An opening read that could not carry the whole document answers with
-        # the heading map plus the document's own opening text, so the next call
-        # can name a section instead of walking every page to find it. The
-        # trigger is the delivered envelope, not a size guess, so a document that
-        # fits by one character is never mapped. An explicit offset means the
-        # caller is already paging deliberately: leave it alone.
-        if complete or raw_offset is not None:
+        page = {
+            "status": "ok", "mode": "document", "total_chars": total, **opening,
+            "offset": offset, "content": content[offset : offset + _PAGE_CHARS],
+        }
+        document = encode_skill_page(page, name)
+        if document is None:
+            return _error("Skill resources exceed the delivery limit. Retry with offset=0.")
+        if raw_offset is not None or json.loads(document)["complete"]:
             return document
         sections = split_sections(content)
         if not sections:
             return document
-        outline = _render_outline(name, sections, total)
-        mapped, _ = _paged(
-            {
-                "status": "ok",
-                "mode": "outline",
-                "total_chars": total,
-                "section_count": len(sections),
-                "outline": outline,
-                **opening,
-            },
-            content,
-            0,
-            max(_PAGE_CHARS - len(outline) - len(json.dumps(opening, ensure_ascii=False)), _MIN_PAGE_CHARS),
-        )
-        return mapped
+        # Prefer the opening text alone if the optional outline cannot fit.
+        page.update(mode="outline", section_count=len(sections),
+                    outline=_render_outline(name, sections, total))
+        return encode_skill_page(page, name) or document

@@ -11,6 +11,7 @@ from threading import RLock
 from typing import Any
 
 from src.agent.tools import BaseTool, ToolRegistry
+from src.product.resources.skill_pages import encode_skill_page
 
 
 @lru_cache(maxsize=1)
@@ -155,7 +156,7 @@ class DeferredToolRegistry(ToolRegistry):
             ``loaded_tools`` and ``unavailable_tools``.
         """
         result = super().execute(name, params)
-        if name != "load_skill" or (params or {}).get("offset"):
+        if name != "load_skill":
             return result
         try:
             payload = json.loads(result)
@@ -163,17 +164,27 @@ class DeferredToolRegistry(ToolRegistry):
             return result
         if not isinstance(payload, dict) or payload.get("status") != "ok":
             return result
-        declared = self._skill_tools(str((params or {}).get("name", "")))
+        if payload.get("offset", (params or {}).get("offset")):
+            return result
+        skill_name = str((params or {}).get("name", ""))
+        declared = self._skill_tools(skill_name)
         if not declared:
             return result
         available = [tool for tool in declared if tool in self._tools]
         unavailable = [tool for tool in declared if tool not in self._tools]
         if available:
-            self.expose(available)
             payload["loaded_tools"] = available
         if unavailable:
             payload["unavailable_tools"] = unavailable
-        return json.dumps(payload, ensure_ascii=False)
+        if "offset" in payload and "total_chars" in payload and "content" in payload:
+            encoded = encode_skill_page(payload, skill_name, (params or {}).get("section") or "")
+            if encoded is None:
+                return json.dumps({"status": "error", "content": "Skill tool metadata exceeds the delivery limit."})
+        else:
+            encoded = json.dumps(payload, ensure_ascii=False)
+        if available:
+            self.expose(available)
+        return encoded
 
     def _skill_tools(self, skill_name: str) -> list[str]:
         """Read the ``tools`` a skill declares in its frontmatter."""
