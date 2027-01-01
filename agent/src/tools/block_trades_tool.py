@@ -151,7 +151,7 @@ class BlockTradesTool(BaseTool):
         "branch seats. Markets: China A-share only (.SH/.SZ/.BJ). Read-only. "
         'Example: get_block_trades(code="600519.SH", days=30).'
     )
-    catalog_summary = "Fetch recent A-share block trades (price, premium, volume, buyer/seller seats) for one symbol."
+    catalog_summary = "A-share block deals, premiums, volume and seats."
     parameters = {
         "type": "object",
         "properties": {

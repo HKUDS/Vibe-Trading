@@ -144,3 +144,29 @@ it("links only the verified E1 occurrence in a two-row table", () => {
   expect(wrong.queryByRole("button")).toBeNull();
   expect(wrong.getByText("[E1]")).toBeVisible();
 });
+
+it("shows recorded close prices without treating an unverified reference as a citation", async () => {
+  const user = userEvent.setup();
+  desk.evidence.mockResolvedValueOnce({
+    snapshot: { snapshot_id: "archive" },
+    projection: { as_of: "9999-12-31T23:59:59Z", records: [{
+      evidence_id: "E3", subject: "MSFT.US", source: "get_market_data",
+      value: {
+        "MSFT.US": [{ trade_date: "2026-12-24T00:00:00", close: 466.6300048 }],
+        _provenance: { "MSFT.US": { source: "yahoo", quote_currency: "USD" } },
+      },
+      retrieved_at: "2026-12-25T00:00:00Z",
+    }] },
+  });
+  render(<DeskReport runId="sample" markdown={"[E3] [E3:/MSFT.US/0/close]\n\n> 未核实 — 466.63"} leadEvidence={["E3"]} debates={[]} />, { wrapper: MemoryRouter });
+  expect(screen.queryByRole("button", { name: "View evidence E3" })).toBeNull();
+  expect(screen.getByText(i18n.t("desk.checkFigures"))).toBeVisible();
+  expect(screen.queryByText(/E3:\/MSFT/)).toBeNull();
+  await user.click(screen.getByLabelText(i18n.t("desk.locator")));
+  expect(screen.getByText(/E3:\/MSFT/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "View evidence E3" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: i18n.t("desk.browseSources") }));
+  expect(await screen.findByRole("row", { name: "2026-12-24 466.63" })).toBeVisible();
+  expect(screen.getByText("MSFT.US · yahoo · USD")).toBeVisible();
+  expect(screen.queryByText(/9999/)).toBeNull();
+});

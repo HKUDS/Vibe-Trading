@@ -50,10 +50,8 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.api._compat import _api_host
-from src.quantlib.options import bs_greeks
-from src.quantlib.volatility import diagnose_iv_surface, implied_volatility_surface
 from src.tools.options_chain_tool import OptionsChainTool
-from src.tools.options_payoff_tool import OptionsPayoffTool, _coerce_legs
+from src.tools.options_payoff_tool import OptionsPayoffTool, _coerce_legs, _shared_grid
 
 logger = logging.getLogger(__name__)
 
@@ -193,30 +191,7 @@ def _tool_params(payload: PayoffRequest) -> dict[str, Any]:
     defaults (chart bounds derived from strikes/spot, the five default IV
     scenarios), exactly as on the MCP surface.
     """
-    params: dict[str, Any] = {
-        "legs": [leg.model_dump(exclude_none=True) for leg in payload.legs],
-        "label": payload.label,
-        "baseline_index": payload.baseline_index,
-        "alternatives": [item.model_dump(exclude_none=True) for item in payload.alternatives],
-        "entry_spot": payload.entry_spot,
-        "expiry_days": payload.expiry_days,
-        "risk_free_rate": payload.risk_free_rate,
-        "volatility": payload.volatility,
-        "multiplier": payload.multiplier,
-        "underlying_qty": payload.underlying_qty,
-        "price_as_of": payload.price_as_of,
-        "commission_rate": payload.commission_rate,
-        "spot_points": payload.spot_points,
-    }
-    if payload.expiry_spot_values is not None:
-        params["expiry_spot_values"] = payload.expiry_spot_values
-    if payload.spot_min is not None:
-        params["spot_min"] = payload.spot_min
-    if payload.spot_max is not None:
-        params["spot_max"] = payload.spot_max
-    if payload.scenario_iv_values is not None:
-        params["scenario_iv_values"] = payload.scenario_iv_values
-    return params
+    return payload.model_dump(exclude_none=True)
 
 
 def _portfolio_greeks(payload: PayoffRequest) -> dict[str, float]:
@@ -230,13 +205,20 @@ def _portfolio_greeks(payload: PayoffRequest) -> dict[str, float]:
     """
     legs = _coerce_legs([leg.model_dump(exclude_none=True) for leg in payload.legs])
     time_to_expiry = payload.expiry_days / 365.0
+    return _greeks_at(payload, legs, payload.entry_spot, time_to_expiry)
+
+
+def _greeks_at(payload, legs, spot, years):
+    """Net portfolio sensitivities at one scenario grid point."""
+    from src.quantlib.options import bs_greeks
+
     totals = {key: 0.0 for key in _GREEK_KEYS}
     totals["delta"] = payload.underlying_qty
     for leg in legs:
         greeks = bs_greeks(
-            S=payload.entry_spot,
+            S=spot,
             K=leg.strike,
-            T=time_to_expiry,
+            T=years,
             r=payload.risk_free_rate,
             sigma=payload.volatility,
             option_type=leg.option_type,
@@ -246,6 +228,43 @@ def _portfolio_greeks(payload: PayoffRequest) -> dict[str, float]:
     return {key: round(value * payload.multiplier, 6) for key, value in totals.items()}
 
 
+def _time_surface(payload: PayoffRequest):
+    """Sample a bounded common price/time lattice, keeping every entry fill fixed."""
+    import numpy as np
+
+    from backtest.options_payoff import OptionLeg, _leg_premiums, scenario_grid
+
+    params = _tool_params(payload)
+    names = [payload.label, *(alt.label for alt in payload.alternatives)]
+    labels = {name.strip().casefold() for name in names}
+    if "" in labels or len(labels) != len(names) or payload.baseline_index >= len(names):
+        raise ValueError("Invalid strategy names or baseline")
+    groups = [_coerce_legs(row) for row in [params["legs"], *(alt["legs"] for alt in params["alternatives"])]]
+    spots = _shared_grid({**params, "spot_points": 33}, [leg for group in groups for leg in group]).display
+    if spots[0] < payload.entry_spot < spots[-1]:
+        spots = np.unique(np.append(spots, payload.entry_spot))
+    days = np.linspace(payload.expiry_days, 0, 13) if payload.expiry_days else np.array([0.0])
+    strategies = []
+    for label, legs in zip(names, groups, strict=True):
+        premiums = _leg_premiums(legs, payload.entry_spot, payload.expiry_days / 365,
+                                 payload.risk_free_rate, payload.volatility)
+        fixed = [OptionLeg(leg.option_type, leg.strike, leg.qty, float(premium))
+                 for leg, premium in zip(legs, premiums, strict=True)]
+        pnl, greeks = [], []
+        for remaining in days:
+            years = float(remaining) / 365
+            row = scenario_grid(
+                fixed, spots, np.array([payload.volatility]), entry_spot=payload.entry_spot,
+                time_to_expiry=years, rate=payload.risk_free_rate, entry_iv=payload.volatility,
+                multiplier=payload.multiplier, commission_rate=payload.commission_rate,
+                underlying_qty=payload.underlying_qty,
+            )
+            pnl.append(row[0].round(8).tolist())
+            greeks.append([_greeks_at(payload, fixed, float(spot), years) for spot in spots])
+        strategies.append(dict(label=label, pnl=pnl, greeks=greeks))
+    return dict(days=days.tolist(), spots=spots.tolist(), strategies=strategies)
+
+
 # ---------------------------------------------------------------------------
 # Registration
 # ---------------------------------------------------------------------------
@@ -253,15 +272,31 @@ def _portfolio_greeks(payload: PayoffRequest) -> dict[str, float]:
 AuthDep = Callable[..., Awaitable[Any] | Any]
 
 
+# Load scientific dependencies inside the same worker as the computation.
+def _surface(**params):
+    from src.quantlib.volatility import implied_volatility_surface
+
+    return implied_volatility_surface(**params)
+
+
+def _diagnostics(**params):
+    from src.quantlib.volatility import diagnose_iv_surface
+
+    return diagnose_iv_surface(**params)
+
+
 def register_options_routes(
     app: FastAPI,
     require_auth: AuthDep | None = None,
+    *,
+    include_gateway: bool = True,
 ) -> None:
     """Mount the options routes onto ``app``.
 
     Args:
         app: The host FastAPI app.
         require_auth: Header-auth dependency for all options endpoints.
+        include_gateway: Also mount gateway routes when the host has not already done so.
 
     For backwards compatibility, when the dependency callable is not passed
     explicitly we resolve it from the host ``api_server`` module via
@@ -276,13 +311,29 @@ def register_options_routes(
             )
         require_auth = host.require_auth
 
-    from src.data_gateway.api import register_gateway_routes
+    if include_gateway:
+        from src.data_gateway.api import register_gateway_routes
 
-    register_gateway_routes(app, require_auth)
+        register_gateway_routes(app, require_auth)
 
     # -----------------------------------------------------------------------
     # POST /options/payoff
     # -----------------------------------------------------------------------
+
+    @app.post("/options/time-surface", dependencies=[Depends(require_auth)])
+    async def options_time_surface(payload: PayoffRequest) -> Response:
+        """Return scenario marks and sensitivities without repricing entry premiums.
+
+        Args:
+            payload: Validated strategy definitions and shared assumptions.
+
+        Returns:
+            A price/time surface per strategy or a sanitized input error.
+        """
+        try:
+            return JSONResponse(await asyncio.to_thread(_time_surface, payload))
+        except (ValueError, TypeError, ArithmeticError):
+            return JSONResponse(status_code=400, content={"error": "invalid_surface_inputs"})
 
     @app.post("/options/payoff", dependencies=[Depends(require_auth)])
     async def options_payoff(payload: PayoffRequest) -> Response:
@@ -314,7 +365,7 @@ def register_options_routes(
         """Build an observed/interpolated IV grid without fetching market data."""
         params = payload.model_dump(exclude_none=True)
         try:
-            return await asyncio.to_thread(implied_volatility_surface, **params)
+            return await asyncio.to_thread(_surface, **params)
         except ValueError as exc:
             return JSONResponse(
                 status_code=400, content={"ok": False, "error": str(exc)}
@@ -337,7 +388,7 @@ def register_options_routes(
         """Check original observed slices without changing the interpolation grid."""
         try:
             result = await asyncio.to_thread(
-                diagnose_iv_surface, **payload.model_dump()
+                _diagnostics, **payload.model_dump()
             )
             return JSONResponse(content=result)
         except ValueError as exc:

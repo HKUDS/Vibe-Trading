@@ -10,10 +10,10 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict
 
+from src.api.state import _research_tasks as _TASKS
 from src.research_lab import service
 from src.research_lab.exports import build_walk_forward_folds_csv
 
-_TASKS: set[asyncio.Task] = set()
 _MAX_WORKERS = 2
 
 

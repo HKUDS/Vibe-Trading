@@ -1,3 +1,5 @@
+import { formatBarTime, useBarTimeMode } from "@/lib/barTime";
+import { escapeHtml } from "@/lib/escapeHtml";
 import { useRef } from "react";
 import i18n from "@/i18n";
 import type { ValidationData } from "@/lib/api";
@@ -15,6 +17,7 @@ interface Props {
 export function WalkForwardChart({ windows, height = 200 }: Props) {
   const ref = useRef<HTMLDivElement>(null);
 
+  const timeMode = useBarTimeMode();
   useChartLifecycle(ref, () => {
     const t = getChartTheme();
 
@@ -32,10 +35,11 @@ export function WalkForwardChart({ windows, height = 200 }: Props) {
         formatter: (params: any) => {
           if (!Array.isArray(params) || !params.length) return "";
           const w = windows[params[0].dataIndex];
-          let html = `<b>${w ? `${w.start} ~ ${w.end}` : params[0].axisValue}</b>`;
+          let html = `<b>${escapeHtml(w ? `${formatBarTime(w.start, timeMode)} ~ ${formatBarTime(w.end, timeMode)}` : String(params[0].axisValue))}</b>`;
           for (const p of params) {
             const suffix = p.seriesName === returnName ? "%" : "";
-            html += `<br/>${p.marker} ${p.seriesName}: <b>${Number(p.value).toFixed(2)}${suffix}</b>`;
+            const value = Number.isFinite(p.value) ? p.value.toFixed(2) + suffix : "—";
+            html += `<br/>${p.marker} ${escapeHtml(String(p.seriesName))}: <b>${value}</b>`;
           }
           return html;
         },
@@ -69,7 +73,7 @@ export function WalkForwardChart({ windows, height = 200 }: Props) {
           name: returnName,
           type: "bar",
           yAxisIndex: 0,
-          data: windows.map((w) => Number((w.return * 100).toFixed(2))),
+          data: windows.map((w) => Number.isFinite(w.return) ? w.return * 100 : null),
           barMaxWidth: 42,
           itemStyle: {
             borderRadius: [2, 2, 0, 0],
@@ -81,7 +85,7 @@ export function WalkForwardChart({ windows, height = 200 }: Props) {
           name: sharpeName,
           type: "line",
           yAxisIndex: 1,
-          data: windows.map((w) => Number(w.sharpe.toFixed(2))),
+          data: windows.map((w) => Number.isFinite(w.sharpe) ? w.sharpe : null),
           symbol: "circle",
           symbolSize: 5,
           lineStyle: { color: t.infoColor, width: 1.5 },
@@ -89,7 +93,7 @@ export function WalkForwardChart({ windows, height = 200 }: Props) {
         },
       ],
     };
-  }, [windows], false);
+  }, [windows, timeMode], false);
 
   if (windows.length === 0) return null;
   return <div ref={ref} style={{ height }} />;

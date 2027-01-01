@@ -165,9 +165,17 @@ def test_session_chat_with_project_pins_first(cli, monkeypatch) -> None:
     session_id = _session(sessions)
     monkeypatch.setattr(sessions_cmd.common, "SESSIONS_DIR", sessions)
     seen: dict = {}
-    monkeypatch.setattr(cli_main, "_interactive_loop",
-                        lambda *a, **k: seen.setdefault("project", session_state_project(session_id, sessions)))
-    main(["--session-chat", session_id, "--project", pid])
+
+    def enter_chat(*args, **kwargs):
+        seen["project"] = session_state_project(session_id, sessions)
+        return 7
+
+    monkeypatch.setattr(cli_main, "_interactive_loop", enter_chat)
+    assert main(["--session-chat", "missing"]) == 1
+    assert main(["--session-chat", "../invalid"]) == 2
+    assert main(["--session-chat", session_id, "--project", "prj_ffffffffffff"]) != 0
+    assert not seen
+    assert main(["--session-chat", session_id, "--project", pid]) == 7
     assert seen["project"]["id"] == pid
 
 

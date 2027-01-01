@@ -362,6 +362,17 @@ def event_study(
             negative, ``model`` is unknown, the market series does not cover the
             frame's index, or no event at all could be measured.
     """
+    if not isinstance(returns, pd.DataFrame):
+        raise ValueError(
+            "returns must be a DataFrame with a date index and one column per security. "
+            "For quantlib_call use __dataframe__ with index, columns and row-wise data; "
+            "a __series__ or a plain dict is not a return panel."
+        )
+    if not isinstance(market_returns, pd.Series):
+        raise ValueError(
+            "market_returns must be an indexed Series. For quantlib_call use "
+            "__series__ with the same index and values."
+        )
     start, end = event_window
     if start > end:
         raise ValueError(f"event_window start must be <= end, got {event_window}")

@@ -1,6 +1,6 @@
 ---
 name: hk-connect-flow
-description: "Stock Connect flows: northbound and southbound, sector allocation, cross-border signals. Use for China and Hong Kong capital-flow questions."
+description: "Stock Connect direction, sectors and cross-border flows."
 category: flow
 tools: [get_southbound_flow]
 ---

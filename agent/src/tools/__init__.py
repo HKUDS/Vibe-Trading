@@ -37,7 +37,7 @@ _SHELL_TOOL_NAMES = {"bash", "background_run", "cancel_background"}
 
 
 def _discover_subclasses() -> list[type[BaseTool]]:
-    """Import all modules in this package, then collect BaseTool subclasses.
+    """Import built-in tool modules, then collect BaseTool subclasses.
 
     Results are cached after the first call.
 
@@ -51,7 +51,9 @@ def _discover_subclasses() -> list[type[BaseTool]]:
     pkg_dir = str(Path(__file__).parent)
     discovery_failures: dict[str, str] = {}
     for _, module_name, _ in pkgutil.iter_modules([pkg_dir]):
-        if module_name.startswith("_"):
+        # Remote tools have no class-level name. Only configured servers
+        # need the MCP adapter and its SDK (loaded by build_registry).
+        if module_name.startswith("_") or module_name == "mcp":
             continue
         try:
             importlib.import_module(f"src.tools.{module_name}")
@@ -219,7 +221,7 @@ def build_registry(
 
     for cls in classes:
         try:
-            if cls.name in _SHELL_TOOL_NAMES and not include_shell_tools:
+            if cls.name in _SHELL_TOOL_NAMES and (not include_shell_tools or policy.denies(cls.name)):
                 logger.info("Tool %s disabled by shell tool policy", cls.name)
                 continue
             if not cls.check_available():

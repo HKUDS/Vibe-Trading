@@ -189,3 +189,27 @@ def test_cancellation_during_resolution_stops_before_options(runtime, monkeypatc
     monkeypatch.setattr(resolver, "execute", cancel)
     runtime.run([option()])
     assert runtime.events == [("resolve", "AAPL")]
+
+
+@pytest.mark.parametrize("valid", [True, False])
+def test_question_is_a_boundary_for_explicit_resolvers(runtime, valid):
+    from src.tools.ask_user_tool import AskUserTool
+
+    runtime.registry.register(AskUserTool())
+    messages = runtime.run([
+        option(),
+        ToolCallRequest(id="q", name="ask_user", arguments={
+            "prompt": "Continue?" if valid else "", "options": ["Yes", "No"],
+        }),
+        ToolCallRequest(id="search", name="search_symbol", arguments={"query": "AAPL"}),
+        option("later", near_spot_count=2),
+    ])
+    assert [m["tool_call_id"] for m in messages] == ["options1", "q", "search", "later"]
+    if valid:
+        assert runtime.events == [("resolve", "AAPL"), ("options", "AAPL")]
+        for message in messages[2:]:
+            result = json.loads(message["content"])
+            assert result["skipped"] and result["error_code"] == "waiting_user"
+    else:
+        assert json.loads(messages[1]["content"])["status"] == "error"
+        assert json.loads(messages[-1]["content"])["ok"]

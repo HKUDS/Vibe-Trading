@@ -17,7 +17,10 @@ from src.api._compat import _api_host, _host_validate_path_param
 
 
 def _recover_lead_archives() -> None:
-    _get_run_store().recover_desk_runs()
+    from src.config.paths import get_swarm_runs_dir
+
+    if get_swarm_runs_dir().exists():
+        _get_run_store().recover_desk_runs()
 
 
 def _get_run_store():

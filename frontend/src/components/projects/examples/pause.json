@@ -1,0 +1,46 @@
+{
+  "schema": "cooldown/v1",
+  "input": {
+    "losses": 2,
+    "drawdown": 0.05,
+    "cooldown": 2,
+    "decay": false,
+    "days": [
+      {
+        "day": "2026-01-05",
+        "nav": 100,
+        "current": 10,
+        "target": 20,
+        "valid": true
+      },
+      {
+        "day": "2026-01-06",
+        "nav": 96,
+        "current": 10,
+        "target": 20,
+        "valid": true
+      },
+      {
+        "day": "2026-01-07",
+        "nav": 90,
+        "current": 10,
+        "target": 20,
+        "valid": false
+      },
+      {
+        "day": "2026-01-08",
+        "nav": 93,
+        "current": 10,
+        "target": 0,
+        "valid": true
+      },
+      {
+        "day": "2026-01-09",
+        "nav": 101,
+        "current": 10,
+        "target": 20,
+        "valid": true
+      }
+    ]
+  }
+}

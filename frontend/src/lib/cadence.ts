@@ -80,3 +80,17 @@ export function formatWeekdays(weekdays: number[], locale: string): string {
   }
   return weekdays.map(label).join(", ");
 }
+
+export function formatInZone(epochMs: number, zone: string, locale: string): string {
+  const date = new Date(epochMs);
+  if (Number.isNaN(date.getTime())) return "—";
+  try {
+    return new Intl.DateTimeFormat(locale, {
+      timeZone: zone,
+      dateStyle: "medium",
+      timeStyle: "short",
+    }).format(date);
+  } catch {
+    return date.toISOString();
+  }
+}

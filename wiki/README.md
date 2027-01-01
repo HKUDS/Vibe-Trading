@@ -15,6 +15,7 @@ Open `http://localhost:8088/home/` for the landing page and these wiki sections:
 - `http://localhost:8088/tutorials/`
 - `http://localhost:8088/alpha-library/`
 - `http://localhost:8088/research-lab/`
+- `http://localhost:8088/projects/`
 
 Docs deep links are generated HTML files, served without the `.html` suffix by
 Cloudflare Pages. The simple Python preview server does not implement those
@@ -34,6 +35,24 @@ translations, and real local Pages responses (200, 301, 302 and 404). Its Pages
 process and D1 data are isolated and cleaned up after the tests. No deployment
 or Cloudflare login is needed. Build the Alpha Library separately (below) to
 preview its generated zoo and factor pages.
+
+## Community projects
+
+The Projects directory reads a static snapshot from `projects/catalog.js`.
+Review suggestions from GitHub issues against the linked README or commit.
+Keep one representative per project. Exclude mirrors, link lists and forks
+that only submit upstream patches. Label original extensions `built`,
+component reuse or integrations `integrated`, and credited design influences
+`inspired`. Each row includes a category, English and Chinese summaries and
+searchable tags. Set `commit` to the full SHA when the evidence is a change
+to an otherwise unmodified upstream README.
+
+For a refresh, check each public repository with
+`gh api repos/OWNER/REPO --jq '[.full_name,.stargazers_count,.license.spdx_id,.archived]'`.
+Review redirects and unavailable repositories before changing the directory.
+Omit unknown licenses and mark archived projects. Update the snapshot date
+after refreshing all rows. Stars are sorted in the browser and the share link
+opens an issue draft for the visitor to review.
 
 ## One header, two languages
 
@@ -57,7 +76,7 @@ button switches the whole site and the choice is stored (`vibetrading-lang`).
 `site.js` does the switching:
 
 - A page whose URL names no language (`<html data-lang-neutral>`: home,
-  tutorials and research-lab indexes, the Alpha Library and its generated
+  tutorials, projects and research-lab indexes, the Alpha Library and its generated
   pages, bare `/docs/`) is English HTML with `data-i18n` / `data-i18n-html` /
   `data-i18n-attr` / `data-href-zh` hooks; Chinese comes from
   `locales/zh.json`. `theme-init.js` hides such a page until the Chinese text

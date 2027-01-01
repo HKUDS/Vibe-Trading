@@ -59,7 +59,7 @@ class AlphaCompareTool(BaseTool):
         "IC-positive ratio and sample count, with each alpha's gap to the "
         "leader. Returns the ranking and a winner; no per-stock per-date payloads."
     )
-    catalog_summary = "Rank two or more named Alpha Zoo alphas head-to-head by IC/IR; to bench a whole zoo use alpha_bench."
+    catalog_summary = "Rank a named subset of Alpha Zoo factors by IC/IR."
     parameters = {
         "type": "object",
         "properties": {

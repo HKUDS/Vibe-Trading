@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import i18n from "@/i18n";
+import { act, render, screen } from "@testing-library/react";
 import { api } from "@/lib/api";
 import type { AttributionResponse, RunData } from "@/lib/api";
 import { AttributionTab } from "../AttributionTab";
@@ -85,6 +86,21 @@ describe("AttributionTab", () => {
     })) as unknown as typeof echarts.init);
   });
 
+  it("keeps the sector table keyboard reachable and relabels without refetching", async () => {
+    const read = vi.spyOn(api, "getRunAttribution").mockClear().mockResolvedValue(fullPayload);
+    render(<AttributionTab runId="run-attr" run={makeRun()} />);
+    const table = await screen.findByRole("region", { name: "Brinson Attribution" });
+    table.focus();
+    expect(table).toHaveFocus();
+    try {
+      await act(async () => { await i18n.changeLanguage("de"); });
+      expect(screen.getByText("1,20")).toBeVisible();
+      expect(read).toHaveBeenCalledOnce();
+    } finally {
+      await act(async () => { await i18n.changeLanguage("en"); });
+    }
+  });
+
   it("shows a loading state while the attribution payload is fetched", () => {
     vi.spyOn(api, "getRunAttribution").mockReturnValue(new Promise<AttributionResponse>(() => {}));
 
@@ -99,7 +115,7 @@ describe("AttributionTab", () => {
     render(<AttributionTab runId="run-attr" run={makeRun()} />);
 
     expect(await screen.findByText("Failed to load attribution.")).toBeInTheDocument();
-    expect(screen.getByText("boom")).toBeInTheDocument();
+    expect(screen.queryByText("boom")).toBeNull();
   });
 
   it("shows the empty note when the response has no attribution", async () => {
@@ -116,6 +132,15 @@ describe("AttributionTab", () => {
     expect(
       await screen.findByText("No attribution data is available for this run."),
     ).toBeInTheDocument();
+    expect(screen.getByText("equity.csv missing")).toBeInTheDocument();
+  });
+
+  it("keeps backend caveats with only factor results", async () => {
+    vi.spyOn(api, "getRunAttribution").mockResolvedValue({
+      ...fullPayload, brinson: null, notes: ["Incomplete positions"],
+    });
+    render(<AttributionTab runId="run-attr" run={makeRun()} />);
+    expect(await screen.findByText("Incomplete positions")).toBeInTheDocument();
   });
 
   it("renders the Brinson table and factor stat cards for a full payload", async () => {

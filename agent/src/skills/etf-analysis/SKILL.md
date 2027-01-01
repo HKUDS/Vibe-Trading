@@ -1,10 +1,13 @@
 ---
 name: etf-analysis
-description: "ETF selection, mainly China: fees, tracking error, liquidity, ETF strategies and portfolios. Use to pick or compare ETFs; for US ETF flows use us-etf-flow."
+description: "ETF fees, tracking, liquidity, selection and portfolios."
 category: asset-class
+tools: [portfolio_risk_xray]
 ---
 
 # ETF 分析 Skill
+
+两只 ETF 是否分散风险、等权波动或相关性，直接用 `portfolio_risk_xray(symbols=["510300.SH","518880.SH"], start_date="2025-01-01", end_date="2025-12-31")`。替换为实际区间，核对共同收益数和有符号的相关系数。如要做均线回测，先读 strategy-generate 开头的境内 ETF 配置。
 
 ## 定位
 

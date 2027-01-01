@@ -1,3 +1,4 @@
+import { userError } from "@/lib/presentation/errors";
 import { CheckCircle2, KeyRound, Loader2, Plus, Save, Server, ShieldCheck, TestTube2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useEffect, useState } from "react";
@@ -37,7 +38,7 @@ export function CustomProviderManager({ activeProvider, onActivated }: { activeP
   useEffect(() => {
     const controller = new AbortController();
     void refresh(controller.signal).catch((error: unknown) => {
-      if (!controller.signal.aborted) toast.error(error instanceof Error ? error.message : t("customProviders.loadFailed"));
+      if (!controller.signal.aborted) toast.error(userError(error, t("customProviders.loadFailed")));
     });
     return () => controller.abort();
   }, [activeProvider, t]);
@@ -64,8 +65,10 @@ export function CustomProviderManager({ activeProvider, onActivated }: { activeP
       setTestPreview(`${result.response_preview} · ${result.latency_ms} ms`);
       toast.success(t("customProviders.testPassed"));
     } catch (error: unknown) {
-      setTestError(error instanceof Error ? error.message : t("customProviders.testFailed"));
-      toast.error(error instanceof Error ? error.message : t("customProviders.testFailed"));
+      const message = error instanceof Error && /^Provider returned HTTP [1-5]\d{2}$/.test(error.message)
+        ? error.message : userError(error, t("customProviders.testFailed"));
+      setTestError(message);
+      toast.error(message);
     } finally {
       setTesting(false);
       setTestElapsed(0);
@@ -92,7 +95,7 @@ export function CustomProviderManager({ activeProvider, onActivated }: { activeP
       await refresh();
       toast.success(t("customProviders.saved"));
     } catch (error: unknown) {
-      toast.error(error instanceof Error ? error.message : t("customProviders.saveFailed"));
+      toast.error(userError(error, t("customProviders.saveFailed")));
     } finally {
       setSaving(false);
     }
@@ -107,7 +110,7 @@ export function CustomProviderManager({ activeProvider, onActivated }: { activeP
       await refresh();
       toast.success(t("customProviders.activated", {label: profile.label}));
     } catch (error: unknown) {
-      toast.error(error instanceof Error ? error.message : t("customProviders.activationFailed"));
+      toast.error(userError(error, t("customProviders.activationFailed")));
     } finally {
       setActivating(null);
     }

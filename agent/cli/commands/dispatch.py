@@ -183,6 +183,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.skills:
         return execution._coerce_exit_code(inspection.cmd_skills())
 
+    if args.command == "sessions" and args.sessions_command == "merge":
+        return sessions.cmd_merge_history(args.primary, args.incoming, args.output, args.apply)
     if args.sessions:
         return execution._coerce_exit_code(sessions.cmd_sessions())
     if args.command == "sessions" and args.sessions_command == "migrate":
@@ -193,8 +195,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.upload:
         return execution._coerce_exit_code(sessions.cmd_upload(args.upload))
     if args.cont:
+        prompts = [*args.cont[1:], *([args.prompt] if args.prompt is not None else [])]
+        if len(prompts) != 1 or not prompts[0].strip() or args.prompt_file is not None:
+            print("Use --continue ID PROMPT or --continue ID -p PROMPT with one nonempty prompt.")
+            return common.EXIT_USAGE_ERROR
         return execution._coerce_exit_code(execution.cmd_continue(
-            args.cont[0], args.cont[1], args.max_iter, json_mode=args.json, no_rich=args.no_rich,
+            args.cont[0], prompts[0], args.max_iter, json_mode=args.json, no_rich=args.no_rich,
             project=args.project))
 
     # No flags and no subcommand: check for a prompt, otherwise enter interactive mode.

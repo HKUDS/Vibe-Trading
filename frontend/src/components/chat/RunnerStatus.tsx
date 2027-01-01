@@ -1,6 +1,7 @@
+import { formatUsd } from "@/lib/formatters";
 import i18n from '@/i18n';
 import { RunnerBudgetControls } from "./RunnerBudgetControls";
-import { memo, useCallback, useEffect, useState } from "react";
+import { memo, useRef, useCallback, useEffect, useState } from "react";
 import {
   Activity,
   Power,
@@ -27,17 +28,10 @@ interface Props {
   /** Shared `GET /live/status` snapshot, polled once by the parent (Agent.tsx).
    * `null` until the first poll resolves. */
   status: LiveStatus | null;
-  /** True when the status endpoint is not wired on this backend (404/501) — hide. */
-  unavailable?: boolean;
   /** When true, every broker's halted banner reflects the global kill switch. */
   halted?: boolean;
   /** Forces the parent to re-poll immediately (e.g. after a runner start/stop). */
   onRefresh: () => void;
-}
-
-function formatUsd(value: number | undefined): string {
-  if (value == null || !Number.isFinite(value)) return "—";
-  return `$${value.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
 }
 
 function formatRelative(value: string | number | null | undefined): string {
@@ -338,8 +332,26 @@ export function isVisibleRuntimeConnector(broker: LiveBrokerStatus): boolean {
   return auth.connection_state === "connected" || auth.connection_state === "ready";
 }
 
-export const RunnerStatus = memo(function RunnerStatus({ status, unavailable, halted, onRefresh }: Props) {
+export const RunnerStatus = memo(function RunnerStatus({ status, halted, onRefresh }: Props) {
   const [open, setOpen] = useState(false);
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const dismiss = (event: PointerEvent) => {
+      if (!panel.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setOpen(false);
+      panel.current?.querySelector("button")?.focus();
+    };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open]);
   const [, setVisibilityRefresh] = useState(0);
   const visibleBrokers = status?.brokers.filter(isVisibleRuntimeConnector) ?? [];
 
@@ -353,7 +365,6 @@ export const RunnerStatus = memo(function RunnerStatus({ status, unavailable, ha
     return () => document.removeEventListener("visibilitychange", refreshOnTabRestore);
   }, [onRefresh]);
 
-  if (unavailable) return null;
   if (!status || visibleBrokers.length === 0) return null;
 
   const isHalted = halted ?? status.global_halted;
@@ -363,12 +374,12 @@ export const RunnerStatus = memo(function RunnerStatus({ status, unavailable, ha
   ).length;
 
   return (
-    <div className="grid gap-2">
+    <div ref={panel} data-runner-status className="grid gap-2">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         className="inline-flex max-w-full items-center gap-1.5 justify-self-start rounded-lg bg-primary/10 px-2.5 py-1 text-left text-xs font-medium text-primary transition-colors hover:bg-primary/15"
-        aria-label={i18n.t("runnerStatus.connectorRuntime")}
+        aria-label={[i18n.t("runnerStatus.connectorRuntime"), isHalted ? i18n.t("runnerStatus.halted") : anyRunning ? i18n.t("runnerStatus.running") : ""].filter(Boolean).join(" · ")}
         aria-expanded={open}
       >
         <Activity className="h-3 w-3 shrink-0" />

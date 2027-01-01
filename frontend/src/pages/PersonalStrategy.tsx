@@ -1,3 +1,4 @@
+import { JournalEvidence, journalLabel } from "@/components/portfolio/JournalEvidence";
 import { AttributionError } from "@/components/portfolio/SessionAttribution";
 import { ShadowEvidence } from "@/components/portfolio/ShadowEvidence";
 import { shadowFigure, shadowWarning } from "@/lib/shadowComparison";
@@ -111,15 +112,15 @@ export function PersonalStrategy() {
                 fail("");
               }}
             >
-              {usable.map((r) => (
+              {usable.map((r, index) => (
                 <option key={r.version} value={r.version}>
-                  {r.market.toUpperCase()} · {r.through} ·{" "}
-                  {r.source_id.slice(0, 6)} / {r.version.slice(0, 10)}{" "}
+                  {journalLabel(r, index, t)}{" "}
                   {!r.model && t("paper.insufficient")}
                 </option>
               ))}
             </select>
           </label>
+          {current && <JournalEvidence row={current} />}
           {current && <JournalAttribution version={current.version} />}
           {fundingError ? (
             <p role="alert" className="text-warning">
@@ -192,6 +193,7 @@ export function PersonalStrategy() {
                         text +
                         " · " +
                         JSON.stringify({
+                          ...(text === t("paper.track") ? {automatic:false} : {}),
                           source_id: current.source_id,
                           version,
                           run_id: current.run_id,
@@ -313,7 +315,7 @@ export function Curve({ data: c }: { data: Comparison }) {
         {c.stopped && t("settings.channels.stopped")}
       </h2>
       <p>
-        {t("paper.real")} · {c.real_through}
+        {t(c.activity_source === "journal" ? "casebook.asRecorded" : "paper.real")} · {c.real_through}
         {c.journal_version && <> · <bdi>{c.journal_version.slice(0, 10)}</bdi></>}
         {" / "}{t("paper.shadow")} ·{" "}
         {c.paper_through ?? "—"} · {c.version.slice(0, 10)}

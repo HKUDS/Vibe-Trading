@@ -9,6 +9,7 @@ interface SessionListState {
   sessions: SessionItem[];
   phase: SessionListPhase;
   error: string | null;
+  preview: (sessions: SessionItem[]) => void;
   refresh: () => Promise<void>;
   upsert: (session: SessionItem) => void;
   rename: (sid: string, title: string) => Promise<void>;
@@ -36,6 +37,12 @@ export const useSessionsStore = create<SessionListState>((set, get) => {
     sessions: [],
     phase: "initial",
     error: null,
+
+    preview: (sessions) => {
+      if (hasLoaded || get().phase !== "initial" || get().sessions.length) return;
+      hasLoaded = true;
+      set({ sessions, phase: "refreshing" });
+    },
 
     refresh: async () => {
       const current = ++generation;

@@ -20,10 +20,12 @@ export function PortfolioCompatibilityBadge({
     : compatibility.level === "contract_tested"
       ? t("portfolio.compatibility.contractTested")
       : t("portfolio.compatibility.experimental");
-  return <span
-    className={`inline-flex rounded-full px-2 py-1 text-xs ${STYLE[compatibility.level]}`}
-    title={compatibility.note}
-  >
-    {label}
-  </span>;
+  const badge = `rounded-full px-2 py-1 text-xs ${STYLE[compatibility.level]}`;
+  if (!compatibility.note) return <span className={badge}>{label}</span>;
+  return (
+    <details className="min-w-0 max-w-xs">
+      <summary className={`w-fit cursor-pointer ${badge}`}>{label}</summary>
+      <p dir="auto" className="mt-1 break-words text-xs text-muted-foreground">{compatibility.note}</p>
+    </details>
+  );
 }

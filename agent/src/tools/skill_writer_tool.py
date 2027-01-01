@@ -86,10 +86,7 @@ class SaveSkillTool(BaseTool):
         "Save a successful workflow or strategy template as a reusable skill. "
         "The skill will be available in future sessions via load_skill."
     )
-    catalog_summary = (
-        "Save a successful workflow or strategy template as a reusable user skill that load_skill "
-        "can read in later sessions."
-    )
+    catalog_summary = "Save a reusable workflow or strategy template."
     is_readonly = False
     parameters = {
         "type": "object",
@@ -159,10 +156,7 @@ class PatchSkillTool(BaseTool):
         "Fix or update an existing skill by replacing specific text. "
         "Useful when a skill has outdated API parameters or incorrect examples."
     )
-    catalog_summary = (
-        "Patch an existing skill by replacing exact text, e.g. outdated API parameters or wrong "
-        "examples."
-    )
+    catalog_summary = "Replace exact text in a user skill."
     is_readonly = False
     parameters = {
         "type": "object",
@@ -239,7 +233,7 @@ class DeleteSkillTool(BaseTool):
         "Only works on skills in ~/.vibe-trading/skills/user/. "
         "Cannot delete bundled skills."
     )
-    catalog_summary = "Delete a user-created skill and all its files; bundled skills cannot be deleted."
+    catalog_summary = "Delete a user skill and its files."
     is_readonly = False
     parameters = {
         "type": "object",
@@ -286,10 +280,7 @@ class SkillFileTool(BaseTool):
         "Actions: write (create/overwrite a file), remove (delete a file), list (show all files). "
         "Supported subdirs: references, templates, examples, assets."
     )
-    catalog_summary = (
-        "Write, remove or list auxiliary files (references, templates, examples, assets) inside a "
-        "user skill directory."
-    )
+    catalog_summary = "Manage a user skill's references, scripts and assets."
     is_readonly = False
     repeatable = True
     parameters = {

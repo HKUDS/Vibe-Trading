@@ -285,6 +285,12 @@ def _process(
             if reason:
                 pending = Settlement(instant, "pending_settlement", market, reason)
                 break
+            if account["strategy_interface"] == "personal":
+                model = evidence_json(account["strategy_config"])["signal_parameters"]["model"]
+                ledger.event(account_id, instant, "strategy", "personal_plan", {
+                    "day": current.day.isoformat(), "weights": weights, "cap": model["cap"],
+                    "eligible": pool, "tokens": state["tokens"],
+                })
             progress = True
         orders = db.execute(
             """SELECT o.*,s.market,s.currency,s.listing_date,s.is_etf FROM orders o

@@ -1,0 +1,31 @@
+{
+  "schema": "macro-vintages/v1",
+  "input": {
+    "series": "DEMO",
+    "source": "local",
+    "license": "synthetic",
+    "definition": "Real output, quarterly",
+    "unit": "index",
+    "zone": "America/New_York",
+    "as_of": "2025-02-15T12:00:00Z",
+    "fields": {
+      "value": "level"
+    },
+    "rows": [
+      {
+        "period": "2024-10-01",
+        "published": "2025-01-30T08:30:00-05:00",
+        "retrieved": "2025-04-01T12:00:00Z",
+        "vintage": "initial",
+        "level": 101
+      },
+      {
+        "period": "2024-10-01",
+        "published": "2025-02-27T08:30:00-05:00",
+        "retrieved": "2025-04-01T12:00:00Z",
+        "vintage": "revision",
+        "level": 102
+      }
+    ]
+  }
+}

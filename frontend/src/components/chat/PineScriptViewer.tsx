@@ -1,5 +1,6 @@
+import { useCopyText } from "@/lib/clipboard";
 import { useTranslation } from 'react-i18next';
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { X, Copy, Check, ExternalLink } from "lucide-react";
 
@@ -10,7 +11,7 @@ interface Props {
 
 export const PineScriptViewer = memo(function PineScriptViewer({ code, onClose }: Props) {
   const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
+  const { copied, handleCopy } = useCopyText(code, 2000);
   const closeRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -27,24 +28,6 @@ export const PineScriptViewer = memo(function PineScriptViewer({ code, onClose }
       if (previouslyFocused instanceof HTMLElement) previouslyFocused.focus();
     };
   }, [onClose]);
-
-  const handleCopy = useCallback(async () => {
-    try {
-      await navigator.clipboard.writeText(code);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Fallback for older browsers
-      const textarea = document.createElement("textarea");
-      textarea.value = code;
-      document.body.appendChild(textarea);
-      textarea.select();
-      document.execCommand("copy");
-      document.body.removeChild(textarea);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    }
-  }, [code]);
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm" onClick={onClose}>

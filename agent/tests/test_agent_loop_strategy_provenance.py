@@ -13,7 +13,7 @@ import pytest
 
 from src.agent.runtime import AgentRuntime
 from src.agent.tools import ToolRegistry
-from src.product.write_directives import WriteTargetState
+from src.product.write_targets import WriteTargetState
 from src.product.resources.memory import WorkspaceMemory
 
 

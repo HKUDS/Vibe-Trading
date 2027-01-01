@@ -1,0 +1,76 @@
+{
+  "schema": "model-pair/v1",
+  "input": {
+    "models": [
+      "MODEL_A",
+      "MODEL_B"
+    ],
+    "symbol": "DEMO.US",
+    "features": [
+      "trend",
+      "range"
+    ],
+    "cash": 10000,
+    "budget": 4,
+    "tools": [],
+    "source": "Synthetic",
+    "max_weight": 0.5,
+    "days": [
+      {
+        "day": "2026-01-05",
+        "cutoff": "2026-01-05T12:00:00Z",
+        "values": [
+          1,
+          2
+        ],
+        "open": 100,
+        "close": 105,
+        "volume": 100000
+      },
+      {
+        "day": "2026-01-06",
+        "cutoff": "2026-01-06T12:00:00Z",
+        "values": [
+          -1,
+          2
+        ],
+        "open": 100,
+        "close": 95,
+        "volume": 100000
+      },
+      {
+        "day": "2026-01-07",
+        "cutoff": "2026-01-07T12:00:00Z",
+        "values": [
+          1,
+          2
+        ],
+        "open": 100,
+        "close": 105,
+        "volume": 100000
+      },
+      {
+        "day": "2026-01-08",
+        "cutoff": "2026-01-08T12:00:00Z",
+        "values": [
+          -1,
+          2
+        ],
+        "open": 100,
+        "close": 95,
+        "volume": 100000
+      },
+      {
+        "day": "2026-01-09",
+        "cutoff": "2026-01-09T12:00:00Z",
+        "values": [
+          1,
+          2
+        ],
+        "open": 100,
+        "close": 105,
+        "volume": 100000
+      }
+    ]
+  }
+}

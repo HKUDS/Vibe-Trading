@@ -53,6 +53,7 @@ _CSV_ARTIFACTS: dict[str, str] = {
 _RUN_CARD_ALIAS = "run_card"
 _RUN_CARD_PATH = "run_card.json"
 _OHLCV_PREFIX = "ohlcv:"
+_VERIFICATION_ALIAS = "verification"
 
 _VALID_FORMATS = ("rows", "downsample", "meta")
 _MAX_ROWS_CEILING = 5000
@@ -62,7 +63,7 @@ _WINDOWS_DRIVE = re.compile(r"^[A-Za-z]:")
 
 _ALIAS_HINT = (
     "artifact must be one of: "
-    + ", ".join([*_CSV_ARTIFACTS, f"{_OHLCV_PREFIX}<CODE>", _RUN_CARD_ALIAS])
+    + ", ".join([*_CSV_ARTIFACTS, f"{_OHLCV_PREFIX}<CODE>", _RUN_CARD_ALIAS, _VERIFICATION_ALIAS])
     + ", or a run_dir-relative .csv/.json path listed in the run_card.json "
     "artifacts manifest (e.g. artifacts/validation.json)."
 )
@@ -388,6 +389,11 @@ def _read_json_artifact(path: Path, artifact: str, run_dir: str, *, meta: bool =
     Returns the ``{"artifact", "run_dir", "json", "size_bytes"}`` envelope, or
     the error envelope when the file is corrupt — never partial JSON.
     """
+    hint = (
+        f"Use read_file(path={json.dumps(str(path))}, limit=20) if authorized. "
+        "Use pointer for a JSON field or follow next_offset/next_char_offset. "
+        "CSV columns and row sampling do not apply to JSON."
+    )
     try:
         with path.open(encoding="utf-8") as stream:
             content = stream.read(_BYTE_BUDGET + 1)
@@ -396,9 +402,9 @@ def _read_json_artifact(path: Path, artifact: str, run_dir: str, *, meta: bool =
                 return _serialize({"artifact": artifact, "run_dir": run_dir,
                                    "size_bytes": path.stat().st_size, "format": "json",
                                    "content_omitted": True,
-                                   "hint": "JSON exceeds the result budget; inspect it locally."})
+                                   "hint": hint})
             return _error("JSON artifact exceeds the result budget",
-                          "Inspect the artifact locally or regenerate a smaller JSON artifact.")
+                          hint)
         parsed = evidence_json(content, parse_constant=lambda value: None)
     except (OSError, ValueError) as exc:
         return _error(
@@ -415,8 +421,72 @@ def _read_json_artifact(path: Path, artifact: str, run_dir: str, *, meta: bool =
     )
 
     if len(payload) > _BYTE_BUDGET:
-        return _error("JSON artifact exceeds the result budget", "Inspect the artifact locally or regenerate a smaller JSON artifact.")
+        return _error("JSON artifact exceeds the result budget", hint)
     return payload
+
+
+def _verification_artifact(run_root: Path, run_dir: str, *, meta: bool) -> str:
+    """Return the existing report-only bundle after verifying its source files.
+
+    Args:
+        run_root: Run directory already authorized by ``safe_run_dir``.
+        run_dir: Caller-visible run reference.
+        meta: Return the package fingerprint and size without its content.
+
+    Returns:
+        Bounded JSON, or a recoverable error. No files are written and no
+        strategy is executed.
+    """
+    from src.projects.lifecycle import _document
+    from src.projects.strategy_stages import _card
+    from src.reports.verification import bundle, verify
+
+    try:
+        _, pin = _document(run_root, _RUN_CARD_PATH)
+        card, files, config, version = _card(run_root, pin)
+        package = bundle(card, files, config, version, pin)
+        verify(package)
+        raw = _serialize(package).encode("utf-8")
+        result = {
+            "artifact": _VERIFICATION_ALIAS,
+            "run_dir": run_dir,
+            "format": "json",
+            "size_bytes": len(raw),
+            "sha256": package["sha256"],
+            "source_card_sha256": pin,
+            "scope": "integrity_only",
+            "file_created": False,
+        }
+        if meta:
+            result["content_omitted"] = True
+        else:
+            result["json"] = package
+            result["verification_action"] = (
+                "The package is returned as json; no verification.json file is created. "
+                "Use project_write(action='research',id=selected_idea_id,"
+                "config={schema:'verify-report/v1',input:the_returned_json_package}). "
+                "Keep sha256 and optional independently saved expected_sha256 unchanged when checking "
+                "a copy with one modified metric. Do not reconstruct a partial backtest directory."
+            )
+        # Recheck the card identity after constructing the derived package.
+        # The existing _card check already verifies every declared file.
+        if _document(run_root, _RUN_CARD_PATH)[1] != pin:
+            raise ValueError("report_changed")
+        payload = _serialize(result)
+        if len(payload) > _BYTE_BUDGET:
+            return _error(
+                "Verification package exceeds the result budget",
+                "Use format='meta' for its fingerprint; open the exact report's "
+                "strategy stages to obtain the full verification package.",
+            )
+        return payload
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        return _error(
+            f"Verification package unavailable: {exc}",
+            "Choose a complete, unchanged backtest report with a verified "
+            "run card, configuration, strategy, equity and metrics. "
+            "This package checks report integrity; it cannot rerun an experiment.",
+        )
 
 
 def _meta_envelope(
@@ -492,6 +562,9 @@ def read_run_artifact(
         run_root = safe_run_dir(run_dir, roots=roots)
     except ValueError as exc:
         return _error(str(exc), "Pass the run_dir a backtest/tool call returned.")
+
+    if artifact == _VERIFICATION_ALIAS:
+        return _verification_artifact(run_root, run_dir, meta=format == "meta")
 
     manifest = {} if artifact == _RUN_CARD_ALIAS else _load_artifact_manifest(run_root)
     try:
@@ -578,15 +651,13 @@ class RunArtifactTool(FileBoundTool, BaseTool):
         "with first+last pinned (format='downsample', offset ignored), or "
         "shape only (format='meta', plus the manifest sha256 when listed). "
         "Artifacts: equity, trades, metrics, positions, target_positions, "
-        "ohlcv:<CODE>, run_card, or any run_dir-relative .csv/.json path "
+        "ohlcv:<CODE>, run_card, verification (existing report-only integrity "
+        "package, not experiment recovery), or any run_dir-relative .csv/.json path "
         "listed in the run_card.json artifacts manifest. Values arrive typed "
         "(int/float/null/string), never as raw CSV text, and every page stays "
         "within a bounded byte budget."
     )
-    catalog_summary = (
-        "Read a backtest run's equity, trades, metrics, positions or OHLCV artifacts as typed "
-        "rows, paged or sampled."
-    )
+    catalog_summary = "Read backtest metrics, trades, equity or OHLCV and export reports."
     parameters = {
         "type": "object",
         "properties": {
@@ -596,7 +667,8 @@ class RunArtifactTool(FileBoundTool, BaseTool):
                 "description": (
                     "Artifact alias: equity | trades | metrics | positions | "
                     "target_positions | ohlcv:<CODE> (e.g. ohlcv:600519.SH) | "
-                    "run_card — or a run_dir-relative path listed in the "
+                    "run_card | verification (report integrity only, no prices, "
+                    "strategy text or account data) — or a run_dir-relative path listed in the "
                     "run_card.json artifacts manifest (e.g. "
                     "artifacts/validation.json)"
                 ),
@@ -634,6 +706,15 @@ class RunArtifactTool(FileBoundTool, BaseTool):
 
     def execute(self, **kwargs: Any) -> str:
         """Execute the artifact read (see :func:`read_run_artifact`)."""
+        missing = [name for name in ("run_dir", "artifact") if not kwargs.get(name)]
+        if missing:
+            return _error(
+                "Missing required argument(s): " + ", ".join(missing),
+                "For a backtest use run_dir from its result and artifact='run_card', "
+                "'equity', or another listed alias. To read a get_market_data "
+                "_result_file instead, use read_file(path=its returned path); "
+                "path is not a read_run_artifact argument.",
+            )
         return read_run_artifact(
             run_dir=kwargs["run_dir"],
             artifact=kwargs["artifact"],

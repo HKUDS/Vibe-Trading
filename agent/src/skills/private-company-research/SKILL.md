@@ -2,7 +2,7 @@
 name: private-company-research
 category: analysis
 tools: [run_desk, web_search, report_audit]
-description: "Valuation research on unlisted or pre-IPO companies: confidence-labelled evidence, six parallel Desk lenses, fair-value range and exit paths. Use only for private companies."
+description: "Unlisted and pre-IPO valuation with evidence quality."
 ---
 
 # Private-Company Research: Multi-Lens Deep Framework

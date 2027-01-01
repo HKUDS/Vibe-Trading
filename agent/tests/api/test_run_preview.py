@@ -91,6 +91,22 @@ def test_backtest_preview_matches_full_response(
     assert payload["metrics"] == full["metrics"]
     assert payload["equity_curve"] == full["equity_curve"]
     assert len(payload["equity_curve"]) == run_artifacts.EQUITY_CURVE_MAX_POINTS
+    assert payload["equity_curve"][0]["equity"] == "100000"
+    assert payload["equity_curve"][-1]["equity"] == "101199"
+
+
+def test_preview_preserves_recorded_benchmark_and_gaps(client: TestClient, runs_root: Path) -> None:
+    run = runs_root / "run_benchmark"
+    _write_backtest_run(run, symbols=1, bars=3, equity_rows=3)
+    (run / "artifacts" / "equity.csv").write_text(
+        "timestamp,equity,drawdown,benchmark_equity\n"
+        "2020-01-01,100,0,99\n2020-01-02,101,0,\n2020-01-03,102,0,103\n",
+        encoding="utf-8",
+    )
+    response = client.get("/runs/run_benchmark/preview")
+    assert response.status_code == 200
+    assert [row["benchmark_equity"] for row in response.json()["equity_curve"]] == ["99", "", "103"]
+    assert "benchmark_equity" not in run_artifacts.equity_curve_from_rows([{"equity": "1"}])[0]
 
 
 def test_backtest_preview_is_a_small_fraction_of_the_full_response(
@@ -270,6 +286,8 @@ def test_personal_report_cannot_bypass_ledger_checks_without_a_pin(tmp_path, mon
     assert detail["run_context"]["codes"] == ["SPY.US"]
     assert detail["metrics"] is None
     assert client.get(path + "/preview").json()["metrics"] is None
+    summary = client.get("/runs/cards/summary", params={"ids": run}).json()[run]
+    assert summary == dict(metrics=None, equity_curve=[], report_worthy=True, curve_deferred=True, pine_exists=False)
     assert client.get("/runs").json()[0]["total_return"] == 0.08
     assert client.get("/runs").json()[0]["codes"] == ["SPY.US"]
     found = client.get("/api/reports", params={"source": "backtest", "search": "SPY.US"}).json()
@@ -281,6 +299,7 @@ def test_personal_report_cannot_bypass_ledger_checks_without_a_pin(tmp_path, mon
     changed = _reseal_card(root, report)
     for suffix in ("", "/code", "/preview"):
         assert client.get(path + suffix).status_code == 409
+    assert client.get("/runs/cards/summary", params={"ids": run}).json() == {run: None}
     for digest in (pin, changed):
         assert client.get(path, params={"report_sha256": digest}).status_code == 409
     listed = client.get("/runs").json()[0]
@@ -376,3 +395,26 @@ def test_resealed_personal_evidence_before_project_link(tmp_path, monkeypatch, c
         assert personal_card(root) == ({}, "")
         with pytest.raises(ValueError, match="artifacts"):
             ProjectWriteTool._run_attrs(root, {}, [])
+
+
+def test_summary_batch_defers_curves_and_pine(client, runs_root, monkeypatch):
+    def fail(path, **kwargs):
+        raise AssertionError("summary read the equity series")
+
+    script = runs_root / BACKTEST_RUN / "artifacts/strategy.pine"
+    script.write_text("example body")
+    try:
+        preview = client.get(f"/runs/{BACKTEST_RUN}/preview", params={"include_pine": True})
+        assert preview.json()["pine_exists"] and "example body" not in preview.text
+        monkeypatch.setattr(run_artifacts, "preview_rows", fail)
+        ids = [BACKTEST_RUN, CHAT_RUN, "missing", "bad.id", CHAT_RUN]
+        result = client.get("/runs/cards/summary", params={"ids": ids})
+        assert result.status_code == 200
+        data = result.json()
+        assert data[BACKTEST_RUN]["pine_exists"] and data[BACKTEST_RUN]["curve_deferred"]
+        assert data[BACKTEST_RUN]["equity_curve"] == [] and "example body" not in result.text
+        assert not data[CHAT_RUN]["report_worthy"] and data["missing"] is None
+        assert data["bad.id"] is None and len(data) == 4
+        assert client.get("/runs/cards/summary", params={"ids": [CHAT_RUN] * 33}).status_code == 422
+    finally:
+        script.unlink()

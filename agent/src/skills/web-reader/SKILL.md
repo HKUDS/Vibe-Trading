@@ -1,6 +1,6 @@
 ---
 name: web-reader
-description: "Read a web page or document URL as Markdown with read_url (sent to r.jina.ai). Use when the user gives a link."
+description: "Public web pages and document URLs via read_url."
 category: tool
 tools: [read_url]
 ---
@@ -35,7 +35,9 @@ Returns JSON:
 
 ## Notes
 
-- Content longer than 8000 characters will be truncated, with the total length noted at the end
+- Content longer than 8000 characters is paged. Continue with the same URL, the returned `snapshot`, and `offset=next_offset`; stop when `next_offset` is null. This keeps CFO guidance and later Q&A reachable without refetching a different page version. Read the passages needed for the user's question and keep missing sections explicit.
+- `captured_at` identifies the retained capture, while `retrieved_at` is the host's current read receipt. Neither is the publisher's release time. A heading with an event date alone does not establish when the transcript was first published.
+- `source_result.sha256` references the full original retained by this authorized run for quote verification. It differs from the page `snapshot` and from an uploaded file's SHA; do not interchange them. For a saved call-guidance or call-stream original proof use that current-run source_result reference.
 - Dynamically rendered SPA pages may return only skeleton HTML
 - Chinese content is supported normally
 

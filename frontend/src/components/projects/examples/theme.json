@@ -1,0 +1,51 @@
+{
+  "schema": "theme/v1",
+  "input": {
+    "source": "Synthetic",
+    "tests": [
+      {
+        "metric": "growth",
+        "op": "ge",
+        "value": 0.2
+      }
+    ],
+    "cutoffs": [
+      "2026-01-06T10:00:00Z",
+      "2026-01-07T10:00:00Z"
+    ],
+    "rows": [
+      {
+        "day": "2026-01-06",
+        "symbol": "DEMO.US",
+        "values": {
+          "growth": 0.3
+        },
+        "available_at": "2026-01-06T09:00:00Z"
+      },
+      {
+        "day": "2026-01-06",
+        "symbol": "TEST.US",
+        "values": {
+          "growth": null
+        },
+        "available_at": "2026-01-06T09:00:00Z"
+      },
+      {
+        "day": "2026-01-07",
+        "symbol": "DEMO.US",
+        "values": {
+          "growth": 0.1
+        },
+        "available_at": "2026-01-07T09:00:00Z"
+      },
+      {
+        "day": "2026-01-07",
+        "symbol": "TEST.US",
+        "values": {
+          "growth": 0.4
+        },
+        "available_at": "2026-01-07T09:00:00Z"
+      }
+    ]
+  }
+}

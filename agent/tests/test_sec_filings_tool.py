@@ -171,3 +171,22 @@ def test_submissions_failure_is_caught_as_error_envelope():
     payload = json.loads(out)
     assert payload["ok"] is False
     assert "429" in payload["error"]
+
+
+def test_ownership_document_exposes_saved_record_and_event_reaction_paths():
+    """Form4's XML early return must retain the concrete project entry hints."""
+    from copy import deepcopy
+    document = deepcopy(_SUBMISSIONS)
+    recent = document['filings']['recent']
+    recent['form'][0] = '4'
+    recent['primaryDocument'][0] = 'xslF345X06/form4.xml'
+    recent['acceptanceDateTime'] = ['2023-11-03T21:06:00Z', '', '']
+    with patch.object(sft, 'cik_for', return_value='320193'), \
+         patch.object(sft, 'get_submissions', return_value=document), \
+         patch('src.projects.updates.indexed_ownership', return_value=(None, {'rows':[{'code':'S'}]}, 'https://www.sec.gov/form4.xml')):
+        output = json.loads(SecFilingsTool().execute(ticker='AAPL', accession_number='0000320193-23-000106'))
+    assert output['ok'] and output['data']['ownership']['rows'] == [{'code':'S'}]
+    assert 'schema:ownership/v1' in output['project_hint']
+    assert 'instrument:AAPL.US' in output['project_hint']
+    assert 'event-reaction/v1' in output['reaction_hint']
+    assert 'market_result' in output['reaction_hint']

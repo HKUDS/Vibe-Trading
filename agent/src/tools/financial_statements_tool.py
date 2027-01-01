@@ -113,39 +113,6 @@ _VALID_PERIODS = ("annual", "quarter")
 
 # Defensive caps so a payload can never blow up the LLM context.
 _MAX_PERIODS = 40
-_MAX_FIELDS_PER_PERIOD = 200
-
-
-def _truncate_period(record: dict[str, Any]) -> dict[str, Any]:
-    """Cap one period's field count so a single record stays context-safe.
-
-    Args:
-        record: A flat period dict (field name -> value).
-
-    Returns:
-        A new dict with at most :data:`_MAX_FIELDS_PER_PERIOD` items, preserving
-        insertion order. The original is never mutated.
-    """
-    items = list(record.items())
-    if len(items) <= _MAX_FIELDS_PER_PERIOD:
-        return dict(items)
-    return dict(items[:_MAX_FIELDS_PER_PERIOD])
-
-
-def _cap_periods(periods: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Cap each period's field count, keeping every period.
-
-    The record count is no longer clipped here: ``execute`` pages whole periods
-    against the result-size budget, so clipping at the parser would put the
-    older history permanently out of reach of any ``offset``.
-
-    Args:
-        periods: Period records as returned by the provider parser.
-
-    Returns:
-        A new list of field-capped records, one per input period.
-    """
-    return [_truncate_period(record) for record in periods]
 
 
 def _eastmoney_market_group(secid: str) -> str | None:
@@ -283,7 +250,7 @@ def _fetch_eastmoney_statement(
         # A stale report or column reads as a rejection, not as no filings (#1502).
         return {"error": f"eastmoney rejected the request: {rejection}"}
     periods = _filter_by_period(_parse_eastmoney_periods(payload), period)
-    return {"periods": _cap_periods(periods)}
+    return {"periods": periods}
 
 
 # Yahoo quoteSummary module + result-key per (statement, cadence). UK
@@ -373,7 +340,7 @@ def _fetch_yahoo_statement(
     if not periods:
         return {"error": f"Yahoo returned no {statement} history for {code}"}
     periods.sort(key=lambda row: str(row.get("endDate") or ""), reverse=True)
-    return {"periods": _cap_periods(periods)}
+    return {"periods": periods}
 
 
 # CVM statement codes per requested statement, consolidated first. CVM files
@@ -446,7 +413,7 @@ def _fetch_cvm_statement(code: str, *, statement: str, period: str) -> dict[str,
         key=lambda rec: (rec["period_end"], rec["period_start"] or ""),
         reverse=True,
     )
-    return {"periods": _cap_periods(ordered), "point_in_time": False,
+    return {"periods": ordered, "point_in_time": False,
             "basis": "latest stored CVM revisions"}
 
 
@@ -745,7 +712,7 @@ def _fetch_sec_statement(code: str, *, statement: str, period: str) -> dict[str,
     )
     for record in periods:
         record.pop("_filed", None)
-    return {"periods": _cap_periods(periods)}
+    return {"periods": periods}
 
 
 def _classify_market(code: str) -> str | None:
@@ -789,7 +756,7 @@ class FinancialStatementsTool(BaseTool):
         'valuation or screen. Example: {"code": "600519.SH", "statement": "income", '
         '"period": "annual"}.'
     )
-    catalog_summary = "Fetch a stock's balance sheet, income statement, cash flow or key indicators for A-share, US, HK, UK or Brazil."
+    catalog_summary = "Reported financial statements and key indicators."
     parameters = {
         "type": "object",
         "properties": {
@@ -819,27 +786,35 @@ class FinancialStatementsTool(BaseTool):
                 ),
                 "default": "annual",
             },
+            "fields": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": (
+                    "Select just the requested metrics. A-share income: 营业收入 = OPERATE_INCOME, "
+                    "归母净利润 = PARENT_NETPROFIT. Use TOTAL_OPERATE_INCOME only for 营业总收入. "
+                    "Cashflow: 经营活动现金流净额 = NETCASH_OPERATE. Report dates included. "
+                    "Omit for all fields. Full page saved before selection."
+                ),
+            },
             "offset": {
                 "type": "integer",
                 "description": (
-                    "Index of the first period to return, newest first; "
-                    "defaults to 0. Periods are returned whole and only as many "
-                    "as fit one result — read paging.total and paging.next_offset "
-                    "in the response and call again to continue."
+                    "First period index, newest first (default 0). Use paging.next_offset "
+                    "only for requested periods missing from this page."
                 ),
             },
         },
         "required": ["code"],
     }
 
-    @public_data_read()
     def execute(self, **kwargs: Any) -> str:
         """Validate inputs, dispatch by market, and return a JSON envelope.
 
         Args:
             **kwargs: ``code`` (str, required), ``statement`` (one of balance|
                 income|cashflow|indicators, default 'indicators'), ``period``
-                (annual|quarter, default 'annual').
+                (annual|quarter, default 'annual'). Optional fields select the
+                agent preview only. This tool always returns the complete page.
 
         Returns:
             A JSON string ``{"ok": true, "market": str, "source": str,
@@ -868,6 +843,52 @@ class FinancialStatementsTool(BaseTool):
                 "code must carry a supported suffix: .SH/.SZ/.BJ, .US, .HK, .L, or .SA"
             )
 
+        try:
+            offset = max(int(kwargs.get("offset") or 0), 0)
+        except (TypeError, ValueError):
+            return _error("offset must be an integer")
+
+        # Cache the acquisition, not the choice of columns or page.
+        fetched = self._fetch(code, market, statement, period)
+        if isinstance(fetched, str):
+            return fetched  # Gateway failure envelope.
+        source, result = fetched["source"], fetched["data"]
+
+        # The fetch failed for every requested code (here, the single ``code``)
+        # iff its result carries an ``error``. Surface that as a top-level
+        # ``ok: false`` so a nested failure is never masked by ``ok: true``.
+        if "error" in result:
+            return dump_market_result(
+                {
+                    "ok": False,
+                    "market": market,
+                    "source": source,
+                    "statement": statement,
+                    "period": period,
+                    "data": {code: result},
+                    "error": result["error"],
+                },
+            )
+
+        # Page whole periods. A raw character cut lands mid-record, and the
+        # model reads the periods that survived as the issuer's full history.
+        periods = result.get("periods") or []
+
+        def _build(page: list[dict[str, Any]], paging: dict[str, Any]) -> dict[str, Any]:
+            return {
+                "ok": True,
+                "market": market,
+                "source": source,
+                "statement": statement,
+                "period": period,
+                "paging": paging,
+                "data": {code: dict(result, periods=page)},
+            }
+
+        return fit_records(periods, offset, _build, max_records=_MAX_PERIODS)
+
+    @public_data_read()
+    def _fetch(self, code: str, market: str, statement: str, period: str) -> dict[str, Any] | str:
         if market == "us":
             result = _fetch_sec_statement(code, statement=statement, period=period)
             source = "sec_edgar"
@@ -888,41 +909,4 @@ class FinancialStatementsTool(BaseTool):
                 code, statement=statement, period=period
             )
             source = "eastmoney"
-
-        # The fetch failed for every requested code (here, the single ``code``)
-        # iff its result carries an ``error``. Surface that as a top-level
-        # ``ok: false`` so a nested failure is never masked by ``ok: true``.
-        if "error" in result:
-            return dump_market_result(
-                {
-                    "ok": False,
-                    "market": market,
-                    "source": source,
-                    "statement": statement,
-                    "period": period,
-                    "data": {code: result},
-                    "error": result["error"],
-                },
-            )
-
-        try:
-            offset = max(int(kwargs.get("offset") or 0), 0)
-        except (TypeError, ValueError):
-            return _error("offset must be an integer")
-
-        # Page whole periods. A raw character cut lands mid-record, and the
-        # model reads the periods that survived as the issuer's full history.
-        periods = result.get("periods") or []
-
-        def _build(page: list[dict[str, Any]], paging: dict[str, Any]) -> dict[str, Any]:
-            return {
-                "ok": True,
-                "market": market,
-                "source": source,
-                "statement": statement,
-                "period": period,
-                "paging": paging,
-                "data": {code: dict(result, periods=page)},
-            }
-
-        return fit_records(periods, offset, _build, max_records=_MAX_PERIODS)
+        return {"source": source, "data": result}

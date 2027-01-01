@@ -233,7 +233,10 @@ def commit_proposal(proposal_id: str) -> dict[str, Any]:
             _write(_path(proposal_id), payload)
             raise ProposalError("proposal has expired")
         runtime = scheduler_status()
-        if not runtime["executable"] and payload["operation"] in ("create","cancel"):
+        paused = runtime.get("paused") and runtime.get("enabled") and runtime.get("running")
+        if paused and payload["operation"] == "create":
+            raise ProposalError("Scheduled research is paused. Resume dispatch before confirming creation.")
+        if not (runtime["executable"] or paused) and payload["operation"] in ("create", "cancel"):
             raise ProposalError(
                 "scheduled research executor is not enabled and running"
             )

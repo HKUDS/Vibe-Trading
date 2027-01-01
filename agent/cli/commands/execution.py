@@ -5,6 +5,58 @@ from cli.commands import common
 from cli.commands import inspection
 from cli.ui import rail
 
+
+def _with_cli_desk_lifetime(command):
+    """Keep newly started local Desk leads alive before interpreter shutdown.
+
+    Only standalone command calls use this wrapper. Persistent API and interactive
+    runtimes keep their existing background lifecycle.
+    """
+    from functools import wraps
+    from threading import enumerate as threads
+
+    @wraps(command)
+    def call(*args, **kwargs):
+        existing = set(threads())
+
+        def finish(cancel=False):
+            owned = [t for t in threads() if t not in existing and not t.daemon
+                     and t.name.startswith("desk-lead-")]
+            if cancel:
+                import re
+                from src.desk.lead import cancel_desk_run
+
+                for worker in owned:
+                    run_id = worker.name.removeprefix("desk-lead-")
+                    if re.fullmatch(r"[0-9a-f]{32}", run_id):
+                        try:
+                            cancel_desk_run(run_id)
+                        except (OSError, ValueError, LookupError):
+                            pass
+            # Join before Python begins ThreadPoolExecutor's global shutdown.
+            # A first Ctrl-C requests normal cancellation of only these leads.
+            for worker in owned:
+                while worker.is_alive():
+                    worker.join(timeout=.25)
+
+        cancelled = False
+        try:
+            return command(*args, **kwargs)
+        except KeyboardInterrupt:
+            cancelled = True
+            raise
+        finally:
+            if cancelled:
+                finish(cancel=True)
+            else:
+                try:
+                    finish()
+                except KeyboardInterrupt:
+                    finish(cancel=True)
+                    raise
+
+    return call
+
 def _strip_rich_tags(text: str) -> str:
     """Remove Rich markup from plain-text output."""
     return common.RICH_TAG_PATTERN.sub("", text)
@@ -389,16 +441,25 @@ def _run_agent(
     background = get_background_manager().for_scope(background_scope)
     cancel_event = common.threading.Event()
 
-    policy = ToolPolicy.from_config(get_env_config())
+    settings = get_env_config()
+    policy = ToolPolicy.from_config(settings)
     try:
         llm = chat_llm_for_stored_session(common.SESSIONS_DIR, session_id, policy=policy)
     except ModelSelectionError as exc:
         return unavailable_selection_result(exc)
+    except Exception:
+        # SDK setup can fail before a turn exists. Never echo an SDK request body.
+        return {
+            "status": "failed", "error_code": "model_setup_failed", "content": "",
+            "reason": "Model setup failed. Check the selected model and provider configuration.",
+        }
 
     registry = build_registry(
         policy=policy,
         persistent_memory=pm,
-        include_shell_tools=True,
+        # Keep the local CLI default, but respect an explicit host opt-out.
+        include_shell_tools=(policy.shell_tools_enabled
+                             or "vibe_trading_enable_shell_tools" not in settings.api.model_fields_set),
         agent_config=agent_config,
         session_id=session_id or None,
         warn_callback=_mcp_warn,
@@ -557,10 +618,51 @@ def _build_benchmark_table(m: dict) -> common.Optional[common.Table]:
     return table
 
 
+def failure_line(result: dict) -> str:
+    """Format a safe cause and recovery hint.
+
+    Args:
+        result: Failed run result.
+
+    Returns:
+        One line without the provider response body.
+    """
+    from src.product.failure_notice import describe_failure
+
+    if result.get("error_code") == "model_setup_failed":
+        return "Model setup failed. Check the model and credentials in Settings."
+    notice = describe_failure(result.get("reason"), result.get("error_code"))
+    causes = {
+        "llm_not_configured": "Model is not configured",
+        "llm_auth": "Model authentication failed",
+        "llm_billing": "Model credit or quota exhausted",
+        "llm_rate_limit": "Model rate limit reached",
+        "llm_context_overflow": "Conversation exceeds the model context limit",
+        "llm_unavailable": "Model is temporarily unavailable",
+        "llm_bad_request": "Model rejected the request",
+        "cancelled": "Run cancelled",
+        "internal": "Run could not finish",
+    }
+    if notice.kind in {"internal", "cancelled"}:
+        return causes[notice.kind]
+    action = "Retry" if notice.retryable else "Check the model and credentials in Settings"
+    return f"{causes[notice.kind]}. {action}."
+
+
 def _print_result(result: dict, elapsed: float, *, no_rich: bool = False) -> None:
     """Print execution result panel."""
     status = result.get("status", "unknown")
     style = inspection._status_style(status)
+    content = (result.get("content") or "").strip()
+    if status == "failed":
+        line = failure_line(result)
+        if result.get("run_id"):
+            line += f"\n/show {result['run_id']}"
+        if no_rich:
+            print(line)
+        else:
+            common.console.print(line, markup=False)
+        return
     run_dir = result.get("run_dir")
     m = inspection._read_metrics(common.Path(run_dir) / "artifacts" / "metrics.csv") if run_dir else {}
 
@@ -585,7 +687,6 @@ def _print_result(result: dict, elapsed: float, *, no_rich: bool = False) -> Non
         ) if key in m]
         if metric_parts:
             print(f"Metrics: {', '.join(metric_parts)}")
-        content = result.get("content", "").strip()
         if content:
             print(f"\n{content}")
         return
@@ -606,7 +707,8 @@ def _print_result(result: dict, elapsed: float, *, no_rich: bool = False) -> Non
         summary.add_row("Run dir", f"[dim]{run_dir}[/dim]")
 
     if result.get("reason"):
-        summary.add_row("Reason", f"[red]{result['reason']}[/red]")
+        from rich.text import Text
+        summary.add_row("Reason", Text(str(result["reason"]), style="red"))
 
     panels = [common.Panel(summary, border_style=style, title="Summary", padding=(0, 1))]
 
@@ -656,7 +758,6 @@ def _print_result(result: dict, elapsed: float, *, no_rich: bool = False) -> Non
         ))
     # End benchmark comparison panel.
 
-    content = result.get("content", "").strip()
     if content:
         common.console.print(f"\n{content}")
 
@@ -704,6 +805,7 @@ def _execute_prompt(
     return result
 
 
+@_with_cli_desk_lifetime
 def cmd_run(prompt: str, max_iter: int, *, json_mode: bool = False, no_rich: bool = False,
             project: common.Optional[str] = None) -> int:
     """Run a single prompt and print the result.
@@ -765,6 +867,53 @@ def cmd_run(prompt: str, max_iter: int, *, json_mode: bool = False, no_rich: boo
     return _result_exit_code(result)
 
 
+def _continuation(identifier: str) -> tuple[str, str | None]:
+    """Resolve a local conversation, checking both sides of a run-to-thread link.
+
+    Args:
+        identifier: Bare run or session ID.
+
+    Returns:
+        Session ID and optional workspace for a legacy standalone run.
+
+    Raises:
+        ValueError: Missing, ambiguous or unverified local record.
+    """
+    from src.session.input_rules import check_session_id
+    from src.session.thread import ThreadLog
+    from src.tools.backtest_runs_tool import _session_of
+
+    def child(root, key):
+        path = root / check_session_id(key)
+        if path.is_symlink():
+            raise ValueError("Use the original local ID, not a symbolic link.")
+        return path
+
+    session = child(common.SESSIONS_DIR, identifier)
+    run = child(common.RUNS_DIR, identifier)
+    if session.is_dir() and run.is_dir():
+        raise ValueError("Ambiguous run and session ID. Use another run of this session.")
+    if session.is_dir():
+        return identifier, None
+    if not run.is_dir():
+        raise ValueError("Run or session not found. Check the ID and local runtime directory.")
+    if (run / "req.json").is_symlink():
+        raise ValueError("Use a run with its original request.")
+    owner = _session_of(run)
+    if not owner:
+        # No producer on old standalone runs. Preserve their stable session and workspace.
+        fallback = child(common.SESSIONS_DIR, f"run-{identifier}")
+        return fallback.name, str(run)
+    thread = child(common.SESSIONS_DIR, owner) / "thread.jsonl"
+    if thread.is_file() and not thread.is_symlink():
+        for item in reversed(ThreadLog(thread).read()):
+            saved = item.get("run_dir")
+            if item.type == "turn_end" and isinstance(saved, str) and common.Path(saved).resolve() == run.resolve():
+                return owner, None
+    raise ValueError("Cannot verify the producing turn. Continue with its original session ID.")
+
+
+@_with_cli_desk_lifetime
 def cmd_continue(
     run_id: str,
     prompt: str,
@@ -788,22 +937,16 @@ def cmd_continue(
         Run result exit code, a usage error for an unknown run, or failure if execution produces no
         result.
     """
-    run_dir = common.RUNS_DIR / run_id
-    session_trace_dir = common.SESSIONS_DIR / run_id
-    if not run_dir.exists() and not session_trace_dir.exists():
-        if no_rich:
-            print(f"Run {run_id} not found")
-            return common.EXIT_USAGE_ERROR
-        common.console.print(f"[red]Run {run_id} not found[/red]")
+    try:
+        owner, workspace = _continuation(run_id)
+    except (OSError, ValueError) as exc:
+        if json_mode:
+            _print_json_result({"status": "failed", "reason": str(exc)})
+        else:
+            print(str(exc))
         return common.EXIT_USAGE_ERROR
-    trace_dir = session_trace_dir if session_trace_dir.exists() else run_dir
-    trace_dir.mkdir(parents=True, exist_ok=True)
-
-    # Share a session across continuations so goals, evidence and model history accumulate.
-    session_id = _ensure_session_id(
-        prompt,
-        session_id=run_id if session_trace_dir.exists() else f"run-{run_id}",
-    )
+    # open_turn replays the thread. Let the runtime allocate a fresh run for new artifacts.
+    session_id = _ensure_session_id(prompt, session_id=owner)
     failed = _pin_project(session_id, project, json_mode=json_mode, no_rich=no_rich)
     if failed is not None:
         return failed
@@ -815,7 +958,7 @@ def cmd_continue(
     start = common.time.perf_counter()
     result = _execute_prompt(
         prompt, max_iter, session_id=session_id, json_mode=json_mode,
-        no_rich=no_rich, run_id=run_id, run_dir=str(trace_dir),
+        no_rich=no_rich, run_id=run_id, run_dir=workspace,
     )
     if result is None:
         return common.EXIT_RUN_FAILED

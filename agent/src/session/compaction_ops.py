@@ -96,13 +96,7 @@ _CLEARED_PREFIX = "[CLEARED FROM CONTEXT:"
 
 def _cleared_text(original_len: int) -> str:
     """Build the self-describing placeholder that replaces a pruned result."""
-    return (
-        f"{_CLEARED_PREFIX} this tool call SUCCEEDED and returned "
-        f"{original_len} characters, which were removed to free context "
-        "space. This is NOT a tool failure and NOT an empty result. If you "
-        "need these values, request the same tool call again; the loop may "
-        "restore the prior successful result without refetching it.]"
-    )
+    return f"{_CLEARED_PREFIX} {original_len} characters removed. Re-request only missing read-only data.]"
 
 
 def _is_cleared(content: Any) -> bool:
@@ -132,7 +126,18 @@ def _microcompact(
         # Only a replacement changes the size, so measure right before one.
         if target_tokens is not None and measure is not None and measure(messages) <= target_tokens:
             break
-        msg["content"] = _cleared_text(len(content))
+        marker = _cleared_text(len(content))
+        if msg.get("name") == "get_financial_statements":
+            # Preserve a direct route to the complete page even after the preview ages out.
+            try:
+                path = json.loads(content)["_result_file"]["path"]
+            except (ValueError, TypeError, KeyError):
+                path = None
+            if isinstance(path, str):
+                marker = f"{_CLEARED_PREFIX} Full statement page available via read_file: {path}]"
+                if len(marker) >= len(content):
+                    continue
+        msg["content"] = marker
         if msg.get("name"):
             newly_cleared.append(msg["name"])
     surviving = {m.get("name") for m in tool_msgs if not _is_cleared(m.get("content"))}
@@ -144,11 +149,17 @@ def _result_data_gone(content: Any) -> bool:
     return _is_cleared(content) or content == _STUB_RESULT_CONTENT
 
 
-def _context_collapse(messages: list, *, preserve_tool_call_ids: Optional[set[str]] = None) -> None:
+def _context_collapse(
+    messages: list, *, preserve_tool_call_ids: Optional[set[str]] = None, current_user=None,
+) -> None:
     """Layer 2: fold long text blocks in older messages without LLM call."""
     if len(messages) <= COLLAPSE_PRESERVE_RECENT + 1:
         return
+    if current_user is None:
+        current_user = next((m for m in reversed(messages) if m.get("role") == "user"), None)
     for msg in messages[1:-COLLAPSE_PRESERVE_RECENT]:
+        if msg is current_user:
+            continue
         if msg.get("role") == "tool" and msg.get("tool_call_id") in (preserve_tool_call_ids or ()):
             continue
         content = msg.get("content")
@@ -198,7 +209,7 @@ def _msg_estimate_tokens(msg: dict) -> int:
 
 
 def _tail_cut_index(body: list, budget: int = TAIL_TOKEN_BUDGET) -> int:
-    """First index of the preserved ``body`` tail that fits ``budget`` tokens."""
+    """Choose a bounded tail without splitting a tool batch, even for a forced fold."""
     accumulated = 0
     cut_idx = len(body)
     for i in range(len(body) - 1, -1, -1):
@@ -208,6 +219,9 @@ def _tail_cut_index(body: list, budget: int = TAIL_TOKEN_BUDGET) -> int:
             break
         accumulated += msg_tokens
         cut_idx = i
+    if cut_idx == 0 and len(body) > 2:
+        # Forced compaction still needs a complete tool batch on each side.
+        cut_idx = len(body) // 2
     while 0 < cut_idx < len(body) and body[cut_idx].get("role") == "tool":
         cut_idx += 1
     return cut_idx

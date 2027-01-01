@@ -1,21 +1,15 @@
 """Tuning and configuration helpers for the agent loop."""
 
-from typing import Optional
-
-
-# A concrete None lets monkeypatch restore the default compaction path.
-TOKEN_THRESHOLD: Optional[int] = None
-
 
 def _override(name: str):
     """Return a monkeypatched module-level override if present."""
     return globals().get(name)
 
 
-def _setting(override_name: str, config_name: str, *, nonnegative: bool = False):
+def _setting(override_name: str, config_name: str):
     override = _override(override_name)
     if override is not None:
-        return max(int(override), 0) if nonnegative else override
+        return override
     from src.config.accessor import get_env_config
 
     return getattr(get_env_config().agent_tuning, config_name)
@@ -62,13 +56,3 @@ def _goal_max_continuations() -> int:
 def _stall_timeout_seconds() -> float:
     """Return the run-stall watchdog timeout in seconds (0/negative disables)."""
     return _setting("STALL_TIMEOUT_SECONDS", "vibe_trading_run_stall_timeout_seconds")
-
-
-def _mid_turn_nudge_rounds() -> int:
-    """Return the configured no-commentary pacing nudge threshold."""
-    return _setting("MID_TURN_NUDGE_ROUNDS", "vibe_trading_mid_turn_nudge_rounds", nonnegative=True)
-
-
-def _wrap_up_nudge_remaining() -> int:
-    """Return the configured number of iterations reserved for a wrap-up nudge."""
-    return _setting("WRAP_UP_NUDGE_REMAINING", "vibe_trading_wrap_up_nudge_remaining", nonnegative=True)

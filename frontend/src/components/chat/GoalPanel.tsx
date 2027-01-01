@@ -105,18 +105,18 @@ export const GoalPanel = memo(function GoalPanel({
   }, [editValue, onSnapshotChange, sessionId, snapshot, t]);
 
   return (
-    <div className="grid gap-2">
+    <div className="relative grid min-w-0 gap-2">
       <button
         type="button"
         onClick={() => setDetailsOpen((open) => !open)}
-        className="inline-flex max-w-full items-center gap-1.5 justify-self-start rounded-lg bg-primary/10 px-2.5 py-1 text-left text-xs font-medium text-primary transition-colors hover:bg-primary/15"
+        className="inline-flex min-h-11 max-w-full items-center gap-1.5 justify-self-start rounded-lg bg-primary/10 px-2.5 py-1 text-start sm:min-h-0 text-xs font-medium text-primary transition-colors hover:bg-primary/15"
         title={snapshot.goal.objective}
         aria-label={t("agent.activeResearchGoal")}
         aria-expanded={detailsOpen}
       >
         <Target className="h-3 w-3 shrink-0" />
         <span className="shrink-0">{t("agent.goal")}</span>
-        <span className="truncate text-muted-foreground">
+        <span className="min-w-0 truncate text-muted-foreground">
           {snapshot.goal.ui_summary || snapshot.goal.objective}
         </span>
         {goalProgress.metLabel && (
@@ -141,7 +141,7 @@ export const GoalPanel = memo(function GoalPanel({
         />
       </button>
       {detailsOpen && (
-        <div className="grid gap-3 rounded-xl border border-primary/20 bg-background/95 p-3 text-xs shadow-sm">
+        <div className="absolute bottom-full start-0 z-30 mb-2 grid max-h-[min(32dvh,24rem)] w-full gap-3 overflow-y-auto overscroll-contain rounded-xl border border-primary/20 bg-background/95 p-3 text-xs shadow-sm sm:static sm:mb-0 sm:max-h-80">
           {editActive ? (
             <div className="grid gap-2">
               <textarea
@@ -149,13 +149,13 @@ export const GoalPanel = memo(function GoalPanel({
                 onChange={(event) => setEditValue(event.target.value)}
                 rows={3}
                 aria-label={t("agent.editGoalObjectiveLabel")}
-                className="w-full rounded-lg border bg-background px-3 py-2 text-xs leading-relaxed text-foreground outline-none focus:ring-2 focus:ring-primary/30"
+                className="w-full rounded-lg border bg-background px-3 py-2 text-base leading-relaxed sm:text-xs text-foreground outline-none focus:ring-2 focus:ring-primary/30"
               />
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setEditActive(false)}
-                  className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+                  className="inline-flex min-h-11 items-center gap-1 rounded-lg sm:min-h-0 border px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
                 >
                   <X className="h-3 w-3" />
                   {t("agent.cancel")}
@@ -164,7 +164,7 @@ export const GoalPanel = memo(function GoalPanel({
                   type="button"
                   onClick={handleSaveEdit}
                   disabled={!editValue.trim()}
-                  className="inline-flex items-center gap-1 rounded-lg bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground transition-opacity disabled:opacity-40"
+                  className="inline-flex min-h-11 items-center gap-1 rounded-lg sm:min-h-0 bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground transition-opacity disabled:opacity-40"
                 >
                   <Check className="h-3 w-3" />
                   {t("agent.save")}
@@ -172,7 +172,7 @@ export const GoalPanel = memo(function GoalPanel({
               </div>
             </div>
           ) : (
-            <div className="rounded-lg border bg-muted/20 px-3 py-2 text-[11px] leading-relaxed text-muted-foreground">
+            <div className="rounded-lg border bg-muted/20 px-3 py-2 [overflow-wrap:anywhere] text-[11px] leading-relaxed text-muted-foreground">
               {snapshot.goal.objective}
             </div>
           )}
@@ -244,7 +244,7 @@ export const GoalPanel = memo(function GoalPanel({
               type="button"
               onClick={onContinue}
               disabled={streaming}
-              className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
+              className="inline-flex min-h-11 items-center gap-1 rounded-lg sm:min-h-0 border px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
             >
               <Play className="h-3 w-3" />
               {t("agent.continue")}
@@ -253,7 +253,7 @@ export const GoalPanel = memo(function GoalPanel({
               type="button"
               onClick={handleStartEdit}
               disabled={editActive}
-              className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
+              className="inline-flex min-h-11 items-center gap-1 rounded-lg sm:min-h-0 border px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
             >
               <Pencil className="h-3 w-3" />
               {t("agent.edit")}
@@ -261,7 +261,7 @@ export const GoalPanel = memo(function GoalPanel({
             <button
               type="button"
               onClick={handleCancel}
-              className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:border-destructive/40 hover:text-destructive"
+              className="inline-flex min-h-11 items-center gap-1 rounded-lg sm:min-h-0 border px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:border-destructive/40 hover:text-destructive"
             >
               <X className="h-3 w-3" />
               {t("agent.cancelGoal")}

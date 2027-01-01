@@ -8,6 +8,7 @@ import type {
   OptionsStrategyCompareResponse,
 } from "@/lib/options";
 import { OptionsScenarioMatrix } from "@/components/charts/OptionsScenarioMatrix";
+import { ScenarioInspector } from "@/components/options/ScenarioInspector";
 import {
   buildOptionsStrategyComparisonCsv,
   buildOptionsStrategyComparisonJson,
@@ -182,6 +183,7 @@ function ComparisonPairs({ request, payoff }: Props) {
                   {t("options.exportCsv")}
                 </button>
               </div>
+              <ScenarioInspector grid={{ iv_values: grid.iv_values, spot: grid.spot, pnl: rawGrid, delta_to_baseline: deltaGrid }} />
               <div className="grid gap-4 xl:grid-cols-2">
                 <div data-testid="scenario-raw">
                   <h3 className="mb-2 text-sm font-medium">{t("options.scenario.pnl")}: {targetName}</h3>

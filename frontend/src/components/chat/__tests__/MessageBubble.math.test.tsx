@@ -1,4 +1,4 @@
-import { render, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MarkdownContent, MessageBubble } from "../MessageBubble";
 import type { AgentMessage } from "@/types/agent";
 
@@ -9,6 +9,21 @@ vi.mock("../RunCompleteCard", () => ({ RunCompleteCard: () => null }));
 function answer(content: string): AgentMessage {
   return { id: "msg-1", type: "answer", content, timestamp: Date.now() };
 }
+
+it("navigates rendered answer headings, ignoring fences and duplicate labels", async () => {
+  const { rerender } = render(<MessageBubble msg={answer("# First\n\n~~~\n# Code\n~~~\n\n## Last")} />);
+  expect(screen.queryByText(/Report sections/)).toBeNull();
+  rerender(<MessageBubble msg={answer("# First\n\n~~~\n# Code\n~~~\n\n## Last\n\n### Last")} />);
+  const summary = await screen.findByText("Report sections · 3");
+  fireEvent.click(summary);
+  const target = screen.getByRole("heading", { level: 3 });
+  target.scrollIntoView = vi.fn();
+  fireEvent.click(screen.getAllByRole("button", { name: "Last" })[1]);
+  expect(target).toHaveFocus();
+  expect(summary.parentElement).not.toHaveAttribute("open");
+  rerender(<MessageBubble msg={answer("# Short")} />);
+  expect(screen.queryByText(/Report sections/)).toBeNull();
+});
 
 describe("MessageBubble LaTeX rendering", () => {
   // These cases verify the real math pipeline; module preparation belongs
@@ -65,6 +80,8 @@ describe("MessageBubble LaTeX rendering", () => {
     const table = container.querySelector("table");
     expect(table).not.toBeNull();
     expect(table?.parentElement).toHaveClass("overflow-x-auto");
+    table?.parentElement?.focus();
+    expect(table?.parentElement).toHaveFocus();
   });
 
   it("opens markdown links in a separate, isolated tab", () => {

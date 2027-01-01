@@ -1,13 +1,23 @@
 ---
 name: thesis-tracker
 category: strategy
-tools: [web_search, financial_rigor, get_stock_news, get_financial_statements]
-description: "Write an investment thesis with falsifiable assumptions and red lines, then re-check it each quarter with a health score and a hold, add, trim or exit call. Use after buying or each earnings season."
+tools: [project, project_write, get_sec_filings, financial_rigor, get_stock_news, get_financial_statements]
+description: "Save and review cited investment theses in Projects."
 ---
 
 # Investment Thesis Tracker: Post-Buy Discipline
 
-Track an investment thesis for a holding. First use on a company → build the thesis; later uses → quarterly check.
+Track the selected company's hypothesis in Projects. Use the current idea and immutable revision when the user already selected one.
+
+For a saved thesis, quarterly review or valuation, load the project tools. Call `project(action="research",query="list")` to find the supported records, then use `query="financial-facts/v1"`, `query="thesis-case/v1"`, `query="thesis-review/v1"` or `query="research-inquiry/v1"` for the actual input fields. Save with `project_write(action="research",id=IDEA,config={"schema":SCHEMA,"input":INPUT})`. Verify the returned schema and revision. An optional Markdown export is separate from this structured record.
+
+First save cited financial facts with the exact fiscal period, currency, scale, publication and retrieval time. In thesis-case/v1 keep the claim and alternative explanation, citations on both sides, explicit assumptions and the next test. Missing facts remain missing. For a later disclosure save its facts and a thesis-review/v1 against the original case. Use the returned alignment and valuation bridge before stating which assumption changed. A past disclosure cannot establish a new prediction's prior validity.
+
+For a research-only start, research-inquiry/v1 action plan accepts a baseline instead of case_ref. Freeze instrument, as_of, claim, alternative, saved financial-facts revision IDs in facts and explicit quarterly windows in window. Pin a verified fact in dependencies or anomaly, then record the competing numerical predictions. Empty facts or windows save a deferred plan with the missing requirement. An existing DCF is optional for this start. Evaluate a research-only plan with its plan revision, observations revision IDs and as_of. Scope and research-ratio scenarios can be reviewed without reporting a per-share valuation.
+
+For choosing the next test, use research-inquiry/v1 action plan. Record the two predicted ratios, tolerance, needed material and links from claims to verified facts before observing the result. Start from a thesis or a measured anomaly. Evaluate with the saved review, then revise the case and link the previous assessment for the next round. If intervals overlap, evidence is missing or a scope cannot be compared, retain the deferred or unknown result.
+
+For historical similar judgments query claim-recall/v1. Existing user judgments are the evidence for this search. With no saved history report the empty result. Never recast a newly written note as a past user prediction.
 
 **Supported input**: company name (auto-decide build vs track); `company build` (force rebuild); `company quarterly check` (against latest earnings).
 
@@ -23,7 +33,7 @@ Buffett and Li Lu write down sell conditions **before** buying, then check the t
 
 ## Step 1: Decide the Mode
 
-Check whether a thesis file already exists (use `read_file` on `reports/{company}-thesis.md`): not found → **Build** (Mode A); found → **Track** (Mode B).
+Search Projects for the selected company and read its saved hypothesis. Build if none exists. Otherwise review the exact original revision against the new disclosure.
 
 ---
 
@@ -84,7 +94,7 @@ Break the thesis into verifiable assumptions (3-7 typically; too few = shallow t
 
 ### A5: Save the Thesis
 
-Use `write_file` to write `reports/{company}-thesis.md`, including: build date, buy price and position, core thesis (5 sentences), assumptions list, red lines, valuation anchors, tracking table (empty initially).
+Save the thesis-case/v1 result and read its returned revision in Projects. Include cited facts, assumptions, red lines and valuation inputs. State any missing opening positions or prices. A separate report may summarize the saved revision.
 
 ---
 
@@ -143,7 +153,7 @@ Structure: ① Thesis health score (out of 10); ② Assumption check table; ③ 
 
 ### B7: Update the Thesis File
 
-Use `write_file` to append this check to the tracking table in `reports/{company}-thesis.md`:
+Save the thesis-review/v1 against its original case and keep that revision in the tracking summary. Use a new thesis revision when adopting changed assumptions. The old case remains readable.
 
 | Check date | Health | Key change | Action |
 |------------|:------:|------------|--------|

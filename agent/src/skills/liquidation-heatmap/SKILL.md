@@ -1,6 +1,6 @@
 ---
 name: liquidation-heatmap
-description: "Liquidation levels and cascades: leverage concentration, stop-hunt zones, liquidations as support and resistance. Use for crypto leverage-flush questions."
+description: "Leverage clusters, liquidation cascades and stop zones."
 category: crypto
 ---
 # Liquidation Heatmap & Level Analysis

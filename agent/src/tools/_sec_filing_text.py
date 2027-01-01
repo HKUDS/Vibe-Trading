@@ -221,28 +221,11 @@ def _passages(text: str) -> Iterator[str]:
     yield text[start:]
 
 
-def extract_excerpts(
-    html: str, item: str | None = None, *, offset: int = 0, limit: int = _MAX_EXCERPTS
-) -> dict[str, Any]:
-    """Return ordered, bounded passages for the document or its first matching item.
-
-    Args:
-        html: Decoded primary-document HTML.
-        item: Normalized SEC item number, if a specific item was requested.
-        offset: Zero-based passage index within the selected document or item.
-        limit: Maximum passages on this page, capped at four.
-
-    Returns:
-        Excerpts with their headings, page counts, and a continuation offset.
-
-    Raises:
-        ValueError: The requested item or its visible body text was unavailable.
-    """
+def iter_passages(html: str, item: str | None) -> Iterator[tuple[str | None, str]]:
+    """Read visible headings and passages once for a local filing or an Agent page."""
+    original = 0
     selected = item is None
     heading = None
-    excerpts = []
-    total = 0
-    page_end = offset + min(limit, _MAX_EXCERPTS)
     # One block of lookahead: a "Signature" label laid out as a table cell is
     # body text, and only the attestation after it says it ends the item.
     blocks = chain(_blocks(html), [("", False, False)])
@@ -272,12 +255,44 @@ def extract_excerpts(
             if item and _SIGNATURE_ATTESTATION.match(text):
                 break
             for passage in _passages(text):
-                if offset <= total < page_end:
-                    excerpts.append({"heading": heading, "text": passage})
-                total += 1
-    if total == 0:
+                original += 1
+                yield heading, passage
+    if original == 0:
         if item and not selected:
             raise ValueError(f"Could not locate Item {item} in the primary document")
         raise ValueError("The selected filing or item contains no readable body text")
+
+
+def extract_excerpts(
+    html: str, item: str | None = None, *, offset: int = 0, limit: int = _MAX_EXCERPTS, find: str | None = None
+) -> dict[str, Any]:
+    """Return ordered, bounded passages for the document or its first matching item.
+
+    Args:
+        html: Decoded primary-document HTML.
+        item: Normalized SEC item number, if a specific item was requested.
+        offset: Zero-based passage index within the selected document or item.
+        limit: Maximum passages on this page, capped at four.
+        find: Optional literal within each displayed passage, case-insensitive.
+
+    Returns:
+        Excerpts with their headings, page counts, and a continuation offset.
+
+    Raises:
+        ValueError: The requested item or its visible body text was unavailable.
+    """
+    needle = find.casefold() if find else ""
+    excerpts = []
+    total = 0
+    page_end = offset + min(limit, _MAX_EXCERPTS)
+    for position, (heading, passage) in enumerate(iter_passages(html, item)):
+        if needle and needle not in passage.casefold():
+            continue
+        if offset <= total < page_end:
+            excerpt = {"heading": heading, "text": passage}
+            if needle:
+                excerpt["source_offset"] = position
+            excerpts.append(excerpt)
+        total += 1
     paging = page_metadata(total, offset, len(excerpts))
     return {"excerpts": excerpts, "truncated": not paging["complete"], "paging": paging}

@@ -1,6 +1,6 @@
 ---
 name: dividend-analysis
-description: "Dividend investing: yield quality, payout sustainability, ex-dividend mechanics and yield-trap checks. Use for income or dividend-growth stock questions."
+description: "Dividend investing, payout quality, ex-dates and yield traps."
 category: analysis
 ---
 

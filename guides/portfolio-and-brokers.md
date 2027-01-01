@@ -1,5 +1,7 @@
 # Portfolio and broker connections
 
+For ETF exposure, stress tests, cash-only drafts, journal matching, attribution and links to Projects, see [Portfolio review · December 27](portfolio-2026-12-27.md).
+
 When editing `portfolio.json` or sending settings through the API, use JSON booleans for `enabled` and `include_cash`. Both default to `true` when omitted. To disable a source, set `"enabled": false`. A quoted value such as `"false"` blocks refresh and hides holdings until you correct the setting and reload Portfolio.
 
 ### Import an extraETF holdings export

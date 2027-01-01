@@ -1,0 +1,296 @@
+{
+  "schema": "factor-search/v1",
+  "input": {
+    "source": "Synthetic",
+    "base": [
+      "local:base"
+    ],
+    "candidates": [
+      "alpha101_101",
+      "alpha101_101",
+      "missing_factor",
+      "local:signal"
+    ],
+    "budget": 5,
+    "train_bars": 4,
+    "holdout_bars": 2,
+    "cost_bps": 3,
+    "bars": [
+      {
+        "day": "2026-01-02",
+        "symbol": "A",
+        "open": 10,
+        "high": 13,
+        "low": 8,
+        "close": 9,
+        "volume": 1000,
+        "local:base": 0,
+        "local:signal": 0
+      },
+      {
+        "day": "2026-01-02",
+        "symbol": "B",
+        "open": 10,
+        "high": 13,
+        "low": 8,
+        "close": 11,
+        "volume": 1000,
+        "local:base": 1,
+        "local:signal": 1
+      },
+      {
+        "day": "2026-01-02",
+        "symbol": "C",
+        "open": 10,
+        "high": 13,
+        "low": 8,
+        "close": 9,
+        "volume": 1000,
+        "local:base": 2,
+        "local:signal": 2
+      },
+      {
+        "day": "2026-01-05",
+        "symbol": "A",
+        "open": 10,
+        "high": 13,
+        "low": 8,
+        "close": 11,
+        "volume": 1000,
+        "local:base": 0,
+        "local:signal": 1
+      },
+      {
+        "day": "2026-01-05",
+        "symbol": "B",
+        "open": 10,
+        "high": 13,
+        "low": 8,
+        "close": 9,
+        "volume": 1000,
+        "local:base": 1,
+        "local:signal": 2
+      },
+      {
+        "day": "2026-01-05",
+        "symbol": "C",
+        "open": 10,
+        "high": 13,
+        "low": 8,
+        "close": 11,
+        "volume": 1000,
+        "local:base": 2,
+        "local:signal": 0
+      },
+      {
+        "day": "2026-01-06",
+        "symbol": "A",
+        "open": 10,
+        "high": 13,
+        "low": 8,
+        "close": 9,
+        "volume": 1000,
+        "local:base": 0,
+        "local:signal": 2
+      },
+      {
+        "day": "2026-01-06",
+        "symbol": "B",
+        "open": 10,
+        "high": 13,
+        "low": 8,
+        "close": 11,
+        "volume": 1000,
+        "local:base": 1,
+        "local:signal": 0
+      },
+      {
+        "day": "2026-01-06",
+        "symbol": "C",
+        "open": 10,
+        "high": 13,
+        "low": 8,
+        "close": 9,
+        "volume": 1000,
+        "local:base": 2,
+        "local:signal": 1
+      },
+      {
+        "day": "2026-01-07",
+        "symbol": "A",
+        "open": 10,
+        "high": 13,
+        "low": 8,
+        "close": 11,
+        "volume": 1000,
+        "local:base": 0,
+        "local:signal": 0
+      },
+      {
+        "day": "2026-01-07",
+        "symbol": "B",
+        "open": 10,
+        "high": 13,
+        "low": 8,
+        "close": 9,
+        "volume": 1000,
+        "local:base": 1,
+        "local:signal": 1
+      },
+      {
+        "day": "2026-01-07",
+        "symbol": "C",
+        "open": 10,
+        "high": 13,
+        "low": 8,
+        "close": 11,
+        "volume": 1000,
+        "local:base": 2,
+        "local:signal": 2
+      },
+      {
+        "day": "2026-01-08",
+        "symbol": "A",
+        "open": 10,
+        "high": 13,
+        "low": 8,
+        "close": 9,
+        "volume": 1000,
+        "local:base": 0,
+        "local:signal": 1
+      },
+      {
+        "day": "2026-01-08",
+        "symbol": "B",
+        "open": 10,
+        "high": 13,
+        "low": 8,
+        "close": 11,
+        "volume": 1000,
+        "local:base": 1,
+        "local:signal": 2
+      },
+      {
+        "day": "2026-01-08",
+        "symbol": "C",
+        "open": 10,
+        "high": 13,
+        "low": 8,
+        "close": 9,
+        "volume": 1000,
+        "local:base": 2,
+        "local:signal": 0
+      },
+      {
+        "day": "2026-01-09",
+        "symbol": "A",
+        "open": 10,
+        "high": 13,
+        "low": 8,
+        "close": 11,
+        "volume": 1000,
+        "local:base": 0,
+        "local:signal": 2
+      },
+      {
+        "day": "2026-01-09",
+        "symbol": "B",
+        "open": 10,
+        "high": 13,
+        "low": 8,
+        "close": 9,
+        "volume": 1000,
+        "local:base": 1,
+        "local:signal": 0
+      },
+      {
+        "day": "2026-01-09",
+        "symbol": "C",
+        "open": 10,
+        "high": 13,
+        "low": 8,
+        "close": 11,
+        "volume": 1000,
+        "local:base": 2,
+        "local:signal": 1
+      },
+      {
+        "day": "2026-01-12",
+        "symbol": "A",
+        "open": 10,
+        "high": 13,
+        "low": 8,
+        "close": 9,
+        "volume": 1000,
+        "local:base": 0,
+        "local:signal": 0
+      },
+      {
+        "day": "2026-01-12",
+        "symbol": "B",
+        "open": 10,
+        "high": 13,
+        "low": 8,
+        "close": 11,
+        "volume": 1000,
+        "local:base": 1,
+        "local:signal": 1
+      },
+      {
+        "day": "2026-01-12",
+        "symbol": "C",
+        "open": 10,
+        "high": 13,
+        "low": 8,
+        "close": 9,
+        "volume": 1000,
+        "local:base": 2,
+        "local:signal": 2
+      },
+      {
+        "day": "2026-01-13",
+        "symbol": "A",
+        "open": 10,
+        "high": 13,
+        "low": 8,
+        "close": 11,
+        "volume": 1000,
+        "local:base": 0,
+        "local:signal": 1
+      },
+      {
+        "day": "2026-01-13",
+        "symbol": "B",
+        "open": 10,
+        "high": 13,
+        "low": 8,
+        "close": 9,
+        "volume": 1000,
+        "local:base": 1,
+        "local:signal": 2
+      },
+      {
+        "day": "2026-01-13",
+        "symbol": "C",
+        "open": 10,
+        "high": 13,
+        "low": 8,
+        "close": 11,
+        "volume": 1000,
+        "local:base": 2,
+        "local:signal": 0
+      }
+    ],
+    "membership": [
+      {
+        "day": "2026-01-02",
+        "known_on": "2026-01-01",
+        "members": [
+          "A",
+          "B",
+          "C"
+        ]
+      }
+    ]
+  }
+}

@@ -139,6 +139,67 @@ const portfolioConfiguration = {
 };
 
 describe("Portfolio page", () => {
+  it("keeps phone holdings readable with missing FX, quote warnings and expandable source data", async () => {
+    vi.spyOn(window, "matchMedia").mockReturnValue({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() } as unknown as MediaQueryList);
+    mocked.getPortfolioSettings.mockResolvedValue({ ...portfolioConfiguration,
+      settings: { ...portfolioConfiguration.settings, display_currency: "HKD" } });
+    mocked.getPortfolio.mockResolvedValue({ status: "ok", snapshot: { ...snapshot, fx: undefined,
+      positions: [{ ...snapshot.positions[0], source_label: "Primary account", portfolio_id: "import-1",
+        portfolio_name: "Long-term", price_error: "quote symbol does not match", price_as_of: snapshot.created_at }],
+    } });
+    const { container } = render(<Portfolio />);
+    const symbol = await screen.findByText("AAPL");
+    const holding = symbol.closest("details")!;
+    expect(holding).toHaveAttribute("data-mobile-holding");
+    expect(container.querySelector("[data-mobile-holdings] table")).toBeNull();
+    const summary = holding.querySelector("summary")!;
+    expect(summary).toHaveTextContent("HKD");
+    expect(summary).toHaveTextContent("US · USD");
+    expect(summary).toHaveTextContent("Unrealized P/L —");
+    expect(within(summary).getByText("quote symbol does not match")).toBeVisible();
+    fireEvent.click(summary);
+    expect(within(holding).getByText("Quantity").nextElementSibling).toHaveTextContent("2");
+    expect(within(holding).getByText(/Long-term · import-1/)).toBeVisible();
+    expect(within(holding).getByText(/Quote as of/)).toBeVisible();
+    const accountSection = container.querySelector('[data-portfolio-section="accounts"]')!;
+    expect(holding.compareDocumentPosition(accountSection) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("keeps signed contract exposure separate from an unpriced phone holding", async () => {
+    vi.spyOn(window, "matchMedia").mockReturnValue({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() } as unknown as MediaQueryList);
+    mocked.getPortfolio.mockResolvedValue({ status: "ok", snapshot: { ...snapshot,
+      positions: [{ ...snapshot.positions[0], broker: "mt5", symbol: "EURUSDm", asset_type: "contract",
+        priced: false, market_value_usd: 0, market_value_cny: 0, contract_exposure_usd: -5400,
+        unrealized_pnl_usd: null, cost_price: null, market_price: null }],
+    } });
+    render(<Portfolio />);
+    const holding = (await screen.findByText("EURUSDm")).closest("details")!;
+    const summary = holding.querySelector("summary")!;
+    expect(summary).toHaveTextContent("Exposure only");
+    expect(within(summary).getByText("-$5,400.00")).toBeVisible();
+    expect(summary).not.toHaveTextContent("$0.00");
+    fireEvent.click(summary);
+    expect(within(holding).getByText("Margin contract")).toBeVisible();
+    expect(within(holding).getByText("Weight").nextElementSibling).toHaveTextContent("—");
+    expect(within(holding).getByText(/Cost \/ Price/).nextElementSibling).toHaveTextContent("— / —");
+  });
+
+  it("keeps phone exports in the menu and shows an explicit empty search result", async () => {
+    vi.spyOn(window, "matchMedia").mockReturnValue({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() } as unknown as MediaQueryList);
+    render(<Portfolio />);
+    await screen.findByText("AAPL");
+    const more = screen.getByLabelText("More options", { selector: "summary" });
+    fireEvent.click(more);
+    expect(screen.getByRole("button", { name: "Export CSV" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Export research snapshot" })).toBeVisible();
+    fireEvent.keyDown(more, { key: "Escape" });
+    expect(more.parentElement).not.toHaveAttribute("open");
+    fireEvent.change(screen.getByRole("textbox", { name: "Search broker, symbol or market" }), { target: { value: "absent-symbol" } });
+    const holdings = screen.getByRole("region", { name: "Holdings" });
+    expect(within(holdings).getByText("0 positions")).toBeVisible();
+    expect(within(holdings).queryByText("AAPL")).toBeNull();
+  });
+
   it("does not present a known cash subtotal as the entire cash balance", async () => {
     mocked.getPortfolio.mockResolvedValue({ status: "ok", snapshot: {
       ...snapshot,
@@ -162,6 +223,14 @@ describe("Portfolio page", () => {
     expect(screen.getAllByText("Margin contract")).toHaveLength(3);
     expect(screen.getByText("-$5,400.00")).toBeVisible();
     expect(screen.getByText("$5,400.00")).toBeVisible();
+  });
+
+  it("keeps date-only quotes on their trading date", async () => {
+    mocked.getPortfolio.mockResolvedValue({ status: "ok", snapshot: {
+      ...snapshot, positions: [{ ...snapshot.positions[0], price_as_of: "2026-10-12" }],
+    } });
+    render(<Portfolio />);
+    expect(await screen.findByText(/Quote as of/)).toHaveTextContent("2026-10-12");
   });
 
   it("shows the quote timestamp and pricing failure beside the position", async () => {
@@ -471,11 +540,48 @@ describe("Portfolio page", () => {
     expect(screen.getByText("AAPL")).toBeInTheDocument();
   });
 
+  it("filters holdings by source and clears the account and query together without refreshing", async () => {
+    mocked.getPortfolio.mockResolvedValue({ status: "ok", snapshot: { ...snapshot,
+      positions: [{ ...snapshot.positions[0], source_label: "Retirement" }],
+    } });
+    render(<Portfolio />);
+    const search = await screen.findByRole("textbox", { name: i18n.t("portfolio.holdings.search") });
+    fireEvent.change(search, { target: { value: "retire" } });
+    expect(screen.getByText("AAPL")).toBeVisible();
+    const other = screen.getByRole("button", { name: /LONGbridge/i, pressed: false });
+    fireEvent.keyDown(other, { key: " " });
+    expect(other).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByText("AAPL")).toBeNull();
+    expect(screen.getByText("$1,000.00")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(other).toHaveAttribute("aria-pressed", "false");
+    expect(search).toHaveValue("");
+    expect(screen.getByText("AAPL")).toBeVisible();
+    expect(mocked.refreshPortfolio).not.toHaveBeenCalled();
+  });
+
+  it("distinguishes an empty snapshot from unmatched filters and withholds undefined weights", async () => {
+    mocked.getPortfolio.mockResolvedValue({ status: "ok", snapshot: { ...snapshot, positions: [] } });
+    const page = render(<Portfolio />);
+    expect(await screen.findByText(i18n.t("portfolio.holdings.empty"))).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+    page.unmount();
+    mocked.getPortfolio.mockResolvedValue({ status: "ok", snapshot: { ...snapshot, totals: { ...snapshot.totals, usd: 0 } } });
+    render(<Portfolio />);
+    const row = (await screen.findByText("AAPL")).closest("tr")!;
+    expect(row.cells[6]).toHaveTextContent("—");
+  });
+
   it("renders the combined portfolio and refreshes all connectors", async () => {
     render(<Portfolio />);
     expect(await screen.findByText("AAPL")).toBeInTheDocument();
     expect(screen.getByText("$1,000.00")).toBeInTheDocument();
-    expect(screen.getAllByText(i18n.t("portfolio.compatibility.native")).length).toBeGreaterThan(0);
+    const badge = screen.getAllByText(i18n.t("portfolio.compatibility.native"))[0];
+    const note = within(badge.closest("details")!).getByText("Dedicated mapping.");
+    expect(note).not.toBeVisible();
+    fireEvent.click(badge);
+    expect(note).toBeVisible();
+    expect(badge.closest('[role="button"]')).toHaveAttribute("aria-pressed", "false");
 
     fireEvent.click(screen.getByRole("button", { name: i18n.t("portfolio.page.refreshAll") }));
     await waitFor(() => expect(mocked.refreshPortfolio).toHaveBeenCalledTimes(1));
@@ -768,6 +874,10 @@ describe("Portfolio page", () => {
     mocked.getConnections.mockRejectedValueOnce(new Error("list unavailable"));
     mocked.getPortfolio.mockResolvedValueOnce({ status: "empty", snapshot: null });
     fireEvent.click(buttons[0]);
+    fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "Escape" });
+    expect(mocked.deleteConnection).not.toHaveBeenCalled();
+    fireEvent.click(buttons[0]);
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: i18n.t("portfolio.connections.delete") }));
     await screen.findByText("list unavailable");
     await waitFor(() => expect(screen.queryByText("AAPL")).not.toBeInTheDocument());
     expect(mocked.getPortfolioHistory).toHaveBeenCalledTimes(2);

@@ -108,6 +108,7 @@ def test_selection_does_not_bypass_file_boundaries(source, tmp_path):
     assert invalid_result["status"] == "error"
     assert invalid_result["error_code"] == "invalid_json"
     assert "Omit pointer" in invalid_result["error"]
+    assert "_result_file.path" in invalid_result["error"]
     link = tmp_path / "outside.json"
     link.symlink_to("/etc/hosts")
     assert read(link, "")["error_code"] == "outside_readable_roots"
@@ -200,3 +201,23 @@ def test_mcp_continues_the_selected_json_value(source, monkeypatch: pytest.Monke
         assert first["source_truncated"] and second["source_truncated"]
 
     asyncio.run(read_pages())
+
+
+
+def test_long_string_pointer_pages_stay_inside_delivery_limit(source):
+    from src.config.limits import TOOL_RESULT_LIMIT
+
+    path, _ = source
+    text = '日期,"price"\n' * 2500
+    path.write_text(json.dumps({"export": {"content": text}}))
+    args = {}
+    fragments = []
+    for _ in range(50):
+        part = read(path, "/export/content", **args)
+        assert len(json.dumps(part, ensure_ascii=False)) <= TOOL_RESULT_LIMIT
+        fragments.append(part["content"][:part.get("returned_chars")])
+        if "next_offset" not in part:
+            break
+        assert part["next_char_offset"] > args.get("char_offset", 0)
+        args = dict(offset=part["next_offset"], char_offset=part["next_char_offset"])
+    assert json.loads("".join(fragments)) == text

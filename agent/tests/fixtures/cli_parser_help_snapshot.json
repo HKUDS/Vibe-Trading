@@ -99,13 +99,10 @@
     "const": "None",
     "default": "None",
     "dest": "cont",
-    "help": "Continue a run",
+    "help": "Continue a session or run: --continue ID PROMPT or --continue ID -p PROMPT",
     "kind": "_StoreAction",
-    "metavar": [
-     "RUN_ID",
-     "PROMPT"
-    ],
-    "nargs": 2,
+    "metavar": "ID_OR_PROMPT",
+    "nargs": "+",
     "option_strings": [
      "--continue"
     ],
@@ -5865,6 +5862,7 @@
    },
    {
     "choices": [
+     "preview",
      "create",
      "list",
      "show",
@@ -7364,6 +7362,76 @@
   ],
   "help": null
  },
+ "/paper/preview": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "strategy_ref",
+    "help": "Saved run ID or authorized run directory",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--strategy-ref"
+    ],
+    "required": true,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "report_sha256",
+    "help": "Require the exact saved run-card digest",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--report-sha256"
+    ],
+    "required": false,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help",
+     "strategy_ref",
+     "report_sha256"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Check a saved strategy without opening or advancing an account"
+ },
  "/paper/reconcile": {
   "arguments": [
    {
@@ -7856,6 +7924,21 @@
    },
    {
     "choices": null,
+    "const": "True",
+    "default": "None",
+    "dest": "automatic",
+    "help": "Enable automatic settlement on creation (default off)",
+    "kind": "_StoreTrueAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "--automatic"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
     "const": "None",
     "default": "None",
     "dest": "snapshot_id",
@@ -7930,6 +8013,7 @@
      "help",
      "source_id",
      "version",
+     "automatic",
      "snapshot_id",
      "portfolio_source",
      "label",
@@ -8397,6 +8481,7 @@
      "changes",
      "refresh",
      "import-extraetf",
+     "review",
      "rebalance",
      "sources"
     ],
@@ -9173,6 +9258,115 @@
   ],
   "help": "Read every enabled source now, store a new snapshot, and print it"
  },
+ "/portfolio/review": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "snapshot_id",
+    "help": "Exact snapshot ID for risk coverage and account checks",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--snapshot-id"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "file",
+    "help": "JSON review document",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--file"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "True",
+    "default": "False",
+    "dest": "example",
+    "help": "Print a synthetic input to edit",
+    "kind": "_StoreTrueAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "--example"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "True",
+    "default": "False",
+    "dest": "sample",
+    "help": "Run the offline example",
+    "kind": "_StoreTrueAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "--sample"
+    ],
+    "required": false,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [
+   [
+    "snapshot_id",
+    "file",
+    "example",
+    "sample"
+   ]
+  ],
+  "groups": [
+   {
+    "description": null,
+    "dests": [],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help",
+     "snapshot_id",
+     "file",
+     "example",
+     "sample"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Read-only portfolio and execution diagnostics"
+ },
  "/portfolio/show": {
   "arguments": [
    {
@@ -9285,6 +9479,7 @@
    },
    {
     "choices": [
+     "research",
      "list",
      "show",
      "compare",
@@ -10781,6 +10976,128 @@
    }
   ],
   "help": "Rebuild regime evidence from runs"
+ },
+ "/project/research": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "id",
+    "help": null,
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [],
+    "required": null,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "query",
+    "help": "index, revision ID, audit:<basket revision>, or rows:<panel revision>[:symbol]",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--query"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "0",
+    "dest": "offset",
+    "help": "Skip this many computed panel rows",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--offset"
+    ],
+    "required": false,
+    "type": "int"
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "20",
+    "dest": "limit",
+    "help": "Maximum panel rows (1–200)",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--limit"
+    ],
+    "required": false,
+    "type": "int"
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "file",
+    "help": "JSON with schema and input (omit for read-only)",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--file"
+    ],
+    "required": false,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [
+   [
+    "query",
+    "file"
+   ]
+  ],
+  "groups": [
+   {
+    "description": null,
+    "dests": [
+     "id"
+    ],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help",
+     "query",
+     "offset",
+     "limit",
+     "file"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Read thesis history or strategy stages, or file validated research"
  },
  "/project/scan": {
   "arguments": [
@@ -12402,6 +12719,21 @@
    },
    {
     "choices": null,
+    "const": "True",
+    "default": "False",
+    "dest": "history_audit",
+    "help": "Compare a shorter history and an earlier cutoff",
+    "kind": "_StoreTrueAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "--history-audit"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
     "const": "None",
     "default": "0",
     "dest": "holdout_bars",
@@ -12515,6 +12847,7 @@
      "parameter",
      "train_bars",
      "test_bars",
+     "history_audit",
      "holdout_bars",
      "max_folds",
      "objective",
@@ -12769,7 +13102,8 @@
    },
    {
     "choices": [
-     "migrate"
+     "migrate",
+     "merge"
     ],
     "const": "None",
     "default": "None",
@@ -12803,6 +13137,105 @@
    }
   ],
   "help": "Manage chat sessions"
+ },
+ "/sessions/merge": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "primary",
+    "help": "Primary runtime root (wins conflicting memories)",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [],
+    "required": null,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "incoming",
+    "help": "Second runtime root",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [],
+    "required": null,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "output",
+    "help": "New directory outside both inputs",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--output"
+    ],
+    "required": true,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "True",
+    "default": "False",
+    "dest": "apply",
+    "help": "Create the merged copy after validation",
+    "kind": "_StoreTrueAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "--apply"
+    ],
+    "required": false,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [
+     "primary",
+     "incoming"
+    ],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help",
+     "output",
+     "apply"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Preview a merge of two offline runtime histories"
  },
  "/sessions/migrate": {
   "arguments": [

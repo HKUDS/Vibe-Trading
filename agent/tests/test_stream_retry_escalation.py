@@ -16,7 +16,6 @@ from typing import Any, Callable
 import pytest
 from pydantic import ValidationError
 
-import src.agent.runtime as loop_mod
 import src.agent.tuning as tuning_mod
 from src.config.env_schema import AgentTuningConfig
 from src.kernel.contracts import LLMResponse
@@ -161,7 +160,6 @@ def _run_loop(
     from src.tools import build_registry
 
     sleeps: list[float] = []
-    monkeypatch.setattr(loop_mod._time, "sleep", lambda s: sleeps.append(s))
     monkeypatch.setattr(tuning_mod, "STREAM_RETRY_DELAY_S", 1.0, raising=False)
     monkeypatch.setattr(tuning_mod, "STREAM_RETRY_MAX_DELAY_S", 8.0, raising=False)
     pm = MemoryStore()

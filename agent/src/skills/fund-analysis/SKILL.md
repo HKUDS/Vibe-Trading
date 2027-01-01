@@ -1,6 +1,6 @@
 ---
 name: fund-analysis
-description: "Mutual fund evaluation: ratings, Sharpe and information ratios, style analysis and drift, manager assessment, fund-of-funds construction. Use to evaluate active funds or managers."
+description: "Mutual fund performance, risk, style drift and managers."
 category: asset-class
 ---
 
