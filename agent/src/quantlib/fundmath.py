@@ -1938,8 +1938,21 @@ def _pool_deals(deals: Mapping[str, CashFlowSeries]) -> CashFlowSeries:
     all_flows: list[CashFlow] = []
     for series in deals.values():
         all_flows.extend(series)
-    currency = next(iter(deals.values())).currency
-    return CashFlowSeries(tuple(all_flows), currency=currency)
+    currency = next(
+        (series.currency for series in deals.values() if series.currency is not None),
+        None,
+    )
+    pre_translated = any(series.pre_translated for series in deals.values())
+    return CashFlowSeries(
+        tuple(all_flows), currency=currency, pre_translated=pre_translated
+    )
+
+
+def _normalize_kinds(kinds: str | Iterable[str]) -> str | tuple[str, ...]:
+    """Materialize an iterable of flow kinds while keeping bare strings intact."""
+    if isinstance(kinds, str):
+        return kinds
+    return tuple(kinds)
 
 
 @dataclass(frozen=True)
@@ -2063,6 +2076,8 @@ def american_waterfall(
             f"{type(as_of).__name__}. Pass a single date per deal as "
             "{deal_id: date}, or None to accrue to each deal's latest flow date."
         )
+    contrib = _normalize_kinds(contribution_kinds)
+    distrib = _normalize_kinds(distribution_kinds)
     per_deal: dict[str, WaterfallResult] = {}
     for deal_id, series in deals.items():
         deal_as_of = as_of.get(deal_id) if as_of is not None else None
@@ -2075,8 +2090,8 @@ def american_waterfall(
             compounding=compounding,
             days_per_year=days_per_year,
             include_residual=include_residual,
-            contribution_kinds=contribution_kinds,
-            distribution_kinds=distribution_kinds,
+            contribution_kinds=contrib,
+            distribution_kinds=distrib,
         )
     return AmericanWaterfallResult(
         deals=MappingProxyType(dict(per_deal)),
@@ -2290,6 +2305,8 @@ def gp_clawback(
             error :func:`european_waterfall` already documents.
     """
     deals = _validate_deals(deals)
+    contrib = _normalize_kinds(contribution_kinds)
+    distrib = _normalize_kinds(distribution_kinds)
 
     received = american_waterfall(
         deals,
@@ -2300,8 +2317,8 @@ def gp_clawback(
         compounding=compounding,
         days_per_year=days_per_year,
         include_residual=False,
-        contribution_kinds=contribution_kinds,
-        distribution_kinds=distribution_kinds,
+        contribution_kinds=contrib,
+        distribution_kinds=distrib,
     )
     carry_received = received.gp_total
 
@@ -2314,8 +2331,8 @@ def gp_clawback(
         compounding=compounding,
         days_per_year=days_per_year,
         include_residual=include_unrealized_in_entitlement,
-        contribution_kinds=contribution_kinds,
-        distribution_kinds=distribution_kinds,
+        contribution_kinds=contrib,
+        distribution_kinds=distrib,
     )
     carry_entitled = entitled.gp_total
 
