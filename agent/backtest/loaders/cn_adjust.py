@@ -21,6 +21,7 @@ bench both route through it rather than re-deriving the convention.
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 
 
@@ -55,19 +56,46 @@ def apply_qfq(df: pd.DataFrame, factor: pd.DataFrame | None) -> pd.DataFrame | N
         return None
     if "adj_factor" not in factor.columns or "trade_date" not in factor.columns:
         return None
+    if df is None:
+        return None
     series = factor.copy()
     series["trade_date"] = pd.to_datetime(series["trade_date"], errors="coerce")
-    series = (
-        series.dropna(subset=["trade_date"])
-        .set_index("trade_date")["adj_factor"]
-        .astype(float)
-        .sort_index()
-    )
-    series = series.reindex(df.index).ffill().bfill()
-    if series.isna().any() or (series <= 0).any():
+    series = pd.to_numeric(
+        series.dropna(subset=["trade_date"]).set_index("trade_date")["adj_factor"],
+        errors="coerce",
+    ).sort_index()
+    if series.empty:
+        return None
+    if not series.index.is_unique:
+        if (series.groupby(level=0).nunique(dropna=False) > 1).any():
+            return None
+        series = series[~series.index.duplicated(keep="last")]
+    if not np.isfinite(series).all() or (series <= 0).any():
         return None
 
-    ratio = series / series.iloc[-1]
+    if df.empty:
+        return df.copy()
+    if isinstance(df.index, pd.DatetimeIndex) and df.index.isna().any():
+        return None
+
+    if isinstance(df.index, pd.DatetimeIndex):
+        union_index = series.index.union(df.index).sort_values()
+        series = series.reindex(union_index).ffill().bfill().reindex(df.index)
+    else:
+        series = series.reindex(df.index).ffill().bfill()
+    if series.isna().any() or not np.isfinite(series).all() or (series <= 0).any():
+        return None
+
+    anchor = float(
+        series.loc[series.index.max()]
+        if isinstance(series.index, pd.DatetimeIndex)
+        else series.iloc[-1]
+    )
+    with np.errstate(over="ignore", under="ignore", divide="ignore", invalid="ignore"):
+        ratio = series / anchor
+    if not np.isfinite(ratio).all() or (ratio <= 0).any():
+        return None
+
     out = df.copy()
     for col in ("open", "high", "low", "close"):
         if col in out.columns:
