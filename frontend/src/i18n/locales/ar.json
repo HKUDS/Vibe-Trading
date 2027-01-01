@@ -2865,6 +2865,7 @@
     "volatility": "التذبذب",
     "winRate": "معدل الفوز",
     "profitFactor": "عامل الربح",
+    "profitLossRatio": "نسبة الربح إلى الخسارة",
     "trades": "عدد التداولات",
     "maxConsecLosses": "أقصى خسائر متتالية",
     "avgHoldingPeriod": "متوسط فترة الاحتفاظ",
