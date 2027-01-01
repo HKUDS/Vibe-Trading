@@ -159,6 +159,7 @@ export function ResearchBook({
   const opened = useRef("");
   useEffect(() => {
     if (!data || opened.current === location.key || idea.kind !== "strategy") return;
+    const state = location.state;
     const panel = query.get("panel");
     const trial = query.get("annotate"),
       start = query.get("start"),
@@ -181,6 +182,9 @@ export function ResearchBook({
       opened.current = location.key;
       begin("rulebook", { ...draft("rulebook", idea, history), panel });
       reveal();
+    } else if (state?.idea === idea.idea_id && state.simulation) {
+      opened.current = location.key;
+      begin("pause", { losses: 2, drawdown: 0.05, cooldown: 2, decay: false, simulation: state.simulation });
     }
   }, [location.key, data, idea.idea_id]);
   const modes: Mode[] =
@@ -191,6 +195,7 @@ export function ResearchBook({
           "stream",
           "grid",
           "panel",
+          "feed",
           "workflow",
           "reaction",
           "relations",
@@ -202,6 +207,7 @@ export function ResearchBook({
           "news",
           "ownership",
           "sheetImport",
+          "theme",
           "impact",
           "recall",
           "recommend",
@@ -217,14 +223,29 @@ export function ResearchBook({
         ]
       : [
           "factors",
+          "factorSearch",
           "panel",
+          "theme",
+          "borrow",
           "impact",
           ...(idea.kind === "strategy"
             ? ([
+                "feed",
+                "basket",
                 "annotation",
+                "attributionReview",
+                "recoverTrial",
                 "rulebook",
                 "panelTrial",
+                "panelPaper",
+                "batch",
+                "trainedModel",
+                "modelPair",
+                "explain",
+                "divergence",
+                "rolling",
                 "pair",
+                "pause",
                 "recommend",
               ] as Mode[])
             : []),

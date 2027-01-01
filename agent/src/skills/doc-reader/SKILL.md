@@ -1,6 +1,6 @@
 ---
 name: doc-reader
-description: "Read documents and data files (PDF, Word, Excel, PowerPoint, images with OCR, CSV, JSON, HTML) with read_document. Use when the user supplies a file."
+description: "Uploaded PDF, Office, images, CSV, JSON and HTML via read_document."
 category: tool
 tools: [read_document, project, project_write]
 ---
@@ -80,7 +80,9 @@ Format-specific extra fields:
 | `text` | `encoding`, `size` |
 
 Content longer than 15000 chars is truncated; for PDFs use the `pages`
-parameter to read slices.
+parameter to read slices. `truncated` is also `true` when an Excel sheet has
+more than 100 rows: its heading gives the full row count, and totals or
+rankings over the preview do not cover the whole sheet.
 
 ## Workflows
 

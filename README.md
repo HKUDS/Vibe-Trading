@@ -82,6 +82,45 @@
 
 ## 📰 News
 
+- **2027-01-01** 📊 **[Backtest a Binance perpetual contract with candles you already downloaded](agent/src/data_gateway/README.md#backtest-a-verified-binance-perpetual-download).** In Settings → Historical data storage, copy the full ID of a completed 1H or 4H USD-M job. Ask the Agent to backtest `BTC-USDT-PERP` with that ID, or set `history_job_id` and `"source": "binance"` in `config.json`. The symbols, interval and dates must match the download. [#2753](https://github.com/HKUDS/Vibe-Trading/pull/2753)
+  - **Repeat a run with the same data.** The backtest checks for missing bars and verifies execution prices, mark prices and funding settlements before saving a snapshot with the run. If verification fails, the run stops without fetching replacement bars. Use this job on its own, without another snapshot, an external benchmark or fundamental data. [#2660](https://github.com/HKUDS/Vibe-Trading/issues/2660)
+  - **Trace prices to their source.** Symbol lookup keeps `BTC-USDT-PERP` distinct from spot `BTC-USDT`. When a history page mixes providers, each row imported into a research panel keeps its own source. [#2661](https://github.com/HKUDS/Vibe-Trading/issues/2661) · [#2719](https://github.com/HKUDS/Vibe-Trading/issues/2719)
+  - **Compare trading results.** Strategy Comparison now shows P/L Ratio and Profit Factor separately. Two wins of $100 each and one loss of $50 give a P/L Ratio of 2 (100 ÷ 50) and a Profit Factor of 4 (200 ÷ 50). [#2592](https://github.com/HKUDS/Vibe-Trading/pull/2592) · [#2591](https://github.com/HKUDS/Vibe-Trading/issues/2591)
+  - **Keep the rest of the report.** A flat options equity curve can leave the Sharpe ratio undefined. The API returns `null` for that field and still reports the ending value, return and trade count. [#2587](https://github.com/HKUDS/Vibe-Trading/issues/2587)
+  - **Portfolio calculations.** Performance analysis uses binary search to place cash flows in the right period. CSCV computes only the selected strategy’s rank. Hierarchical portfolio allocation accepts nested lists of linkage rows. [#2698](https://github.com/HKUDS/Vibe-Trading/pull/2698) · [#2700](https://github.com/HKUDS/Vibe-Trading/pull/2700) · [#2703](https://github.com/HKUDS/Vibe-Trading/pull/2703)
+  - **Agent and files.** When the Agent asks a question, it skips the remaining calls in that batch and waits for your answer. Long skill instructions arrive in pages that fit the tool limit. Workspace edits and saved tool results preserve line endings.
+    [#2751](https://github.com/HKUDS/Vibe-Trading/pull/2751) · [#2585](https://github.com/HKUDS/Vibe-Trading/issues/2585) · [#2729](https://github.com/HKUDS/Vibe-Trading/issues/2729) · [#2745](https://github.com/HKUDS/Vibe-Trading/pull/2745)
+  - **Connection and file safeguards.** Codex streams reject redirects to a different origin. Connector revocation checks the cache path before deleting files. CLI lookups stay inside the run and session directories. The API returns 401 for non-ASCII bearer tokens. Channels only allow loopback exceptions for literal loopback IP addresses. [#2624](https://github.com/HKUDS/Vibe-Trading/issues/2624) · [#2625](https://github.com/HKUDS/Vibe-Trading/issues/2625) · [#2680](https://github.com/HKUDS/Vibe-Trading/pull/2680) · [#2632](https://github.com/HKUDS/Vibe-Trading/pull/2632)
+
+- **2026-12-31** ⚡ **A simpler Agent loop with fewer repeated searches and tool calls.** We shortened the system prompt and the tool and skill lists. The Agent now loads task-specific instructions with the relevant skill.
+  - **Fewer redundant checks.** The Agent recognizes repeated search results and can finish a comparison once it has the requested figures. It checks other sources when you ask or when sources disagree on the same metric.
+  - **Complete financial statement pages.** We removed the 200-column cutoff. The Agent and MCP can show selected metrics while keeping the full page locally for follow-up questions.
+  - **Better handling of long conversations and uploads.** Context compression preserves the current question and unread tool results. The Agent now routes uploaded trade histories and TWAP files to the relevant review tools first.
+  - **Corrected token accounting.** Duplicate usage totals at the end of a stream count once.
+  - In [21 paired tests](https://github.com/HKUDS/Vibe-Trading/pull/2744) with Doubao Seed 2.1 Pro, model calls fell from 140 to 86.
+
+- **2026-12-30** 📱 **Start a research task on Desktop and [pick it up on your phone](guides/cli-and-api.md#continue-on-your-phone).** Ask which holdings contributed most to last month’s drawdown. Later, open the same conversation on your phone and ask how the result changes if you exclude the largest position.
+  - **Use your own computer.** No VPS is required. Keep the computer awake and both devices on the same trusted Wi-Fi. Choose **Devices → Connect phone** on Desktop, scan the QR code, [verify the certificate fingerprint](guides/cli-and-api.md#sharing-sessions-and-memory-across-devices) and enter the eight-digit code within three minutes. The phone gets full access, including trading controls. Only pair a device you trust.
+  - **Check the numbers as you read.** Open a report or tap a holding for its breakdown. Switch back to Chat and the long answer stays where you left it. Unsent drafts stay on that device.
+  - **Use an existing server.** [Connect Desktop](guides/cli-and-api.md#connect-desktop) and your phone browser to the same authenticated HTTPS server. Desktop can open the remote workspace without starting a second local service.
+
+<details>
+<summary>Earlier news</summary>
+
+- **2026-12-29** 📊 **26 updates to portfolio management and trade review.** Your strategy calls for a 35% position, but your portfolio limit is 25% and your ETFs already give you 4% exposure. Your direct position can be at most 21%, including shares you already own. You can now trace a research idea all the way to a feasible share count and review what actually happened.
+  - **See what you already own.** Combine investment theses and strategy targets, look through disclosed ETF holdings and spot overlapping exposure. Compare ETFs tracking the same benchmark and see which holdings lack data.
+  - **Compare ways to rebalance.** Keep the portfolio unchanged, invest only new cash or rebalance within your limits. Compare share counts, fees, turnover and the gap to your target after accounting for lot sizes, account restrictions and settlement dates.
+  - **Test risk and cash needs together.** Stress stocks and options as prices, exchange rates, volatility and time change. Check sector limits and projected tracking error. Use the 30- or 90-day cash calendar to see whether settled funds cover upcoming withdrawals.
+  - **Explain the result.** Break down performance relative to a benchmark. Trace the original recommendation, your edits, the feasible plan and recorded fills to see how sizing, timing, execution prices and fees affected the outcome.
+  - **Replay one decision in a Shadow Account.** Compare your trade history with an independent simulation, locate the first observable difference and change one rule to replay from the same starting point. Missing evidence stays visible. [Try a read-only portfolio review](guides/portfolio-2026-12-27.md#start-with-one-decision).
+
+- **2026-12-28** 🧠 **Quantamental Research — From Investment Ideas to Testable Strategies.** 26 updates to quantitative research and paper trading. Combine qualitative insights with quantitative evidence. Turn investment theses into trading rules, test them against historical data, and bring the results back to challenge your original assumptions.
+  - **Connect fundamental and quantitative research.** Turn financial statements, earnings calls, analyst expectations and corporate events into testable signals. Start with an investment thesis or a quantitative anomaly, investigate competing explanations and refine your conclusions as new evidence arrives.
+  - **Build and test strategies in natural language.** Describe your investment logic, edit the generated rules and inspect why each stock was selected. Build historical stock universes, rank securities across multiple factors and test strategies using only information available at the time.
+  - **Discover factors and train predictive models.** Generate and evaluate factor expressions within a research budget, identify redundant signals, reuse previous experiments and compare model versions. Explain individual predictions, monitor model drift and schedule rolling retraining.
+  - **Move from backtesting to paper trading.** Carry the same strategy version into supported paper trading workflows. Run multiple strategies against shared capital, net overlapping orders, simulate execution constraints and reconcile positions, cash, fees and returns.
+  - **Learn from discrepancies.** Trace the first divergence between backtests and simulated execution, replay orders and partial fills, and revisit the evidence behind your original investment decisions. [Explore all 26 updates](guides/portfolio-2026-12-27.md#quantamental-research).
+
 - **2026-12-27** 🔍 **23 updates to fundamental investment research.** Your Agent can now follow a company across earnings seasons, challenge your investment thesis and show what would change your valuation.
   - **Research across documents.** Ask the same questions across quarterly reports and earnings calls, compare management guidance with analyst expectations and actual results, and trace each answer back to the original passage.
   - **Challenge your thesis.** Start from an investment idea or a financial anomaly. Compare competing explanations, identify the next test that could distinguish them, and revisit only the conclusions affected by new evidence.
@@ -95,9 +134,6 @@
   - **Voice.** In Web and Desktop, turn on **Listen to news** under Settings → Market pulse to hear the latest three headlines and new arrivals in a local system voice. Playback is off by default. With [Whisper installed on the API server](guides/cli-and-api.md#voice-input-in-chat-and-the-research-workspace), you can also dictate a draft or look up a chart by voice.
   - **Research and options.** Compare sector ETFs on shared dates, vary earnings per share and P/E assumptions, and collect evidence for and against a thesis. Compare call and put activity by strike, rotate the implied volatility surface and see how profit and loss change with price and time.
   - **Results and schedules.** Check the latest linked backtest on each project, break down returns by account and pause new scheduled research while deliveries and system jobs continue.
-
-<details>
-<summary>Earlier news</summary>
 
 - **2026-12-24** 📊 **Compare strategies and closing prices on shared dates.** Choose two dates below the equity chart to see each strategy’s return and the gap in percentage points. In chat, move the end date to compare verified daily closes in their original currencies. Each comparison uses dates with observations for every series.
   - **Research and options.** Explore the strongest positive or negative correlations. In Desk, see which required steps are still open and how many attempts were made. In Options Lab, choose a spot price and implied volatility to inspect the pre-expiry P&L and the difference from the baseline strategy.
@@ -528,6 +564,8 @@ MCP clients can launch the same package over stdio. Add this entry to Claude Des
   }
 }
 ```
+
+For plain text, `write_file` and `read_file` preserve line endings. A CRLF pair counts as two characters and one line break when paging through a file.
 
 For other clients or a custom output directory, see the [MCP configurations](guides/mcp.md).
 

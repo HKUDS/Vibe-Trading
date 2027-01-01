@@ -1,3 +1,4 @@
+import { ShadowBranch } from "@/components/portfolio/ShadowBranch";
 import { deskPage } from "@/components/desk/ui";
 import { reportNumber } from "@/lib/tearsheet";
 import i18n from "@/i18n";
@@ -250,7 +251,7 @@ export function PaperTrading() {
         </div>}
       </header>
       {run&&pin&&<Compatibility run={run} report={pin}/>}
-      {project&&idea&&query.get("panelTrial")&&<Link className={primary} to={"/projects/"+project+"?"+new URLSearchParams({idea,revision:query.get("panelTrial")!})}>{t("casebook.panelTrial")} ↗</Link>}
+      {project&&idea&&query.get("panelTrial")&&<Link className={primary} to={"/projects/"+project+"?"+new URLSearchParams({idea,revision:query.get("panelTrial")!})}>{t("casebook.panelPaper")} ↗</Link>}
       {pin !== null && !query.get("panelTrial") && (
         <PinnedSimulation key={JSON.stringify([run, pin, project, idea])} run={run ?? ""} pin={pin}
           onCreated={(id, attachment) => {
@@ -457,6 +458,7 @@ export function PaperTrading() {
 
               {account.comparison && <>
                 <Curve data={account.comparison} />
+                <ShadowBranch key={[account.id,account.comparison.version,account.comparison.journal_version,account.comparison.through].join(":")} account={account.id} comparison={account.comparison} />
               </>}
               {Object.entries(account.cash)
                 .filter(([ccy]) => ccy !== account.base_currency)

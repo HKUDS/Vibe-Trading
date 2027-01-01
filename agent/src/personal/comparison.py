@@ -1109,6 +1109,12 @@ def compare(ledger, aid, *, sources=None, marks=None, gap_history=None, split_ma
                 and datetime.fromisoformat(basket[0]["computed_at_utc"]) >= datetime.fromisoformat(basket[1])]
         if late:
             result["first_late_decision"] = min(late)
+    from .divergence import first
+
+    orders = defaultdict(list)
+    for order in db.execute("SELECT session_date,symbol,side,status,reason_code FROM orders WHERE account_id=?", (aid,)):
+        orders[order["session_date"]].append(order)
+    result["first_divergence"] = first(result, orders, journal_entries, trades, baskets)
     return result
 
 

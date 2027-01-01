@@ -1,8 +1,9 @@
 import { useTranslation } from 'react-i18next';
-import { lazy, memo, Suspense, useCallback, useEffect, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { LayoutDashboard, Code2, FileText, Loader2 } from "lucide-react";
 import { api } from "@/lib/api";
+import { runCardFields } from "@/lib/runCards";
 import { AgentAvatar } from "./AgentAvatar";
 import { MetricsCard } from "./MetricsCard";
 import { PineScriptViewer } from "./PineScriptViewer";
@@ -17,6 +18,8 @@ const MiniEquityChart = lazy(() =>
 function MiniEquityChartSkeleton() {
   return <div className="h-20 rounded-lg bg-muted/40 animate-pulse" />;
 }
+
+const previews = new Map<string, ReturnType<typeof api.getRunPreview>>();
 
 interface Props {
   msg: AgentMessage;
@@ -33,43 +36,34 @@ function RunPreview({ msg }: Props) {
   const [pineCode, setPineCode] = useState<string | null>(null);
   const [pineLoading, setPineLoading] = useState(false);
   const [showPine, setShowPine] = useState(false);
-  const [pineChecked, setPineChecked] = useState(false);
   const [pineExists, setPineExists] = useState(false);
+  const card = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (curve || !msg.runId) return;
-
+    const id = msg.runId;
+    if (!id || curve || !card.current) return;
     let cancelled = false;
-    setCurveLoading(true);
-    api.getRunPreview(msg.runId).then(r => {
-      if (!cancelled) {
-        setCurve(r.equity_curve);
-      }
-    }).catch(() => {}).finally(() => {
-      if (!cancelled) setCurveLoading(false);
-    });
-
-    return () => {
-      cancelled = true;
+    const load = () => {
+      const request = previews.get(id) ?? api.getRunPreview(id).finally(() => previews.delete(id));
+      previews.set(id, request);
+      request.then(r => {
+        if (cancelled) return;
+        setCurve(runCardFields(r)?.equityCurve ?? []);
+        setPineExists(Boolean(r.pine_exists));
+      }).catch(() => {}).finally(() => {
+        if (!cancelled) setCurveLoading(false);
+      });
     };
+    const observer = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(entries => {
+      if (!cancelled && entries.some(e => e.isIntersecting)) {
+        observer?.disconnect();
+        load();
+      }
+    });
+    if (observer) observer.observe(card.current);
+    else load();
+    return () => { cancelled = true; observer?.disconnect(); };
   }, [msg.runId, curve]);
-
-  // Check if Pine Script exists for this run (skip for shadow-only cards with no runId)
-  useEffect(() => {
-    if (!msg.runId) {
-      setPineChecked(true);
-      return;
-    }
-    if (!pineChecked) {
-      api.getRunPine(msg.runId).then(r => {
-        setPineChecked(true);
-        if (r.exists && r.content) {
-          setPineExists(true);
-          setPineCode(r.content);
-        }
-      }).catch(() => { setPineChecked(true); });
-    }
-  }, [msg.runId, pineChecked]);
 
   const handlePineClick = useCallback(async () => {
     if (pineCode) {
@@ -90,7 +84,7 @@ function RunPreview({ msg }: Props) {
   }, [pineCode, msg.runId]);
 
   return (
-    <div className="flex gap-3">
+    <div ref={card} className="flex gap-3">
       <AgentAvatar />
       <div className="flex-1 min-w-0 space-y-2">
         {msg.metrics && Object.keys(msg.metrics).length > 0 && (
@@ -113,7 +107,7 @@ function RunPreview({ msg }: Props) {
               {t("runComplete.fullReport")}
             </Link>
           )}
-          {pineExists && (
+          {(msg.pineExists || pineExists) && (
             <button
               onClick={handlePineClick}
               disabled={pineLoading}

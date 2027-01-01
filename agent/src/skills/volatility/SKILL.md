@@ -1,6 +1,6 @@
 ---
 name: volatility
-description: "Volatility mean-reversion strategy on the historical-volatility percentile. Use to backtest a volatility-regime strategy; for implied volatility use options-advanced."
+description: "Historical volatility percentile mean reversion."
 category: strategy
 ---
 # Volatility Strategy

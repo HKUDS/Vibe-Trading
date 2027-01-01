@@ -125,6 +125,7 @@ class Session:
     owner: Optional[Principal] = None
     forked_from_session_id: Optional[str] = None
     forked_from_turn_id: Optional[str] = None
+    pinned_at: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialize the session to a dictionary.
@@ -133,6 +134,8 @@ class Session:
             Session fields with the status value and serialized owner, if present.
         """
         data = asdict(self)
+        if self.pinned_at is None:
+            data.pop("pinned_at")
         data["status"] = self.status.value
         data["owner"] = self.owner.to_dict() if self.owner else None
         return data
@@ -149,6 +152,8 @@ class Session:
             A Session instance.
         """
         data = dict(data)
+        if not isinstance(data.get("pinned_at"), str):
+            data.pop("pinned_at", None)
         if "status" in data:
             data["status"] = SessionStatus(data["status"])
         owner = data.get("owner")

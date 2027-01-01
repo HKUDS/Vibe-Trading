@@ -11013,7 +11013,7 @@
     "const": "None",
     "default": "None",
     "dest": "query",
-    "help": "index, revision ID, or rows:<panel revision>[:symbol]",
+    "help": "index, revision ID, audit:<basket revision>, or rows:<panel revision>[:symbol]",
     "kind": "_StoreAction",
     "metavar": null,
     "nargs": null,
@@ -13102,7 +13102,11 @@
    },
    {
     "choices": [
-     "migrate"
+     "archived",
+     "archive",
+     "restore",
+     "migrate",
+     "merge"
     ],
     "const": "None",
     "default": "None",
@@ -13136,6 +13140,196 @@
    }
   ],
   "help": "Manage chat sessions"
+ },
+ "/sessions/archive": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "session_id",
+    "help": "Chat session ID",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [],
+    "required": null,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [
+     "session_id"
+    ],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Archive an idle chat offline"
+ },
+ "/sessions/archived": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "List archived chats"
+ },
+ "/sessions/merge": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "primary",
+    "help": "Primary runtime root (wins conflicting memories)",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [],
+    "required": null,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "incoming",
+    "help": "Second runtime root",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [],
+    "required": null,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "output",
+    "help": "New directory outside both inputs",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--output"
+    ],
+    "required": true,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "True",
+    "default": "False",
+    "dest": "apply",
+    "help": "Create the merged copy after validation",
+    "kind": "_StoreTrueAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "--apply"
+    ],
+    "required": false,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [
+     "primary",
+     "incoming"
+    ],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help",
+     "output",
+     "apply"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Preview a merge of two offline runtime histories"
  },
  "/sessions/migrate": {
   "arguments": [
@@ -13174,6 +13368,59 @@
    }
   ],
   "help": "Migrate pre-thread sessions"
+ },
+ "/sessions/restore": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "session_id",
+    "help": "Chat session ID",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [],
+    "required": null,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [
+     "session_id"
+    ],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Restore an idle chat offline"
  },
  "/setup": {
   "arguments": [

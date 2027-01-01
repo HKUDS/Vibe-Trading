@@ -1,3 +1,4 @@
+import { usePhoneLayout } from "@/hooks/usePhoneLayout";
 import { useVoiceInput } from "./useVoiceInput";
 import { paperContext } from "@/lib/presentation/paperDraft";
 import { DeskIcon } from "@/components/layout/ResearchIcons";
@@ -39,10 +40,7 @@ import { toast } from "sonner";
 import { api } from "@/lib/api";
 import type { UploadedAttachment } from "@/lib/attachments";
 import { buildChatPrompt, MAX_GOAL_CHARS, MAX_MESSAGE_CHARS, promptExceedsLimit } from "@/lib/chatPrompt";
-import {
-  LiveRuntimeControl,
-  LiveRuntimeStatus,
-} from "@/components/chat/LiveRuntimePanel";
+import { LiveRuntimeStatus } from "@/components/chat/LiveRuntimePanel";
 
 const ACCEPTED_FILE_TYPES =
   ".pdf,.docx,.xlsx,.xls,.pptx,.csv,.tsv,.txt,.md,.log,.json,.toml,.html,.xml,.rst,.png,.jpg,.jpeg,.gif,.bmp,.webp,.tiff";
@@ -133,6 +131,9 @@ export const Composer = memo(forwardRef<ComposerHandle, Props>(function Composer
   const visibleInput = sending && sendingDraft && streaming ? "" : body;
   const submitting = useRef(false);
   const queueHelpId = useId();
+  const phone = usePhoneLayout();
+  const [serviceReady, setServiceReady] = useState(!window.vibeDesktop?.whenReady);
+  useEffect(() => window.vibeDesktop?.onAvailability?.(setServiceReady), []);
   const inputLocked = sending || (streaming && !canQueue);
   const edit = useCallback((next: string) => setInput(next.trim() && attached ? next + reference : next), [attached, reference]);
   const lastCompositionEndRef = useRef(0);
@@ -202,7 +203,7 @@ export const Composer = memo(forwardRef<ComposerHandle, Props>(function Composer
 
   const submitPrompt = useCallback(async (prompt: string, fromDraft = false) => {
     const attachments = fromDraft ? files.flatMap(item => item.uploaded ? [item.uploaded] : []) : [];
-    if ((!prompt.trim() && !attachments.length) || inputLocked || voice.busy || submitting.current || (fromDraft && incomplete)) return;
+    if ((!prompt.trim() && !attachments.length) || inputLocked || !serviceReady || voice.busy || submitting.current || (fromDraft && incomplete)) return;
     if (goalComposerActive && (!prompt.trim() || attachments.length)) return;
     const submitted = prompt.trim();
     const limit = goalComposerActive ? MAX_GOAL_CHARS : MAX_MESSAGE_CHARS;
@@ -239,7 +240,7 @@ export const Composer = memo(forwardRef<ComposerHandle, Props>(function Composer
         if (!document.activeElement || document.activeElement === document.body) focus();
       }
     }
-  }, [drafts, files, goalComposerActive, incomplete, inputLocked, voice.busy, streaming, onSubmit, sessionKey, deskMode, t, focus]);
+  }, [drafts, files, goalComposerActive, incomplete, inputLocked, serviceReady, voice.busy, streaming, onSubmit, sessionKey, deskMode, t, focus]);
 
   const fill = useCallback((prompt: string, append: boolean | "example" = false) => {
     const previousExample = append === "example" ? lastExample.current : undefined;
@@ -452,13 +453,12 @@ export const Composer = memo(forwardRef<ComposerHandle, Props>(function Composer
       {panels}
       <LiveRuntimeStatus />
       <AttachmentTray files={files} locked={sending} remove={remove} retry={transfer} />
-      <LiveRuntimeControl />
       {voice.busy && <div className="flex items-center justify-between gap-2 px-3 text-xs" role="status">
         <span>{voice.recording ? t("home.listening") : t("desk.loading")}</span>
         <button type="button" className="rounded px-2 py-1 hover:bg-muted" onClick={voice.cancel}>{t("layout.cancel")}</button>
       </div>}
       {voice.failed && <p role="alert" className="px-3 text-xs text-danger">{t("home.dictationFailed")}</p>}
-      <div className="composer-row flex items-end gap-2">
+      <div data-compose-box={phone || undefined} className="composer-row flex items-end gap-2">
         <div className="relative" ref={uploadMenuRef}>
           <button
             ref={uploadMenuTriggerRef}
@@ -595,6 +595,7 @@ export const Composer = memo(forwardRef<ComposerHandle, Props>(function Composer
             lastCompositionEndRef.current = Date.now();
           }}
           onKeyDown={(e) => {
+            if (phone && !e.ctrlKey && !e.metaKey) return;
             const native = e.nativeEvent;
             if (isComposingRef.current || native.isComposing || native.keyCode === 229) return;
             if (Date.now() - lastCompositionEndRef.current < 80) {
@@ -624,6 +625,7 @@ export const Composer = memo(forwardRef<ComposerHandle, Props>(function Composer
           ].join(" ")}
           readOnly={inputLocked}
         />
+        <LiveRuntimeStatus idle />
         {modelControl && <div className="welcome-model">{modelControl}</div>}
         {!inputLocked && <button type="button" aria-pressed={voice.recording}
           aria-label={voice.recording ? t("home.stopVoice") : t("home.dictate")}
@@ -659,7 +661,7 @@ export const Composer = memo(forwardRef<ComposerHandle, Props>(function Composer
         ) : (
           <button
             type="submit"
-            disabled={sending || voice.busy || incomplete || (!input.trim() && !files.length)}
+            disabled={!serviceReady || sending || voice.busy || incomplete || (!input.trim() && !files.length)}
             aria-busy={sending || uploading}
             className="composer-send flex h-9 w-9 items-center justify-center rounded-full bg-primary text-primary-foreground motion-safe:transition-colors duration-150 disabled:bg-transparent disabled:text-muted-foreground disabled:ring-1 disabled:ring-inset disabled:ring-border"
             title={t("agent.send")}

@@ -117,26 +117,43 @@ def validate(store, idea, schema, data):
     from .research_schemas import EXTENSIONS
 
     if schema in EXTENSIONS:
-        from . import outlook, updates, impact, materials, reaction, chart_notes, inquiry, panel, panel_trial
+        from . import outlook, trained, model_pair, factor_search, updates, risk_rules, impact
+
+        from . import materials
+        from . import reaction
+        from . import divergence
+
+        from . import panel
+        from . import panel_trial, chart_notes, decisions, inquiry
 
         handler = {
             inquiry.SCHEMA: inquiry.run,
+            "decision-review/v1": decisions.explain,
             "chart-note/v1": chart_notes.annotate,
             "call-stream/v1": outlook.transcript,
+            "panel-review/v1": panel_trial.wrapup,
             "panel-rule/v1": panel_trial.compile_rule,
             "panel-part/v1": panel.part,
             "history-panel/v1": panel.freeze,
             "supply-links/v1": materials.relations,
+            "stage-diff/v1": divergence.compare,
+            "prediction-change/v1": trained.explain,
             "event-reaction/v1": reaction.study,
             "quarter-material/v1": materials.quarter,
             "evidence-grid/v1": materials.grid,
             "news-editions/v1": updates.news,
             "ownership/v1": updates.form4,
+            "theme/v1": updates.theme,
+            "short-cost/v1": risk_rules.borrow,
+            "cooldown/v1": risk_rules.pause,
             "claim-recall/v1": impact.recall,
             "evidence-impact/v1": impact.impact,
             "target-review/v1": impact.recommend,
             "call-guidance/v1": outlook.guidance,
             "consensus-history/v1": outlook.consensus,
+            "trained-model/v1": trained.train,
+            "model-pair/v1": model_pair.compare,
+            "factor-search/v1": factor_search.run,
         }[schema]
         return dict(input=data, result=handler(store, idea, data))
     if schema in (COMPARE, SECTION):

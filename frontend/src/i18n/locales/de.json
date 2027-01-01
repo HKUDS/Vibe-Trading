@@ -1,4 +1,19 @@
 {
+  "mobile": {
+    "tools": "Chat-Werkzeuge",
+    "jump": "Zu einer Frage springen",
+    "chat": "Chat",
+    "portfolio": "Bestände",
+    "more": "Mehr",
+    "recent": "Letzte Chats",
+    "research": "Aktien",
+    "backtest": "Backtest",
+    "review": "Portfolio",
+    "examples": "Beispiele",
+    "filters": "Filter",
+    "ask": "Frage zum Markt stellen",
+    "all": "Alle ansehen"
+  },
   "portfolioReview": {
     "explanation": "Grund",
     "timestamp": "Zeit",
@@ -854,6 +869,7 @@
     }
   },
   "layout": {
+    "emptyHistory": "Noch keine Unterhaltungen",
     "home": "Startseite",
     "agent": "Rechercheassistent",
     "runtime": "Handelsstatus",
@@ -877,6 +893,10 @@
     "expand": "Ausklappen",
     "skipToMain": "Zum Hauptinhalt springen",
     "sidebar": "Vibe-Trading-Seitenleiste",
+    "devices": "Geräte",
+    "openWorkspace": "Arbeitsbereich öffnen",
+    "workspaceHint": "Vertrauenswürdigen Vibe-Trading-Server eingeben. Der Browser merkt sich die Adresse.",
+    "workspaceInvalid": "HTTPS-Adresse ohne Pfad, Anmeldedaten oder Parameter eingeben.",
     "mainNavigation": "Hauptnavigation",
     "about": "Über",
     "portfolio": "Kontopositionen",
@@ -1629,6 +1649,7 @@
     "requestTimeoutMutation": "Die Anfrage hat das Zeitlimit überschritten. Der Server verarbeitet sie möglicherweise noch; prüfe den aktuellen Status, bevor du es erneut versuchst."
   },
   "welcome": {
+    "researchQuestion": "Was möchtest du untersuchen?",
     "tasks": {
       "research": "Eine Aktie recherchieren",
       "backtest": "Eine Strategie prüfen",
@@ -1736,6 +1757,10 @@
     }
   },
   "settings": {
+    "archivedChats": "Archivierte Chats",
+    "noArchivedChats": "Keine archivierten Chats.",
+    "chatArchived": "Chat archiviert. Du findest ihn unter Einstellungen → Archivierte Chats.",
+    "archiveError": "Archivierte Chats konnten nicht aktualisiert werden. Versuche es erneut.",
     "noMatches": "Keine passenden Einstellungen",
     "findSetting": "Einstellung suchen",
     "title": "Einstellungen",
@@ -2850,6 +2875,7 @@
     "volatility": "Volatilität",
     "winRate": "Trefferquote",
     "profitFactor": "Gewinnfaktor",
+    "profitLossRatio": "Gewinn-/Verlust-Verhältnis",
     "trades": "Trades",
     "maxConsecLosses": "Max. aufeinanderfolgende Verluste",
     "avgHoldingPeriod": "Ø Halteperiode",
@@ -4532,6 +4558,7 @@
     "autoSource": "Automatische Auswahl und Ersatzquelle",
     "credentialsRequired": "Zugangsdaten erforderlich",
     "downloaded": "Heruntergeladen · Abdeckung ungeprüft",
+    "jobId": "Auftrags-ID",
     "coverageHint": "Verfügbare Zeilen werden ohne Stichproben gespeichert. Nur anhand von Handelskalender oder Zeitraster geprüfte Daten gelten als vollständig; fehlende Historie wird nicht durch aktuelle Daten ersetzt."
   },
   "updates": {
@@ -4741,6 +4768,10 @@
     "backtestFollowUp": "Zum Backtest fragen…"
   },
   "shell": {
+    "pinned": "Angeheftet",
+    "pin": "Chat anheften",
+    "unpin": "Chat lösen",
+    "pinError": "Angeheftete Chats konnten nicht aktualisiert werden.",
     "runtimeModel": "Aktiv: {{provider}} / {{model}} ({{source}})",
     "modelSource": {
       "process_environment": "aus der Prozessumgebung",

@@ -9,7 +9,6 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from .financial_facts import SCHEMA_VERSION as FACTS, encode_financial_facts
 from .store import canonical_json
 from .thesis_review import SCALES, align, instant
-from .valuation_bridge import calculate
 
 CASE = "thesis-case/v1"
 REVIEW = "thesis-review/v1"
@@ -311,6 +310,8 @@ def _facts(store, idea, refs):
 def _priced(case, aligned, previous=None):
     if aligned["gaps"]:
         return dict(scenarios=[], gaps=aligned["gaps"])
+    from .valuation_bridge import calculate
+
     return calculate(case, aligned["opening"], previous=previous)
 
 
@@ -494,6 +495,14 @@ def write(store, idea, config, source):
                 existing = json.loads(rec.content)
                 if existing == dict(input=data, result=result):
                     return dict(revision=rec.revision_id, created=False, document=existing)
+    if schema == "recover-trial/v1" and isinstance(data, dict):
+        from .recovery import recover
+
+        return recover(store, idea, data, source)
+    if schema == "basket-replay/v1" and isinstance(data, dict):
+        from .panel_trial import execute
+
+        return execute(store, idea, schema, data, source, None)
     if schema in cadence.KINDS and isinstance(data, dict):
         return cadence.write(store, idea, schema, data, source)
     if schema == "factor-search/v1" and isinstance(data, dict) and data.get("ancestor") and source != "user":
@@ -684,6 +693,10 @@ def research(store, idea):
         from .strategy_stages import paired
 
         for row in documents:
+            if row["schema"] == "model-pair/v1" and "pins" in row["document"]["result"]:
+                from .model_pair import inspect_pair
+
+                row["comparison"] = inspect_pair(store, row["document"])
             if row["schema"] == "forward-pair/v1":
                 row["comparison"] = paired(store, row["document"])
             elif row["schema"] == "factor-search/v1":

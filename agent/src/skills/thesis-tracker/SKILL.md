@@ -2,7 +2,7 @@
 name: thesis-tracker
 category: strategy
 tools: [project, project_write, get_sec_filings, financial_rigor, get_stock_news, get_financial_statements]
-description: "Save and review cited investment theses in Projects. Link quarterly facts, competing explanations, valuation and the next falsifiable test."
+description: "Save and review cited investment theses in Projects."
 ---
 
 # Investment Thesis Tracker: Post-Buy Discipline

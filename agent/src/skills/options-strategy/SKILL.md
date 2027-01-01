@@ -1,6 +1,6 @@
 ---
 name: options-strategy
-description: "Options backtesting with OptionsSignalEngine: config, Black-Scholes pricing and Greeks for equity and crypto options. Use to backtest an options strategy."
+description: "OptionsSignalEngine backtests, configuration and pricing."
 category: asset-class
 tools: [options_pricing]
 ---

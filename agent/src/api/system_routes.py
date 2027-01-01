@@ -360,6 +360,42 @@ def register_system_routes(
             logger.exception("correlation analysis failed")
             raise HTTPException(status_code=502, detail="Data request failed. Check data-source connectivity and retry.")
 
+    @app.get("/system/exit-status", dependencies=[Depends(require_auth)])
+    async def exit_status():
+        """Report whether stopping this process may interrupt local work.
+
+        Returns:
+            Activity flags only. Never instantiate an idle session runtime.
+        """
+        from src.api import state
+        from src.scheduling import automation
+        from src.session.pending_inputs import PENDING_INPUTS_FILENAME
+        from src.run_store import runtime as runs
+        from src.scheduled_research import store as scheduled
+
+        service = state._session_service
+        live = any(not task.done() for task in host._runner_tasks.values())
+        with runs._ACTIVE_RUNS_LOCK:
+            busy = bool(runs._ACTIVE_RUNS)
+        busy |= any(not task.done() for task in state._research_tasks)
+        busy |= bool(automation._local and automation._local.active)
+        if service is not None:
+            with service._inflight_lock:
+                busy |= bool(service._inflight)
+            busy |= bool(service._active_loops or service._wake_timers)
+            busy |= any(not task.done() for task in list(service._active_tasks.values()))
+            busy |= any(handle.active_tools() for handle in list(service._background_handles.values()))
+
+        def pending():
+            if service and any(service.store.base_dir.glob(f"*/{PENDING_INPUTS_FILENAME}")):
+                return True
+            if host._scheduled_research_scheduler_enabled():
+                store = scheduled.default_store()
+                return any(job.status.value in {"pending", "running"} for job in store.load().values())
+            return False
+
+        return {"live": live, "busy": busy or await asyncio.to_thread(pending)}
+
     @app.post("/system/shutdown")
     async def shutdown_local_api(
         background_tasks: BackgroundTasks,

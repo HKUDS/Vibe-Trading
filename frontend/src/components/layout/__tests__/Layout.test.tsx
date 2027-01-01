@@ -5,7 +5,7 @@ import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { useSessionsStore } from "@/stores/sessions";
 
-vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
 const sessions = [
   {
@@ -19,7 +19,10 @@ vi.mock("react-i18next", () => ({
     t: (key: string) => ({
       "app.version": "v0.1.21",
       "layout.agent": "Agent",
-      "topbar.actions": "Conversation actions",
+      "shell.pin": "Pin chat",
+      "shell.unpin": "Unpin chat",
+      "shell.pinned": "Pinned",
+      "projects.archive": "Archive",
       "layout.alphaZoo": "Alpha Zoo",
       "layout.cancel": "Cancel",
       "layout.collapse": "Collapse",
@@ -63,6 +66,8 @@ vi.mock("@/lib/api", () => ({
       },
     ]),
     searchSessions: vi.fn().mockResolvedValue([]),
+    pinChat: vi.fn(),
+    archiveChat: vi.fn(),
     deleteSession: vi.fn().mockResolvedValue(undefined),
     renameSession: vi.fn().mockResolvedValue(undefined),
   },
@@ -73,10 +78,12 @@ vi.mock("@/stores/agent", () => ({
     sseStatus: string;
     sseRetryAttempt: number;
     streamingSessionId: null;
+    sessionId: string;
   }) => unknown) => selector({
     sseStatus: "connected",
     sseRetryAttempt: 0,
     streamingSessionId: null,
+    sessionId: "session-1",
   }),
 }));
 
@@ -101,10 +108,6 @@ function renderWithSwitch(to: string) {
   );
 }
 
-function openSessionActions() {
-  fireEvent.click(screen.getByRole("button", { name: /Conversation actions/ }));
-}
-
 function renderLayout() {
   return render(
     <MemoryRouter initialEntries={["/agent"]}>
@@ -124,19 +127,24 @@ beforeEach(() => {
   vi.mocked(api.listSessions).mockReset().mockResolvedValue(sessions as never);
   vi.mocked(api.searchSessions).mockReset().mockResolvedValue([]);
   vi.mocked(api.renameSession).mockReset().mockResolvedValue({ status: "ok" });
+  vi.mocked(api.archiveChat).mockReset().mockResolvedValue({ status: "archived" });
   vi.mocked(api.deleteSession).mockReset().mockResolvedValue({ status: "ok" });
 });
 
 describe("Layout accessibility", () => {
-  it("opens one session menu with the full title and dismisses it with Escape", async () => {
+  it("offers pin and archive directly without exposing deletion", async () => {
     renderLayout();
     await screen.findByText(sessions[0].title);
-    openSessionActions();
-    expect(screen.getAllByText(sessions[0].title)).toHaveLength(2);
-    const rename = screen.getByRole("button", { name: "Rename" });
-    fireEvent.keyDown(rename, { key: "Escape" });
-    expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
-    expect(screen.getByRole("button", { name: /Conversation actions/ })).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Archive" })).toHaveAccessibleDescription(sessions[0].title);
+    vi.mocked(api.pinChat).mockResolvedValueOnce({ pinned_at: "2027-01-01" }).mockResolvedValueOnce({ pinned_at: null });
+    vi.mocked(api.listSessions).mockResolvedValueOnce([{ ...sessions[0], pinned_at: "2027-01-01" }]);
+    fireEvent.click(screen.getByRole("button", { name: "Pin chat" }));
+    await screen.findByRole("region", { name: "Pinned" });
+    expect(api.pinChat).toHaveBeenCalledWith("session-1", true);
+    fireEvent.click(screen.getByRole("button", { name: "Unpin chat" }));
+    await screen.findByRole("button", { name: "Pin chat" });
+    expect(api.pinChat).toHaveBeenCalledWith("session-1", false);
   });
 
   it("uses the current page and selected session for the browser title", async () => {
@@ -169,12 +177,10 @@ describe("Layout accessibility", () => {
     const title = await screen.findByText(sessions[0].title);
     expect(title).toHaveClass("min-w-0", "truncate");
 
-    const more = screen.getByRole("button", { name: /Conversation actions/ });
-    expect(more.parentElement).toHaveClass("absolute", "group-hover:opacity-100", "group-focus-within:opacity-100");
-    expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
-    openSessionActions();
-    const renameButton = screen.getByRole("button", { name: "Rename" });
-    fireEvent.click(renameButton);
+    fireEvent.keyDown(title, { key: "F2" });
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" });
+    expect(screen.queryByRole("textbox")).toBeNull();
+    fireEvent.contextMenu(screen.getByText(sessions[0].title));
 
     expect(screen.getByRole("textbox", { name: `Rename: ${sessions[0].title}` })).toHaveClass(
       "focus:ring-2",
@@ -229,7 +235,6 @@ describe("Layout accessibility", () => {
     vi.mocked(api.renameSession).mockRejectedValueOnce(new Error("Rename failed"));
     renderLayout();
     await screen.findByText(sessions[0].title);
-    openSessionActions();
     fireEvent.click(screen.getByRole("button", { name: "Rename" }));
     const input = screen.getByRole("textbox");
     fireEvent.change(input, { target: { value: "My renamed chat" } });
@@ -240,17 +245,16 @@ describe("Layout accessibility", () => {
     expect(await screen.findByText("My renamed chat")).toBeInTheDocument();
   });
 
-  it("keeps a failed deletion visible so it can be retried", async () => {
-    vi.mocked(api.deleteSession).mockRejectedValueOnce(new Error("Delete failed"));
+  it("keeps a failed archive visible for retry without deleting the conversation", async () => {
+    vi.mocked(api.archiveChat).mockRejectedValueOnce(new Error("offline"));
     renderLayout();
     await screen.findByText(sessions[0].title);
-    openSessionActions();
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-    fireEvent.click(screen.getByRole("button", { name: "Confirm · Delete" }));
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("topbar.deleteFailed"));
-    expect(screen.getAllByText(sessions[0].title)).toHaveLength(2);
-    fireEvent.click(screen.getByRole("button", { name: "Confirm · Delete" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("settings.archiveError"));
+    vi.mocked(api.listSessions).mockResolvedValueOnce([]);
+    fireEvent.click(screen.getByRole("button", { name: "Archive" }));
     await waitFor(() => expect(screen.queryByText(sessions[0].title)).not.toBeInTheDocument());
+    expect(api.deleteSession).not.toHaveBeenCalled();
   });
 
   it("does not submit rename twice when Enter is followed by blur", async () => {
@@ -258,7 +262,6 @@ describe("Layout accessibility", () => {
     vi.mocked(api.renameSession).mockReturnValueOnce(new Promise((resolve) => { complete = resolve; }));
     renderLayout();
     await screen.findByText(sessions[0].title);
-    openSessionActions();
     fireEvent.click(screen.getByRole("button", { name: "Rename" }));
     const input = screen.getByRole("textbox");
     fireEvent.change(input, { target: { value: "Renamed once" } });
@@ -269,7 +272,7 @@ describe("Layout accessibility", () => {
     expect(screen.getByText("Renamed once")).toBeInTheDocument();
   });
 
-  it.each(["rename", "delete"])("does not let a stale list undo a completed %s", async (action) => {
+  it.each(["rename", "archive"])("does not let a stale list undo a completed %s", async (action) => {
     const { container } = renderLayout();
     await screen.findByText(sessions[0].title);
     let resolveList!: (value: typeof sessions) => void;
@@ -279,15 +282,12 @@ describe("Layout accessibility", () => {
     act(() => window.dispatchEvent(new Event("focus")));
 
     if (action === "rename") {
-      openSessionActions();
       fireEvent.click(screen.getByRole("button", { name: "Rename" }));
       fireEvent.change(screen.getByRole("textbox"), { target: { value: "New title" } });
       fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
       await screen.findByText("New title");
     } else {
-      openSessionActions();
-      fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-      fireEvent.click(screen.getByRole("button", { name: "Confirm · Delete" }));
+      fireEvent.click(screen.getByRole("button", { name: "Archive" }));
       await waitFor(() => expect(screen.queryByText(sessions[0].title)).not.toBeInTheDocument());
     }
     await act(async () => resolveList(sessions));
@@ -342,6 +342,174 @@ describe("Layout accessibility", () => {
     expect(window.localStorage.getItem("qa-sidebar")).toBe("expanded");
   });
 });
+
+describe("Desktop history startup", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  function startDesktop() {
+    const stream = new EventTarget();
+    const remove = vi.fn();
+    vi.stubGlobal("vibeDesktop", {
+      onAvailability: (listener: (online: boolean) => void) => { listener(true); return remove; },
+    });
+    vi.stubGlobal("EventSource", class {
+      addEventListener = stream.addEventListener.bind(stream);
+      close = vi.fn();
+    });
+    const { unmount } = renderLayout();
+    return { stream, remove, unmount };
+  }
+
+  it("takes one subscribed snapshot and keeps later invalidations", async () => {
+    const { stream, unmount, remove } = startDesktop();
+    expect(api.listSessions).not.toHaveBeenCalled();
+    const change = () => stream.dispatchEvent(new MessageEvent("sessions.changed", { data: "{}" }));
+    await act(async () => { change(); });
+    expect(api.listSessions).toHaveBeenCalledTimes(1);
+    act(() => { change(); });
+    await waitFor(() => expect(api.listSessions).toHaveBeenCalledTimes(2));
+    unmount();
+    expect(remove).toHaveBeenCalledOnce();
+  });
+
+  it("still reads history if the local stream never opens", async () => {
+    vi.useFakeTimers();
+    startDesktop();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(api.listSessions).toHaveBeenCalledTimes(1);
+    expect(useSessionsStore.getState().sessions).toEqual(sessions);
+  });
+});
+
+describe("Mobile web shell", () => {
+  beforeEach(() => {
+    useSessionsStore.getState().reset();
+    vi.mocked(api.listSessions).mockReset().mockResolvedValue(sessions as never);
+    const query = window.matchMedia("all");
+    vi.spyOn(window, "matchMedia").mockReturnValue({ ...query, matches: true });
+    // jsdom has no top layer. Real dialog focus and dismissal are checked
+    // in a browser. These stubs expose open/closed state for DOM assertions.
+    Object.defineProperties(HTMLDialogElement.prototype, {
+      showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true; } },
+      close: { configurable: true, value(this: HTMLDialogElement) { this.open = false; } },
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+    Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
+  });
+
+  it("opens all destinations and recent sessions without a permanent rail", async () => {
+    renderLayout();
+    expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "New Chat" })).toHaveAttribute("href", "/agent");
+    fireEvent.click(screen.getByRole("button", { name: "navigation.menu" }));
+    expect(screen.getByRole("dialog")).toBeVisible();
+    expect(within(screen.getByRole("dialog")).getByRole("navigation").querySelectorAll("a")).toHaveLength(14);
+    expect(screen.getByRole("combobox", { name: "Language" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "navigation.close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Sessions" }));
+    fireEvent.click(await screen.findByText(sessions[0].title));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("banner")).toHaveTextContent(sessions[0].title);
+  });
+
+  it("returns to the active chat from Reports and keeps New Chat separate", async () => {
+    render(
+      <MemoryRouter initialEntries={["/reports"]}>
+        <Routes>
+          <Route element={<Layout />}>
+            <Route path="/reports" element={<div>Library</div>} />
+            <Route path="/agent" element={<div>Assistant</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+    await waitFor(() => expect(within(nav).getByRole("link", { name: "mobile.chat" }))
+      .toHaveAttribute("href", "/agent?session=session-1"));
+    expect(screen.getByRole("link", { name: "New Chat" })).toHaveAttribute("href", "/agent");
+    fireEvent.click(within(nav).getByRole("link", { name: "mobile.chat" }));
+    expect(await screen.findByText("Assistant")).toBeVisible();
+    expect(screen.getByRole("banner")).toHaveTextContent(sessions[0].title);
+  });
+
+  it("refreshes an open list on a remote change, coalesces bursts and unsubscribes", async () => {
+    const stream = new EventTarget();
+    const close = vi.fn();
+    const sources: string[] = [];
+    vi.stubGlobal("EventSource", class {
+      constructor(url: string) { sources.push(url); }
+      addEventListener = stream.addEventListener.bind(stream);
+      close = close;
+    });
+    vi.mocked(api.listSessions).mockResolvedValueOnce([]);
+    const { unmount } = renderLayout();
+    await waitFor(() => expect(useSessionsStore.getState().phase).toBe("settled"));
+    expect(sources).toEqual(["/sessions/list/changes"]);
+    expect(useSessionsStore.getState().sessions).toEqual([]);
+    act(() => {
+      for (let i = 0; i < 3; i++) {
+        stream.dispatchEvent(new MessageEvent("sessions.changed", { data: "{}" }));
+      }
+    });
+    await waitFor(() => expect(useSessionsStore.getState().sessions).toEqual(sessions));
+    expect(api.listSessions).toHaveBeenCalledTimes(2);
+    unmount();
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Reports selected when reading an individual run", () => {
+    render(
+      <MemoryRouter initialEntries={["/runs/sample"]}>
+        <Routes>
+          <Route element={<Layout />}>
+            <Route path="/runs/:runId" element={<div>Report</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("link", { name: "Reports" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "navigation.menu" })).not.toHaveAttribute("data-current");
+  });
+
+  it("finds a session created on another client on return to the foreground", async () => {
+    vi.mocked(api.listSessions).mockResolvedValueOnce([]);
+    renderLayout();
+    await waitFor(() => expect(useSessionsStore.getState().phase).toBe("settled"));
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() => expect(useSessionsStore.getState().sessions).toHaveLength(1));
+    expect(api.listSessions).toHaveBeenCalledTimes(2);
+  });
+
+  it("tracks the visual keyboard viewport without changing the layout on pinch zoom", async () => {
+    const viewport = Object.assign(new EventTarget(), { height: 620, offsetTop: 0, scale: 1 });
+    vi.stubGlobal("visualViewport", viewport);
+    const { container } = renderLayout();
+    await waitFor(() => expect(useSessionsStore.getState().phase).toBe("settled"));
+    const shell = container.querySelector<HTMLElement>(".phone-shell")!;
+    // 100vh includes the browser toolbar on Android and clips the tabs.
+    expect(shell.classList.contains("h-screen")).toBe(false);
+    viewport.height = 325;
+    viewport.offsetTop = 30;
+    viewport.dispatchEvent(new Event("resize"));
+    expect(shell.style.getPropertyValue("--phone-height")).toBe("325px");
+    expect(shell.style.getPropertyValue("--phone-top")).toBe("30px");
+    viewport.scale = 2;
+    viewport.height = 180;
+    viewport.dispatchEvent(new Event("scroll"));
+    expect(shell.style.getPropertyValue("--phone-height")).toBe("325px");
+  });
+  });
 
 it("searches recorded conversations through the API and navigates to a match", async () => {
   vi.useFakeTimers();

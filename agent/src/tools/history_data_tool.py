@@ -17,7 +17,15 @@ def row_page(value):
             "data": {
                 **value,
                 "rows": rows,
-                "provenance": {key: meta for key, meta in value["provenance"].items() if key in symbols},
+                # The result budget may shorten a store page. Keep only the
+                # chunk spans represented in the delivered prefix.
+                "provenance": {
+                    key: [
+                        {**meta, "page_stop": min(meta["page_stop"], len(rows))}
+                        for meta in chunks if meta["page_start"] < len(rows)
+                    ]
+                    for key, chunks in value["provenance"].items() if key in symbols
+                },
                 "next_offset": next_offset if next_offset < value["total_rows"] else None,
             },
         }
@@ -64,12 +72,12 @@ class HistoryDataTool(BaseTool):
         "scan_status and scan_cancel inspect/stop it; scan jobs are process-local coverage metadata, not durable datasets. "
         "Storage returns global disk quota/retention; pin protects a dataset from automatic cleanup."
     )
-    catalog_summary = "Plan, download, inspect and page through large local historical datasets; not for quick lookups (get_market_data)."
+    catalog_summary = "Download, inspect and page through bulk historical data."
     # Start, pin, unpin, cancel and delete change the catalog, and status polls a
     # moving job: an identical repeat must run against the current state (#2497).
     is_readonly = False
     repeatable = True
-    # Writes only the history catalog, which no other tool reads.
+    # Catalog updates do not change previously frozen backtest inputs.
     invalidates_readonly_cache = False
     parameters = {
         "type": "object",

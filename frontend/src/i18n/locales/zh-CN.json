@@ -1,4 +1,19 @@
 {
+  "mobile": {
+    "tools": "会话工具",
+    "jump": "跳转到提问",
+    "chat": "对话",
+    "portfolio": "持仓",
+    "more": "更多",
+    "recent": "最近会话",
+    "research": "个股研究",
+    "backtest": "策略回测",
+    "review": "持仓分析",
+    "examples": "提问示例",
+    "filters": "筛选",
+    "ask": "输入你的研究问题",
+    "all": "查看全部"
+  },
   "portfolioReview": {
     "explanation": "原因",
     "timestamp": "时间",
@@ -848,6 +863,7 @@
     }
   },
   "layout": {
+    "emptyHistory": "暂无对话",
     "home": "首页",
     "agent": "研究助手",
     "runtime": "交易状态",
@@ -872,6 +888,10 @@
     "expand": "展开",
     "skipToMain": "跳转到主要内容",
     "sidebar": "Vibe-Trading 侧边栏",
+    "devices": "设备",
+    "openWorkspace": "打开工作区",
+    "workspaceHint": "输入可信的 Vibe-Trading 服务器地址。此浏览器会记住该地址。",
+    "workspaceInvalid": "请填写 HTTPS 地址，不含路径、登录信息或参数。",
     "mainNavigation": "主导航",
     "about": "关于",
     "sessionsLoadFailed": "无法加载会话。",
@@ -1623,6 +1643,7 @@
     "requestTimeoutMutation": "请求超时。服务端可能仍在处理；请先检查当前状态，再决定是否重试。"
   },
   "welcome": {
+    "researchQuestion": "今天想研究什么？",
     "tasks": {
       "research": "研究一只股票",
       "backtest": "验证一个策略",
@@ -1730,6 +1751,10 @@
     }
   },
   "settings": {
+    "archivedChats": "已归档聊天",
+    "noArchivedChats": "暂无已归档聊天。",
+    "chatArchived": "已归档，可在「设置 → 已归档聊天」中查看。",
+    "archiveError": "无法更新已归档聊天，请重试。",
     "noMatches": "没有匹配的设置",
     "findSetting": "查找设置",
     "title": "设置",
@@ -2843,7 +2868,8 @@
     "maxDrawdown": "最大回撤",
     "volatility": "波动率",
     "winRate": "胜率",
-    "profitFactor": "盈亏比",
+    "profitFactor": "盈利因子",
+    "profitLossRatio": "盈亏比",
     "trades": "交易次数",
     "maxConsecLosses": "最大连续亏损",
     "avgHoldingPeriod": "平均持仓天数",
@@ -4532,6 +4558,7 @@
     "autoSource": "自动路由与切换",
     "credentialsRequired": "需要凭据",
     "downloaded": "已下载 · 覆盖未验证",
+    "jobId": "任务编号",
     "coverageHint": "可用数据按原始行保存，不抽样。只有通过交易日历或时间网格验证的数据才标为完整；历史缺口会明确报告，不用近期数据替代。"
   },
   "updates": {
@@ -4741,6 +4768,10 @@
     "backtestFollowUp": "追问本次回测…"
   },
   "shell": {
+    "pinned": "已置顶",
+    "pin": "置顶",
+    "unpin": "取消置顶",
+    "pinError": "无法更新置顶聊天。",
     "runtimeModel": "当前使用：{{provider}} / {{model}}（{{source}}）",
     "modelSource": {
       "process_environment": "来自进程环境变量",

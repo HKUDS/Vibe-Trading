@@ -178,3 +178,25 @@ def test_preflight_contacts_no_data_source(monkeypatch) -> None:
 
     assert "OKX API" not in names and "yfinance" not in names
     assert names[0] == "LLM"
+
+
+def test_ccxt_preflight_checks_installation_only(monkeypatch) -> None:
+    """Leave exchange imports to the loader while reporting missing packages."""
+    monkeypatch.setattr(preflight, "find_spec", lambda name: object() if name == "ccxt" else None)
+    assert preflight._check_ccxt().status == "ready"
+    monkeypatch.setattr(preflight, "find_spec", lambda name: None)
+    assert preflight._check_ccxt().status == "skipped"
+
+
+def test_desktop_checks_configuration_offline(monkeypatch):
+    _configure_llm_preflight(monkeypatch)
+    monkeypatch.setenv("VIBE_TRADING_DESKTOP_SECURE_CREDENTIALS", "1")
+    monkeypatch.setattr(requests, "get", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError()))
+    assert preflight._check_llm_provider().status == "skipped"
+    monkeypatch.setenv("TUSHARE_TOKEN", "fixture")
+    preflight.reset_env_config()
+    monkeypatch.setattr(preflight, "find_spec", lambda name: None)
+    assert preflight._check_tushare().status == "skipped"
+    monkeypatch.setattr(preflight, "find_spec", lambda name: object())
+    assert preflight._check_tushare().status == "ready"
+    preflight.reset_env_config()

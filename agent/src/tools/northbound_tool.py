@@ -182,7 +182,7 @@ class NorthboundFlowTool(BaseTool):
         "given symbol's order-bucket inflow use get_fund_flow). Read-only; China "
         "A-share market only. Example: get_northbound_flow(lookback_days=10)."
     )
-    catalog_summary = "Market-wide Northbound Stock-Connect net inflow into A-shares, latest plus daily history; per stock use get_fund_flow."
+    catalog_summary = "Market-wide Stock Connect net inflows into A-shares."
     parameters = {
         "type": "object",
         "properties": {

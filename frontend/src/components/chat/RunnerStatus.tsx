@@ -1,7 +1,7 @@
 import { formatUsd } from "@/lib/formatters";
 import i18n from '@/i18n';
 import { RunnerBudgetControls } from "./RunnerBudgetControls";
-import { memo, useCallback, useEffect, useState } from "react";
+import { memo, useRef, useCallback, useEffect, useState } from "react";
 import {
   Activity,
   Power,
@@ -25,6 +25,8 @@ import {
 } from "@/lib/api";
 
 interface Props {
+  idle?: boolean;
+  controls?: React.ReactNode;
   /** Shared `GET /live/status` snapshot, polled once by the parent (Agent.tsx).
    * `null` until the first poll resolves. */
   status: LiveStatus | null;
@@ -328,12 +330,30 @@ function BrokerRow({
  */
 export function isVisibleRuntimeConnector(broker: LiveBrokerStatus): boolean {
   const auth = broker.auth;
-  if (auth.oauth_token_present || auth.configured === true) return true;
+  if (broker.runner?.alive || broker.halted || broker.mandate || auth.oauth_token_present || auth.configured === true) return true;
   return auth.connection_state === "connected" || auth.connection_state === "ready";
 }
 
-export const RunnerStatus = memo(function RunnerStatus({ status, halted, onRefresh }: Props) {
+export const RunnerStatus = memo(function RunnerStatus({ status, halted, onRefresh, idle, controls }: Props) {
   const [open, setOpen] = useState(false);
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const dismiss = (event: PointerEvent) => {
+      if (!panel.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setOpen(false);
+      panel.current?.querySelector("button")?.focus();
+    };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open]);
   const [, setVisibilityRefresh] = useState(0);
   const visibleBrokers = status?.brokers.filter(isVisibleRuntimeConnector) ?? [];
 
@@ -347,7 +367,7 @@ export const RunnerStatus = memo(function RunnerStatus({ status, halted, onRefre
     return () => document.removeEventListener("visibilitychange", refreshOnTabRestore);
   }, [onRefresh]);
 
-  if (!status || visibleBrokers.length === 0) return null;
+  if (!status || visibleBrokers.length === 0) return idle ? null : controls ?? null;
 
   const isHalted = halted ?? status.global_halted;
   const anyRunning = visibleBrokers.some((b) => b.runner?.alive);
@@ -356,40 +376,48 @@ export const RunnerStatus = memo(function RunnerStatus({ status, halted, onRefre
   ).length;
 
   return (
-    <div className="grid gap-2">
+    <div ref={panel} data-runner-status data-idle-connector={idle || undefined} className={idle ? "shrink-0" : "flex flex-wrap items-center gap-2"}>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="inline-flex max-w-full items-center gap-1.5 justify-self-start rounded-lg bg-primary/10 px-2.5 py-1 text-left text-xs font-medium text-primary transition-colors hover:bg-primary/15"
-        aria-label={i18n.t("runnerStatus.connectorRuntime")}
+        title={i18n.t("runnerStatus.connectorRuntime")}
+        className={idle ? "flex size-9 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground aria-expanded:bg-muted" : "inline-flex max-w-full items-center gap-1.5 justify-self-start rounded-lg bg-primary/10 px-2.5 py-1 text-left text-xs font-medium text-primary transition-colors hover:bg-primary/15"}
+        aria-label={[i18n.t("runnerStatus.connectorRuntime"), isHalted ? i18n.t("runnerStatus.halted") : anyRunning ? i18n.t("runnerStatus.running") : ""].filter(Boolean).join(" · ")}
         aria-expanded={open}
       >
-        <Activity className="h-3 w-3 shrink-0" />
-        <span className="shrink-0">{i18n.t("runnerStatus.connectorRuntime")}</span>
-        <span className="truncate text-muted-foreground">
-          {authorizedCount > 0 ? i18n.t("runnerStatus.connected", { count: authorizedCount }) : i18n.t("runnerStatus.noConnector")}
-        </span>
-        {anyRunning && !isHalted && (
-          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
-            <CircleDot className="h-2.5 w-2.5" />
-            {i18n.t("runnerStatus.running")}
+        {idle ? <Activity className="size-4" /> : <>
+          <Activity className="h-3 w-3 shrink-0" />
+          <span className="shrink-0">{i18n.t("runnerStatus.connectorRuntime")}</span>
+          <span className="truncate text-muted-foreground">
+            {authorizedCount > 0 ? i18n.t("runnerStatus.connected", { count: authorizedCount }) : i18n.t("runnerStatus.noConnector")}
           </span>
-        )}
-        {isHalted && (
-          <span className="inline-flex items-center gap-1 rounded-full bg-destructive/10 px-1.5 py-0.5 text-[10px] font-medium text-destructive">
-            <OctagonX className="h-2.5 w-2.5" />
-            {i18n.t("runnerStatus.halted")}
-          </span>
-        )}
-        <ChevronDown className={["h-3 w-3 shrink-0 transition-transform", open ? "rotate-180" : ""].join(" ")} aria-hidden="true" />
+          {anyRunning && !isHalted && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+              <CircleDot className="h-2.5 w-2.5" />
+              {i18n.t("runnerStatus.running")}
+            </span>
+          )}
+          {isHalted && !controls && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-destructive/10 px-1.5 py-0.5 text-[10px] font-medium text-destructive">
+              <OctagonX className="h-2.5 w-2.5" />
+              {i18n.t("runnerStatus.halted")}
+            </span>
+          )}
+          <ChevronDown className={["h-3 w-3 shrink-0 transition-transform", open ? "rotate-180" : ""].join(" ")} aria-hidden="true" />
+        </>}
       </button>
+      {!idle && controls}
 
       {open && (
         <div
           role="region"
           aria-label={i18n.t("runnerStatus.configuredProfiles")}
-          className="grid max-h-[min(70vh,36rem)] gap-2 overflow-y-auto rounded-xl border border-primary/20 bg-background/95 p-3 shadow-sm"
+          className={`grid gap-2 overflow-y-auto overscroll-contain rounded-xl border bg-card p-3 shadow-lg ${idle ? "absolute inset-x-0 bottom-full z-40 mb-2 max-h-[38dvh]" : "w-full max-h-[min(70vh,36rem)]"}`}
         >
+          {idle && <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm font-medium">{i18n.t("runnerStatus.connectorRuntime")}</span>
+            {controls}
+          </div>}
           {visibleBrokers.map((broker) => (
             <BrokerRow key={broker.auth.broker} broker={broker} halted={isHalted || broker.halted} onRefresh={onRefresh} />
           ))}

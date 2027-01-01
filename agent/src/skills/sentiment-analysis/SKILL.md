@@ -1,6 +1,6 @@
 ---
 name: sentiment-analysis
-description: "Market sentiment gauges: fear-greed, put-call ratio, margin financing, northbound flows, social-media sentiment scores. Use to read crowd positioning; to collect raw social data use social-media-intelligence."
+description: "Fear, put-call ratios, margin and northbound flows."
 category: analysis
 ---
 

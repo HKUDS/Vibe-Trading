@@ -101,7 +101,7 @@ class EditFileTool(FileBoundTool, BaseTool):
         "replace_all=true to replace every occurrence. Optional output_path creates "
         "an unused same-suffix copy under the same write policy, leaving the source unchanged."
     )
-    catalog_summary = "Edit a unique text match; output_path creates a same-suffix copy without retyping the full file."
+    catalog_summary = "Replace a unique text match in place or in a copy."
     is_readonly = False
     parameters = {
         "type": "object",

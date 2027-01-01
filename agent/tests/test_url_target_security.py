@@ -1,11 +1,16 @@
 """Regression tests for the SSRF URL guard and QQ outbound-media fetch.
 
-Covers two previously-untested gaps:
+Covers previously-untested gaps:
 
 - ``validate_url_target`` / ``_is_private`` must block non-globally-routable
   ranges, including RFC 6598 ``100.64.0.0/10`` (CGNAT / the default Tailscale
   mesh range). ``ipaddress.is_private`` is ``False`` for 100.64/10, so the old
   ``is_loopback | is_link_local | is_private`` check let those hosts through.
+- ``validate_url_target`` / ``_is_allowed_loopback_target`` must only allow
+  literal loopback hosts (``localhost``, ``localhost.``, ``127.0.0.0/8``,
+  ``::1``) when ``allow_loopback=True`` — never DNS names resolving to
+  loopback — and must fail closed when DNS resolution returns no usable
+  addresses.
 - QQ's outbound media download must reject HTTP redirects. ``media_ref`` is
   agent-controlled (it comes from ``msg.media``), so a public URL that 302s to
   an internal address would otherwise bypass the pre-flight
@@ -18,11 +23,12 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import logging
+import socket
 
 import pytest
 
 from src.channels import qq as qq_module
-from src.channels.utils import _is_private, validate_url_target
+from src.channels.utils import _is_allowed_loopback_target, _is_private, validate_url_target
 
 # ─── central SSRF guard ───
 
@@ -76,6 +82,89 @@ def test_validate_url_target_loopback_only_with_opt_in() -> None:
     assert validate_url_target("http://127.0.0.1/x")[0] is False
     # The narrow opt-in still allows literal loopback.
     assert validate_url_target("http://127.0.0.1/x", allow_loopback=True)[0] is True
+
+
+def test_validate_url_target_loopback_rejects_dns_name_resolving_to_loopback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _fake_getaddrinfo(host: str, port: object, family: int = 0, type: int = 0) -> list[tuple[object, ...]]:
+        assert host == "evil.example.com"
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 80))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_getaddrinfo)
+    ok, err = validate_url_target("http://evil.example.com/x", allow_loopback=True)
+    assert ok is False
+    assert "private" in err or "internal" in err
+    assert validate_url_target("http://evil.example.com/x")[0] is False
+
+
+def test_validate_url_target_loopback_rejects_empty_resolution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _fake_getaddrinfo(host: str, port: object, family: int = 0, type: int = 0) -> list[tuple[object, ...]]:
+        assert host == "empty.example.com"
+        return []
+
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_getaddrinfo)
+    ok_loopback, err_loopback = validate_url_target("http://empty.example.com/x", allow_loopback=True)
+    assert ok_loopback is False
+    assert "Cannot resolve" in err_loopback
+    ok_default, err_default = validate_url_target("http://empty.example.com/x")
+    assert ok_default is False
+    assert "Cannot resolve" in err_default
+
+
+def test_validate_url_target_loopback_rejects_unparseable_resolution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _fake_getaddrinfo(host: str, port: object, family: int = 0, type: int = 0) -> list[tuple[object, ...]]:
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("not-an-ip", 80))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_getaddrinfo)
+    ok, err = validate_url_target("http://weird.example.com/x", allow_loopback=True)
+    assert ok is False
+    assert "Cannot resolve" in err
+
+
+@pytest.mark.parametrize("url", ["http://127.0.0.1/x", "http://[::1]/x", "http://8.8.8.8/x"])
+def test_validate_url_target_loopback_allows_loopback_and_public_literals(url: str) -> None:
+    # IP literals are parsed locally by getaddrinfo without network access.
+    assert validate_url_target(url, allow_loopback=True)[0] is True
+
+
+def test_validate_url_target_loopback_allows_localhost(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _fake_getaddrinfo(host: str, port: object, family: int = 0, type: int = 0) -> list[tuple[object, ...]]:
+        assert host == "localhost"
+        return [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0)),
+            (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("::1", 0, 0, 0)),
+        ]
+
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_getaddrinfo)
+    assert validate_url_target("http://localhost/x", allow_loopback=True)[0] is True
+
+
+@pytest.mark.parametrize(
+    ("hostname", "addrs", "expected"),
+    [
+        ("evil.example.com", [ipaddress.ip_address("127.0.0.1")], False),
+        ("localhost", [ipaddress.ip_address("127.0.0.1")], True),
+        ("localhost.", [ipaddress.ip_address("::1")], True),
+        ("localhost", [], False),
+        ("127.0.0.1", [ipaddress.ip_address("127.0.0.1")], True),
+        ("::1", [ipaddress.ip_address("::1")], True),
+        ("127.0.0.1", [], False),
+        ("8.8.8.8", [ipaddress.ip_address("8.8.8.8")], False),
+    ],
+)
+def test_is_allowed_loopback_target(
+    hostname: str,
+    addrs: list[ipaddress.IPv4Address | ipaddress.IPv6Address],
+    expected: bool,
+) -> None:
+    assert _is_allowed_loopback_target(hostname, addrs) is expected
 
 
 # ─── QQ outbound-media redirect rejection ───

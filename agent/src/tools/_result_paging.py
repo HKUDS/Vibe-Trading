@@ -92,7 +92,9 @@ def fit_records(
         if len(payload) <= limit:
             return payload
         if count <= 1:
-            return _PAGE_TOO_LARGE
+            # A wide statement can fit whole once JSON whitespace is removed.
+            compact = json.dumps(json.loads(payload), ensure_ascii=False, separators=(",", ":"))
+            return compact if len(compact) <= limit else _PAGE_TOO_LARGE
         # Shrink proportionally to the overflow, then one further so a page of
         # unusually wide records still converges in a couple of rounds.
         count = max(1, min(count - 1, int(count * limit / len(payload))))

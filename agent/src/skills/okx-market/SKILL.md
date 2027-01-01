@@ -1,6 +1,6 @@
 ---
 name: okx-market
-description: "OKX V5 public endpoint reference (tickers, candles, funding, open interest, order books) through public_http_get. Use only for OKX fields the gateway tools do not cover."
+description: "OKX V5 public tickers, candles, funding and depth beyond gateway coverage."
 category: data-source
 ---
 # OKX Market

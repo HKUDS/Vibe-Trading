@@ -78,3 +78,11 @@ def test_a_complete_fold_carries_no_note(compact):
     content, calls, _ = compact(["summary so far"])
     assert len(calls) > 1
     assert "compaction degraded" not in content
+
+
+def test_truncated_update_does_not_supersede_a_complete_summary(compact, monkeypatch):
+    monkeypatch.setattr(compaction, "request_summary", lambda *args: SimpleNamespace(
+        content="partial update", finish_reason="length"))
+    content, _, _ = compact([], previous_summary="complete summary")
+    assert "complete summary" in content and "partial update" not in content
+    assert "compaction degraded" in content

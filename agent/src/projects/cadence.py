@@ -8,13 +8,15 @@ from typing import Literal
 from pydantic import Field
 from .thesis_case import _Model, Text, _ref
 from .thesis_review import instant
-from .trained import digest
+from .trained import digest, train, load, Sample, Input, predict
 from .store import idea_definition_sha256, canonical_json, ProjectStore
 
+ROLL = "rolling-model/v1"
 ALERT = "sequence-alert/v1"
 WORKFLOW = "evidence-workflow/v1"
 
-KINDS = (ALERT, WORKFLOW)
+FEED = "panel-feed/v1"
+KINDS = (ROLL, ALERT, WORKFLOW, FEED)
 _OWNER = object()
 
 
@@ -27,6 +29,25 @@ class Window(_Model):
     start: Text
     end: Text
     finished: Text
+
+
+class Point(Input):
+    nav: float = Field(gt=0)
+    current: float = Field(ge=0)
+    label_at: str = ""
+    label: float | None = None
+
+
+class Rolling(_Model):
+    restore: str = ""
+    revision: Text
+    windows: list[Window] = Field(min_length=1, max_length=24)
+    samples: list[Sample] = Field(default_factory=list, max_length=500)
+    data_sources: list[Text] = Field(default_factory=list, max_length=24)
+    points: list[Point] = Field(min_length=1, max_length=100)
+    window_size: int = Field(ge=2, le=500)
+    drift: float = Field(gt=0)
+    cooldown: int = Field(ge=1)
 
 
 class Close(_Model):
@@ -52,6 +73,161 @@ class Control(_Model):
     action: Literal["preview", "enable", "pause", "tick", "update"] = "preview"
     previous: str = ""
     rule: dict | None = None
+
+
+def rolling(store, idea, rule, at, old, online):
+    from .risk_rules import pause
+    from src.paper.calendar import local_day, session
+    from backtest.strategy_replay import verify_runtime
+
+    d = Rolling.model_validate(rule)
+    base = load(store, idea, d.revision)
+    original = json.loads(_ref(store, idea, d.revision, "trained-model/v1").content)["input"]
+    if "panel" in original:
+        from .panel import adapt
+
+        original = adapt(store, idea, original, "train")
+    samples = original["samples"] + [s.model_dump() for s in d.samples]
+    fallback = load(store, idea, d.restore)["model"] if d.restore else None
+    if fallback and (
+        fallback["features"] != base["model"]["features"]
+        or any(
+            original[k] != json.loads(_ref(store, idea, d.restore, "trained-model/v1").content)["input"][k]
+            for k in ("label", "source")
+        )
+    ):
+        raise ValueError("verify prior model features, source and label")
+    versions = [base["model"]]
+    last = instant(base["model"]["through"])
+    runs = []
+    for w in d.windows:
+        cutoff = instant(w.through)
+        if not last < cutoff < instant(w.start) < instant(w.end) or instant(w.finished) < cutoff:
+            raise ValueError("order training and effective windows")
+        last = cutoff
+        prior = next((v for v in old.get("runs", []) if v["through"] == w.through and v["status"] != "waiting"), None)
+        if prior:
+            runs.append(prior)
+            if prior.get("model"):
+                verify_runtime({"_strategy_runtime": prior["model"]["runtime"]})
+                versions.append(prior["model"])
+            continue
+        run = dict(**w.model_dump(), status="waiting")
+        runs.append(run)
+        if instant(w.finished) > at:
+            continue
+        try:
+            batch = [s for s in samples if instant(s["label_at"]) <= cutoff][-d.window_size :]
+            run.update(available_samples=len(batch), required_samples=d.window_size)
+            if len(batch) != d.window_size:
+                raise ValueError("missing_training_data")
+            params = dict(
+                original, through=w.through, start=w.start, end=w.end, samples=batch, predict=[], previous=d.revision
+            )
+            if d.data_sources:
+                params["source"] = canonical_json(dict(initial=original["source"], additional=d.data_sources))
+            trained = train(store, idea, params)
+            if not trained.get("model"):
+                raise ValueError(trained.get("reason"))
+            model = trained["model"]
+            completed = max(at, now()) if online else instant(w.finished)
+            run.update(
+                model=model,
+                version=trained["version"],
+                status="late" if completed > instant(w.start) else "trained",
+                completed=completed.isoformat(),
+            )
+            versions.append(model)
+        except (ValueError, ArithmeticError) as exc:
+            run.update(status="failed", reason=str(exc))
+    rows = []
+    decisions = []
+    previous = {r["at"]: r for r in old.get("rows", [])}
+    completions = {v["version"]: instant(v["completed"]) for v in runs if v.get("completed")}
+    for point in d.points:
+        t = instant(point.at)
+        day = local_day("us", t)
+        if not session("us", day):
+            raise ValueError("use US decision sessions")
+        if t > at:
+            continue
+        row = previous.get(point.at)
+        if row is None:
+            usable = [
+                v
+                for v in versions
+                if instant(v["start"]) <= t < instant(v["end"]) and completions.get(digest(v), instant(v["start"])) <= t
+            ]
+            row = dict(
+                day=str(day),
+                at=point.at,
+                version=None,
+                status="expired",
+                target=0.0,
+                current=point.current,
+                nav=point.nav,
+                backfill=online and (at - t).total_seconds() > 120,
+            )
+            applicable = [
+                v for v in runs if instant(v["start"]) <= t < instant(v["end"]) and instant(v["finished"]) <= t
+            ]
+            failed = bool(usable and applicable and applicable[-1]["status"] == "failed")
+            if failed:
+                usable = []
+                row.update(status="failed")
+            if usable or failed and fallback:
+                model = usable[-1] if usable else None
+
+                def evaluate_candidate(candidate):
+                    forecast = predict(
+                        store,
+                        idea,
+                        candidate,
+                        candidate["features"],
+                        [Input(at=point.at, values=point.values, consensus=point.consensus)],
+                    )[0]
+                    return forecast, max(abs((v["input"] - v["mean"]) / v["scale"]) for v in forecast["contributions"])
+
+                if model:
+                    forecast, shift = evaluate_candidate(model)
+                if failed or shift > d.drift:
+                    if fallback and instant(fallback["start"]) <= t < instant(fallback["end"]):
+                        forecast, shift = evaluate_candidate(fallback)
+                        row["rechecked"] = d.restore
+                    elif failed:
+                        row["status"] = "expired" if fallback else "failed"
+                    if failed and not row.get("rechecked"):
+                        model = None
+                    else:
+                        model = fallback if row.get("rechecked") else model
+                if model:
+                    row.update(
+                        **{k: v for k, v in forecast.items() if k != "at"},
+                        shift=shift,
+                        drift=shift > d.drift,
+                        target=1.0 if forecast["value"] > 0 else 0.0,
+                        status="drift" if shift > d.drift else "paper",
+                    )
+        if point.label is not None:
+            if not point.label_at or instant(point.label_at) <= t:
+                raise ValueError("label must mature after decision")
+            if instant(point.label_at) <= at and row.get("version"):
+                row["error"] = row["value"] - point.label
+        rows.append(row)
+        decisions.append(
+            dict(
+                day=str(day),
+                target=row["target"],
+                current=row["current"],
+                nav=row["nav"],
+                valid=bool(row["version"]) and not row.get("drift"),
+            )
+        )
+    if decisions:
+        risk = pause(store, idea, dict(losses=2, drawdown=0.1, cooldown=d.cooldown, days=decisions))
+        for row, v in zip(rows, risk["rows"]):
+            row.update(allowed=v["allowed"], reasons=v["reasons"])
+    return dict(rows=rows, runs=runs, revision=d.revision, scope="local_paper" if online else "historical_replay")
 
 
 def sequence(store, idea, rule, at, old, online):
@@ -186,7 +362,7 @@ def evaluate(store, idea, schema, data):
             raise ValueError("schedule disabled")
         rule = old["rule"]
         if c.action == "update":
-            keys = ["closes"]
+            keys = ["samples", "points"] if schema == ROLL else ["closes"]
             if not c.rule or any(k not in keys for k in c.rule):
                 raise ValueError("append observations only")
             rule = dict(rule)
@@ -197,9 +373,11 @@ def evaluate(store, idea, schema, data):
     if not rule or c.action == "preview" and c.previous:
         raise ValueError("select a rule")
     enabled = c.action != "preview"
-    result = {ALERT: sequence, WORKFLOW: publication}[schema](
-        store, idea, rule, at, old, enabled
-    )
+    if schema == FEED:
+        from .panel_feed import evaluate as evaluator
+    else:
+        evaluator = {ROLL: rolling, ALERT: sequence, WORKFLOW: publication}[schema]
+    result = evaluator(store, idea, rule, at, old, enabled)
     key = old.get("key") or digest([idea.idea_id, schema, rule])
     tickets = dict(old.get("tickets", {}))
     if schema == ALERT and rule.get("migrate"):
@@ -228,7 +406,13 @@ def evaluate(store, idea, schema, data):
 def write(store, idea, schema, data, source, *, worker=False):
     if source != "user" and data.get("action", "preview") != "preview" or (data.get("action") == "tick") != worker:
         raise ValueError("owner confirmation required")
+    if schema == FEED:
+        from . import panel_feed
 
+        if source != "user" and data.get("rule", {}).get("directory"):
+            raise ValueError("choose local imports in Projects")
+        with panel_feed.prepare(store, idea, data, source, now()):
+            return _save(store, idea, schema, data, source)
     return _save(store, idea, schema, data, source)
 
 

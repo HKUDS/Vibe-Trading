@@ -14,8 +14,8 @@ try {
   const expected = createHash("sha256").update(payload).digest("hex");
   await writeFile(source, payload);
 
-  const installer = path.join(temporaryRoot, "Vibe-Trading-Desktop-Unofficial-test-x64.exe");
-  const application = path.join(temporaryRoot, "win-unpacked", "app.exe");
+  const installer = path.join(temporaryRoot, "Vibe-Trading-Desktop-test-x64.exe");
+  const application = path.join(temporaryRoot, "win-unpacked", "Vibe-Trading.exe");
   await mkdir(path.dirname(application));
   await assert.rejects(findArtifacts(temporaryRoot), /Expected one/);
   await writeFile(installer, payload);

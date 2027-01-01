@@ -9,13 +9,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from src.api._compat import _api_host
-from src.api.goal_routes import register_goal_routes
 from src.api.session_actions import register_session_actions, register_session_submissions
 from src.api.session_reads import register_session_reads
 from src.session.input_rules import MAX_MESSAGE_CHARS
 
 
-def register_sessions_routes(app: FastAPI) -> None:
+def register_sessions_routes(app: FastAPI, *, include_goals: bool = True) -> None:
     """Mount session and goal routes using the host api_server dependencies."""
     @app.exception_handler(RequestValidationError)
     async def compact_message_validation(request: Request, exc: RequestValidationError):
@@ -44,4 +43,7 @@ def register_sessions_routes(app: FastAPI) -> None:
     register_session_submissions(app, host)
     register_session_reads(app, host)
     register_session_actions(app, host)
-    register_goal_routes(app, host)
+    if include_goals:
+        from src.api.goal_routes import register_goal_routes
+
+        register_goal_routes(app, host)

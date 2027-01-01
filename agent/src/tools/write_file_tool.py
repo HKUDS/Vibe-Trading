@@ -25,10 +25,7 @@ class WriteFileTool(FileBoundTool, BaseTool):
         " Include the returned download URL for PDF reports. Save user-facing .md and .csv "
         "under the current run for Web downloads. Cite filenames, never local absolute paths or credentials in the content."
     )
-    catalog_summary = (
-        "Write a text file in the workspace, or a PDF when the path ends in .pdf; edit_file "
-        "changes part of an existing file."
-    )
+    catalog_summary = "Write workspace text or PDF files."
     is_readonly = False
     parameters = {
         "type": "object",
@@ -104,7 +101,7 @@ class WriteFileTool(FileBoundTool, BaseTool):
                         # The requested file exists even if staging fails.
                         artifact["download_error"] = redact_internal_paths(str(exc))
             else:
-                resolved.write_text(content, encoding="utf-8")
+                resolved.write_text(content, encoding="utf-8", newline="")
                 if self._publish_reports and resolved.suffix.lower() in {".md", ".csv"}:
                     artifact["output_sha256"] = hashlib.sha256(content.encode("utf-8")).hexdigest()
             return json.dumps(

@@ -331,7 +331,7 @@ def test_volatility_surface_unexpected_exception_maps_to_502(
     def explode(*args: Any, **kwargs: Any) -> None:
         raise RuntimeError("surface engine exploded")
 
-    monkeypatch.setattr("src.api.options_routes.implied_volatility_surface", explode)
+    monkeypatch.setattr("src.quantlib.volatility.implied_volatility_surface", explode)
 
     r = _client().post("/options/volatility-surface", json=_surface_body())
 
@@ -497,7 +497,7 @@ def test_surface_diagnostics_runs_real_computation_outside_the_event_loop(
         return diagnose_iv_surface(**kwargs)
 
     monkeypatch.setattr(
-        "src.api.options_routes.diagnose_iv_surface", record_loop, raising=False
+        "src.quantlib.volatility.diagnose_iv_surface", record_loop, raising=False
     )
     response = _client().post(
         "/options/volatility-surface/diagnostics", json=_surface_diagnostics_body()
@@ -514,7 +514,7 @@ def test_surface_diagnostics_unexpected_errors_do_not_leak_details(
         raise RuntimeError("internal diagnostic implementation detail")
 
     monkeypatch.setattr(
-        "src.api.options_routes.diagnose_iv_surface", explode, raising=False
+        "src.quantlib.volatility.diagnose_iv_surface", explode, raising=False
     )
     response = _client().post(
         "/options/volatility-surface/diagnostics", json=_surface_diagnostics_body()

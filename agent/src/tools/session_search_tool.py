@@ -18,10 +18,7 @@ class SessionSearchTool(BaseTool):
         "with context snippets. Use when the user references past work, previous "
         "strategies, or earlier conversations."
     )
-    catalog_summary = (
-        "Search past conversation sessions by keyword when the user refers to earlier work; saved "
-        "notes are in remember."
-    )
+    catalog_summary = "Find prior conversations by keyword."
     parameters = {
         "type": "object",
         "properties": {
@@ -72,8 +69,18 @@ class SessionSearchTool(BaseTool):
                     ensure_ascii=False,
                 )
 
+            from src.config.paths import get_sessions_dir
+            from src.session.store import SessionStore
+
+            store = SessionStore(get_sessions_dir())
+            results = []
+            for match in matches:
+                row = match.to_dict()
+                if store.is_archived(match.session_id):
+                    row["archived"] = True
+                results.append(row)
             return json.dumps(
-                {"status": "ok", "query": query, "results": [m.to_dict() for m in matches]},
+                {"status": "ok", "query": query, "results": results},
                 ensure_ascii=False,
             )
         except Exception as exc:

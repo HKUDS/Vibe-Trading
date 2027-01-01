@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { RunCompleteCard } from "../RunCompleteCard";
 import { makeMessage } from "@/tests/helpers/factories";
@@ -16,6 +16,28 @@ describe("RunCompleteCard", () => {
     apiMock.getRunPine.mockResolvedValue({ exists: false, content: null });
   });
 
+  it("defers twenty curves and shares the request for visible duplicates", async () => {
+    const observers: IntersectionObserverCallback[] = [];
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(cb: IntersectionObserverCallback) { observers.push(cb); }
+      observe() {}
+      disconnect() {}
+    });
+    try {
+      apiMock.getRunPreview.mockClear();
+      render(<MemoryRouter>{Array.from({ length: 20 }, (_, index) => (
+        <RunCompleteCard key={index} msg={makeMessage({ type: "run_complete", runId: "run-" + Math.floor(index / 2) })} />
+      ))}</MemoryRouter>);
+      expect(apiMock.getRunPreview).not.toHaveBeenCalled();
+      await act(async () => {
+        for (const callback of observers.slice(0, 2)) {
+          callback([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+        }
+      });
+      expect(apiMock.getRunPreview).toHaveBeenCalledExactlyOnceWith("run-0");
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("opens every completed backtest in the research dashboard view", () => {
     render(
       <MemoryRouter>
@@ -28,7 +50,7 @@ describe("RunCompleteCard", () => {
   });
 
   it("resets the preview and Pine script when the run changes", async () => {
-    apiMock.getRunPine.mockResolvedValueOnce({ exists: true, content: "old script" });
+    apiMock.getRunPreview.mockResolvedValueOnce({ equity_curve: [], pine_exists: true });
     const card = (runId: string) => (
       <MemoryRouter><RunCompleteCard msg={makeMessage({ type: "run_complete", runId })} /></MemoryRouter>
     );

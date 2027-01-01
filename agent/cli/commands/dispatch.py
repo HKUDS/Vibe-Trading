@@ -183,6 +183,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.skills:
         return execution._coerce_exit_code(inspection.cmd_skills())
 
+    if args.command == "sessions" and args.sessions_command == "merge":
+        return sessions.cmd_merge_history(args.primary, args.incoming, args.output, args.apply)
+    if args.command == "sessions" and args.sessions_command in ("archive", "restore"):
+        return sessions.cmd_archive(args.session_id, args.sessions_command == "archive")
+    if args.command == "sessions" and args.sessions_command == "archived":
+        return execution._coerce_exit_code(sessions.cmd_sessions(archived=True))
     if args.sessions:
         return execution._coerce_exit_code(sessions.cmd_sessions())
     if args.command == "sessions" and args.sessions_command == "migrate":

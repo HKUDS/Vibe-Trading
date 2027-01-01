@@ -60,8 +60,16 @@ def news(store, idea, data):
         v = timed(raw)
         if v.version in known:
             old = known[v.version]
-            if (v.model_copy(update={"received": old.received}) != old
-                    or instant(v.received) < instant(old.received)):
+            # A replay may express the same instant with a different UTC offset.
+            original = {"received": old.received}
+            if (
+                old.published
+                and v.published
+                and instant(v.published) == instant(old.published)
+            ):
+                original["published"] = old.published
+            backdated = instant(v.received) < instant(old.received)
+            if backdated or v.model_copy(update=original) != old:
                 raise ValueError("conflicting edit or earlier receipt for the same version")
         else:
             known[v.version] = v
