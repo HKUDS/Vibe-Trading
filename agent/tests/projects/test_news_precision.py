@@ -3,6 +3,7 @@ from copy import deepcopy
 
 import pytest
 
+from src.projects import Project, ProjectStore
 from src.projects.thesis_case import write
 from .test_review_research import sample
 
@@ -31,3 +32,38 @@ def test_date_only_news_keeps_receipt_and_cannot_backfill_public_view(store, pro
     changed["input"]["editions"][0]["excerpt"] += "Changed text"
     with pytest.raises(ValueError,match="conflicting edit"):
         write(store,idea,changed,"user")
+
+
+def test_news_replay_compares_publication_instants(
+    store: ProjectStore, project: Project
+) -> None:
+    idea = store.create_idea(
+        project.project_id,
+        kind="hypothesis",
+        title="News",
+        instruments=["DEMO"],
+        source="user",
+    )
+    cfg = sample("news")
+    saved = write(store, idea, deepcopy(cfg), "user")
+
+    # The second edition was published at 11:00 UTC and first received at 11:05.
+    update = cfg["input"]["editions"][1]
+    update.update(
+        published="2026-01-06T06:00:00-05:00", received="2026-01-06T11:10:00Z"
+    )
+    repeated = write(store, idea, deepcopy(cfg), "user")
+    assert not repeated["created"]
+    assert repeated["revision"] == saved["revision"]
+    assert repeated["document"] == saved["document"]
+
+    for change in (
+        {"published": "2026-01-06T06:00:01-05:00"},
+        {"published": "2026-01-06"},
+        {"received": "2026-01-06T11:04:59Z"},
+        {"excerpt": "Changed text"},
+    ):
+        changed = deepcopy(cfg)
+        changed["input"]["editions"][1].update(change)
+        with pytest.raises(ValueError, match="conflicting edit"):
+            write(store, idea, changed, "user")
