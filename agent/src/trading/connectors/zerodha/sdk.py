@@ -17,9 +17,9 @@ Kite specifics handled here:
     (1m: 60, 5m: 100, 15m/30m: 200, 60m: 400, day: 2000); we paginate the
     [start, end] range into cap-sized windows and normalize the resulting
     index to UTC-naive (matching the loader).
-  * Symbols: project ``RELIANCE.NS`` -> Kite ``exchange=NSE``,
-    ``tradingsymbol=RELIANCE``. Token-based fetch is also supported if the
-    instrument token is supplied, but the symbol form mirrors Shoonya/Dhan.
+  * Symbols: ``RELIANCE.NS`` uses the NSE trading symbol. On BSE, the
+    trading symbol (``RELIANCE.BO``) and scrip code (``500325.BO``)
+    resolve to the same Kite instrument token for historical data.
 
 Paper guard: like Shoonya, Kite exposes no sandbox, so live order placement is
 structurally refused (paper profile only).
@@ -411,7 +411,7 @@ _INSTRUMENT_CACHE: dict[str, tuple[dict[str, Any], ...]] = {}
 
 
 def _symbol_to_token(kite, symbol: str, exchange: str) -> int:
-    """Resolve a tradingsymbol+exchange to an instrument token.
+    """Resolve a trading symbol or BSE scrip code to a Kite instrument token.
 
     The instrument list is fetched once per exchange and cached for the
     process. A cache miss surfaces the real API error instead of masquerading
@@ -426,6 +426,22 @@ def _symbol_to_token(kite, symbol: str, exchange: str) -> int:
                 f"failed to fetch {exchange} instrument list. Check access and retry."
             ) from exc
         _INSTRUMENT_CACHE[exchange] = instruments
+
+    if exchange == "BSE" and symbol.isdigit():
+        # Kite includes indices in the BSE dump. Match only cash equities
+        # and reject collisions between a scrip code and a trading symbol.
+        matches = [
+            inst["instrument_token"]
+            for inst in instruments
+            if inst.get("exchange") == inst.get("segment") == "BSE"
+            and inst.get("instrument_type") == "EQ"
+            and not inst.get("expiry")
+            and symbol in (inst.get("tradingsymbol"), str(inst.get("exchange_token")))
+        ]
+        if len(matches) != 1:
+            raise ZerodhaConfigError(f"no unique BSE equity for {symbol}")
+        return int(matches[0])
+
     for inst in instruments:
         if inst.get("tradingsymbol", "").upper() == symbol.upper():
             return int(inst["instrument_token"])
