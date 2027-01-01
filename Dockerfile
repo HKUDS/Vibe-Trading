@@ -45,13 +45,19 @@ RUN pip install --no-cache-dir --require-hashes -r requirements-lock.txt
 COPY requirements-channels-lock.txt requirements-channels-lock.txt
 RUN pip install --no-cache-dir --require-hashes -r requirements-channels-lock.txt
 
+# Hash-pinned PEP 517 build backend (`setuptools`) so installing the local
+# project below with `--no-build-isolation --no-index` never fetches an
+# unhashed build backend from PyPI.
+COPY requirements-build-lock.txt requirements-build-lock.txt
+RUN pip install --no-cache-dir --require-hashes -r requirements-build-lock.txt
+
 # Copy project + install the CLI entrypoint (editable — the runtime stage
 # re-creates the same /app/agent source tree the .pth file points at).
-# --no-deps because every dependency is already installed from the two locks
-# above; without it pip re-resolves and downloads unhashed wheels.
+# --no-build-isolation --no-deps --no-index guarantees zero unhashed PyPI
+# fetches: every runtime and build dependency is already hash-verified above.
 COPY pyproject.toml LICENSE README.md ./
 COPY agent/ agent/
-RUN pip install --no-cache-dir --no-deps -e .
+RUN pip install --no-cache-dir --no-build-isolation --no-deps --no-index -e .
 
 # ============================================================================
 # Stage 3: Runtime — carries the prebuilt venv only, no compilers/dev headers.

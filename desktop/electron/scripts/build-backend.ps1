@@ -116,6 +116,10 @@ $requirementsLock = Join-Path $electronRoot 'requirements-windows-lock.txt'
 if (-not (Test-Path -LiteralPath $requirementsLock)) {
     throw 'desktop/electron/requirements-windows-lock.txt is missing. Windows packaging requires its platform-specific hash-locked dependencies.'
 }
+$buildRequirementsLock = Join-Path $repoRoot 'requirements-build-lock.txt'
+if (-not (Test-Path -LiteralPath $buildRequirementsLock)) {
+    throw 'requirements-build-lock.txt is missing. Windows packaging requires a hash-locked PEP 517 build backend.'
+}
 
 $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
 if (-not (Test-Path -LiteralPath $curl)) {
@@ -196,14 +200,28 @@ if ($LASTEXITCODE -ne 0) {
     throw 'Installing hash-locked base dependencies into the embedded runtime failed.'
 }
 
+# Install the hash-pinned PEP 517 build backend into the build Python (not
+# $sitePackages) so local project installation runs with --no-build-isolation
+# and --no-index without fetching unhashed build tools from PyPI or shipping
+# build tooling inside the embedded runtime.
+& $BuildPython -m pip install `
+    --disable-pip-version-check `
+    --require-hashes `
+    --requirement $buildRequirementsLock
+if ($LASTEXITCODE -ne 0) {
+    throw 'Installing hash-locked PEP 517 build backend into build Python failed.'
+}
+
 # Install only this checked-out project after its dependency closure has been
-# verified above. --no-deps prevents project metadata from re-resolving newer
-# packages outside the committed lock.
+# verified above. --no-build-isolation --no-deps --no-index prevents pip from
+# fetching unhashed build backends or re-resolving packages outside the lock.
 $installExitCode = 1
 try {
     & $BuildPython -m pip install `
         --disable-pip-version-check `
+        --no-build-isolation `
         --no-deps `
+        --no-index `
         --upgrade `
         --target $sitePackages `
         $repoRoot
