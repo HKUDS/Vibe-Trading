@@ -77,12 +77,14 @@ def apply_qfq(df: pd.DataFrame, factor: pd.DataFrame | None) -> pd.DataFrame | N
         return df.copy()
     if isinstance(df.index, pd.DatetimeIndex) and df.index.isna().any():
         return None
+    if not df.index.is_unique:
+        return None
 
     if isinstance(df.index, pd.DatetimeIndex):
         union_index = series.index.union(df.index).sort_values()
-        series = series.reindex(union_index).ffill().bfill().reindex(df.index)
+        series = series.reindex(union_index).ffill().reindex(df.index)
     else:
-        series = series.reindex(df.index).ffill().bfill()
+        series = series.reindex(df.index).ffill()
     if series.isna().any() or not np.isfinite(series).all() or (series <= 0).any():
         return None
 

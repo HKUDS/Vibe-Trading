@@ -75,6 +75,35 @@ class TestApplyQfqEdgeCases:
         assert adjusted["close"].iloc[-1] == pytest.approx(100.0)
         assert adjusted["volume"].iloc[0] == pytest.approx(2000.0)
 
+    def test_duplicate_bar_dates_return_none(self) -> None:
+        bars = _bars([200.0, 200.0, 100.0, 100.0], index=_DATES[[0, 1, 2, 2]])
+        assert apply_qfq(bars, _factors([1.0, 1.0, 1.0, 1.0])) is None
+
+    def test_first_factor_after_first_bar_returns_none(self) -> None:
+        # A 2-for-1 split on 2023-04-26 halves raw prices (200 -> 100).
+        # Factors starting on 2023-04-25 or 2023-04-26 must not backfill 2023-04-24.
+        bars = _bars([200.0, 200.0, 100.0, 100.0])
+        later_factors = _factors(
+            [2.0, 2.0, 2.0],
+            dates=["20230425", "20230426", "20230427"],
+        )
+        split_only_factors = _factors(
+            [2.0, 2.0],
+            dates=["20230426", "20230427"],
+        )
+        assert apply_qfq(bars, later_factors) is None
+        assert apply_qfq(bars, split_only_factors) is None
+
+    def test_first_factor_after_first_bar_with_descending_bars_returns_none(
+        self,
+    ) -> None:
+        bars = _bars([100.0, 100.0, 200.0, 200.0], index=_DATES[::-1])
+        later_factors = _factors(
+            [2.0, 2.0, 2.0],
+            dates=["20230425", "20230426", "20230427"],
+        )
+        assert apply_qfq(bars, later_factors) is None
+
     def test_empty_bars_with_valid_factors_returns_empty_copy(self) -> None:
         empty_bars = _bars([200.0, 200.0, 100.0, 100.0]).iloc[0:0]
         adjusted = apply_qfq(empty_bars, _factors([1.0, 1.0, 2.0, 2.0]))
