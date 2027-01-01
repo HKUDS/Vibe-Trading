@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from src.session.input_rules import SAFE_ID_RE, check_session_id
 from src.session.models import Attempt, Message, Session
 from src.session.replay import project_turn
 from src.session.thread import THREAD_FILENAME, ThreadLog
@@ -30,7 +31,10 @@ class SessionStore:
         self.base_dir.mkdir(parents=True, exist_ok=True)
 
     def _session_dir(self, session_id: str) -> Path:
-        return self.base_dir / session_id
+        path = self.base_dir / check_session_id(session_id)
+        if path.is_symlink():
+            raise ValueError("session directory cannot be a symbolic link")
+        return path
 
     def _session_file(self, session_id: str) -> Path:
         return self._session_dir(session_id) / "session.json"
@@ -154,7 +158,7 @@ class SessionStore:
         if not self.base_dir.exists():
             return sessions
         for session_dir in self.base_dir.iterdir():
-            if not session_dir.is_dir():
+            if not SAFE_ID_RE.fullmatch(session_dir.name) or session_dir.is_symlink() or not session_dir.is_dir():
                 continue
             session_file = session_dir / "session.json"
             data = self._read_json(session_file)

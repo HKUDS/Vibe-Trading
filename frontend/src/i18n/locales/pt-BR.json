@@ -4554,6 +4554,7 @@
     "autoSource": "Automática · seleção e alternativa",
     "credentialsRequired": "Exige credenciais",
     "downloaded": "Baixado · cobertura não verificada",
+    "jobId": "ID da tarefa",
     "coverageHint": "As linhas disponíveis são salvas sem amostragem. Só dados verificados pelo calendário ou grade temporal são marcados como completos; lacunas históricas não são substituídas por dados recentes."
   },
   "updates": {

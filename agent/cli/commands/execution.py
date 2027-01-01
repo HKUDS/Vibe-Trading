@@ -220,7 +220,11 @@ def _ensure_session_id(title: str, *, session_id: common.Optional[str] = None) -
         status=SessionStatus.ACTIVE,
     )
     if session_id:
-        session.session_id = session_id
+        from src.session.input_rules import check_session_id
+
+        session.session_id = check_session_id(session_id)
+        if (common.SESSIONS_DIR / session.session_id).is_symlink():
+            raise ValueError("session directory cannot be a symbolic link")
     try:
         SessionStore(base_dir=common.SESSIONS_DIR).create_session(session)
     except Exception:  # noqa: BLE001 — an existing or unwritable session must not block the run

@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 from itertools import islice
 import json
+import math
 import os
 import re
 from pathlib import Path
@@ -39,14 +40,27 @@ def load_backtest_metrics(run_dir: Path) -> Optional[BacktestMetrics]:
         return None
     parsed: Dict[str, Any] = {}
     for key, value in rows[0].items():
+        nullable_ratio = key in ("total_return", "annual_return", "max_drawdown", "sharpe")
+        if nullable_ratio and value == "":
+            # Required column, explicitly undefined observation. Missing columns
+            # and malformed values must still fail model validation.
+            parsed[key] = None
+            continue
         if not key or not value:
             continue
         try:
-            parsed[key] = (
-                int(float(value))
-                if key in ("trade_count", "max_consecutive_loss")
-                else float(value)
-            )
+            number = float(value)
+            if not math.isfinite(number):
+                # Historical reports can encode an overflowing ratio as inf.
+                if nullable_ratio:
+                    parsed[key] = None
+                continue
+            if key in ("trade_count", "max_consecutive_loss"):
+                if not number.is_integer():
+                    continue
+                parsed[key] = int(number)
+            else:
+                parsed[key] = number
         except (ValueError, TypeError, OverflowError):
             continue
     if "final_value" not in parsed:
