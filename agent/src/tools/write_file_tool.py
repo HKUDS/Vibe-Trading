@@ -101,7 +101,7 @@ class WriteFileTool(FileBoundTool, BaseTool):
                         # The requested file exists even if staging fails.
                         artifact["download_error"] = redact_internal_paths(str(exc))
             else:
-                resolved.write_text(content, encoding="utf-8")
+                resolved.write_text(content, encoding="utf-8", newline="")
                 if self._publish_reports and resolved.suffix.lower() in {".md", ".csv"}:
                     artifact["output_sha256"] = hashlib.sha256(content.encode("utf-8")).hexdigest()
             return json.dumps(

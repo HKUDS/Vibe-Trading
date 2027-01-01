@@ -4554,6 +4554,7 @@
     "autoSource": "Automatische Auswahl und Ersatzquelle",
     "credentialsRequired": "Zugangsdaten erforderlich",
     "downloaded": "Heruntergeladen · Abdeckung ungeprüft",
+    "jobId": "Auftrags-ID",
     "coverageHint": "Verfügbare Zeilen werden ohne Stichproben gespeichert. Nur anhand von Handelskalender oder Zeitraster geprüfte Daten gelten als vollständig; fehlende Historie wird nicht durch aktuelle Daten ersetzt."
   },
   "updates": {

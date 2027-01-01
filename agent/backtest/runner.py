@@ -125,6 +125,7 @@ class BacktestConfigSchema(BaseModel):
     evaluation_start_date: Optional[str] = None
     signal_parameters: Dict[str, Any] = Field(default_factory=dict)
     frozen_data_manifest: Optional[str] = None
+    history_job_id: Optional[str] = None
     execution_cost_multiplier: float = Field(default=1.0, ge=0, allow_inf_nan=False)
     extra_slippage_bps: float = Field(default=0.0, ge=0, lt=10000, allow_inf_nan=False)
 
@@ -1862,12 +1863,13 @@ def _unused_engine_config_warning(config: dict, engine: Any) -> str | None:
     )
 
 
-def main(run_dir: Path, progress_token: str | None = None) -> None:
+def main(run_dir: Path, progress_token: str | None = None, *, history_snapshot: Path | None = None) -> None:
     """Load config, fetch data, run the selected backtest engine.
 
     With ``source="auto"``, routes each code through the appropriate loader.
 
     Args:
+        history_snapshot: Host-prepared input for a selected download, if supplied.
         progress_token: Optional invocation identifier for a temporary progress file.
         run_dir: Run directory containing ``config.json`` and ``code/signal_engine.py``.
             The path is validated against the allowed run roots
@@ -1918,6 +1920,14 @@ def main(run_dir: Path, progress_token: str | None = None) -> None:
     # Validate config schema
     try:
         BacktestConfigSchema(**raw_config)
+        if "history_job_id" in raw_config:
+            if history_snapshot is None:
+                from src.data_gateway.history_backtest import freeze_history
+
+                history_snapshot = freeze_history(raw_config, run_dir)
+            raw_config["frozen_data_manifest"] = str(history_snapshot)
+        elif history_snapshot is not None:
+            raise ValueError("history selection changed before execution")
     except Exception as exc:
         errors = str(exc)
         print(json.dumps({"error": f"Invalid config: {errors}"}))
@@ -2388,11 +2398,21 @@ def fetch_data_map(config: dict, *, roots: FileRoots) -> DataFetchResult:
         NoAvailableSourceError: If a requested symbol cannot be served.
     """
     config = copy.deepcopy(config)
+    # model_dump() includes None for an omitted selection. Raw selections
+    # are validated by freeze_history before reaching this loader.
+    history_job_id = config.get("history_job_id")
+    if history_job_id is not None and not config.get("frozen_data_manifest"):
+        raise ValueError("prepare the selected history through the backtest tool or runner CLI")
     if config.get("frozen_data_manifest"):
         from backtest.frozen import load_frozen_benchmark, load_frozen_frames
 
         manifest_path = config["frozen_data_manifest"]
         frames, manifest = load_frozen_frames(manifest_path, config, roots=roots)
+        if history_job_id is not None:
+            spec = manifest.get("spec", {})
+            if (manifest.get("history_job_id") != history_job_id or config.get("source") != "binance"
+                    or any(spec.get(k) != config.get(k) for k in ("codes", "start_date", "end_date", "interval"))):
+                raise ValueError("history selection does not match snapshot")
         progress.fetched(frames)
         reference = load_frozen_benchmark(manifest_path, manifest, config)
         return DataFetchResult(
@@ -2672,4 +2692,9 @@ if __name__ == "__main__":
     if len(sys.argv) < 2:
         print("Usage: python -m backtest.runner <run_dir>")
         sys.exit(1)
-    main(Path(sys.argv[1]), sys.argv[2] if len(sys.argv) == 3 else None)
+    args = sys.argv[2:]
+    snapshot = None
+    if len(args) >= 2 and args[-2] == "--history-snapshot":
+        snapshot = Path(args[-1])
+        args = args[:-2]
+    main(Path(sys.argv[1]), args[0] if args else None, history_snapshot=snapshot)
