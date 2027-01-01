@@ -4554,6 +4554,7 @@
     "autoSource": "自动路由与切换",
     "credentialsRequired": "需要凭据",
     "downloaded": "已下载 · 覆盖未验证",
+    "jobId": "任务编号",
     "coverageHint": "可用数据按原始行保存，不抽样。只有通过交易日历或时间网格验证的数据才标为完整；历史缺口会明确报告，不用近期数据替代。"
   },
   "updates": {

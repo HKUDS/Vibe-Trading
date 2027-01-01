@@ -47,6 +47,24 @@ def local(store, idea):
                 yield Record.model_validate({k: v for k, v in row.items() if v}, strict=False)
 
 
+def _history_rows(page):
+    """Pair each row with the verified chunk that supplied it, in page order."""
+    rows = page["rows"]
+    spans = [(info, ticker) for ticker, chunks in page["provenance"].items() for info in chunks]
+    cursor = 0
+    for info, ticker in sorted(spans, key=lambda pair: pair[0].get("page_start", -1)):
+        stop = info.get("page_stop")
+        if info.get("page_start") != cursor or not isinstance(stop, int) or not cursor <= stop <= len(rows):
+            raise ValueError("invalid history provenance range")
+        for row in rows[cursor:stop]:
+            if row["symbol"] != ticker:
+                raise ValueError("history provenance symbol mismatch")
+            yield row, info
+        cursor = stop
+    if cursor != len(rows):
+        raise ValueError("missing history provenance")
+
+
 def history(job, ids, clock, at):
     from src.data_gateway.history_store import get_history_store
 
@@ -56,9 +74,8 @@ def history(job, ids, clock, at):
         page = service.read(job, offset)
         if page["interval"].lower() not in ("1d", "daily", "day") or clock != "published":
             raise ValueError("gateway backfills require daily published reconstruction")
-        for v in page["rows"]:
+        for v, info in _history_rows(page):
             ticker = v["symbol"]
-            info = page["provenance"][ticker][0]
             if (
                 info.get("quote_currency") != "USD"
                 or info.get("volume_unit") != "shares"
