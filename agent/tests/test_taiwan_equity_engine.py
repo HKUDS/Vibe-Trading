@@ -7,6 +7,7 @@ pin the numbers that module encodes. Nothing here touches the network.
 from __future__ import annotations
 
 import logging
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -18,6 +19,7 @@ from backtest.engines.taiwan_equity import (
     TW_LOT_SIZE,
     TaiwanEquityEngine,
     _DEFAULT_PRICE_LIMIT,
+    tw_bond_etf_tax_exempt,
     tw_can_execute,
     tw_is_bond_etf,
     tw_is_etf,
@@ -134,7 +136,8 @@ class TestEtfDetection:
         assert tw_is_etf(symbol) is False
 
     @pytest.mark.parametrize(
-        "symbol", ["00679B.TWO", "00679B", "00720B.TWO", "00679b.two", " 00687B.TWO ", "00999C.TWO"]
+        "symbol",
+        ["00679B.TWO", "00679B", "00720B.TWO", "00679b.two", " 00687B.TWO ", "00999C.TWO", "00980D.TWO"],
     )
     def test_bond_etf_codes(self, symbol: str) -> None:
         assert tw_is_bond_etf(symbol) is True
@@ -146,7 +149,9 @@ class TestEtfDetection:
             "00878.TW",
             "00680L.TWO",  # leveraged bond ETF: not exempt
             "00681R.TWO",  # inverse bond ETF: not exempt
-            "00400A.TW",  # active ETF
+            "00680M.TWO",  # leveraged, quoted in a foreign currency
+            "00681S.TWO",  # inverse, quoted in a foreign currency
+            "00400A.TW",  # active equity ETF
             "02001B.TW",  # ETN tracking a bond index
             "03001B.TW",  # callable bear contract
             "03001C.TW",  # callable bull contract
@@ -156,6 +161,25 @@ class TestEtfDetection:
     )
     def test_codes_that_are_not_bond_etfs(self, symbol: str) -> None:
         assert tw_is_bond_etf(symbol) is False
+        assert tw_bond_etf_tax_exempt(symbol, date(2030, 1, 2)) is False
+
+    @pytest.mark.parametrize(
+        "symbol,first_day",
+        [
+            ("00679B.TWO", date(2017, 1, 1)),
+            ("00999C.TWO", date(2017, 1, 1)),
+            ("00980D.TWO", date(2027, 1, 1)),
+        ],
+    )
+    def test_bond_etf_exemption_period(self, symbol: str, first_day: date) -> None:
+        # Securities Transaction Tax Act Art. 2-1, as promulgated 2026-12-30. Both ends are included.
+        one_day = timedelta(days=1)
+        last_day = date(2036, 12, 31)
+        assert tw_bond_etf_tax_exempt(symbol, first_day - one_day) is False
+        assert tw_bond_etf_tax_exempt(symbol, first_day) is True
+        assert tw_bond_etf_tax_exempt(symbol, last_day) is True
+        assert tw_bond_etf_tax_exempt(symbol, last_day + one_day) is False
+        assert tw_bond_etf_tax_exempt(symbol, None) is False
 
 
 class TestPriceLimits:
@@ -279,26 +303,46 @@ class TestCosts:
         cost = engine.calc_commission(1000, 100.0, direction=1, is_open=False)
         assert cost == pytest.approx(100_000 * (0.001425 + tax))
 
-    @pytest.mark.parametrize("symbol", ["00679B.TWO", "00720B.TWO"])
-    def test_sell_of_a_bond_etf_pays_no_tax(self, symbol: str) -> None:
-        # Securities Transaction Tax Act Art. 2-1: brokerage only.
-        engine = _engine()
+    @staticmethod
+    def _sale_tax(engine: TaiwanEquityEngine, symbol: str, day: str | None) -> float:
+        """Tax rate charged on a NT$3,000,000 sale of *symbol* on *day*."""
         engine._active_symbol = symbol
+        engine._bar_ts = None if day is None else pd.Timestamp(day)
         cost = engine.calc_commission(100_000, 30.0, direction=1, is_open=False)
-        assert cost == pytest.approx(3_000_000 * 0.001425)
+        return cost / 3_000_000 - 0.001425
 
-    @pytest.mark.parametrize("symbol", ["00680L.TWO", "00681R.TWO"])
-    def test_leveraged_and_inverse_bond_etfs_keep_the_etf_rate(self, symbol: str) -> None:
-        engine = _engine()
-        engine._active_symbol = symbol
-        cost = engine.calc_commission(1000, 100.0, direction=1, is_open=False)
-        assert cost == pytest.approx(100_000 * (0.001425 + 0.001))
+    @pytest.mark.parametrize(
+        "symbol,day,tax",
+        [
+            ("00679B.TWO", "2016-12-30", 0.001),
+            ("00679B.TWO", "2017-01-03", 0.0),
+            ("00679B.TWO", "2036-12-31", 0.0),
+            ("00679B.TWO", "2037-01-02", 0.001),
+            ("00980D.TWO", "2026-12-31", 0.001),
+            ("00980D.TWO", "2027-01-04", 0.0),
+            ("00680L.TWO", "2027-01-04", 0.001),
+            ("00681R.TWO", "2027-01-04", 0.001),
+        ],
+    )
+    def test_bond_etf_tax_follows_the_sale_date(self, symbol: str, day: str, tax: float) -> None:
+        assert self._sale_tax(_engine(), symbol, day) == pytest.approx(tax)
 
-    def test_bond_etf_rate_is_configurable(self) -> None:
-        engine = _engine(tw_tax_bond_etf=0.001)
-        engine._active_symbol = "00679B.TWO"
-        cost = engine.calc_commission(1000, 100.0, direction=1, is_open=False)
-        assert cost == pytest.approx(100_000 * (0.001425 + 0.001))
+    def test_bond_etf_sale_without_a_date_is_not_assumed_exempt(self) -> None:
+        assert self._sale_tax(_engine(), "00679B.TWO", None) == pytest.approx(0.001)
+
+    @pytest.mark.parametrize("rate", [0.0, 0.002])
+    def test_explicit_bond_etf_rate_replaces_the_dated_default(self, rate: float) -> None:
+        engine = _engine(tw_tax_bond_etf=rate)
+        for symbol in ("00679B.TWO", "00980D.TWO"):
+            for day in ("2016-12-30", "2026-12-31", "2027-01-04", "2037-01-02"):
+                assert self._sale_tax(engine, symbol, day) == pytest.approx(rate)
+        for symbol in ("00680L.TWO", "00681R.TWO"):
+            assert self._sale_tax(engine, symbol, "2027-01-04") == pytest.approx(0.001)
+
+    def test_etf_rate_override_applies_outside_the_exemption_only(self) -> None:
+        engine = _engine(tw_tax_etf=0.002, tw_tax_bond_etf=None)
+        assert self._sale_tax(engine, "00980D.TWO", "2026-12-31") == pytest.approx(0.002)
+        assert self._sale_tax(engine, "00980D.TWO", "2027-01-04") == pytest.approx(0.0)
 
     def test_buying_an_etf_pays_no_tax(self) -> None:
         engine = _engine()
@@ -347,7 +391,7 @@ class TestCosts:
         assert engine.tw_fee_min == 20.0
         assert engine.tw_tax_stock == 0.003
         assert engine.tw_tax_etf == 0.001
-        assert engine.tw_tax_bond_etf == 0.0
+        assert engine.tw_tax_bond_etf is None  # follows the sale date
 
 
 class TestSlippage:
@@ -636,6 +680,61 @@ class TestRunBacktest:
 
         assert engine.fill_records, "the buy should go through once the stock leaves the limit"
         assert engine.fill_records[0].bar_idx > 1
+
+
+class TestBondEtfTaxBoundary:
+    """One run that sells on both sides of a change in the bond ETF exemption."""
+
+    _CODES = ["00679B.TWO", "00980D.TWO", "00680L.TWO", "00681R.TWO"]
+
+    @pytest.mark.parametrize(
+        "last_day,next_day,taxes",
+        [
+            # Tax on the sale before and after the boundary, in the order of _CODES.
+            ("2016-12-30", "2017-01-03", [(0.001, 0.0), (0.001, 0.001), (0.001, 0.001), (0.001, 0.001)]),
+            ("2026-12-31", "2027-01-04", [(0.0, 0.0), (0.001, 0.0), (0.001, 0.001), (0.001, 0.001)]),
+            ("2036-12-31", "2037-01-02", [(0.0, 0.001), (0.0, 0.001), (0.001, 0.001), (0.001, 0.001)]),
+        ],
+    )
+    def test_one_run_spanning_the_boundary(
+        self, tmp_path: Path, last_day: str, next_day: str, taxes: list[tuple[float, float]]
+    ) -> None:
+        dates = pd.bdate_range(end=last_day, periods=4).append(pd.bdate_range(next_day, periods=4))
+
+        class _Loader:
+            def fetch(_self, *args, **kwargs):
+                return {code: _bars(30.0, 0.1).set_axis(dates) for code in self._CODES}
+
+        # Weights execute one bar late: half is sold on bar 3 (last_day), the rest on bar 4 (next_day). The
+        # signal for bar 4 dates from last_day, so this also checks that the fill date decides.
+        engine = _run(
+            [0.2, 0.2, 0.1, 0.0, 0.0, 0.0, 0.0, 0.0],
+            tmp_path,
+            loader=_Loader(),
+            codes=self._CODES,
+            start_date=str(dates[0].date()),
+            end_date=str(dates[-1].date()),
+            position_adjustment="rebalance",
+            rebalance_tolerance=0.02,
+        )
+
+        for code, (before, after) in zip(self._CODES, taxes, strict=True):
+            assert _fills(engine, code) == [(1, "open"), (3, "reduce"), (4, "close")]
+            opening, first, second = [f for f in engine.fill_records if f.symbol == code]
+            assert opening.fee == pytest.approx(_expected_fee(opening, 0.0))
+            assert first.fee == pytest.approx(_expected_fee(first, before))
+            assert second.fee == pytest.approx(_expected_fee(second, after))
+
+
+@pytest.mark.parametrize("day,tax", [("2026-12-31", 0.001), ("2027-01-04", 0.0)])
+def test_composite_passes_the_sale_date_to_the_bond_etf_tax(day: str, tax: float) -> None:
+    from backtest.engines.composite import CompositeEngine
+
+    engine = CompositeEngine({}, ["00980D.TWO", "AAPL.US"])
+    engine._active_symbol = "00980D.TWO"
+    engine._bar_ts = pd.Timestamp(day)
+    cost = engine.calc_commission(100_000, 30.0, direction=1, is_open=False)
+    assert cost == pytest.approx(3_000_000 * (0.001425 + tax))
 
 
 def test_composite_checks_taiwan_band_against_shared_panel():
