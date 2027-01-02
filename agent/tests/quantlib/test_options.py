@@ -684,6 +684,59 @@ class TestBarrierOptions:
             vanilla["rho"] - T * rebate_pv / 100.0, rel=1e-5, abs=1e-6
         )
 
+    @pytest.mark.parametrize(
+        ("H", "direction"),
+        [
+            (90.0, "down"),
+            (110.0, "up"),
+        ],
+    )
+    def test_barrier_greeks_stencil_transition_converges_to_live_side_bump(
+        self, H: float, direction: str
+    ) -> None:
+        K, T, r, sigma, q, rebate = 100.0, 0.5, 0.05, 0.25, 0.02, 5.0
+        sign = 1.0 if direction == "down" else -1.0
+        # Straddle the |S - H| = 1e-4 * S transition on both the one-sided and central sides.
+        multipliers = (0.99, 1.0, 1.01, 1.1)
+        one_sided_seen = False
+        central_seen = False
+
+        for opt_type in ("call", "put"):
+            for kind in ("out", "in"):
+                barrier_type = f"{direction}-and-{kind}"
+                prev: tuple[float, float, float, float] | None = None
+                for mult in multipliers:
+                    S = H / (1.0 - sign * mult * 1e-4)
+                    dS = 1e-4 * S
+                    dist = abs(S - H)
+                    if dist > dS:
+                        central_seen = True
+                    else:
+                        one_sided_seen = True
+
+                    # Independent smaller central bump strictly inside the live side.
+                    h = min(1e-5 * S, 0.25 * dist)
+                    assert 0.0 < h < dS
+                    assert (S - h > H) if direction == "down" else (S + h < H)
+
+                    p0 = barrier_option_price(S, K, H, T, r, sigma, barrier_type, opt_type, q=q, rebate=rebate)
+                    p_up = barrier_option_price(S + h, K, H, T, r, sigma, barrier_type, opt_type, q=q, rebate=rebate)
+                    p_dn = barrier_option_price(S - h, K, H, T, r, sigma, barrier_type, opt_type, q=q, rebate=rebate)
+                    ref_delta = (p_up - p_dn) / (2.0 * h)
+                    ref_gamma = (p_up - 2.0 * p0 + p_dn) / (h**2)
+
+                    greeks = barrier_greeks(S, K, H, T, r, sigma, barrier_type, opt_type, q=q, rebate=rebate)
+                    assert greeks["delta"] == pytest.approx(ref_delta, rel=1e-5, abs=1e-6)
+                    assert greeks["gamma"] == pytest.approx(ref_gamma, rel=1e-4, abs=1e-6)
+
+                    if prev is not None:
+                        prev_d, prev_g, prev_ref_d, prev_ref_g = prev
+                        assert (greeks["delta"] - prev_d) == pytest.approx(ref_delta - prev_ref_d, abs=1e-6)
+                        assert (greeks["gamma"] - prev_g) == pytest.approx(ref_gamma - prev_ref_g, abs=1e-6)
+                    prev = (greeks["delta"], greeks["gamma"], ref_delta, ref_gamma)
+
+        assert one_sided_seen and central_seen
+
     def test_barrier_greeks_small_spot_does_not_step_non_positive(self) -> None:
         S, K, H, T, r, sigma = 5e-5, 5e-5, 4e-5, 0.5, 0.05, 0.25
         g_out = barrier_greeks(S, K, H, T, r, sigma, "down-and-out", "call")
