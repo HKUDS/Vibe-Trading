@@ -214,6 +214,18 @@ def test_empty_model_response_returns_specific_reason(
     assert result["max_iterations"] == 3
 
 
+def test_failed_turn_redacts_persisted_reason(tmp_path):
+    llm = _StubLLMNoFinal()
+    llm.model_name = "example?api_key=synthetic-marker"
+    agent = _build_agent(llm, tmp_run_dir=tmp_path / "run")
+    result = agent.run(user_message="test")
+    state = json.loads((Path(result["run_dir"]) / "state.json").read_text())
+    assert state["status"] == "failed"
+    assert state["reason"] == result["reason"]
+    assert "synthetic-marker" not in state["reason"]
+    assert "empty_model_response" in state["reason"]
+
+
 def test_cancelled_terminal_returns_reason(tmp_path: Path) -> None:
     """Cancelled-by-user runs must also surface a meaningful reason."""
     agent_ref: list[AgentRuntime] = []
@@ -424,14 +436,18 @@ class _StubLLMStreamFailure:
         return _StubLLMResponse()
 
 
-def test_provider_stream_error_returns_structured_failure(tmp_path: Path) -> None:
+def test_provider_stream_error_returns_structured_failure(tmp_path: Path, caplog) -> None:
     """Provider stream failures should stay diagnosable at the session boundary."""
+    caplog.set_level("DEBUG", logger="src.agent.runtime")
     agent = _build_agent(_StubLLMStreamFailure(), max_iter=3, tmp_run_dir=tmp_path / "run")
 
     result = agent.run(user_message="anything")
 
     assert result["status"] == "failed"
     assert result["error_code"] == "provider_stream_error"
+    errors = [r.getMessage() for r in caplog.records if "AgentRuntime" in r.getMessage()]
+    assert any("provider_stream_error" in line for line in errors)
+    assert all("Traceback" not in line and "stream exploded" not in line for line in errors)
     assert "provider_stream_error" in result["reason"]
     assert result["iterations"] == 1
     assert result["max_iterations"] == 3
@@ -473,3 +489,60 @@ def test_empty_reply_on_forced_last_iteration_gets_the_final_answer_retry(tmp_pa
 
     assert result["status"] == "success"
     assert "Final answer after the nudge." in result["content"]
+
+
+def test_failed_turn_redacts_reason_before_return(tmp_path, monkeypatch):
+    agent = _build_agent(_StubLLMStreamFailure(), max_iter=3, tmp_run_dir=tmp_path / "run")
+    monkeypatch.setattr(agent, "_run_bound", lambda *args: {
+        "status": "failed", "reason": "Rejected api_key=private-test-detail",
+    })
+    result = agent.run(user_message="anything")
+    assert "Rejected" in result["reason"]
+    assert "private-test-detail" not in result["reason"]
+
+
+def test_hook_exception_keeps_denial_without_logging_credentials(caplog):
+    def fail(*args):
+        raise ValueError("api_key=test-hook-secret")
+
+    runtime = SimpleNamespace(_hooks=SimpleNamespace(run=fail))
+    decision = AgentRuntime._run_hook(runtime, "PreToolUse", {})
+    assert decision.denied
+    assert "test-hook-secret" not in decision.reason + caplog.text
+
+
+def test_waiting_turn_never_executes_or_replays_the_unanswered_write(tmp_path, monkeypatch):
+    from src.kernel.contracts import ToolCallRequest
+
+    class QuestionThenAnswer(_StubLLMNoFinal):
+        turns = 0
+
+        def stream_chat(self, messages, **kwargs):
+            self.turns += 1
+            reply = _StubLLMResponse()
+            if self.turns == 1:
+                reply.has_tool_calls = True
+                reply.tool_calls = [
+                    ToolCallRequest(id="q", name="ask_user", arguments={
+                        "prompt": "Save the report?", "options": ["Save", "Discard"],
+                    }),
+                    ToolCallRequest(id="w", name="write_file", arguments={
+                        "path": "report.md", "content": "not approved",
+                    }),
+                ]
+            else:
+                reply.content = "Discarded."
+            return reply
+
+    monkeypatch.setenv("VIBE_TRADING_ALLOWED_RUN_ROOTS", str(tmp_path))
+    agent = _build_agent(QuestionThenAnswer(), tmp_run_dir=tmp_path / "run")
+    paused = agent.run(user_message="Ask before saving the report.")
+    assert paused["status"] == "waiting_user"
+    assert not (Path(paused["run_dir"]) / "report.md").exists()
+    receipts = [json.loads(m["content"]) for m in agent._conversation.delta
+                if m.get("tool_call_id") == "w"]
+    assert len(receipts) == 1 and receipts[0].get("skipped"), receipts
+    resumed = agent.run(user_message="Discard")
+    assert resumed["status"] == "success"
+    for result in (paused, resumed):
+        assert not (Path(result["run_dir"]) / "report.md").exists()

@@ -276,6 +276,11 @@ def test_forward_shadow_is_independent_and_cashflows_are_applied_once(study, tmp
             start,
             metadata=lambda c, *_: instruments[c],
         )
+        assert ledger.connection.execute(
+            "SELECT enabled FROM tracking_defaults WHERE account_id=?", (aid,)
+        ).fetchone()[0] == 0
+        with pytest.raises(ValueError, match="request_id_conflict"):
+            track(ledger, summary["source_id"], summary["version"], "Forward", "one", start, automatic=True)
         assert not compare(ledger, aid)["curve"]
         updated = {s: f.copy() for s, f in study.frames.items()}
         for f in updated.values():
@@ -306,6 +311,8 @@ def test_forward_shadow_is_independent_and_cashflows_are_applied_once(study, tmp
                 }
 
         prices = FixturePrices(ledger)
+        # Record the next decision before the trading session, not during replay.
+        settle(ledger, prices, aid, datetime(2026, 1, 2, 12, tzinfo=UTC))
         from src.personal.comparison import change
         from src.paper.binding import Binding
         from src.paper.strategy import load_run
@@ -440,6 +447,13 @@ def test_forward_shadow_is_independent_and_cashflows_are_applied_once(study, tmp
         )
         report = compare(ledger, aid)
         assert report["through"] == "2026-01-02"
+        with ledger.transaction() as db:
+            db.execute("SAVEPOINT late_target")
+            db.execute("UPDATE strategy_targets SET computed_at_utc=? WHERE account_id=? AND session_date=?",
+                       (now.isoformat(), aid, "2026-01-02"))
+            assert compare(ledger, aid)["first_late_decision"] == "2026-01-02"
+            db.execute("ROLLBACK TO late_target")
+            db.execute("RELEASE late_target")
         assert report["deviations"]["real_only"] >= 1
         from src.tools.portfolio_tool import PortfolioSummaryTool
 
@@ -572,6 +586,7 @@ def test_forward_shadow_is_independent_and_cashflows_are_applied_once(study, tmp
              finish, instruments=instruments, previous=previous)
         detailed = compare(ledger, aid)
         attribution = detailed["attribution"]
+        assert detailed["first_late_decision"] == "2026-01-05"
         assert [p["date"] for p in detailed["curve"]] == ["2026-01-02", "2026-01-05"]
         opening, closing = [p["session_gap"] for p in detailed["curve"]]
         assert opening == match["latest_gap"]
@@ -2320,3 +2335,92 @@ def test_reimport_compares_existing_legacy_journal_before_reusing_version(tmp_pa
         assert not db.execute("SELECT 1 FROM study_checksums").fetchone()
         if damage == "missing":
             assert not db.execute("SELECT 1 FROM histories").fetchone()
+
+
+def test_one_rule_shadow_replay(study, tmp_path, monkeypatch):
+    """Replay an independent forward ledger against an updated accepted journal."""
+    import json
+    from datetime import datetime, UTC
+    from src.personal.store import save, store, get_study
+    from src.personal.comparison import track, compare
+    from src.paper.ledger import Ledger
+    from src.paper.prices import Instrument, Prices, Bar
+    from src.paper.fees import decimal
+    from src.paper.settle import settle
+    from src.portfolio.review import review
+    from src.tools.portfolio_tool import PortfolioSummaryTool
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    start = datetime(2025, 12, 31, 23, tzinfo=UTC)
+    finish = datetime(2026, 1, 8, 23, tzinfo=UTC)
+    instruments = {c: Instrument(c, "us", "USD", None, c == "SPY.US") for c in study.frames}
+    inputs = {"cash": "100000.00", "initial": {}, "flows": {}}
+    summary = save(study, inputs, start, instruments=instruments)
+    (tmp_path / "paper").mkdir(exist_ok=True)
+    with Ledger.open(tmp_path / "paper" / "paper.db") as ledger:
+        aid = track(ledger, summary["source_id"], summary["version"], "Forward", "one", start,
+                    metadata=lambda c, *_: instruments[c])
+        pending = dict(account_id=aid, parameter="hold", value=1, through="2025-12-31",
+                       version=summary["version"], journal_version=summary["version"])
+        wait = review(None, dict(shadow=pending))["shadow"]
+        assert wait["reason"] == "awaiting_first_shared_close" and wait["rows"] == []
+        with pytest.raises(ValueError, match="refresh_shadow"):
+            review(None, dict(shadow=dict(pending, version="unrelated")))
+        updated = {s: f.copy() for s, f in study.frames.items()}
+        for f in updated.values():
+            for day in pd.bdate_range("2026-01-02", "2026-01-08"):
+                f.loc[day] = f.iloc[-1]
+
+        class PricesFromFile(Prices):
+            def read(self, symbols, start, end, as_of, **kwargs):
+                return {c: {d.date(): Bar(d.date(), *map(decimal, values), "fixture")
+                        for d, *values in updated[c].itertuples(name=None)
+                        if start <= d.date() <= end} for c in symbols}
+
+        records = study.records + [dict(symbol="AAPL.US", when="2026-01-02T12:00:00", side="buy",
+                                        qty=1, price=10, fee=1)]
+        refreshed = reconstruct(records, updated, 100000)
+        with store() as db:
+            previous = get_study(db, summary["source_id"])
+        save(refreshed, inputs, finish, instruments=instruments, previous=previous)
+        assert settle(ledger, PricesFromFile(ledger), aid, finish).status == "settled"
+        report = compare(ledger, aid)
+        assert report["first_divergence"]["date"] == "2026-01-02"
+        assert report["first_divergence"]["stage"] == "selection"
+        assert report["through"] == "2026-01-08"
+        req = dict(account_id=aid, parameter="hold", value=1, through=report["through"],
+                   version=report["version"], journal_version=report["journal_version"])
+        case = dict(shadow=req)
+        result = review(None, case)["shadow"]
+        assert result["status"] == "replayed", result
+        assert len(result["rows"]) == 10
+        assert result["first_changed"]
+        assert all(set(["targets", "positions", "cash", "orders"]) <= row.keys() for row in result["rows"])
+        assert compare(ledger, aid) == report
+        assert json.loads(PortfolioSummaryTool().execute(review=case))["shadow"]["first_changed"] == result["first_changed"]
+        with pytest.raises(ValueError, match="refresh_shadow"):
+            review(None, dict(shadow=dict(req, version="other")))
+        with pytest.raises(ValueError):
+            review(None, dict(shadow=dict(req, stop=.2)))
+
+
+@pytest.mark.parametrize("side,observed,filled,blocked,price,dividend,residual,stage", [
+    ("buy", 2, 1, False, 0, 0, 0, "sizing"),
+    ("sell", 2, 1, False, 0, 0, 0, "exit"),
+    ("buy", 2, 2, False, 1, 0, 0, "execution"),
+    ("buy", 2, 2, False, 0, 1, 0, "funding"),
+    ("buy", 2, 0, True, 0, 0, 0, "unknown"),
+    ("buy", 2, 2, False, 0, 0, 1, "unknown"),
+])
+def test_shadow_divergence_evidence(side, observed, filled, blocked, price, dividend, residual, stage):
+    from src.personal.divergence import first
+
+    day = "2025-03-04"
+    keys = dict(symbol="AAPL.US", side=side)
+    orders = {day: [dict(**keys, status="blocked", reason_code="funds")]} if blocked else {}
+    gap = dict(price_effect=price, dividend_effect=dividend, fractional_cash=0, unexplained=residual, fees_saved=0)
+    report = dict(opening_basis="verified", journal_version="s", curve=[dict(date=day, session_gap=gap)])
+    part = first(report, orders, {day: [dict(**keys, qty=observed)]}, {day: [dict(**keys, qty=filled)]},
+                 {day: [dict(request_id="p", version_sha256="h")]})
+    assert part["stage"] == stage and part["intent"] == "unknown"
+    assert part["constraints"] == (["funds"] if blocked else [])

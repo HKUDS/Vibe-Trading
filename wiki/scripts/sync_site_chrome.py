@@ -44,6 +44,7 @@ SECTIONS = {
     "docs": "docs",
     "tutorials": "tutorials",
     "alpha-library": "alpha",
+    "projects": "projects",
     "research-lab": "lab",
 }
 # Pages whose URL fixes their language: every page in these folders except

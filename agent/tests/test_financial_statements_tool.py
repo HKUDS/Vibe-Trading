@@ -301,6 +301,12 @@ class TestPeriodSelection:
             )
         return json.loads(text), mock_get
 
+    def test_wide_period_retains_fields_after_column_200(self):
+        row = {"REPORT_DATE": "2025-12-31", **{f"metric_{i:03}": None for i in range(300)},
+               "NETCASH_FINANCE_YOY": 0, "OPINION_TYPE": "standard"}
+        payload, _ = self._run({"result": {"data": [row]}}, period="annual")
+        assert payload["data"]["600519.SH"]["periods"] == [row]
+
     def test_no_report_type_clause_in_filter(self):
         _, mock_get = self._run(self._MIXED, period="annual")
         assert "REPORT_TYPE" not in mock_get.call_args.kwargs["params"]["filter"]

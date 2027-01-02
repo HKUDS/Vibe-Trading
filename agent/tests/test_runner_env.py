@@ -736,3 +736,24 @@ def test_execute_respects_disabled_user_site(monkeypatch, tmp_path: Path) -> Non
 
     assert result.success, result.stderr
     assert result.stdout.split()[-2:] == ["False", "-"]
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_probe_only_alternative_interpreters(tmp_path, monkeypatch, available):
+    monkeypatch.setattr(runner_mod, "__file__", str(tmp_path / "src/core/runner.py"))
+    alternative = tmp_path / ".venv/bin/python"
+    alternative.parent.mkdir(parents=True)
+    alternative.touch()
+    runner = Runner()
+    probed = []
+
+    def ready(cmd):
+        probed.append(cmd)
+        return available
+
+    monkeypatch.setattr(runner, "_python_ready", ready)
+    assert runner._pick_python_interpreter() == (str(alternative) if available else sys.executable)
+    assert probed == [str(alternative)]
+    monkeypatch.setattr(sys, "executable", str(alternative))
+    assert runner._pick_python_interpreter() == str(alternative)
+    assert probed == [str(alternative)]

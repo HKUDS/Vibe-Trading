@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Optional
 
 import pytest
 
@@ -47,7 +46,6 @@ def _inputs(**over: object) -> OutcomeInputs:
         has_output=True,
         released_fallback=False,
         released_fallback_reason=None,
-        pending_write_directive=lambda: None,
         empty_model_response_iter=None,
         empty_response_provider="openai",
         empty_response_model="stub-model",
@@ -107,27 +105,6 @@ class TestResolveFinalStatus:
         )
         assert out.reason is not None
         assert "could not be delivered" in out.reason
-
-    def test_success_with_pending_write_directive(self) -> None:
-        calls: list[int] = []
-
-        def directive() -> Optional[str]:
-            calls.append(1)
-            return "metrics.csv named in the task but never written"
-
-        out = resolve_final_status(_inputs(pending_write_directive=directive))
-        assert (out.status, out.degraded) == ("success", True)
-        assert out.reason is not None
-        assert out.reason.startswith("run ended without writing the task target file(s):")
-        assert calls == [1]
-
-    def test_pending_directive_not_evaluated_on_other_paths(self) -> None:
-        def boom() -> str:
-            raise AssertionError("directive must be lazy")
-
-        # Failure path: directive is never consulted.
-        out = resolve_final_status(_inputs(cancelled=True, pending_write_directive=boom))
-        assert out.status == "cancelled"
 
     def test_empty_model_response(self) -> None:
         out = resolve_final_status(

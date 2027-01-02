@@ -87,3 +87,9 @@ export function abbreviateNum(v: number): string {
   if (abs >= 1e4) return (v / 1e3).toFixed(0) + "K";
   return v.toLocaleString();
 }
+
+/** Mandate amounts must keep fractional limits on every surface. */
+export function formatUsd(value?: number): string {
+  if (value == null || !Number.isFinite(value)) return "—";
+  return `$${value.toLocaleString("en-US", { maximumSignificantDigits: 17 })}`;
+}

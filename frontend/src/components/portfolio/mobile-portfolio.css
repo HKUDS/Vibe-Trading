@@ -1,0 +1,143 @@
+.phone-shell [data-portfolio-page] { padding: 0; min-height: 0; }
+.phone-shell [data-portfolio-content] { gap: 28px; }
+.phone-shell [data-portfolio-header] { gap: 14px; padding-bottom: 0; border: 0; }
+.phone-shell .portfolio-heading h1 { margin: 0; }
+.phone-shell .portfolio-intro { margin-top: 8px; color: hsl(var(--muted-foreground)); font-size: 12px; }
+.phone-shell .portfolio-intro summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  list-style: none;
+  cursor: pointer;
+}
+.phone-shell .portfolio-intro summary::-webkit-details-marker { display: none; }
+.phone-shell .portfolio-intro p { max-width: 60ch; margin-block: 6px 12px; font-size: 13px; line-height: 1.65; }
+.phone-shell .portfolio-intro svg { flex: none; }
+.phone-shell .portfolio-intro[open] summary > svg:last-child { transform: rotate(180deg); }
+.phone-shell [data-portfolio-actions] { align-items: center; gap: 8px; }
+.phone-shell [data-portfolio-actions] > button {
+  flex: 1;
+  justify-content: center;
+  min-width: 0;
+  min-height: 44px;
+  border: 0;
+  border-radius: 12px;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+.phone-shell [data-portfolio-actions] > button:first-child { background: hsl(var(--foreground) / .045); }
+.phone-shell [data-portfolio-actions] > button > svg { flex: none; width: 16px; height: 16px; }
+.phone-shell .portfolio-exports { position: relative; }
+.phone-shell .portfolio-exports > summary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  min-height: 44px;
+  border-radius: 12px;
+  background: hsl(var(--foreground) / .045);
+  list-style: none;
+  cursor: pointer;
+}
+.phone-shell .portfolio-exports > summary::-webkit-details-marker { display: none; }
+.phone-shell .portfolio-exports > div {
+  position: absolute;
+  inset-inline-end: 0;
+  top: calc(100% + 6px);
+  z-index: 30;
+  width: 244px;
+  max-width: calc(100vw - 40px);
+  padding: 5px;
+  border: 1px solid hsl(var(--border));
+  border-radius: 12px;
+  background: hsl(var(--popover));
+}
+.phone-shell .portfolio-exports button {
+  width: 100%;
+  min-height: 44px;
+  border: 0;
+  padding-inline: 10px;
+  background: transparent;
+  text-align: start;
+  font-size: 13px;
+}
+.phone-shell .portfolio-exports button:active { background: hsl(var(--muted)); }
+
+.phone-shell [data-portfolio-summary] { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 20px; }
+.phone-shell [data-portfolio-metric] { padding: 0; border: 0; border-radius: 0; background: transparent; }
+.phone-shell [data-portfolio-metric] > div:first-child { font-size: 12px; line-height: 1.6; }
+.phone-shell [data-portfolio-metric] > div:first-child > svg { display: none; }
+.phone-shell [data-portfolio-metric] > div:nth-child(2) { margin-top: 4px; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.phone-shell [data-portfolio-metric] > div:nth-child(n + 3) { margin-top: 4px; font-size: 11px; line-height: 1.6; }
+.phone-shell [data-portfolio-metric]:first-child { grid-column: 1 / -1; padding-bottom: 18px; border-bottom: 1px solid var(--phone-line); }
+.phone-shell [data-portfolio-metric]:first-child > div:nth-child(2) { font-size: clamp(28px, 8.3vw, 36px); line-height: 1.2; letter-spacing: -.025em; }
+.phone-shell [data-portfolio-metric]:last-child { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 2px 12px; }
+.phone-shell [data-portfolio-metric]:last-child > div:nth-child(2) { margin: 0; font-size: 14px; }
+.phone-shell [data-portfolio-metric]:last-child > div:nth-child(3) { grid-column: 1 / -1; }
+
+.phone-shell [data-portfolio-section]:not(:has(> *)) { display: none; }
+.phone-shell [data-portfolio-holdings] { border: 0; border-radius: 0; background: transparent; }
+.phone-shell [data-portfolio-section="warnings"] { padding: 12px 14px; border: 0; border-radius: 12px; line-height: 1.6; }
+.phone-shell [data-portfolio-holdings] > div:first-child { padding: 0 0 12px; border: 0; gap: 14px; }
+.phone-shell [data-portfolio-holdings] h2 { font-size: 17px; }
+.phone-shell [data-portfolio-holdings] input { min-height: 44px; border: 0; border-radius: 12px; background: hsl(var(--foreground) / .045); }
+.phone-shell [data-mobile-holdings] { border-top: 1px solid var(--phone-line); }
+.phone-shell .portfolio-holding { border-bottom: 1px solid var(--phone-line); }
+.phone-shell .portfolio-holding > summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto) 15px;
+  align-items: start;
+  gap: 10px;
+  padding-block: 18px;
+  list-style: none;
+  cursor: pointer;
+}
+.phone-shell .portfolio-holding > summary::-webkit-details-marker { display: none; }
+.phone-shell .portfolio-holding-identity { display: grid; min-width: 0; gap: 3px; }
+.phone-shell .portfolio-holding-symbol { font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.phone-shell .portfolio-holding-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: hsl(var(--muted-foreground)); }
+.phone-shell .portfolio-holding-source { display: flex; flex-wrap: wrap; gap: 2px 8px; font-size: 11px; line-height: 1.6; color: hsl(var(--muted-foreground)); }
+.phone-shell .portfolio-holding-value { display: grid; min-width: 0; justify-items: end; gap: 2px; max-width: 48vw; overflow-wrap: anywhere; text-align: end; font-variant-numeric: tabular-nums; }
+.phone-shell .portfolio-holding-value > bdi { font-size: 15px; font-weight: 600; }
+.phone-shell .portfolio-holding-value > span { font-size: 11px; line-height: 1.6; }
+.phone-shell .portfolio-holding-unit, .phone-shell .portfolio-holding-state { color: hsl(var(--muted-foreground)); }
+.phone-shell .portfolio-holding-chevron { margin-top: 4px; color: hsl(var(--muted-foreground)); transition: transform .15s; }
+.phone-shell .portfolio-holding[open] .portfolio-holding-chevron { transform: rotate(180deg); }
+.phone-shell .portfolio-holding-warning { grid-column: 1 / -1; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.phone-shell .portfolio-holding-details { padding-bottom: 18px; }
+.phone-shell .portfolio-holding-details > dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 20px; margin: 0; padding-top: 4px; }
+.phone-shell .portfolio-holding-details dt { margin-bottom: 4px; color: hsl(var(--muted-foreground)); font-size: 11px; line-height: 1.5; }
+.phone-shell .portfolio-holding-details dd { margin: 0; font-size: 13px; line-height: 1.6; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.phone-shell .portfolio-holding-details > p { margin-top: 12px; font-size: 11px; line-height: 1.65; overflow-wrap: anywhere; color: hsl(var(--muted-foreground)); }
+.phone-shell .portfolio-holdings-empty { padding-block: 24px; text-align: center; color: hsl(var(--muted-foreground)); font-size: 13px; }
+
+.phone-shell [data-portfolio-account] { padding: 16px 0; border: 0; border-bottom: 1px solid var(--phone-line); border-radius: 0; background: transparent; }
+.phone-shell [data-portfolio-account][aria-pressed="true"] { padding-inline: 12px; border-radius: 12px; box-shadow: none; background: hsl(var(--primary) / .055); }
+.phone-shell [data-portfolio-account] > div:nth-child(2) { margin-top: 12px; font-size: 22px; }
+.phone-shell [data-portfolio-section="accounts"] > div:last-child { gap: 0; }
+.phone-shell [data-portfolio-section="accounts"] h2 { font-size: 17px; }
+.phone-shell [data-portfolio-section] > :is(section, details),
+.phone-shell [data-portfolio-section="allocation"] > div,
+.phone-shell [data-portfolio-section="credentials"] { padding: 0; border: 0; border-radius: 0; background: transparent; }
+.phone-shell [data-portfolio-section="allocation"] { gap: 24px; }
+.phone-shell [data-portfolio-section="allocation"] > div > div { height: 260px; }
+.phone-shell [data-portfolio-section="credentials"] > div:last-child > div { padding-inline: 0; border: 0; border-top: 1px solid var(--phone-line); border-radius: 0; }
+.phone-shell [data-portfolio-empty] { padding: 36px 0 28px; border: 0; text-align: start; }
+.phone-shell [data-portfolio-empty] > svg { margin: 0 0 24px; width: 28px; height: 28px; stroke-width: 1.6; }
+.phone-shell [data-portfolio-empty] h2 { margin-top: 0; font-size: 20px; font-weight: 600; }
+.phone-shell [data-portfolio-empty] p { max-width: 50ch; margin-top: 10px; font-size: 14px; line-height: 1.7; }
+.phone-shell [data-portfolio-empty] button { min-height: 48px; border-radius: 12px; margin-top: 24px; }
+
+.phone-shell [data-portfolio-dialog] { background: var(--phone-paper); border: 0; }
+.phone-shell [data-portfolio-dialog] > header { flex: none; padding: 20px; }
+.phone-shell [data-portfolio-dialog] > header p { font-size: 12px; line-height: 1.6; }
+.phone-shell [data-portfolio-dialog] > div { padding: 20px; }
+.phone-shell [data-portfolio-dialog] > footer { padding: 16px 20px; background: var(--phone-paper); }
+.phone-shell [data-portfolio-dialog] article { border: 0; border-radius: 0; border-top: 1px solid var(--phone-line); padding: 18px 0; background: transparent; }
+.phone-shell [data-portfolio-dialog] article > div > div:last-child:has(> button) { gap: 4px; }
+.phone-shell [data-portfolio-dialog] article input:not([type="checkbox"]) { min-height: 44px; background: hsl(var(--background)); }
+.phone-shell [data-portfolio-dialog] article label:has(> input[type="checkbox"]) { min-height: 44px; }
+@media (prefers-reduced-motion: reduce) {
+  .phone-shell .portfolio-holding-chevron { transition: none; }
+}

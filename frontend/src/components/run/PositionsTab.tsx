@@ -1,3 +1,4 @@
+import { formatReportTime, useBarTimeMode } from "@/lib/barTime";
 import { useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -125,7 +126,9 @@ export function PositionsTab({ run, scope }: { run: RunData; scope?: RunDetailPa
   const [resolving, setResolving] = useState(false);
   const [resolveError, setResolveError] = useState("");
 
-  const selectedDate = panel.dates[dateIndex] ?? "";
+  const daily = run.run_card?.backtest?.interval === "1D";
+  const timeMode = useBarTimeMode();
+  const selectedDate = formatReportTime(panel.dates[dateIndex] ?? "", timeMode, daily);
 
   const selectedWeights = useMemo(() => {
     const date = panel.dates[dateIndex];
@@ -333,7 +336,7 @@ export function PositionsTab({ run, scope }: { run: RunData; scope?: RunDetailPa
         title={t("runDetail.positions.weightEvolution")}
         subtitle={t("runDetail.positions.basisNet")}
       >
-        <WeightEvolutionChart dates={evolution.dates} series={evolution.series} />
+        <WeightEvolutionChart daily={daily} dates={evolution.dates} series={evolution.series} />
       </PositionsPanelCard>
     </div>
   );
@@ -523,7 +526,8 @@ function SectorDistributionChart({ items, cashLabel }: { items: GroupedItem[]; c
   return <div ref={ref} style={{ height: 320 }} />;
 }
 
-function WeightEvolutionChart({ dates, series }: { dates: string[]; series: EvolutionSeries[] }) {
+function WeightEvolutionChart({ dates, series, daily }: { daily: boolean; dates: string[]; series: EvolutionSeries[] }) {
+  const timeMode = useBarTimeMode();
   const ref = useRef<HTMLDivElement>(null);
 
   useChartLifecycle(ref, () => {
@@ -557,7 +561,7 @@ function WeightEvolutionChart({ dates, series }: { dates: string[]; series: Evol
             .sort((a, b) => b.value - a.value)
             .map((p) => `${p.marker} ${escapeHtml(p.seriesName)}: <b>${formatPercent(p.value, 2)}</b>`)
             .join("<br/>");
-          return `<b>${escapeHtml(String((list[0] as { axisValue?: string }).axisValue ?? ""))}</b><br/>${rows}`;
+          return `<b>${escapeHtml(formatReportTime(String((list[0] as { axisValue?: string }).axisValue ?? ""), timeMode, daily))}</b><br/>${rows}`;
         },
       },
       legend: {
@@ -574,7 +578,7 @@ function WeightEvolutionChart({ dates, series }: { dates: string[]; series: Evol
         data: dates,
         boundaryGap: false,
         axisLine: { lineStyle: { color: t.axisColor } },
-        axisLabel: { color: t.textColor, fontSize: 10 },
+        axisLabel: { color: t.textColor, fontSize: 10, formatter: (date: string) => formatReportTime(date, timeMode, daily) },
       },
       yAxis: {
         type: "value",
@@ -599,7 +603,7 @@ function WeightEvolutionChart({ dates, series }: { dates: string[]; series: Evol
         areaStyle: { opacity: 0.55 },
       })),
     };
-  }, [dates, series]);
+  }, [dates, series, timeMode, daily]);
 
   return <div ref={ref} style={{ height: 360 }} />;
 }

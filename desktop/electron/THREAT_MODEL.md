@@ -3,8 +3,7 @@
 ## Scope
 
 This document covers the Electron main process, its sandboxed renderer, and the
-single Vibe-Trading Python process started by the shell. The Windows packaging
-layer additionally covers local credential encryption, migration, and
+single Vibe-Trading Python process started by the shell. The host also covers local credential encryption, migration, and
 injection into that owned Python process. Auto-update, optional messaging
 adapters, personal WeChat pairing, broker configuration, and release ownership
 remain outside this change.
@@ -37,7 +36,7 @@ Electron main process
   |-- owns random API secret
   |-- owns safeStorage encryption/decryption
   |-- selects backend executable and starts watchdog
-  |-- injects Authorization on one loopback origin
+  |-- serves bundled assets and proxies authenticated requests to one loopback origin
   |
   +--> sandboxed renderer
   |      no Node.js, isolated context, deny-by-default permissions
@@ -69,13 +68,15 @@ therefore security-significant.
 - The secret exists only in Electron main-process memory and the owned
   watchdog/Python child environments. It is not written to logs,
   configuration, or renderer storage.
-- Electron adds `Authorization: Bearer <secret>` only when the request origin
-  exactly matches the active backend origin.
+- The isolated renderer session handles `vibe-app://app/`. It serves only the
+  UI entry and allowlisted asset paths locally. API calls preserve the owned
+  loopback authority, add credentials in the main process and reject redirects.
+  A failed startup or restart invalidates pending requests.
 - Health and shutdown requests are authenticated.
 - A new desktop process receives a new secret, so any stale value is invalid
   after exit.
 
-### Renderer
+### Local renderer
 
 - `nodeIntegration` is disabled.
 - `contextIsolation` and Chromium sandboxing are enabled.
@@ -84,10 +85,47 @@ therefore security-significant.
   returned to the renderer.
 - Browser permission checks and requests are denied by default.
 - New windows are denied; safe HTTP(S) links are opened in the system browser.
-- In-window navigation is restricted to the active local backend origin.
+- In-window navigation is restricted to the local app origin.
 - Developer tools are unavailable when Electron reports a packaged build.
 - Renderer traffic uses an isolated persistent Electron partition rather than
   the default browser session.
+
+### Shared workspace
+
+The application menu and the local Devices dialog open the address prompt.
+The last validated origin is stored in the app profile. Remote-only startup
+uses this origin without initializing the local Python service or vault. The prompt accepts an
+HTTPS origin or loopback HTTP and has a dedicated preload. Its submit
+handler belongs to that window's main frame. Each origin opens in a
+separate persistent browser partition without a desktop preload or
+automatic authorization. The window blocks off-origin requests, new
+windows, device permissions and subframe navigation to other origins.
+It can display a local retry page when the host goes offline.
+
+Use only a trusted host. Its Web app has access to its own browser storage,
+including any server key saved through Settings. That key grants operator
+access on the selected server. The local credential store remains separate.
+A local credential initialization failure blocks local backend startup
+while leaving the shared workspace menu available.
+
+### Temporary phone access
+
+Sharing starts only after explicit action in a native dialog. The Python
+service stays on loopback. A separate HTTPS listener binds one private IPv4
+address with an ephemeral certificate. Verify the SHA-256 fingerprint out of
+band. The QR contains only the address. A wrong network interface, a
+misleading certificate or an unverified fingerprint can compromise access.
+Only use trusted private networks and trusted devices.
+
+A single-use code allows five attempts in three minutes. Success sets a
+Secure, HttpOnly, SameSite=Strict host cookie. Cookies are shared across
+ports, so other HTTPS services on that host must also be trusted. Requests
+must match the listener Host. Writes must present its exact Origin.
+Only selected headers reach the desktop protocol handler, which attaches
+the service credential. The phone gets operator access including settings
+and trading controls. Existing mandate checks still apply. Closing the
+window, stopping the service or session expiry closes connections. This
+does not erase browser data or roll back accepted operations.
 
 ### Backend executable resolution
 
@@ -99,8 +137,8 @@ therefore security-significant.
 - Source-mode discovery is disabled for packaged applications. During source
   development, an ancestor is accepted only when its `pyproject.toml` contains
   `[project].name = "vibe-trading-ai"`; only that marked root's
-  `.venv\Scripts\vibe-trading.exe` is eligible.
-- The final fallback checks non-empty `PATH` entries for `vibe-trading.exe`.
+  `.venv/bin/python` or `.venv\Scripts\vibe-trading.exe` is eligible.
+- The final fallback checks non-empty `PATH` entries for `vibe-trading` or `vibe-trading.exe`.
 - No generic executable candidate is evaluated while walking ancestors, and
   the filesystem drive root is never treated as a source-project root.
 
@@ -112,9 +150,14 @@ therefore security-significant.
   with a bounded log tail.
 - Electron starts a small watchdog before the Python backend. The watchdog
   verifies that the Electron main PID is alive before spawning Python.
-- The watchdog retains an IPC channel to Electron and also polls the exact
-  parent PID. On IPC disconnect or parent death, Windows uses `taskkill /T /F`.
-  On macOS and Linux the backend runs in its own process group. The watchdog
+- The bundled macOS watchdog checks its actual parent PID before launch.
+  It monitors the parent and service with `kqueue` and a private lifetime
+  pipe. The service receives a separate history pipe and no control pipe.
+  The supervisor retains the child PID until process group cleanup finishes
+  and checks start times before terminating individual descendants.
+- Other launches use Node IPC and poll the exact parent PID. On IPC disconnect
+  or parent death, Windows uses `taskkill /T /F`.
+- On macOS and Linux the backend runs in its own process group. The watchdog
   uses process ancestry to include workers that started new sessions. A worker
   that leaves the group and loses its parent before discovery may survive.
   The watchdog never selects processes by executable name.
@@ -166,17 +209,22 @@ therefore security-significant.
 
 ### Credential storage
 
-- Credential names are checked against a fixed allowlist in the Electron main
-  process.
-- Values are encrypted and decrypted only through Electron `safeStorage`.
-- The on-disk JSON file contains only Base64-encoded ciphertext and the list of
-  configured names.
+- The macOS host bypasses the legacy credential vault entirely. Settings use
+  the authenticated local API and the CLI dotenv writer. API keys saved
+  through Settings are plaintext at rest in the user's `0600` dotenv file.
+  Existing encrypted vaults remain untouched. The optional native module
+  disables process-local Keychain prompts for Chromium. It handles no secrets.
+- Windows and Linux check credential names against a fixed allowlist and
+  use Electron `safeStorage`. These vaults contain ciphertext, credential
+  names, endpoint bindings and migration metadata.
+- The macOS distribution path requires Developer ID and notarization. A local
+  ad-hoc signature verifies bundle integrity without authenticating a publisher.
 - Writes use a same-directory temporary file followed by rename.
-- Existing supported values in `~/.vibe-trading/.env`
+- On Windows and Linux existing supported values in `~/.vibe-trading/.env`
   are migrated once; the corresponding plaintext field is removed after the
   encrypted store has been persisted.
 - Decrypted values are injected only into the owned backend child environment.
-- Desktop secure mode prevents settings API writes from copying injected
+- On Windows and Linux desktop secure mode prevents settings API writes from copying injected
   secrets back into dotenv.
 - The credential smoke test uses an isolated temporary profile and verifies
   migration, persistence, plaintext removal, allowlisting, replacement, and
@@ -220,7 +268,7 @@ therefore security-significant.
 ## Non-goals
 
 - Protecting against a fully compromised Windows account or administrator.
-- Enabling remote API access.
+- Exposing the Python service directly on the network or providing an Internet relay.
 - Managing broker, exchange, or IM credentials.
 - Exposing credential values back to the renderer.
 - Publishing releases, choosing a signing identity, or updating the

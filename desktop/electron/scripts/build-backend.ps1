@@ -356,6 +356,11 @@ if ($LASTEXITCODE -ne 0) {
     try {
         $env:PATH = $gtkBin + [IO.Path]::PathSeparator + $env:PATH
         $env:WEASYPRINT_DLL_DIRECTORIES = $gtkBin
+        & $runtimePython -I -B (Join-Path $PSScriptRoot 'prepare-bytecode.py') $runtimeRoot
+        if ($LASTEXITCODE -ne 0) {
+            throw 'Embedded backend bytecode preparation failed.'
+        }
+
         $smokeScript = @'
 import importlib.util
 import api_server
@@ -373,7 +378,7 @@ for optional_module in (
     assert importlib.util.find_spec(optional_module) is None, optional_module
 print("embedded backend, PDF, and minimal-adapter checks OK")
 '@
-        $smokeScript | & $runtimePython -
+        $smokeScript | & $runtimePython -B -
     }
     finally {
         $env:PATH = $previousPath

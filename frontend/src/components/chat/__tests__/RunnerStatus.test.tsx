@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { RunnerStatus } from "../RunnerStatus";
 import type { LiveBrokerStatus, LiveStatus } from "@/lib/api";
@@ -37,6 +37,18 @@ function status(brokers: LiveBrokerStatus[]): LiveStatus {
 }
 
 describe("RunnerStatus compact connector panel", () => {
+  it("exposes a halted runtime in its accessible name and closes its panel with Escape", async () => {
+    const user = userEvent.setup();
+    render(<RunnerStatus status={{ ...status([broker("ibkr", { oauth_token_present: true })]), global_halted: true }} onRefresh={vi.fn()} />);
+    const trigger = screen.getByRole("button", { name: /connector runtime/i });
+    expect(trigger.getAttribute("aria-label")).toContain(i18n.t("runnerStatus.halted"));
+    await user.click(trigger);
+    expect(screen.getByRole("region", { name: i18n.t("runnerStatus.configuredProfiles") })).toBeVisible();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(trigger).toHaveFocus();
+  });
+
   beforeEach(() => {
     apiMock.authorizeLive.mockResolvedValue({
       broker: "test",
@@ -171,4 +183,12 @@ describe("RunnerStatus compact connector panel", () => {
 
     expect(onRefresh).toHaveBeenCalledTimes(1);
   });
+});
+
+it("keeps fractional USD limits in the active mandate", async () => {
+  const entry = broker("ibkr", { oauth_token_present: true, is_live_broker: true, transport: "remote_mcp" });
+  entry.mandate = { limits: { max_order_notional_usd: 0.0125 } };
+  render(<RunnerStatus status={status([entry])} onRefresh={vi.fn()} />);
+  await userEvent.setup().click(screen.getByRole("button", { name: /connector runtime/i }));
+  expect(screen.getByText(/\$0\.0125/)).toBeInTheDocument();
 });

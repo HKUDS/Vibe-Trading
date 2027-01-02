@@ -1,10 +1,14 @@
 ---
 name: event-driven
-description: "Event-driven strategy from LLM-scored news, announcements and macro events in a CSV schema. Use to backtest trading on events or news sentiment."
+description: "Trade scored news and announcements using event CSVs."
 category: strategy
-tools: [read_url]
+tools: [read_url, project, project_write]
 ---
 # Event-Driven Strategy
+
+For a company earnings reaction that must reopen in research, load research-projects and discover event-reaction/v1 through project(action="research",query="event-reaction/v1"). Save the dated disclosure first. Choose published or received explicitly. Daily market_result can reference one get_market_data result containing the instrument and benchmark, using 1D and max_rows=0. Supply the exact _result_file.sha256, qualified instrument and benchmark plus event revisions, cutoff, estimation length and horizon. The host derives consecutive daily returns and retains quote provenance. The saved result keeps the first reaction session and earliest executable entry separately. A post-close announcement starts reacting next session. Today’s collection cannot establish an entry in a past historical window. Inspect gaps before reporting a result.
+
+The research wrapper fixes `market_adjusted`: AR is the asset return minus the benchmark return (alpha=0, beta=1), and CAR sums AR. Its pre-event observation requirement does not make it an OLS market-model fit. Do not copy the separate quantlib function's default `market` model into this saved result's description. For daily data `reaction` is the first later observed session close, while `entry` is the earliest executable session open; report both clocks literally, without calling the close timestamp an opening fill.
 
 ## Purpose
 

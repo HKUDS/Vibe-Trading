@@ -28,7 +28,11 @@ def _main(fd):
     frames = {}
     for code in payload.get("symbols", rows):
         bars = rows[code]
-        frame = pd.DataFrame(bars, columns=["date", "open", "high", "low", "close", "volume"])
+        frame = pd.DataFrame(
+            bars, columns=["date", "open", "high", "low", "close", "volume", *payload.get("fields", [])]
+        )
+        if payload.get("fields"):
+            frame[payload["fields"]] = frame[payload["fields"]].astype(float)
         frame["date"] = pd.to_datetime(frame["date"])
         frames[code] = frame.set_index("date")
     if payload.get("align_universe"):

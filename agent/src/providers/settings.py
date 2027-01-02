@@ -13,6 +13,7 @@ from typing import Mapping
 from pydantic import ConfigDict, Field, model_validator
 
 from src.config.accessor import get_env_value, reset_env_config
+from src.config.dotenv import ENV_CANDIDATES as _ENV_CANDIDATES
 from src.config.dotenv import _atomic_write_secret, _read_env_values, _write_env_values, render_env
 from src.config.env_schema import LLMConfig, _numeric_type
 from src.providers.registry import (
@@ -27,7 +28,6 @@ except ImportError:
 logger = logging.getLogger(__name__)
 CONFIG_LOCK = RLock()
 AGENT_DIR = Path(__file__).resolve().parents[2]
-_ENV_CANDIDATES = [Path.home() / ".vibe-trading" / ".env", AGENT_DIR / ".env", Path.cwd() / ".env"]
 _ENV_LABELS = ("~/.vibe-trading/.env", "<AGENT_DIR>/.env", "<CWD>/.env")
 _dotenv_loaded = False
 

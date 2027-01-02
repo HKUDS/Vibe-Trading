@@ -36,7 +36,7 @@ export function OptionsScenarioMatrix({ grid, height = 380 }: Props) {
       for (let c = 0; c < colIdx.length; c++) {
         const v = row[colIdx[c]];
         if (!Number.isFinite(v)) continue;
-        data.push([c, r, Number(v.toFixed(2))]);
+        data.push([c, r, v]);
         if (v < minVal) minVal = v;
         if (v > maxVal) maxVal = v;
       }
@@ -56,7 +56,7 @@ export function OptionsScenarioMatrix({ grid, height = 380 }: Props) {
           return (
             `<b>${i18n.t("options.scenario.spotAxis")}</b>: ${spotLabels[x] ?? "?"}` +
             `<br/><b>${i18n.t("options.scenario.ivAxis")}</b>: ${ivLabels[y] ?? "?"}` +
-            `<br/><b>${i18n.t("options.scenario.pnl")}</b>: ${v.toLocaleString()}`
+            `<br/><b>${i18n.t("options.scenario.pnl")}</b>: ${v.toLocaleString(i18n.language, { maximumSignificantDigits: 10 })}`
           );
         },
       },

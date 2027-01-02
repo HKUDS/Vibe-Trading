@@ -1466,10 +1466,7 @@ class ResearchPapersTool(BaseTool):
         "available, never the full text; claimed performance is the PAPER's claim, not our backtest "
         "result."
     )
-    catalog_summary = (
-        "Search arXiv and OpenAlex finance/ML papers, or read specific papers into an "
-        "evidence-only factor brief."
-    )
+    catalog_summary = "Search arXiv/OpenAlex or extract evidence from finance and ML papers."
     parameters = {
         "type": "object",
         "properties": {

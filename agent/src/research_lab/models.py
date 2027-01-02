@@ -108,6 +108,7 @@ class Candidate(RequestModel):
 
 
 class WalkForwardRequest(RequestModel):
+    history_audit: bool = Field(default=False, strict=True)
     run_dir: str = Field(min_length=1, max_length=4096)
     source_card_sha256: str | None = Field(default=None, pattern="^[0-9a-f]{64}$")
     candidates: list[Candidate] = Field(min_length=1, max_length=12)

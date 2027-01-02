@@ -7,9 +7,11 @@ Implements Marcos López de Prado's (2016) Hierarchical Risk Parity algorithm:
 """
 
 
+from collections.abc import Sequence
+
 import numpy as np
 import pandas as pd
-from scipy.cluster.hierarchy import linkage
+from scipy.cluster.hierarchy import leaves_list, linkage
 
 __all__ = [
     "correlation_distance",
@@ -38,35 +40,18 @@ def correlation_distance(corr: pd.DataFrame | np.ndarray) -> np.ndarray:
     return dist
 
 
-def quasi_diagonalize(linkage_matrix: np.ndarray) -> list[int]:
+def quasi_diagonalize(
+    linkage_matrix: np.ndarray | Sequence[Sequence[float]],
+) -> list[int]:
     """Quasi-diagonalize the clusters: sort cluster indices by hierarchical tree structure.
 
     Args:
-        linkage_matrix: Linkage matrix produced by scipy.cluster.hierarchy.linkage.
+        linkage_matrix: SciPy linkage matrix or its rows as nested JSON arrays.
 
     Returns:
         Ordered list of leaf indices.
     """
-    n = int(linkage_matrix[-1, 3])  # Total number of original observations
-    sorted_indices = [int(linkage_matrix[-1, 0]), int(linkage_matrix[-1, 1])]
-
-    while True:
-        expanded = []
-        has_cluster = False
-        for idx in sorted_indices:
-            if idx >= n:
-                has_cluster = True
-                cluster_idx = idx - n
-                left = int(linkage_matrix[cluster_idx, 0])
-                right = int(linkage_matrix[cluster_idx, 1])
-                expanded.extend([left, right])
-            else:
-                expanded.append(idx)
-        sorted_indices = expanded
-        if not has_cluster:
-            break
-
-    return sorted_indices
+    return leaves_list(np.asarray(linkage_matrix, dtype=float)).tolist()
 
 
 def inverse_variance_weights(cov: pd.DataFrame | np.ndarray) -> np.ndarray:

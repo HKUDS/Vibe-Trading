@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-import json
+from copy import deepcopy
 import logging
 from pathlib import Path
 from typing import Any, Callable, Optional
 
 from src.kernel import events as vocabulary
+from src.kernel.contracts import PARTIAL_FINISH_REASONS
 from src.config.accessor import get_env_config
+from src.product.tool_results import parse_tool_payload
 
 from src.session.context_budget import (
     MIN_CONVERSATION_TOKENS, CompactionBudget, ContextMeter,
@@ -35,17 +37,14 @@ class ContextCompactor:
         state_summary: Callback that supplies the current agent state as text.
         should_stop: Callback that reports whether the run should stop.
         record_usage: Callback that records model usage.
-        verification_ledger: Callback that extracts verified values from the compressed messages.
         timeout_seconds: Callback that resolves the model request timeout in seconds.
-        threshold_override: Callback that returns an explicit token threshold or None to use the
-            model window.
         hook: Callback that runs the PreCompact hook.
         emit: Callback that publishes compaction events.
     """
 
     def __init__(
         self, *, llm, provider, conversation, replay, state_summary, should_stop,
-        record_usage, verification_ledger, timeout_seconds, threshold_override, hook, emit,
+        record_usage, timeout_seconds, hook, emit,
     ) -> None:
         self.llm = llm
         self.provider = provider
@@ -54,9 +53,7 @@ class ContextCompactor:
         self.state_summary = state_summary
         self.should_stop = should_stop
         self.record_usage = record_usage
-        self.verification_ledger = verification_ledger
         self.timeout_seconds = timeout_seconds
-        self.threshold_override = threshold_override
         self.hook = hook
         self.emit = emit
         self.reset()
@@ -113,44 +110,24 @@ class ContextCompactor:
         """Real-token size the next request would have."""
         return self.context_meter.tokens(messages, self.tool_schema_tokens)
 
-    def compact_if_needed(
-        self, messages: list, run_dir: Path, trace, iteration: int, current_iter: int, *, session_id: str,
-    ) -> None:
-        """Apply the model-window budget or the explicit legacy test threshold.
+    def _pending_results(self, messages: list) -> set[str]:
+        """Protect a whole tool batch until the next request can consume it."""
+        pending = self.replay._readonly_replay_visibility_pending.copy()
+        for message in reversed(messages):
+            if message.get("role") == "assistant":
+                pending.update(call["id"] for call in message.get("tool_calls") or [] if call.get("id"))
+                break
+        return pending
 
-        Args:
-            messages: Conversation messages that compaction may replace in place.
-            run_dir: Run directory used by summary requests.
-            trace: Trace sink for compaction records.
-            iteration: Iteration used by the model-budget and microcompaction paths.
-            current_iter: Iteration reported to the hook and explicit-threshold summarizer.
-            session_id: Session ID passed to the PreCompact hook.
-        """
-        threshold = self.threshold_override()
-        if threshold is None:
-            self._compact_to_budget(messages, run_dir, trace, iteration, current_iter)
-            return
-        pending = self.replay._readonly_replay_visibility_pending
-        tokens = estimate_tokens(messages)
-        if tokens > int(threshold * 0.5):
-            self._microcompact_and_unblock(messages, trace, iteration, preserve_tool_call_ids=pending)
-            tokens = estimate_tokens(messages)
-        if tokens > int(threshold * 0.7):
-            self._collapse(messages)
-            tokens = estimate_tokens(messages)
-        if tokens > threshold:
-            decision = self.hook("PreCompact", {
-                "session_id": session_id, "iteration": current_iter, "prompt_tokens": tokens,
-            })
-            if decision is None or not decision.denied:
-                self.auto_compact(messages, run_dir, trace, iteration=current_iter)
-
-    def _collapse(self, messages: list) -> None:
-        before = json.loads(json.dumps(messages, default=str, ensure_ascii=False))
-        _context_collapse(messages, preserve_tool_call_ids=self.replay._readonly_replay_visibility_pending)
+    def _collapse(self, messages: list, preserve: set[str]) -> None:
+        before = deepcopy(messages) if self.conversation.thread is not None else []
+        _context_collapse(
+            messages, preserve_tool_call_ids=preserve,
+            current_user=self.conversation.current_user,
+        )
         self._record_compaction_layer(messages, 2, before)
 
-    def _compact_to_budget(
+    def compact_if_needed(
         self,
         messages: list,
         run_dir: Path,
@@ -158,32 +135,50 @@ class ContextCompactor:
         iteration: int,
         current_iter: int,
         *,
+        session_id: str = "",
         force: bool = False,
     ) -> None:
-        """Run the compaction layers the prompt has actually grown into."""
+        """Apply the active model's context budget.
+
+        Args:
+            messages: Prompt to compact in place.
+            run_dir: Workspace for the current run.
+            trace: Compaction event recorder.
+            iteration: Loop iteration index.
+            current_iter: Iteration number for hooks and usage.
+            session_id: Session identifier for the PreCompact hook.
+            force: Recover from a provider context overflow.
+        """
         budget = self._context_budget(messages)
         tokens = self._prompt_tokens(messages)
         if tokens > budget.micro_at or force:
             decision = self.hook(
                 "PreCompact",
-                {"session_id": getattr(self, "_session_id", ""), "iteration": current_iter, "prompt_tokens": tokens},
+                {"session_id": session_id, "iteration": current_iter, "prompt_tokens": tokens},
             )
             if decision is not None and decision.denied:
                 logger.info("PreCompact hook refused compaction: %s", decision.reason)
                 return
+        preserve = self._pending_results(messages)
         if tokens > budget.micro_at:
-            # Stop clearing old results once the prompt fits.
+            # Compact previews are still needed after the ratios have been calculated.
+            if not force and tokens <= budget.compact_at:
+                for msg in reversed(messages):
+                    if msg is self.conversation.current_user:
+                        break
+                    if msg.get("name") == "get_financial_statements" and msg.get("tool_call_id"):
+                        preserve.add(msg["tool_call_id"])
             self._microcompact_and_unblock(
                 messages,
                 trace,
                 iteration,
                 target_tokens=budget.micro_at,
                 measure=self._prompt_tokens,
-                preserve_tool_call_ids=self.replay._readonly_replay_visibility_pending,
+                preserve_tool_call_ids=preserve,
             )
             tokens = self._prompt_tokens(messages)
         if tokens > budget.collapse_at:
-            self._collapse(messages)
+            self._collapse(messages, preserve)
             tokens = self._prompt_tokens(messages)
         # Require regrowth before paying for another summary of a tiny window.
         regrown = (
@@ -227,7 +222,7 @@ class ContextCompactor:
             "stated_limit": stated,
             "learned_window": self.learned_context_window,
         })
-        self._compact_to_budget(messages, run_dir, trace, iteration, current_iter, force=True)
+        self.compact_if_needed(messages, run_dir, trace, iteration, current_iter, force=True)
 
     def _microcompact_and_unblock(
         self,
@@ -241,7 +236,7 @@ class ContextCompactor:
     ) -> list[str]:
         """Run layer-1 microcompact and re-open lost readonly call identities."""
         readable_before = self.replay._readable_success_keys(messages)
-        before = json.loads(json.dumps(messages, default=str, ensure_ascii=False))
+        before = [m.copy() for m in messages] if self.conversation.thread is not None else []
         _microcompact(
             messages,
             target_tokens=target_tokens,
@@ -306,12 +301,13 @@ class ContextCompactor:
             )
             if self.should_stop():
                 return
-            if (summary_resp.content or "").strip():
-                summary = summary_resp.content
-            elif not summary:
-                # An empty first summary folds nothing: those turns would vanish unnoted.
-                break
-            # An empty update keeps the summary it was asked to update.
+            if (not (summary_resp.content or "").strip()
+                    or getattr(summary_resp, "finish_reason", None) in PARTIAL_FINISH_REASONS
+                    or getattr(summary_resp, "content_filter_triggered", False) is True):
+                if not summary:
+                    break
+                continue
+            summary = summary_resp.content
             folded += 1
         if folded < len(chunks):
             # The unfolded turns leave the conversation either way; say so (#2467, #2491).
@@ -353,23 +349,19 @@ class ContextCompactor:
         tail = body[cut_idx:]
 
         if not head:
-            # All body fits in tail budget — force a split to avoid infinite loop
-            if len(body) > 2:
-                cut_idx = max(1, len(body) // 2)
-                head = body[:cut_idx]
-                tail = body[cut_idx:]
-            else:
-                logger.warning("Auto compact: nothing to compress (body too small)")
-                return
+            logger.warning("Auto compact: nothing to compress (body too small)")
+            return
 
-        # Keep each replayed pair until a successful writing request sees it.
-        pending = self.replay._readonly_replay_visibility_pending
-        leased = [msg for msg in head if (
+        # The active question and unread results must survive a lossy summary.
+        pending = self._pending_results(messages)
+        leased = [msg for msg in head if msg is self.conversation.current_user or (
             msg.get("role") == "tool" and msg.get("tool_call_id") in pending
         ) or any(call.get("id") in pending for call in msg.get("tool_calls") or [])]
         if leased:
             head = [msg for msg in head if all(msg is not kept for kept in leased)]
             tail = leased + tail
+            if not head:
+                return
 
         focus_section = _FOCUS_SECTION.format(topic=focus_topic) if focus_topic else ""
 
@@ -380,9 +372,6 @@ class ContextCompactor:
             return
         summary, chunks = summarized
         self.previous_summary = summary
-
-        # Carry verified values forward so compaction does not force recalculation.
-        verification_ledger = self.verification_ledger(head)
 
         tokens_before = estimate_tokens(messages)
         trace.write(
@@ -399,12 +388,17 @@ class ContextCompactor:
 
         state_summary = self.state_summary()
         compressed = f"{HANDOFF_SUMMARY_HEADING}\n\n{summary}"
-        if verification_ledger:
-            compressed += (
-                "\n\n[Verified tool results from the compressed turns - do NOT "
-                "re-run these tools, they are already verified]:\n"
-                + verification_ledger
-            )
+        # Carry exact calculator outputs across lossy summaries without
+        # treating arbitrary tool JSON as verified evidence.
+        calculations = {}
+        for message in head:
+            if message.get("role") != "tool" or message.get("name") != "financial_rigor":
+                continue
+            result = parse_tool_payload(message.get("content")) or {}
+            if result.get("status") == "ok" and result.get("command") == "calc" and result.get("result_exact") is not None:
+                calculations[f"calc {result.get('expr', '?')} = {result['result_exact']}"] = None
+        if calculations:
+            compressed += "\n\nCalculator outputs:\n" + "\n".join(list(calculations)[:60])
         if state_summary and state_summary != "(empty state)":
             compressed += f"\n\nCurrent agent state:\n{state_summary}"
 

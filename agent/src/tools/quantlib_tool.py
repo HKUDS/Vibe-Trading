@@ -33,6 +33,11 @@ It does not fetch data. Every argument comes from the caller, which usually
 means a data tool ran first. A function that needs a price history needs you to
 have retrieved that history.
 
+Cross-validation split generators return an ordered list of partitions. The
+result budget applies even in a workspace. If the partitions exceed it, an
+inline response reports truncation and a request to save the result fails
+before writing an incomplete file.
+
 PASSING PANDAS OBJECTS OVER JSON
 --------------------------------
 Several functions need a real indexed ``Series`` or ``DataFrame``, and a bare
@@ -275,6 +280,11 @@ def _encode(value: Any, budget: _Budget) -> Any:
         )
     if isinstance(value, dict):
         return mapping(value.items())
+    if inspect.isgenerator(value):
+        # Combinatorial splits can grow exponentially, even for a small input.
+        # Keep the leaf cap when a run directory would otherwise lift it.
+        budget.limit = min(budget.limit, _MAX_RESULT_LEAVES)
+        return sequence(value)
     if isinstance(value, (list, tuple, set, frozenset)):
         return sequence(value)
 
@@ -307,7 +317,7 @@ class QuantlibCallTool(FileBoundTool, BaseTool):
         'Example: quantlib_call(action="call", module="risk", '
         'function="historical_var", kwargs={"returns": [0.01, -0.02], "confidence": 0.95}).'
     )
-    catalog_summary = "Run tested finance-math functions: options, bonds, VaR, attribution, event studies, factor models, fund returns, DCF."
+    catalog_summary = "Finance math for bonds, options, VaR, factors, attribution, funds and DCF."
     is_readonly = True
     repeatable = True
     parameters = {
@@ -338,7 +348,8 @@ class QuantlibCallTool(FileBoundTool, BaseTool):
             "kwargs": {
                 "type": "object",
                 "description": (
-                    "Keyword arguments. Pass an indexed pandas Series as "
+                    'DCF assumptions use {"__assumption__":{"name":"terminal_growth","value":0.03,"basis":"user"}}. '
+                    "Pass an indexed pandas Series as "
                     '{"__series__": {"index": [...], "values": [...]}} and a '
                     'DataFrame as {"__dataframe__": {"index": [...], '
                     '"columns": [...], "data": [[...]]}}; a plain list stays a list. '
@@ -494,6 +505,11 @@ class QuantlibCallTool(FileBoundTool, BaseTool):
             "input_sources": sources,
         }
         if budget.truncated:
+            if run_dir:
+                return self._error(
+                    f"{function_name} exceeded {_MAX_RESULT_LEAVES} values; "
+                    "narrow the inputs to save a complete result"
+                )
             payload["truncated"] = True
             payload["truncation_note"] = (
                 f"result exceeded {_MAX_RESULT_LEAVES} values and was truncated; "

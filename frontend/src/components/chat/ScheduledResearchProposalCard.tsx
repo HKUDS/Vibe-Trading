@@ -1,24 +1,18 @@
+import { formatInZone } from "@/lib/cadence";
+import { useTranslation } from "react-i18next";
 import { memo, useState } from "react";
 import { CalendarClock, Check, X } from "lucide-react";
 
-import i18n from "@/i18n";
 import { api, type ScheduledResearchProposal } from "@/lib/api";
 
 interface Props {
   proposal: ScheduledResearchProposal;
 }
 
-function formatTime(value: number | null | undefined): string {
-  if (!value) return i18n.t("scheduled.proposalNoEnd");
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(new Date(value));
-}
-
 export const ScheduledResearchProposalCard = memo(function ScheduledResearchProposalCard({
   proposal,
 }: Props) {
+  const { i18n } = useTranslation();
   const [status, setStatus] = useState(proposal.status);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -89,7 +83,7 @@ export const ScheduledResearchProposalCard = memo(function ScheduledResearchProp
           </div>
           <div>
             <dt className="text-muted-foreground">{i18n.t("scheduled.proposalEndAt")}</dt>
-            <dd>{formatTime(job.schedule.end_at)}</dd>
+            <dd>{job.schedule.end_at == null ? i18n.t("scheduled.proposalNoEnd") : formatInZone(job.schedule.end_at, job.schedule.timezone || "UTC", i18n.language)}</dd>
           </div>
           <div>
             <dt className="text-muted-foreground">{i18n.t("scheduled.proposalDelivery")}</dt>

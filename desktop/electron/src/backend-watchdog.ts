@@ -1,3 +1,4 @@
+import { serviceEnvironment } from "./backend-environment";
 import { isProcessAlive } from "./process-alive";
 import { ChildProcess, execFile, spawn } from "node:child_process";
 
@@ -14,26 +15,11 @@ const backendArguments = parseArguments(
 
 if (!isProcessAlive(parentPid)) process.exit(0);
 
-const backendEnvironment = { ...process.env };
-for (const key of [
-  "ELECTRON_RUN_AS_NODE",
-  "VIBE_TRADING_DESKTOP_PARENT_PID",
-  "VIBE_TRADING_DESKTOP_BACKEND_EXECUTABLE",
-  "VIBE_TRADING_DESKTOP_BACKEND_ARGUMENTS",
-  "VIBE_TRADING_DESKTOP_BACKEND_CWD",
-  "VIBE_TRADING_DESKTOP_ELECTRON_EXECUTABLE",
-  "VIBE_TRADING_DESKTOP_LOCALE",
-  "VIBE_TRADING_DESKTOP_PARENT_DEATH_SMOKE_FILE",
-  "VIBE_TRADING_DESKTOP_TEST_USER_DATA",
-]) {
-  delete backendEnvironment[key];
-}
-
 const backend = spawn(executable, backendArguments, {
   cwd: backendCwd,
   detached: process.platform !== "win32",
   windowsHide: true,
-  env: backendEnvironment,
+  env: serviceEnvironment(process.env),
   stdio: ["ignore", "pipe", "pipe"],
 });
 

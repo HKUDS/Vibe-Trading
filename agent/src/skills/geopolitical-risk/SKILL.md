@@ -1,6 +1,6 @@
 ---
 name: geopolitical-risk
-description: "Geopolitical risk: crisis signals, precursors, asset impact and event strategies for war, sanctions and supply shocks. Use for geopolitics-driven market questions."
+description: "War, sanctions, crisis indicators and asset impacts."
 category: tool
 tools: [read_url]
 ---

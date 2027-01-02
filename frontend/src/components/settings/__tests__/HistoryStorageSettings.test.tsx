@@ -46,6 +46,7 @@ it("exposes auto routing and keeps one-minute data and unverified coverage expli
   vi.mocked(api.historyJobs).mockResolvedValue([{id: "one", state: "downloaded", pinned: 0, error: null, spec: {codes: ["AAPL.US"], start_date: "2026-11-12", end_date: "2026-11-12", interval: "1m"}}]);
   render(<HistoryStorageSettings />);
   await screen.findByText(/1 registered sources/);
+  expect(await screen.findByText("one")).toHaveClass("select-all");
   expect(screen.getByLabelText("Data source")).toHaveValue("auto");
   fireEvent.change(screen.getByLabelText("Interval"), {target: {value: "1m"}});
   expect(screen.getByLabelText("Interval")).toHaveValue("1m");
@@ -77,4 +78,30 @@ it("names every market with a translated label instead of its key", async () => 
   render(<HistoryStorageSettings />);
   expect(await screen.findByText("Taiwan Equities · Japan equities")).toBeInTheDocument();
   expect(screen.queryByText(/taiwan_equity|jp_equity/)).toBeNull();
+});
+
+it("loads the saved quota and retention even if capabilities are unavailable", async () => {
+  vi.mocked(api.historyStorage).mockResolvedValueOnce({
+    ...storage, quota_bytes: 512 * 1024 ** 2, retention_days: 90,
+  });
+  vi.mocked(api.dataCapabilities).mockRejectedValueOnce(new Error("Unavailable"));
+  render(<HistoryStorageSettings />);
+  await screen.findByRole("alert");
+  expect(screen.getByLabelText(i18n.t("history.quota"))).toHaveValue(512);
+  expect(screen.getByLabelText(i18n.t("history.retention"))).toHaveValue(90);
+});
+
+it("does not save defaults before the first storage read succeeds", async () => {
+  vi.mocked(api.historyStorage).mockRejectedValueOnce(new Error("Unavailable"));
+  render(<HistoryStorageSettings />);
+  await screen.findByRole("alert");
+  expect(screen.getByRole("button", { name: i18n.t("history.save") })).toBeDisabled();
+  expect(api.saveHistoryStorage).not.toHaveBeenCalled();
+});
+
+it("waits for the storage and queue before suggesting a first download", async () => {
+  render(<HistoryStorageSettings />);
+  expect(screen.queryByText(/No downloads yet/)).toBeNull();
+  expect(await screen.findByText(/No downloads yet/)).toBeVisible();
+  expect(api.createHistory).not.toHaveBeenCalled();
 });

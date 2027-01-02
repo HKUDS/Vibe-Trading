@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -50,6 +51,19 @@ def _job(
         created_at=created_at,
         timezone=timezone,
     )
+
+
+def test_pause_upgrade_preserves_existing_jobs(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.upsert(_job(next_run_at=1000))
+    with sqlite3.connect(store.path) as db:
+        db.execute("DROP TABLE research_pause")
+        db.execute("PRAGMA user_version=1")
+    assert not store.research_paused
+    store.set_research_paused(True)
+    reopened = _store(tmp_path)
+    assert reopened.research_paused
+    assert reopened.load()["job-001"].next_run_at == 1000
 
 
 def test_interval_job_fires_and_persists_completion(tmp_path: Path) -> None:
@@ -678,10 +692,10 @@ def test_executor_marks_job_failed_when_timezone_unresolvable(tmp_path: Path) ->
 
 def test_tick_continues_past_a_job_whose_lifecycle_write_raises(tmp_path: Path) -> None:
     class ExplodingClaimStore(ScheduledResearchJobStore):
-        def update_current(self, job: ScheduledResearchJob, *, validate: bool = True) -> bool:
+        def update_current(self, job: ScheduledResearchJob, *, validate: bool = True, dispatch: bool = False) -> bool:
             if job.id == "bad":
                 raise RuntimeError("disk full")
-            return super().update_current(job, validate=validate)
+            return super().update_current(job, validate=validate, dispatch=dispatch)
 
     store = ExplodingClaimStore(path=tmp_path / "jobs.json")
     good_store = ScheduledResearchJobStore(path=tmp_path / "jobs.json")
@@ -744,3 +758,38 @@ def test_lifecycle_writes_survive_a_schedule_the_grammar_now_rejects(tmp_path: P
     saved = store.get("legacy")
     assert saved is not None
     assert saved.status == JobStatus.FAILED
+
+
+def test_global_pause_survives_restart_and_precedes_overdue_skip(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    now = 1_700_000_000_000
+    store.create(_job("old", next_run_at=1))
+    store.create(_job("due", next_run_at=now))
+    store.set_research_paused(True)
+    calls = []
+
+    async def dispatch(job):
+        calls.append(job.id)
+
+    async def scenario():
+        executor = ScheduledResearchExecutor(_store(tmp_path), dispatch)
+        await executor.tick(now)
+        assert calls == []
+        assert store.get("old").next_run_at == 1
+        assert store.get("old").execution_result is None
+        store.set_research_paused(False)
+        await executor.tick(now)
+        assert calls == ["due"]
+        assert store.get("old").execution_result == "skipped"
+
+    asyncio.run(scenario())
+
+
+def test_pause_between_read_and_claim_blocks_dispatch_write(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.create(_job())
+    job = store.get("job-001")
+    _store(tmp_path).set_research_paused(True)
+    job.status = JobStatus.RUNNING
+    assert not store.update_current(job, validate=False, dispatch=True)
+    assert store.get(job.id).status == JobStatus.PENDING

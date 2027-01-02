@@ -1,10 +1,17 @@
 ---
 name: trade-journal
-description: "Analyze a broker trade export (Tonghuashun, Eastmoney, Futu or generic) with analyze_trade_journal: trading profile and four behavior diagnostics. Use for questions about trading habits and biases."
+description: "Broker CSV/Excel performance, trading habits and biases."
 category: tool
 tools: [analyze_trade_journal]
 ---
 # Trade Journal Analysis
+
+Call `analyze_trade_journal(file_path="uploads/xxx.csv")` with the supplied handle. The tool opens and parses it. Skip read_file and shell checks.
+
+For a lot-aware path review, an exit rule defined before entry or FIFO versus specified-lot cost, use portfolio_summary review.journal after reading review={fields:journal}. Preserve real fill timestamps, source and currency. For receipt-time order reconstruction discover review.imports and review.execution. Read the returned unknown evidence and constraints before explaining a deviation. Strategy learning through paper_trade import requires adequate history; short-log accounting and reconciliation use the journal and portfolio review paths.
+
+For a preferred buy batch followed by FIFO, set journal.lot_priority to the real buy lot IDs in order. A single sell remains one fill even when it consumes two lots. journal.lots is a strict one-buy-lot mapping and rejects an insufficient selected batch; do not fake extra fills or timestamps to bypass it. Preserve supplied, closed and open fees in cost_reconciliation. Rounded leg net can differ by a cent from unrounded total; report the explicit rounding residual instead of claiming that difference is another fee. Only native simulate/journal receipts count as those product calculations; writing a manually computed CSV is a report, not a matching or lot-engine receipt.
+
 
 For personal strategy extraction, historical validation or future tracking, start with the shadow-account skill. Include both winning and losing trades.
 
@@ -26,8 +33,6 @@ Supported formats (auto-detected):
 - **Generic** — any CSV with columns like `datetime/symbol/side/qty/price`
 
 ## Usage
-
-**Call the `analyze_trade_journal` tool directly. Never run Python from bash.**
 
 ```
 analyze_trade_journal(file_path="uploads/xxx.csv")

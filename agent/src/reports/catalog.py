@@ -327,6 +327,10 @@ def _resolve_row(row, root, *, selected, index):
         ):
             raise Changed()
         row.update(version=version, report_sha256=pin, parts=parts)
+        if personal is None:
+            row.update(backtest.display_period(path))
+            if "equity" in parts:
+                row.update(backtest.observation_period(path))
     elif selected and row["source"] == "agent":
         file = _pdf(row["run_id"])
         with file.open("rb") as stream:

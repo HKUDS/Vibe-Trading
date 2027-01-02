@@ -826,3 +826,27 @@ def test_ambiguous_lab_archive_is_not_review_evidence(isolated, name):
     assert json.loads(reply)["status"] == "error"
     path.write_text(data)
     assert service.archived_study(root)
+
+
+def test_verified_child_link_stays_bound_to_its_own_card(isolated, monkeypatch):
+    from hashlib import sha256
+    from src.research_lab import studies
+
+    child = isolated / "turn" / "ema_full"
+    child.mkdir(parents=True)
+    (child.parent / "run_card.json").write_bytes(b'{"artifacts":[]} ')
+    card = child / "run_card.json"
+    (child / "artifacts").mkdir()
+    content = b"2025-01-02,100"
+    (child / "artifacts" / "equity.csv").write_bytes(content)
+    card.write_text(json.dumps({"artifacts": [{"path": "artifacts/equity.csv", "sha256": sha256(content).hexdigest()}]}))
+    pin = sha256(card.read_bytes()).hexdigest()
+    monkeypatch.setattr(studies, "cost_sensitivity", lambda *a: {"kind": "cost_sensitivity", "rows": []})
+    state = service.run("cost_sensitivity", {"run_dir": str(child), "scenarios": [{"name": "base"}]})
+    from src.reports.backtest import version
+    assert service.review_job(state["id"])["source_check"]["variant"] == {
+        "version": version(child, variant=child.name)[0],
+        "run": "turn", "name": "ema_full", "sha256": pin,
+    }
+    card.write_bytes((child.parent / "run_card.json").read_bytes())
+    assert service.review_job(state["id"])["source_check"] == {"status": "unavailable", "checked_files": 0}

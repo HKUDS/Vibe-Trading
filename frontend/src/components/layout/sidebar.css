@@ -1,0 +1,74 @@
+/* The primary task stays visible while the full page inventory is one step away. */
+.app-shell .desktop-sidebar {
+  width:13.75rem;
+  --side-gap:.75rem;
+  background:hsl(var(--sidebar));
+}
+.app-shell .desktop-sidebar[data-drawer=true] { width:100%; }
+.app-shell .desktop-sidebar[data-expanded=false] { width:3.625rem; }
+.app-shell .desktop-sidebar > header { height:3.5rem; padding-inline:.875rem; }
+.app-shell .desktop-sidebar > header .sidebar-brand { padding-inline-start:.5rem; white-space:nowrap; }
+.app-shell .desktop-sidebar .rail-actions { margin-bottom:0; gap:.125rem; }
+.app-shell .desktop-sidebar .rail-actions .new-chat-pill {
+  background:transparent;
+  color:hsl(var(--foreground));
+  border:0;
+  box-shadow:none;
+  font-weight:450;
+  min-height:2.5rem;
+}
+.app-shell .desktop-sidebar .rail-actions .new-chat-pill:hover {
+  background:hsl(var(--foreground)/.055);
+  box-shadow:none;
+}
+.app-shell .desktop-sidebar .rail-actions > button { width:2rem; flex:none; }
+.app-shell .desktop-sidebar .rail-control[aria-current=page] {
+  color:hsl(var(--foreground));
+  background:hsl(var(--foreground)/.055);
+  font-weight:500;
+}
+.app-shell .desktop-sidebar .rail-links { gap:.1rem; }
+.app-shell .desktop-sidebar .rail-links .rail-control { min-height:2.4rem; padding-block:.4rem; }
+.app-shell .desktop-sidebar .sidebar-browse {
+  margin:0;
+  min-height:2.4rem;
+  padding:.4rem .625rem;
+  gap:.72rem;
+  color:hsl(var(--foreground)/.76);
+  font-size:.875rem;
+  font-weight:450;
+}
+.app-shell .desktop-sidebar .sidebar-features:not([hidden]) { padding-block:.3rem; }
+.app-shell .desktop-sidebar #sidebar-sessions {
+  border:0;
+  margin-top:1.1rem;
+  padding-top:0;
+}
+.app-shell .desktop-sidebar .sidebar-history-label {
+  padding-inline:.625rem;
+  margin-bottom:.5rem;
+  font-size:.75rem;
+  color:hsl(var(--muted-foreground));
+}
+.app-shell .desktop-sidebar #sidebar-sessions > div:first-of-type label {
+  background:transparent;
+  padding-inline:.4rem;
+}
+.app-shell .desktop-sidebar #sidebar-sessions > div:first-of-type input { font-size:.75rem; min-height:2rem; }
+.app-shell .desktop-sidebar > footer { border:0; padding:.65rem .625rem; gap:.1rem; }
+.app-shell .desktop-sidebar > footer > :first-child { margin-inline-end:auto; width:auto; gap:.4rem; }
+.app-shell .desktop-sidebar[data-expanded=true] > footer > :first-child .rail-name { display:block; font-size:.75rem; white-space:nowrap; }
+.app-shell .desktop-sidebar > footer .rail-control { padding:.45rem; }
+.app-shell .desktop-sidebar > footer .rail-control svg { width:.95rem; height:.95rem; }
+.app-shell .desktop-sidebar[data-expanded=false] .sidebar-brand { display:none; }
+.app-shell .desktop-sidebar[data-expanded=false] .rail-actions .new-chat-pill { justify-content:center; padding:0; }
+.app-shell .desktop-sidebar[data-expanded=false] footer > :first-child { margin:0; }
+.app-shell .desktop-sidebar[data-drawer=true] .rail-links { grid-template-columns:1fr; }
+@media (pointer:coarse) {
+  .app-shell .desktop-sidebar :is(.rail-control,.sidebar-browse) { min-height:44px; }
+  .app-shell .desktop-sidebar #sidebar-sessions > div:first-of-type input { min-height:44px; }
+}
+@media (pointer:coarse) {
+  .app-shell .desktop-sidebar[data-expanded=true] > footer { flex-wrap:wrap; }
+  .app-shell .desktop-sidebar[data-expanded=true] > footer > :first-child { flex:1 0 100%; justify-content:flex-start; }
+}

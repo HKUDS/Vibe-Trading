@@ -1,5 +1,6 @@
+import i18n from "@/i18n";
 import { useRef } from "react";
-import { render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
 import { useChartLifecycle } from "../useChartLifecycle";
 import { connectCharts } from "@/lib/echarts";
 
@@ -32,4 +33,31 @@ it("keeps standalone charts independent and joins the shared group only when req
   expect(chart.dispose).toHaveBeenCalledTimes(1);
   expect(chart.group).toBe("analysis");
   expect(connectCharts).toHaveBeenCalledTimes(1);
+});
+
+it("refreshes translated chart options in the same instance", async () => {
+  await i18n.changeLanguage("en");
+  render(<Plot visible value={7} />);
+  const calls = chart.setOption.mock.calls.length;
+  await act(async () => i18n.changeLanguage("de"));
+  expect(chart.init).toHaveBeenCalledOnce();
+  expect(chart.setOption.mock.calls.length).toBeGreaterThan(calls);
+  expect(chart.setOption).toHaveBeenLastCalledWith({ series: [{ data: [7] }] }, { notMerge: true });
+  await act(async () => i18n.changeLanguage("en"));
+});
+
+it("responds to reduced motion without changing chart data or remounting", () => {
+  const listeners = new Set<() => void>();
+  const query = { matches: false, addEventListener: vi.fn((_event: string, callback: () => void) => listeners.add(callback)),
+    removeEventListener: vi.fn((_event: string, callback: () => void) => listeners.delete(callback)) };
+  const matchMedia = window.matchMedia;
+  window.matchMedia = () => query as unknown as MediaQueryList;
+  try {
+    const page = render(<Plot visible value={8} />);
+    act(() => { query.matches = true; listeners.forEach(callback => callback()); });
+    expect(chart.setOption).toHaveBeenLastCalledWith({ series: [{ data: [8] }], animation: false, animationDuration: 0, animationDurationUpdate: 0 }, { notMerge: true });
+    expect(chart.init).toHaveBeenCalledOnce();
+    page.unmount();
+    expect(listeners.size).toBe(0);
+  } finally { window.matchMedia = matchMedia; }
 });

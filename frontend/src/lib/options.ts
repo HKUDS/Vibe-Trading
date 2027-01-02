@@ -645,14 +645,16 @@ export function downsampleIndices(total: number, maxPoints: number): number[] {
 /** Bid/ask spread width as a percent of mid. Null when uncomputable. */
 export function bidAskSpreadPct(bid: number | null, ask: number | null): number | null {
   if (bid === null || ask === null || !Number.isFinite(bid) || !Number.isFinite(ask)) return null;
+  if (bid < 0 || bid > ask) return null;
   const mid = (bid + ask) / 2;
   if (mid <= 0) return null;
   return ((ask - bid) / mid) * 100;
 }
 
 /** Localized label for the UTC calendar date encoded by a chain expiration. */
-export function expirationLabel(epochSeconds: number): string {
-  return new Date(epochSeconds * 1000).toLocaleDateString(undefined, {
+export function expirationLabel(epochSeconds: number, locale?: string): string {
+  return new Date(epochSeconds * 1000).toLocaleDateString(locale, {
+    calendar: "gregory",
     year: "numeric",
     month: "short",
     day: "numeric",
@@ -664,4 +666,10 @@ export function expirationLabel(epochSeconds: number): string {
 export function ivLabel(iv: number): string {
   const pct = fractionToPct(iv);
   return `${Number(pct.toFixed(2)).toLocaleString()}%`;
+}
+
+export interface TimeSurface {
+  days: number[];
+  spots: number[];
+  strategies: { label: string; pnl: number[][]; greeks: OptionsGreeks[][] }[];
 }

@@ -89,6 +89,16 @@ describe("Projects page", () => {
     apiMock.getProjectNote.mockResolvedValue(noteDetail);
   });
 
+  it("shows reported project metrics including zero without inventing missing figures", async () => {
+    apiMock.listProjects.mockResolvedValue({ projects: [{ ...summary,
+      latest_run: { run_id: "run-12", codes: ["SPY"], total_return: 0, max_drawdown: -0.12 } }] });
+    renderAt("/projects");
+    expect(await screen.findByText("run-12")).toBeVisible();
+    expect(screen.getByText("0.00%")).toBeVisible();
+    expect(screen.getByText("-12.00%")).toBeVisible();
+    expect(screen.queryByText("Sharpe Ratio")).toBeNull();
+  });
+
   it("lists projects with their counts, filters by status, creates and archives", async () => {
     apiMock.createProject.mockResolvedValue({ project: summary, created: true });
     apiMock.updateProject.mockResolvedValue({ project: { ...summary, status: "archived" } });

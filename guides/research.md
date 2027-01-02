@@ -1,5 +1,7 @@
 # Research workflows and examples
 
+See [Research revisions and strategy evidence](research-2026-12-26.md) for filing, forecast, factor and Paper workflows with runnable offline examples.
+
 ## ⚡ Quick Example
 
 ```bash

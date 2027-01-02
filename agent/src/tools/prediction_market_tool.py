@@ -995,7 +995,7 @@ class PredictionMarketTool(BaseTool):
         '{"mode": "history", "ids": ["2774056"], "interval": "1m", '
         '"outcome": "Yes"}.'
     )
-    catalog_summary = "Polymarket event-contract data (search, quotes, probability history); prices are implied probabilities. Read-only."
+    catalog_summary = "Read-only Polymarket contracts, quotes and implied probabilities."
     parameters = {
         "type": "object",
         "properties": {

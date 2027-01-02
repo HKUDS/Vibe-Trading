@@ -197,6 +197,25 @@ class TestRunnerControlEndpoints:
         assert captured["url"].endswith("/live/status")
         assert captured["headers"] == {"Authorization": "Bearer live-secret"}
 
+    def test_put_uses_httpx_put(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from cli.commands.live import _live_api_call
+
+        captured: Dict[str, Any] = {}
+
+        def _put(url: str, json: Dict[str, Any], headers: Dict[str, str], timeout: float) -> _FakeResp:  # noqa: A002
+            captured["url"] = url
+            captured["body"] = json
+            return _FakeResp({"status": "ok"})
+
+        def _no_post(*_a: Any, **_k: Any) -> _FakeResp:
+            raise AssertionError("PUT must not be sent as POST")
+
+        with patch("httpx.put", _put), patch("httpx.post", _no_post):
+            assert _live_api_call("PUT", "/live/runner/settings?broker=x", body={"a": 1}) == {"status": "ok"}
+
+        assert captured["url"].endswith("/live/runner/settings?broker=x")
+        assert captured["body"] == {"a": 1}
+
     def test_start_posts_to_runner_start(self, spending_preview: list[str]) -> None:
         from cli.commands.common import EXIT_SUCCESS
         from cli.commands.live import cmd_live_start
@@ -455,14 +474,29 @@ class TestReplResumeIntercept:
         assert halt_flag_set("robinhood") is True
 
         console = main.get_console()
-        main._clear_halt_from_repl(console)
+        with patch("builtins.input", return_value="yes"):
+            main._clear_halt_from_repl(console)
         assert halt_flag_set("robinhood") is False
+
+    def test_resume_keeps_a_new_halt_during_confirmation(self, live_root):
+        from src.live.halt import read_halt, trip_halt
+
+        trip_halt("cli", "first")
+
+        def confirm(_):
+            trip_halt("frontend", "second")
+            return "yes"
+
+        with patch("builtins.input", side_effect=confirm):
+            main._clear_halt_from_repl(main.get_console())
+        assert read_halt()["reason"] == "second"
 
     def test_resume_when_not_halted_is_clean(
         self, live_root: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
         console = main.get_console()
-        main._clear_halt_from_repl(console)  # must not raise
+        with patch("builtins.input", return_value="yes"):
+            main._clear_halt_from_repl(console)  # must not raise
         assert "No active global halt" in capsys.readouterr().out
 
 
@@ -529,3 +563,25 @@ class TestResumeByIdDispatch:
         with patch('cli.commands.dispatch.main', return_value=1) as legacy:
             main.main(["resume", "sess_x", "extra"])
         legacy.assert_called_once()
+
+
+@pytest.mark.parametrize("command,answer,halted", [
+    ("/resume session-1", "yes", True),
+    ("/resume", "no", True),
+    ("/resume", "YES", True),
+    ("/resume", EOFError(), True),
+    ("/resume", KeyboardInterrupt(), True),
+    ("/resume", "yes", False),
+])
+def test_repl_halt_requires_explicit_confirmation(live_root, command, answer, halted):
+    from src.live.halt import halt_flag_set, trip_halt
+
+    trip_halt(by="test", reason="isolated CLI test")
+    commands = iter([command, "/quit"])
+    with patch("builtins.input", side_effect=[answer]) as confirm:
+        main._interactive_loop(
+            50, input_reader=lambda _: next(commands), session_factory=object,
+            session_store=types.SimpleNamespace(list_sessions=lambda limit: []),
+        )
+    assert halt_flag_set("robinhood") is halted
+    assert confirm.call_count == int(command == "/resume")
