@@ -190,6 +190,10 @@ class ProviderCapabilities:
     forced_temperature: Optional[float] = None
     forced_temperature_models: Optional[str] = None
     moonshot_user_agent: bool = False
+    # Desk caps output per request and admits it before sending; CLI wrappers without a cap cannot run Desk.
+    desk_output_cap: bool = True
+    # Reported usage is exact; otherwise Desk logs a reservation overrun instead of stopping the run.
+    metered_usage: bool = True
 
 
 _DISTRIBUTION_NAME = "vibe-trading-ai"

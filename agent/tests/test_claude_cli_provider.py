@@ -77,6 +77,16 @@ def test_build_llm_returns_cli_wrapper(monkeypatch) -> None:
     assert model.model == "claude-opus-5-5"
 
 
+def test_chat_keeps_global_effort_when_desk_effort_is_set(monkeypatch) -> None:
+    from src.providers.llm import build_llm
+
+    use_provider(monkeypatch)
+    monkeypatch.setenv("LANGCHAIN_REASONING_EFFORT", "medium")
+    monkeypatch.setenv("VIBE_TRADING_DESK_REASONING_EFFORT", "low")
+    model = build_llm(policy=ToolPolicy.from_config(get_env_config()))
+    assert model.reasoning_effort == "medium"
+
+
 # --- decision mapping ---------------------------------------------------------
 
 
@@ -123,17 +133,18 @@ def test_final_answer_maps_to_content(fake_cli, monkeypatch) -> None:
     assert not response.has_tool_calls
 
 
-def test_verbose_message_array_uses_the_result_message(fake_cli) -> None:
+def test_event_stream_uses_the_result_message(fake_cli) -> None:
     set_replies, _ = fake_cli
     result = payload({"action": "final", "content": "close 6.125"})
     set_replies(
         {
-            "raw": json.dumps(
-                [
+            "raw": "\n".join(
+                json.dumps(event)
+                for event in (
                     {"type": "system", "subtype": "init"},
                     {"type": "assistant", "message": {"content": "intermediate"}},
                     result,
-                ]
+                )
             )
         }
     )
@@ -369,7 +380,7 @@ def test_history_renders_tool_calls_and_results(fake_cli) -> None:
 @pytest.mark.parametrize(
     "reply, message",
     [
-        ({"raw": "not json"}, "no JSON"),
+        ({"raw": "not json"}, "no result message"),
         ({"payload": payload({"action": "final"}, is_error=True)}, "failed"),
         ({"payload": payload(None)}, "structured_output"),
     ],

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
 from collections.abc import Callable
 import json
 import os
@@ -14,7 +15,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Optional
+from typing import Any, Iterable, Iterator, Optional
 
 from langchain_core.messages import AIMessage, AIMessageChunk
 
@@ -32,6 +33,10 @@ DEFAULT_MODEL = "claude-opus-5-5"
 _TIMEOUT_FLOOR_S = 600
 _AUTH_STATUS_TIMEOUT_S = 15
 _MAX_RETRIES = 3
+# Claude Code caps each model reply with this variable and fails the turn with the marker below.
+_MAX_OUTPUT_ENV = "CLAUDE_CODE_MAX_OUTPUT_TOKENS"
+_OUTPUT_LIMIT_MARKER = "output token maximum"
+_CONTINUATION_PREFIX = "Output token limit hit."
 _POLL_INTERVAL_S = 0.5
 _HEARTBEAT_S = 1.0
 
@@ -236,6 +241,7 @@ class _Decision:
             "total_tokens": 0,
         }
     )
+    finish_reason: str | None = None
 
 
 def _run_cli(
@@ -248,6 +254,7 @@ def _run_cli(
     timeout: float,
     cancel_event: threading.Event,
     environment: dict[str, str] | None = None,
+    max_output_tokens: int | None = None,
 ) -> dict[str, Any]:
     """Run one ``claude -p`` turn and return its parsed JSON result."""
     fd, system_path = tempfile.mkstemp(prefix="vibe-claude-cli-", suffix=".md")
@@ -260,7 +267,8 @@ def _run_cli(
             "-p",
             *ISOLATION_ARGS,
             "--output-format",
-            "json",
+            "stream-json",
+            "--verbose",
             "--model",
             model,
             *effort_args,
@@ -270,6 +278,8 @@ def _run_cli(
             json.dumps(_schema(allow_tools)),
         ]
         env = child_env(environment)
+        if max_output_tokens:
+            env[_MAX_OUTPUT_ENV] = str(max_output_tokens)
         proc = subprocess.Popen(
             cmd,
             stdin=subprocess.PIPE,
@@ -282,8 +292,34 @@ def _run_cli(
         result: dict[str, Any] = {}
 
         def communicate() -> None:
-            """Send input to the child and capture its output and errors."""
-            result["out"], result["err"] = proc.communicate(user_input)
+            """Send input to the child, read its events and stop it once it continues past the cap."""
+            # Drain stderr alongside stdout: a child that fills the stderr pipe would block forever.
+            errors = threading.Thread(target=lambda: result.__setitem__("err", proc.stderr.read()), daemon=True)
+            errors.start()
+            try:
+                proc.stdin.write(user_input)
+                proc.stdin.close()
+            except OSError:
+                pass
+            for line in proc.stdout:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(event, dict):
+                    continue
+                kind = event.get("type")
+                if kind == "assistant":
+                    result.setdefault("first_reply", event)
+                elif kind == "result":
+                    result["payload"] = event
+                if max_output_tokens and _is_continuation(event):
+                    # Claude Code resumes up to three more replies past the cap; one capped reply is the quote.
+                    result["limited"] = True
+                    proc.kill()
+                    break
+            proc.wait()
+            errors.join()
 
         worker = threading.Thread(target=communicate, daemon=True)
         worker.start()
@@ -302,23 +338,15 @@ def _run_cli(
             os.unlink(system_path)
         except OSError:
             pass
-    try:
-        payload = json.loads(result.get("out") or "")
-    except ValueError:
+    if result.get("limited"):
+        return {"output_limited": True, "usage": _capped_usage(result.get("first_reply") or {}, max_output_tokens)}
+    payload = result.get("payload")
+    if payload is None:
         raise RuntimeError(
-            f"claude -p produced no JSON (exit {proc.returncode}): {(result.get('err') or '')[:300]}"
-        ) from None
-    if isinstance(payload, list):
-        payload = next(
-            (
-                message
-                for message in reversed(payload)
-                if isinstance(message, dict) and message.get("type") == "result"
-            ),
-            None,
+            f"claude -p returned no result message (exit {proc.returncode}): {(result.get('err') or '')[:300]}"
         )
-    if not isinstance(payload, dict):
-        raise RuntimeError("claude -p returned no result message")
+    if payload.get("is_error") and max_output_tokens and _OUTPUT_LIMIT_MARKER in str(payload.get("result")):
+        return {"output_limited": True, "usage": payload.get("usage") or {}}
     if payload.get("is_error"):
         raise RuntimeError(
             f"claude -p failed: {payload.get('subtype')} {str(payload.get('result'))[:300]}"
@@ -326,6 +354,24 @@ def _run_cli(
     if not isinstance(payload.get("structured_output"), dict):
         raise RuntimeError("claude -p returned no structured_output")
     return payload
+
+
+def _is_continuation(event: dict[str, Any]) -> bool:
+    if event.get("type") != "user":
+        return False
+    content = (event.get("message") or {}).get("content")
+    return isinstance(content, list) and any(
+        isinstance(part, dict) and part.get("type") == "text"
+        and str(part.get("text", "")).startswith(_CONTINUATION_PREFIX)
+        for part in content
+    )
+
+
+def _capped_usage(first_reply: dict[str, Any], max_output_tokens: int) -> dict[str, Any]:
+    usage = dict((first_reply.get("message") or {}).get("usage") or {})
+    # Streamed replies report a partial output count; a reply stopped at the cap used the whole cap.
+    usage["output_tokens"] = max_output_tokens
+    return usage
 
 
 def _usage(payload: dict[str, Any]) -> dict[str, Any]:
@@ -369,8 +415,13 @@ def _decide(
     timeout: float,
     cancel_event: threading.Event,
     environment: dict[str, str] | None = None,
+    max_output_tokens: int | None = None,
+    admission: Callable[[int, int], None] | None = None,
 ) -> Optional[_Decision]:
-    """Ask the CLI for the next step; refused calls are fed back for a new choice."""
+    """Ask the CLI for the next step; refused calls are fed back for a new choice.
+
+    With ``admission``, the single request is approved before the CLI starts and is never retried.
+    """
     deadline = time.monotonic() + timeout
     offered = policy.offered_tools(tools, legacy_defaults=True)
     offered_names = {tool_name(t) for t in offered}
@@ -382,12 +433,16 @@ def _decide(
         else _FINAL_ONLY
     )
     decision = _Decision()
-    for _ in range(_MAX_RETRIES + 1):
+    # The budget approves exactly one request; feeding a refusal back would be a second one.
+    attempts = 1 if admission is not None else _MAX_RETRIES + 1
+    for _ in range(attempts):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             error = RuntimeError(f"claude-cli: decision exceeded {timeout:.0f}s")
             error.usage_metadata = decision.usage
             raise error
+        if admission is not None:
+            admission(len(system.encode("utf-8")) + len(user_input.encode("utf-8")), max_output_tokens)
         try:
             payload = _run_cli(
                 system=system,
@@ -398,6 +453,7 @@ def _decide(
                 timeout=remaining,
                 cancel_event=cancel_event,
                 environment=environment,
+                max_output_tokens=max_output_tokens,
             )
         except Exception as exc:
             exc.usage_metadata = decision.usage
@@ -405,6 +461,7 @@ def _decide(
         if payload.get("cancelled"):
             return None
         attempt = _usage(payload)
+        limited = payload.get("output_limited", False)
         # Billing counts all attempts, while compaction sees the latest prompt only.
         decision.usage["context_input_tokens"] = attempt["input_tokens"]
         decision.usage["calls"] = decision.usage.get("calls", 0) + 1
@@ -415,6 +472,9 @@ def _decide(
                 details = decision.usage.setdefault(key, {})
                 for name, count in attempt[key].items():
                     details[name] = details.get(name, 0) + count
+        if limited:
+            decision.finish_reason = "length"
+            return decision
         output = payload["structured_output"]
         calls = (
             (output.get("tool_calls") or [])
@@ -490,6 +550,7 @@ class ClaudeCliLLM:
         reasoning_effort: str = "",
         tools: list[dict[str, Any]] | None = None,
         environment: dict[str, str] | None = None,
+        max_output_tokens: int | None = None,
     ) -> None:
         """Configure one CLI-backed model."""
         policy.bash_policy(legacy_defaults=True)
@@ -499,6 +560,32 @@ class ClaudeCliLLM:
         self.timeout = timeout
         self.reasoning_effort = reasoning_effort
         self.tools = tools or []
+        self.max_output_tokens = max_output_tokens
+        self._admission: Callable[[int, int], None] | None = None
+
+    @contextmanager
+    def admitted(self, admit: Callable[[int, int], None]) -> Iterator[None]:
+        """Approve this scope's one CLI request through ``admit`` before the process starts.
+
+        Raises:
+            RuntimeError: On a second request in the scope, or when the scope ends without one.
+        """
+        count = 0
+
+        def approve(request_bytes: int, output_tokens: int) -> None:
+            nonlocal count
+            if count:
+                raise RuntimeError("Desk provider attempted an additional request")
+            admit(request_bytes, output_tokens)
+            count += 1
+
+        self._admission = approve
+        try:
+            yield
+        finally:
+            self._admission = None
+        if not count:
+            raise RuntimeError("Desk output returned without pre-send admission")
 
     def bind_tools(self, tools: list[dict[str, Any]]) -> "ClaudeCliLLM":
         """Return a copy that offers *tools* to the model.
@@ -509,14 +596,17 @@ class ClaudeCliLLM:
         Returns:
             A new instance with the supplied tools and the same model and runtime configuration.
         """
-        return ClaudeCliLLM(
+        bound = ClaudeCliLLM(
             policy=self.policy,
             model=self.model,
             timeout=self.timeout,
             reasoning_effort=self.reasoning_effort,
             tools=tools,
             environment=self.environment,
+            max_output_tokens=self.max_output_tokens,
         )
+        bound._admission = self._admission
+        return bound
 
     def _budget(self, config: Optional[dict[str, Any]]) -> float:
         # Allow for CLI startup and prompt-cache creation.
@@ -530,7 +620,7 @@ class ClaudeCliLLM:
             tool_calls=decision.tool_calls,
             usage_metadata=decision.usage,
             response_metadata={
-                "finish_reason": "tool_calls" if decision.tool_calls else "stop",
+                "finish_reason": decision.finish_reason or ("tool_calls" if decision.tool_calls else "stop"),
                 "model_name": self.model,
             },
         )
@@ -563,6 +653,8 @@ class ClaudeCliLLM:
             timeout=timeout,
             cancel_event=cancel_event,
             environment=self.environment,
+            max_output_tokens=self.max_output_tokens,
+            admission=self._admission,
         )
 
     def stream(

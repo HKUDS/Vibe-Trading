@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 from src.kernel.contracts import LLMResponse
 from src.product.usage import _normalize_llm_usage
+from src.providers.bounded import AdmissionScoped
 from src.providers.response import usage_metadata
 
 if TYPE_CHECKING:
@@ -138,6 +139,10 @@ def _chat_with_usage(
     # The SDK transports can be shared across clients. Keep the hook stateless
     # outside this call and isolate its receipt in the submitting thread.
     llm = getattr(model, "_llm", None)
+    if admit is not None and isinstance(llm, AdmissionScoped):
+        # A CLI provider has no HTTP transport to hook; it approves its one request before spawning.
+        with llm.admitted(admit):
+            return model.chat(messages, tools=tools, timeout=timeout)
     sdk = getattr(llm, "root_client", None) or getattr(llm, "_client", None)
     hooks = getattr(getattr(sdk, "_client", None), "event_hooks", None)
     if admit is not None and (hooks is None or "request" not in hooks):
