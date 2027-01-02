@@ -348,7 +348,8 @@ def cmd_alpha_show(args: argparse.Namespace) -> int:
             return 0
 
         # Source code — read via the registry's _py_paths cache (semi-private but
-        # accepted in the parcel contract; falls back to importlib.getsource).
+        # accepted in the parcel contract). Never import the module just to show
+        # its source: that would bypass the registry's runtime purity gate.
         py_path: Path | None = reg._py_paths.get(alpha.id)  # noqa: SLF001
         source: str | None = None
         if py_path is not None and py_path.is_file():
@@ -356,16 +357,8 @@ def cmd_alpha_show(args: argparse.Namespace) -> int:
                 source = py_path.read_text(encoding="utf-8")
             except OSError as exc:
                 _err(f"warning: could not read source file {py_path}: {exc}")
-        if source is None:
-            try:
-                import importlib
-                import inspect
-
-                module = importlib.import_module(alpha.module_path)
-                source = inspect.getsource(module)
-            except Exception as exc:  # noqa: BLE001
-                _err(f"warning: could not load source via importlib: {exc}")
-                source = None
+        else:
+            _err(f"warning: source file unavailable for {alpha.id}")
 
         if source:
             _print("[bold]source[/bold]:" if _console else "source:")

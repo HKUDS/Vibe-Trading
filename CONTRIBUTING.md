@@ -234,8 +234,12 @@ merging. Authors are strongly encouraged to self-check first.
   (`pandas`, `numpy`, `scipy.*`, `src.factors.base`, `__future__`, `typing`,
   `math`, `dataclasses`) and any reference to forbidden names: `os`,
   `subprocess`, `socket`, `urllib`, `requests`, `httpx`, `pathlib`, `Path`,
-  `eval`, `exec`, `compile`, `__import__`, bare `open`, or `getattr` with a
-  second argument beginning with `"__"`.
+  `eval`, `exec`, `compile`, `__import__`, bare `open`, `pickle`, `getattr`,
+  `setattr`, `delattr`, `dir`, reflection dunder attributes, or pandas/numpy
+  I/O and deserialization helpers (`read_*`, `to_*`, `load`, `save`, ...).
+  It also scans `zoo/**/__init__.py`, rejects function decorators and
+  non-constant default arguments, and the registry enforces the same purity
+  check at load time.
 - [ ] **Lookahead gate**: file passes `pytest agent/tests/factors/test_lookahead.py`.
   No negative shifts, no forward leakage. `delta(df, d)` must have `d >= 1`.
 - [ ] **`__alpha_meta__` present** with all required pydantic-validated fields:

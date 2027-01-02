@@ -37,6 +37,7 @@ import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from src.factors.base import Alpha
+from src.factors.purity import validate_alpha_source
 
 logger = logging.getLogger(__name__)
 
@@ -209,6 +210,8 @@ class Registry:
         self._py_paths: dict[str, Path] = {}
         self._alphas: dict[str, Alpha] = {}
         self._load_errors: list[_LoadError] = []
+        self._purity_checked: set[str] = set()
+        self._purity_checked_inits: set[Path] = set()
         self._scan()
 
     # ------------------------- scanning -------------------------
@@ -377,7 +380,46 @@ class Registry:
                 result.iloc[: max(0, meta.get("min_warmup_bars", 1) - 1)] = np.nan
         return self._validate_output(alpha_id, result, panel)
 
+    def _validate_source_file(self, path: Path, alpha_id: str) -> None:
+        try:
+            source = path.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise RegistryError(
+                f"{alpha_id}: cannot read source {path}: {exc}"
+            ) from exc
+        violations = validate_alpha_source(source, filename=str(path))
+        if violations:
+            raise RegistryError(
+                f"{alpha_id}: purity gate rejected {path.name}: "
+                + "; ".join(violations)
+            )
+
+    def _check_source_purity(self, alpha: Alpha) -> None:
+        """Validate alpha source (and bundled zoo package inits) once per registry.
+
+        Re-parsing on every compute() would put AST parsing on the hot bench
+        path; the module itself is cached after the first import, so one
+        successful validation per alpha (and per pending zoo package init) is
+        enough to gate execution.
+        """
+        if alpha.id in self._purity_checked:
+            return
+        py_file = self._py_paths.get(alpha.id)
+        if py_file is None:
+            return
+        self._validate_source_file(py_file, alpha.id)
+        if not self._use_filesystem_loader:
+            for pkg_init in (
+                self._zoo_root / alpha.zoo / "__init__.py",
+                self._zoo_root / "__init__.py",
+            ):
+                if pkg_init.is_file() and pkg_init not in self._purity_checked_inits:
+                    self._validate_source_file(pkg_init, alpha.id)
+                    self._purity_checked_inits.add(pkg_init)
+        self._purity_checked.add(alpha.id)
+
     def _load_module(self, alpha: Alpha) -> ModuleType:
+        self._check_source_purity(alpha)
         if not self._use_filesystem_loader:
             return importlib.import_module(alpha.module_path)
         py_file = self._py_paths[alpha.id]
