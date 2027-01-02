@@ -14,6 +14,7 @@
     "test:backend-watchdog": "npm run build && node scripts/test-backend-watchdog.mjs",
     "test:backend-resolution": "npm run build && node scripts/test-backend-resolution.mjs",
     "test:update-safety": "npm run build && node scripts/test-update-safety.mjs",
+    "test:signed-installer-gates": "node scripts/test-signed-installer-gates.mjs",
     "test:packaging-preparation": "node scripts/test-packaging-preparation.mjs",
     "smoke:parent-death": "npm run build && npm run prepare:electron && node scripts/smoke-parent-death.mjs",
     "prepare:electron": "node scripts/prepare-electron.mjs",
