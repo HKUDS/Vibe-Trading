@@ -5,9 +5,12 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from src.tools.path_utils import FileRoots, allowed_file_roots, resolve_safe_path, session_workspace_for_run
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 
 def resolve_json_pointer(data: Any, pointer: str) -> tuple[Any, bool]:
@@ -47,22 +50,25 @@ def resolve_json_pointer(data: Any, pointer: str) -> tuple[Any, bool]:
     return data, sampled
 
 
-def _csv_rows_sampled(rows: list[dict], pointer: str) -> bool:
+def _csv_rows_sampled(frame: pd.DataFrame, pointer: str) -> bool:
     """Report whether the CSV rows a pointer selects carry a true ``sampled`` cell.
 
     A market-data CSV export marks every row of a sampled series in its ``sampled``
     column; the JSON ``truncated`` flag has no counterpart once rows are parsed.
 
     Args:
-        rows: Parsed CSV records, one dict per row.
-        pointer: Already validated JSON pointer into ``rows``.
+        frame: Parsed CSV table.
+        pointer: Already validated JSON pointer into the CSV records.
 
     Returns:
         True when the selected row, or any row for a whole-file selection, is sampled.
     """
+    if "sampled" not in frame:
+        return False
+    flags = frame["sampled"]
     tokens = pointer.split("/")[1:]
-    selected = [rows[int(tokens[0])]] if tokens else rows
-    return any(str(row.get("sampled")).strip().lower() == "true" for row in selected)
+    selected = [flags.iloc[int(tokens[0])]] if tokens else flags
+    return any(str(flag).strip().lower() == "true" for flag in selected)
 
 
 def resolve_data_refs(value: Any, run_dir: str | None, sources: list[dict], *, roots: FileRoots) -> Any:
@@ -104,21 +110,29 @@ def resolve_data_refs(value: Any, run_dir: str | None, sources: list[dict], *, r
     digest = hashlib.sha256(raw).hexdigest()
     if ref.get("sha256") and ref["sha256"] != digest:
         raise ValueError("Data file changed since the supplied sha256; read the current result")
-    csv_rows = None
+    pointer = ref.get("pointer", "")
+    csv_frame = None
     if path.suffix.lower() == ".json":
         data = json.loads(raw)
     elif path.suffix.lower() == ".csv":
         import io
-        data = csv_rows = pd.read_csv(io.BytesIO(raw)).to_dict(orient="records")
+
+        csv_frame = pd.read_csv(io.BytesIO(raw))
+        if pointer == "" and ref.get("column"):
+            # Project directly from the parsed table, keeping positional row
+            # labels just as a list of CSV records would.
+            csv_frame.index = pd.RangeIndex(len(csv_frame))
+            data = csv_frame
+        else:
+            data = csv_frame.to_dict(orient="records")
     else:
         raise ValueError("Data references support JSON and CSV only")
     provenance = data.get("_provenance") if isinstance(data, dict) else None
-    pointer = ref.get("pointer", "")
     data, sampled = resolve_json_pointer(data, pointer)
     if isinstance(data, dict) and sampled and isinstance(data.get("data"), list):
         data = data["data"]
-    if csv_rows is not None:
-        sampled |= _csv_rows_sampled(csv_rows, pointer)
+    if csv_frame is not None:
+        sampled |= _csv_rows_sampled(csv_frame, pointer)
     basis = {"path": str(path), "sha256": digest, "pointer": pointer,
              "column": ref.get("column"), "transform": ref.get("transform", "none"),
              "sampled": sampled}
