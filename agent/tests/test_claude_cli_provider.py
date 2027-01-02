@@ -77,6 +77,16 @@ def test_build_llm_returns_cli_wrapper(monkeypatch) -> None:
     assert model.model == "claude-opus-5-5"
 
 
+def test_chat_keeps_global_effort_when_desk_effort_is_set(monkeypatch) -> None:
+    from src.providers.llm import build_llm
+
+    use_provider(monkeypatch)
+    monkeypatch.setenv("LANGCHAIN_REASONING_EFFORT", "medium")
+    monkeypatch.setenv("VIBE_TRADING_DESK_REASONING_EFFORT", "low")
+    model = build_llm(policy=ToolPolicy.from_config(get_env_config()))
+    assert model.reasoning_effort == "medium"
+
+
 # --- decision mapping ---------------------------------------------------------
 
 
