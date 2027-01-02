@@ -364,3 +364,46 @@ def test_indicator_envelopes_match_strategy_series(tool):
     assert payload["result"]["__dataframe__"]["data"][-1] == compute_bollinger(close, 3).iloc[-1].tolist()
     with pytest.raises(ValueError, match="index"):
         compute_obv(close, close.iloc[1:])
+
+
+def test_obv_missing_bar_does_not_swallow_next_signed_volume():
+    import math
+
+    import pandas as pd
+    from src.quantlib.indicators import compute_obv
+
+    close = pd.Series([10.0, 11.0, float("nan"), 12.0, 11.0])
+    volume = pd.Series([100.0] * 5)
+    result = compute_obv(close, volume).tolist()
+    assert result[:2] == [0.0, 100.0]
+    assert math.isnan(result[2])
+    assert result[3:] == [200.0, 100.0]
+
+
+def test_obv_missing_volume_keeps_close_as_next_reference():
+    import math
+
+    import pandas as pd
+    from src.quantlib.indicators import compute_obv
+
+    # The middle bar's close is observed even though its volume is missing,
+    # so the next bar is signed against 12.0 (down), not against 10.0 (up).
+    close = pd.Series([10.0, 12.0, 11.0])
+    volume = pd.Series([100.0, float("nan"), 100.0])
+    result = compute_obv(close, volume).tolist()
+
+    assert result[0] == 0.0
+    assert math.isnan(result[1])
+    assert result[2] == -100.0
+
+
+def test_obv_repeated_first_index_label_keeps_later_signed_volume():
+    import pandas as pd
+    from src.quantlib.indicators import compute_obv
+
+    # Only the first valid position is anchored at zero; the later bar that
+    # repeats its index label keeps its signed volume.
+    close = pd.Series([10.0, 11.0, 12.0], index=["a", "b", "a"])
+    volume = pd.Series([100.0] * 3, index=["a", "b", "a"])
+
+    assert compute_obv(close, volume).tolist() == [0.0, 100.0, 200.0]
