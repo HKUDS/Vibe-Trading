@@ -75,6 +75,13 @@
 
 ## 📰 뉴스
 
+- **2027-01-02** 📌 **[자주 쓰는 대화는 고정하고 끝난 리서치는 보관하세요.](guides/cli-and-api.md#pin-or-archive-a-chat)** 사이드바에서 바로 채팅을 고정하거나 보관할 수 있습니다. 같은 서버에 연결된 Desktop과 Web에서 고정 및 보관 상태가 공유됩니다. 보관한 채팅도 검색할 수 있고 ‘설정 → 보관된 채팅’에서 읽거나 복원할 수 있습니다. 예약된 리서치는 계속 실행됩니다. [`6ac73b10`](https://github.com/HKUDS/Vibe-Trading/commit/6ac73b1079d840cfbef350beabd9f9b969003ac5) · [`0f095f6e`](https://github.com/HKUDS/Vibe-Trading/commit/0f095f6ef85280e6556f3f32c544bead709efe64)
+  - **빠짐없는 데이터로 백테스트하기.** 무기한 선물 백테스트의 엄격 모드에서는 펀딩비 정산이 누락되지 않도록 캔들이 빠진 스냅샷을 거부합니다. 공매도 대차 수수료율은 유한한 값만 허용합니다. 월말이나 분기 말 무렵에 백테스트를 시작해도 월별·분기별 리밸런싱이 정상적으로 작동합니다. [#2679](https://github.com/HKUDS/Vibe-Trading/pull/2679) [`633e3ed6`](https://github.com/HKUDS/Vibe-Trading/commit/633e3ed699a9f398e81c5ef41a3d4a1d5b72da90) · [#2604](https://github.com/HKUDS/Vibe-Trading/pull/2604) [`31b6594a`](https://github.com/HKUDS/Vibe-Trading/commit/31b6594a5444e158b86c937e6f8de4e3fffaaf55) · [#2590](https://github.com/HKUDS/Vibe-Trading/pull/2590) [`428dd31d`](https://github.com/HKUDS/Vibe-Trading/commit/428dd31d56a588a0d847db3382f025ab0da7b4ae)
+  - **최대 낙폭의 시작점 계산.** 포트폴리오 가치가 이전 고점에 여러 번 도달하면 Risk X-Ray는 마지막으로 그 고점에 도달한 시점을 최대 낙폭의 시작점으로 사용합니다. [#2598](https://github.com/HKUDS/Vibe-Trading/pull/2598) [`76e8ace0`](https://github.com/HKUDS/Vibe-Trading/commit/76e8ace0d2f20be6b39fffc73dc8e58c58646d2e)
+  - **거래 내역 가져오기.** Futu와 Eastmoney 명세서에 시각이 없는 배당 내역이 있어도 가져올 수 있습니다. 거래 일지와 로컬 시장 데이터 파일에서 일/월/년 형식의 날짜를 인식합니다. [#2657](https://github.com/HKUDS/Vibe-Trading/pull/2657) [`71e77922`](https://github.com/HKUDS/Vibe-Trading/commit/71e77922c3ad63179b68985d8c5729582176905c) · [#2658](https://github.com/HKUDS/Vibe-Trading/pull/2658) [`03b310e8`](https://github.com/HKUDS/Vibe-Trading/commit/03b310e837239037cf5d846a6164bfefd9a7d05d) · [#2696](https://github.com/HKUDS/Vibe-Trading/pull/2696) [`e379fdda`](https://github.com/HKUDS/Vibe-Trading/commit/e379fddaf2563d60464e13cda283c40b6319f440)
+  - **리서치 데이터 확인.** 에이전트에서 교차 검증의 학습용·테스트용 데이터 분할 결과를 확인할 수 있습니다. Excel 미리보기는 생략된 행이 있으면 알려 주고 PDF 리더는 잘못된 페이지 지정을 표시합니다. 뉴스를 다시 가져올 때 시간대가 달라도 같은 시각을 인식합니다. [#2699](https://github.com/HKUDS/Vibe-Trading/pull/2699) [`0e30b93d`](https://github.com/HKUDS/Vibe-Trading/commit/0e30b93d01b1f50a282848a55e34dcfa56360bf3) · [#2681](https://github.com/HKUDS/Vibe-Trading/pull/2681) [`855be943`](https://github.com/HKUDS/Vibe-Trading/commit/855be9432f9804cef544ce79d286aab2f0be1feb) · [#2715](https://github.com/HKUDS/Vibe-Trading/pull/2715) [`693156fd`](https://github.com/HKUDS/Vibe-Trading/commit/693156fdb37e669e12a63dacecdedb65ac62860d) · [#2752](https://github.com/HKUDS/Vibe-Trading/pull/2752) [`4464c2ce`](https://github.com/HKUDS/Vibe-Trading/commit/4464c2ce2f411edf69a698128dbc17219cb150b1)
+  - **Desktop과 CLI.** 작은 창에 맞게 시작 화면을 조정하고 실거래 연결 제어 기능을 한곳에 모았습니다. Desktop 버전 번호를 프로젝트와 통일했으며 CLI에서 실거래 실행 설정을 다시 저장할 수 있습니다. [`15bc1a9c`](https://github.com/HKUDS/Vibe-Trading/commit/15bc1a9ca0a58dc2acb5183aecd668401aa5cfde) · [`bac6fbf5`](https://github.com/HKUDS/Vibe-Trading/commit/bac6fbf52a7bd449185867c761838a1562ff6dce) · [`02b11448`](https://github.com/HKUDS/Vibe-Trading/commit/02b114487276a4de0f2fb71332b7ea4d08add6f8) · [#2647](https://github.com/HKUDS/Vibe-Trading/pull/2647) [`87890124`](https://github.com/HKUDS/Vibe-Trading/commit/878901247027dc0076a24f8f280a76441f7b7524)
+
 - **2027-01-01** 📊 **[내려받은 캔들로 바이낸스 무기한 선물을 백테스트하세요](agent/src/data_gateway/README.md#backtest-a-verified-binance-perpetual-download).** 설정 → 과거 데이터 저장에서 완료된 USD-M 무기한 선물 1H 또는 4H 다운로드 작업의 전체 ID를 복사하세요. 에이전트에 ID를 전달해 `BTC-USDT-PERP` 백테스트를 요청하거나 `config.json`에 `history_job_id`와 `"source": "binance"`를 설정하세요. 종목 목록, 봉 주기, 시작일과 종료일이 다운로드 조건과 일치해야 합니다. [#2753](https://github.com/HKUDS/Vibe-Trading/pull/2753)
   - **같은 데이터로 다시 실행하기.** 누락된 봉이 있는지 확인하고 체결가, 표시 가격, 펀딩비 정산 기록을 검증한 뒤 실행 폴더에 스냅샷을 저장합니다. 검증에 실패하면 대체 데이터를 받지 않고 중단합니다. 다른 스냅샷, 외부 벤치마크 또는 펀더멘털 데이터와 함께 사용할 수 없습니다. [#2660](https://github.com/HKUDS/Vibe-Trading/issues/2660)
   - **시세 출처 확인.** 종목 검색에서 무기한 선물 `BTC-USDT-PERP`와 현물 `BTC-USDT`를 구분합니다. 한 페이지에 여러 공급자의 데이터가 섞여 있어도 리서치 패널로 가져온 각 행에 원래 출처가 남습니다. [#2661](https://github.com/HKUDS/Vibe-Trading/issues/2661) · [#2719](https://github.com/HKUDS/Vibe-Trading/issues/2719)
@@ -92,13 +99,13 @@
   - **토큰 사용량 집계 수정.** 스트리밍 응답 끝에 같은 사용량이 반복돼도 한 번만 계산합니다.
   - [동일한 과제로 진행한 21쌍의 비교 테스트](https://github.com/HKUDS/Vibe-Trading/pull/2744)에서 모델 호출은 140회에서 86회로 줄었습니다.
 
+<details>
+<summary>이전 뉴스</summary>
+
 - **2026-12-30** 📱 **데스크톱에서 시작한 리서치를 [휴대폰에서 이어 가세요](guides/cli-and-api.md#continue-on-your-phone).** 컴퓨터에서 “지난달 포트폴리오 낙폭에 가장 큰 영향을 준 종목은?”이라고 물어보세요. 휴대폰에서 같은 대화를 열고 “보유 비중이 가장 큰 종목을 빼면 낙폭이 얼마나 달라져?”라고 이어서 질문할 수 있습니다.
   - **내 컴퓨터로 연결하세요.** VPS가 필요 없습니다. 컴퓨터가 절전 모드로 전환되지 않도록 하고 두 기기를 신뢰할 수 있는 동일한 Wi-Fi에 연결하세요. 데스크톱에서 ‘기기 → 휴대폰 연결’을 선택하고 QR 코드를 스캔한 뒤 [인증서 지문을 확인](guides/cli-and-api.md#sharing-sessions-and-memory-across-devices)하고 3분 안에 8자리 코드를 입력하세요. 거래를 포함한 모든 권한이 부여되므로 신뢰하는 기기만 연결하세요.
   - **답변을 읽으며 수치를 확인하세요.** 하단 탭에서 보고서를 열거나 보유 종목을 눌러 세부 내역을 확인하세요. 채팅으로 돌아오면 긴 답변도 읽던 위치에서 이어집니다. 전송하지 않은 초안은 해당 기기에만 남습니다.
   - **기존 서버도 이용할 수 있습니다.** [데스크톱](guides/cli-and-api.md#connect-desktop)과 휴대폰 브라우저를 인증이 필요한 동일한 HTTPS 서버에 연결하세요. 원격 작업 공간을 바로 열면 로컬 서비스를 따로 실행할 필요가 없습니다.
-
-<details>
-<summary>이전 뉴스</summary>
 
 - **2026-12-29** 📊 **포트폴리오 관리와 거래 복기에 26가지 기능을 추가했습니다.** 전략이 한 종목에 35%를 배분하라고 제안해도 종목별 한도가 25%이고 ETF를 통해 이미 4%를 보유했다면 직접 보유할 수 있는 비중은 최대 21%입니다. 투자 아이디어에서 출발해 매수 가능한 주식 수를 계산하고 체결 후 각 판단이 미친 영향을 돌아보세요.
   - **실제 보유 내역을 확인하세요.** 투자 의견과 퀀트 전략의 목표 비중을 합치고 ETF가 공시한 구성 종목을 통해 중복 투자 비중을 확인하세요. 같은 지수를 추종하는 ETF를 비교하고 데이터가 부족한 종목도 확인할 수 있습니다.

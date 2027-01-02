@@ -75,6 +75,13 @@
 
 ## 📰 新闻
 
+- **2027-01-02** 📌 **[置顶常用对话，归档已完成的研究。](guides/cli-and-api.md#pin-or-archive-a-chat)** 在侧边栏直接置顶或归档聊天。连接同一服务器的 Desktop 和 Web 共享置顶与归档状态。归档后仍可搜索历史消息，也可以在「设置 → 已归档聊天」中查看和恢复。定时研究任务不受影响。 [`6ac73b10`](https://github.com/HKUDS/Vibe-Trading/commit/6ac73b1079d840cfbef350beabd9f9b969003ac5) · [`0f095f6e`](https://github.com/HKUDS/Vibe-Trading/commit/0f095f6ef85280e6556f3f32c544bead709efe64)
+  - **更可靠的回测结果。** 严格模式下，永续合约回测会拒绝缺失 K 线的行情快照，避免漏算资金费。做空成本计算会拒绝无效借券费率。月度和季度调仓也能正确处理从月末或季末附近开始的回测。 [#2679](https://github.com/HKUDS/Vibe-Trading/pull/2679) [`633e3ed6`](https://github.com/HKUDS/Vibe-Trading/commit/633e3ed699a9f398e81c5ef41a3d4a1d5b72da90) · [#2604](https://github.com/HKUDS/Vibe-Trading/pull/2604) [`31b6594a`](https://github.com/HKUDS/Vibe-Trading/commit/31b6594a5444e158b86c937e6f8de4e3fffaaf55) · [#2590](https://github.com/HKUDS/Vibe-Trading/pull/2590) [`428dd31d`](https://github.com/HKUDS/Vibe-Trading/commit/428dd31d56a588a0d847db3382f025ab0da7b4ae)
+  - **更准确的风险分析。** 当净值多次回到同一高点时，Risk X-Ray 从最后一次到达该高点的位置计算最大回撤起始时间。 [#2598](https://github.com/HKUDS/Vibe-Trading/pull/2598) [`76e8ace0`](https://github.com/HKUDS/Vibe-Trading/commit/76e8ace0d2f20be6b39fffc73dc8e58c58646d2e)
+  - **更顺畅的交易复盘。** 富途、东方财富流水中的分红记录即使缺少具体时间，也可以正常导入。交易日志和本地行情文件支持按日/月/年的顺序识别日期。 [#2657](https://github.com/HKUDS/Vibe-Trading/pull/2657) [`71e77922`](https://github.com/HKUDS/Vibe-Trading/commit/71e77922c3ad63179b68985d8c5729582176905c) · [#2658](https://github.com/HKUDS/Vibe-Trading/pull/2658) [`03b310e8`](https://github.com/HKUDS/Vibe-Trading/commit/03b310e837239037cf5d846a6164bfefd9a7d05d) · [#2696](https://github.com/HKUDS/Vibe-Trading/pull/2696) [`e379fdda`](https://github.com/HKUDS/Vibe-Trading/commit/e379fddaf2563d60464e13cda283c40b6319f440)
+  - **更可靠的研究工具。** Agent 可以直接获取交叉验证的训练集和测试集划分。读取 Excel 时明确提示预览中省略的行，读取 PDF 时指出无效页码。新闻重复导入时能识别不同时区表示的同一时刻。 [#2699](https://github.com/HKUDS/Vibe-Trading/pull/2699) [`0e30b93d`](https://github.com/HKUDS/Vibe-Trading/commit/0e30b93d01b1f50a282848a55e34dcfa56360bf3) · [#2681](https://github.com/HKUDS/Vibe-Trading/pull/2681) [`855be943`](https://github.com/HKUDS/Vibe-Trading/commit/855be9432f9804cef544ce79d286aab2f0be1feb) · [#2715](https://github.com/HKUDS/Vibe-Trading/pull/2715) [`693156fd`](https://github.com/HKUDS/Vibe-Trading/commit/693156fdb37e669e12a63dacecdedb65ac62860d) · [#2752](https://github.com/HKUDS/Vibe-Trading/pull/2752) [`4464c2ce`](https://github.com/HKUDS/Vibe-Trading/commit/4464c2ce2f411edf69a698128dbc17219cb150b1)
+  - **Desktop 与 CLI。** 优化欢迎页布局和实盘连接控制区，统一 Desktop 与项目版本号，修复 CLI 无法保存实盘运行参数的问题。 [`15bc1a9c`](https://github.com/HKUDS/Vibe-Trading/commit/15bc1a9ca0a58dc2acb5183aecd668401aa5cfde) · [`bac6fbf5`](https://github.com/HKUDS/Vibe-Trading/commit/bac6fbf52a7bd449185867c761838a1562ff6dce) · [`02b11448`](https://github.com/HKUDS/Vibe-Trading/commit/02b114487276a4de0f2fb71332b7ea4d08add6f8) · [#2647](https://github.com/HKUDS/Vibe-Trading/pull/2647) [`87890124`](https://github.com/HKUDS/Vibe-Trading/commit/878901247027dc0076a24f8f280a76441f7b7524)
+
 - **2027-01-01** 📊 **[用已下载的币安永续合约行情回测](agent/src/data_gateway/README.md#backtest-a-verified-binance-perpetual-download)。** 在「设置 → 历史数据存储」中，复制已完成的币安 USD-M 永续合约 1H 或 4H 下载任务的完整 ID。把 ID 发给 Agent，请它用这份数据回测 `BTC-USDT-PERP`。也可以在 `config.json` 中填写 `history_job_id` 和 `"source": "binance"`。合约列表、K 线周期和起止日期须与下载任务一致。 [#2753](https://github.com/HKUDS/Vibe-Trading/pull/2753)
   - **用同一份行情复跑。** 回测会检查 K 线是否齐全，核验执行价、标记价和资金费结算记录，并在本次运行目录中保存快照。校验失败时停止运行，不会重新联网取数替换。该任务需单独使用，不能同时指定其他快照、外部基准或基本面数据。 [#2660](https://github.com/HKUDS/Vibe-Trading/issues/2660)
   - **追溯行情来源。** 搜索合约时，系统会区分永续合约 `BTC-USDT-PERP` 和现货 `BTC-USDT`。同一页历史数据来自多家供应商时，导入研究面板的每一行都保留自己的来源。 [#2661](https://github.com/HKUDS/Vibe-Trading/issues/2661) · [#2719](https://github.com/HKUDS/Vibe-Trading/issues/2719)
@@ -92,13 +99,13 @@
   - **修正用量统计。** 流式响应末尾重复返回的 token 用量只计一次。
   - 在豆包 Seed 2.1 Pro 的 [21 组配对实测](https://github.com/HKUDS/Vibe-Trading/pull/2744) 中，模型调用从 140 次降至 86 次。
 
+<details>
+<summary>更早的新闻</summary>
+
 - **2026-12-30** 📱 **在桌面端发起研究，[用手机接着聊](guides/cli-and-api.md#continue-on-your-phone)。** 在电脑上问「上个月组合回撤主要来自哪些持仓？」出门前拿起手机，打开同一段对话，接着问「如果去掉第一大重仓股，回撤会变多少？」
   - **用自己的电脑就能配对。** 无需租服务器。保持电脑唤醒，两台设备连上同一个可信 Wi-Fi。在桌面端选择「设备 → 连接手机」，用手机扫码，[核对证书指纹](guides/cli-and-api.md#sharing-sessions-and-memory-across-devices)后，在三分钟内输入八位配对码。手机会获得包括交易操作在内的全部权限，请只配对可信设备。
   - **看分析时，随手核对报告和持仓。** 在手机底部切到「报告」查看原文，或在「持仓」里点开标的看明细。切回「对话」时，长回答会停在刚才读到的位置。未发送的草稿只保留在当前设备上。
   - **已有常开的服务器也能直接用。** 让[桌面端](guides/cli-and-api.md#connect-desktop)和手机浏览器连接同一个启用身份验证的 HTTPS 服务。桌面端可以直接打开远程工作区，无需在本机再启动一个实例。
-
-<details>
-<summary>更早的新闻</summary>
 
 - **2026-12-29** 📊 **组合管理与交易复盘迎来 26 项更新。** 策略建议把一只股票的仓位调到 35%，但组合给它设了 25% 的上限。如果 ETF 已经贡献了 4% 的间接敞口，直接持仓最多占 21%，其中包含你已有的持股。现在可以从研究观点出发，算清楚能买多少股，成交后再回看每一步决策的影响。
   - **看清实际持仓。** 合并主观投资观点和量化策略的目标仓位，穿透 ETF 已披露的持仓，找出重复敞口。对比跟踪同一基准的 ETF，查看哪些持仓仍缺数据。
