@@ -9,6 +9,7 @@ import en from "./locales/en.json";
 // layout (sidebar on the right, etc.) when needed.
 export const SUPPORTED_LANGUAGES = [
   { code: "en", label: "English", dir: "ltr" as const },
+  { code: "ru", label: "Русский", dir: "ltr" as const },
   { code: "zh-CN", label: "中文", dir: "ltr" as const },
   { code: "ja", label: "日本語", dir: "ltr" as const },
   { code: "ko", label: "한국어", dir: "ltr" as const },
@@ -25,6 +26,7 @@ export type SupportedLanguageCode = (typeof SUPPORTED_LANGUAGES)[number]["code"]
 type LazyLanguageCode = Exclude<SupportedLanguageCode, "en">;
 
 const localeLoaders = {
+  ru: () => import("./locales/ru.json"),
   "zh-CN": () => import("./locales/zh-CN.json"),
   ja: () => import("./locales/ja.json"),
   ko: () => import("./locales/ko.json"),
