@@ -178,8 +178,8 @@ def compute_obv(close: pd.Series, volume: pd.Series) -> pd.Series:
     # Compare against the last observed close so a missing bar does not
     # swallow the next bar's signed volume. Missing bars stay NaN.
     sign = np.sign(close.ffill().diff()).where(close.notna() & volume.notna())
-    observed = close.first_valid_index()
-    if observed is not None:
-        sign.loc[observed] = 0.0
+    observed_positions = np.flatnonzero(close.notna().to_numpy())
+    if len(observed_positions):
+        sign.iloc[observed_positions[0]] = 0.0
     signed = volume * sign
     return signed.cumsum().where(signed.notna())
