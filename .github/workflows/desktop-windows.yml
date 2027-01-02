@@ -48,6 +48,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -65,12 +67,12 @@ jobs:
       - name: Build frontend
         working-directory: frontend
         run: |
-          npm ci
+          npm ci --ignore-scripts
           npm run build
 
       - name: Install desktop dependencies
         working-directory: desktop/electron
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Verify dormant update rejection and recovery policy
         working-directory: desktop/electron
