@@ -6,7 +6,7 @@ const mock = vi.hoisted(() => ({ strategy: vi.fn(), job: vi.fn(), submit: vi.fn(
 vi.mock("@/hooks/useAlphaJob", () => ({ useAlphaJob: mock.job }));
 vi.mock("@/hooks/useChartLifecycle", () => ({ useChartLifecycle: vi.fn() }));
 vi.mock("@/lib/api", () => ({ api: { createAlphaStrategy: mock.strategy, getAlphaReadiness: mock.readiness, listAlphas: mock.list, getAlpha: mock.detail } }));
-const READINESS = { universes: { csi300: { ready: false, reason: "tushare_token_missing", metadata_tag: "equity_cn" }, sp500: { ready: true, reason: "public_data", metadata_tag: "equity_us" }, nifty100: { ready: true, reason: "public_data", metadata_tag: "equity_in" }, "btc-usdt": { ready: false, reason: "single_asset", metadata_tag: "crypto" } }, zoo_counts: { alpha101: 101 } };
+const READINESS = { universes: { csi300: { ready: false, reason: "tushare_token_missing", metadata_tag: "equity_cn" }, sp500: { ready: true, reason: "public_data", metadata_tag: "equity_us" }, nifty100: { ready: true, reason: "public_data", metadata_tag: "equity_in" }, hsi: { ready: true, reason: "public_data", metadata_tag: "equity_hk" }, "btc-usdt": { ready: false, reason: "single_asset", metadata_tag: "crypto" } }, zoo_counts: { alpha101: 101 } };
 const SINGLE_ASSET = "BTC-USDT (Crypto) is one asset; cross-sectional IC needs a stock universe. Choose one of the stock universes.";
 const COMPARE_DRAFT = "alpha-compare:alpha101_001, alpha101_002";
 beforeEach(() => {
@@ -50,7 +50,7 @@ it("offers NIFTY 100 alongside existing benchmarks and submits the selected univ
   const universe = screen.getByLabelText("Universe");
   expect(universe).toHaveValue("csi300");
   expect(await screen.findByRole("option", { name: "BTC-USDT (Crypto)" })).toBeDisabled();
-  expect(optionValues(universe)).toEqual(["csi300", "sp500", "nifty100", "btc-usdt"]);
+  expect(optionValues(universe)).toEqual(["csi300", "sp500", "nifty100", "hsi", "btc-usdt"]);
   fireEvent.change(universe, { target: { value: "nifty100" } });
   await screen.findByText("Uses public data. Availability is checked when the task runs.");
   expect(screen.getByRole("option", { name: "NIFTY 100 (India)" })).toHaveValue("nifty100");
@@ -78,6 +78,7 @@ it("submits NIFTY 100 comparisons without changing existing comparison defaults"
 
 it.each([
   [["equity_in"], "nifty100"],
+  [["equity_hk"], "hsi"],
   [["equity_us"], "sp500"],
   [["equity_cn"], "csi300"],
   [["equity_us", "equity_in"], "sp500"],
@@ -92,6 +93,7 @@ it.each([
 
 it.each([
   [["equity_in"], "nifty100"],
+  [["equity_hk"], "hsi"],
   [["equity_us"], "sp500"],
   [["equity_cn"], "csi300"],
 ])("maps detail metadata %j to its benchmark panel", async (universes, expected) => {
@@ -103,11 +105,11 @@ it.each([
 });
 
 it("maps detail metadata through readiness, so a new benchmark needs no frontend table", async () => {
-  mock.readiness.mockResolvedValue({ universes: { ...READINESS.universes, hk_panel: { ready: true, reason: "public_data", metadata_tag: "equity_hk" } }, zoo_counts: { alpha101: 101 } });
+  mock.readiness.mockResolvedValue({ universes: { ...READINESS.universes, kr_panel: { ready: true, reason: "public_data", metadata_tag: "equity_kr" } }, zoo_counts: { alpha101: 101 } });
   mock.detail.mockResolvedValue({ status: "ok", alpha: { id: "alpha101_001", zoo: "alpha101", meta: { universe: ["equity_kr", "equity_hk"] } }, source_code: "# synthetic detail fixture" });
   renderAt("/alpha-zoo/alpha101_001");
   fireEvent.click(await screen.findByRole("button", { name: "Evaluate this factor" }));
-  expect(await screen.findByLabelText("Universe")).toHaveValue("hk_panel");
+  expect(await screen.findByLabelText("Universe")).toHaveValue("kr_panel");
 });
 
 it("uses the translated NIFTY 100 label in completed benchmark results", async () => {
@@ -157,11 +159,11 @@ it("does not submit a single-asset universe restored from a saved compare draft"
 });
 
 it("blocks a linked universe the server does not offer", async () => {
-  renderAt("/alpha-zoo/bench?universe=hsi");
-  const notOffered = "The server does not offer the hsi universe. Choose another one.";
+  renderAt("/alpha-zoo/bench?universe=unknown");
+  const notOffered = "The server does not offer the unknown universe. Choose another one.";
   expect(await screen.findByText(notOffered)).toBeInTheDocument();
-  expect(screen.getByRole("option", { name: "hsi" })).toBeDisabled();
-  expect(optionValues(screen.getByLabelText("Universe"))).toEqual(["hsi", "csi300", "sp500", "nifty100", "btc-usdt"]);
+  expect(screen.getByRole("option", { name: "unknown" })).toBeDisabled();
+  expect(optionValues(screen.getByLabelText("Universe"))).toEqual(["unknown", "csi300", "sp500", "nifty100", "hsi", "btc-usdt"]);
   fireEvent.click(screen.getByRole("button", { name: "Run benchmark" }));
   expect(mock.setFormError).toHaveBeenCalledWith(notOffered);
   expect(mock.submit).not.toHaveBeenCalled();

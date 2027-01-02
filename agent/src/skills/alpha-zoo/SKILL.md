@@ -26,7 +26,7 @@ A factor screen or in-sample result alone cannot establish out-of-sample perform
 
 ## Purpose
 
-When the user asks about prebuilt cross-sectional alphas — Kakushadze 101, GTJA 191, Qlib 158, Fama-French / Carhart — or wants to bench a whole zoo on an investable universe (CSI 300, S&P 500, NIFTY 100), this skill orients you. The zoo is the curated library; the bench is the evaluator.
+When the user asks about prebuilt cross-sectional alphas — Kakushadze 101, GTJA 191, Qlib 158, Fama-French / Carhart — or wants to bench a whole zoo on an investable universe (CSI 300, S&P 500, NIFTY 100, Hang Seng Index), this skill orients you. The zoo is the curated library; the bench is the evaluator.
 
 ## Tools Available
 
@@ -64,9 +64,9 @@ Counts are nominal; check `alpha_zoo action=health` for the live count currently
 
 - **No per-stock per-date factor values are surfaced to the agent.** IC results are aggregate stats (mean / std / IR / positive-ratio); the HTML report shows top-N by IR plus formulas, never the underlying panel.
 - **Lookahead is banned in the operator set.** `delta(df, d)` requires `d >= 1`; the negative-shift `Ref(df, -n)` form does not exist. The bundled operator checks enforce this before computation.
-- **Benchmark universes are `csi300`, `sp500`, and `nifty100`.** Unknown universe names are rejected. `btc-usdt` is recognized but cannot be benched: it is single-asset, and cross-sectional IC needs at least two instruments.
+- **Benchmark universes are `csi300`, `sp500`, `nifty100`, and `hsi`.** Unknown universe names are rejected. `btc-usdt` is recognized but cannot be benched: it is single-asset, and cross-sectional IC needs at least two instruments.
 - **Fundamental factors (`fund:*` columns) need `sp500`.** They use point-in-time SEC US filings. On other universes they are excluded and listed in `universe_excluded`; if every selected alpha needs them, the tool errors before loading data.
-- **S&P 500 and NIFTY 100 results are survivorship-biased** because both universes use current constituents. Cite `meta.requested_instruments`, `meta.fetched_instruments`, `meta.missing_instruments` and `meta.data_availability` with any S&P 500 or NIFTY 100 ranking.
+- **S&P 500 and NIFTY 100 results are survivorship-biased** because both universes use current constituents. Cite `meta.requested_instruments`, `meta.fetched_instruments`, `meta.missing_instruments` and `meta.data_availability` with any S&P 500 or NIFTY 100 ranking. HSI uses a dated official snapshot and also has survivorship bias. Include the roster date and price coverage.
 - **Do not expose absolute filesystem paths in agent output.** The bench tool writes to `~/.vibe-trading/reports/` by default; refer to it by that shorthand, not by the resolved absolute path.
 - **`alpha_zoo` is read-only.** `alpha_bench` writes a single HTML file per run — no scratch state elsewhere.
 

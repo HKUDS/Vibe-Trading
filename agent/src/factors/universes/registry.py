@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from src.factors.universes import csi300, nifty100, sp500
+from src.factors.universes import csi300, hsi, nifty100, sp500
 from src.factors.universes.spec import BenchUniverse
 
 BTC_USDT = BenchUniverse(
@@ -28,7 +28,7 @@ BTC_USDT = BenchUniverse(
 #: an entry with ``monkeypatch.setitem``.
 BENCH_UNIVERSES: dict[str, BenchUniverse] = {
     universe.key: universe
-    for universe in (csi300.UNIVERSE, sp500.UNIVERSE, nifty100.UNIVERSE, BTC_USDT)
+    for universe in (csi300.UNIVERSE, sp500.UNIVERSE, nifty100.UNIVERSE, hsi.UNIVERSE, BTC_USDT)
 }
 
 DEFAULT_BENCH_UNIVERSE = csi300.UNIVERSE.key
