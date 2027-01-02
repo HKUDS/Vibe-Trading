@@ -982,6 +982,45 @@ def test_read_evidence_shares_only_granted_references_and_records_delivered_fiel
     assert page["evidence"][sealed] + tail["evidence"][sealed] == "sealed " * 2_000
 
 
+def _evidence_reader(tmp_path, body: dict):
+    from src.desk.evidence_capture import EvidenceCapture, _ReadEvidenceTool
+
+    grants = {"lead": True}
+    capture = EvidenceCapture(lead._ledger(tmp_path, None, grants), grants)
+    key = capture.capture("lead", "get_market_data", {"codes": ["0700.HK"]}, json.dumps(body),
+                          observation=True, available_at=None)
+    return key, capture, _ReadEvidenceTool("lead", capture, lambda: False)
+
+
+def test_read_evidence_missing_field_lists_available_paths(tmp_path):
+    key, capture, read = _evidence_reader(tmp_path, {"data": [{"close": 1.5, "volume": 10}]})
+
+    result = json.loads(read.execute(ids=[key], fields=["close"]))
+
+    assert result["status"] == "error"
+    assert "data[0].close" in result["error"] and "data[0].volume" in result["error"]
+    assert not capture.presentations
+
+
+def test_read_evidence_partial_hit_still_returns_found_fields(tmp_path):
+    key, _, read = _evidence_reader(tmp_path, {"close": 1.5, "volume": 10})
+
+    result = json.loads(read.execute(ids=[key], fields=["close", "missing"]))
+
+    assert result["status"] == "ok"
+    assert result["evidence"] == {key: {"close": 1.5}}
+
+
+def test_read_evidence_too_large_single_record_lists_available_paths(tmp_path):
+    key, _, read = _evidence_reader(tmp_path, {"close": 1.5, "notes": "long text " * 3_000})
+
+    result = json.loads(read.execute(ids=[key]))
+
+    assert result["status"] == "error"
+    assert "too large" in result["error"]
+    assert "close" in result["error"] and "notes" in result["error"]
+
+
 @pytest.mark.parametrize("run_tokens", [1_000, 50_000])
 def test_long_input_is_submitted_only_when_the_estimate_fits(sandbox, monkeypatch, run_tokens):
     profile = replace(

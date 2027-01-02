@@ -57,6 +57,13 @@ def _field_examples(value: object, path: tuple = ()):
         yield _show_path(path)
 
 
+def _available_paths(root: object, limit: int = 12) -> str:
+    """Name the paths a reader can select, so a missed path can be corrected in one retry."""
+    paths = list(dict.fromkeys(_field_examples(root)))
+    shown = ", ".join(paths[:limit])
+    return shown + (", ..." if len(paths) > limit else "")
+
+
 def evidence_catalog(
     records: Mapping[str, EvidenceRecord], *, reply_chars: int = 0,
 ) -> list[dict[str, Any]]:
@@ -477,6 +484,12 @@ class _ReadEvidenceTool(BaseTool):
                 if found is not _ABSENT:
                     selected[name] = found
                     selected_paths.add(path)
+            if not selected:
+                # An empty ok result reads as "no data" and the agent guesses again.
+                return _error(
+                    f"Evidence {key} has none of the requested fields; "
+                    f"available paths include: {_available_paths(root)}"
+                )
             entries[key] = selected
             presented[key] = selected_paths
         result = _encode_read(entries)
@@ -489,6 +502,11 @@ class _ReadEvidenceTool(BaseTool):
                 result, offsets = page
                 for item in offsets:
                     presented[item] = {("value", 0)}
+            elif len(entries) == 1:
+                return _error(
+                    "Evidence read is too large; request narrower field paths. "
+                    f"Available paths include: {_available_paths(_record_value(records[key]))}"
+                )
             else:
                 return _error("Evidence read is too large; request fewer IDs or narrower field paths")
         with self._capture.lock:
