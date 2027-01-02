@@ -70,13 +70,15 @@ _PROTOCOL = (
     "them, and never interpret their refusal as host tools being unavailable. "
     "Respond with action=tool_calls and the calls you "
     "want (name + arguments that match the tool's JSON schema), or action=final "
-    "with your complete answer in content once you have what you need.\n"
+    "with your complete answer in content once you have what you need. "
+    "Put the whole answer in content; do not reply with a pointer such as \"see above\".\n"
     "Available tools (OpenAI function format):\n"
 )
 _FINAL_ONLY = (
     "\n\n## Output protocol\n"
     "No tools are available in this turn. Respond with action=final and your "
-    "complete answer in content."
+    "complete answer in content. Put the whole answer in content; do not reply "
+    "with a pointer such as \"see above\"."
 )
 
 # Where the native Claude Code installer puts the executable; checked last.
@@ -261,6 +263,7 @@ def _run_cli(
             *ISOLATION_ARGS,
             "--output-format",
             "json",
+            "--verbose",
             "--model",
             model,
             *effort_args,
@@ -308,17 +311,21 @@ def _run_cli(
         raise RuntimeError(
             f"claude -p produced no JSON (exit {proc.returncode}): {(result.get('err') or '')[:300]}"
         ) from None
+    assistant_text = ""
     if isinstance(payload, list):
+        messages = payload
         payload = next(
             (
                 message
-                for message in reversed(payload)
+                for message in reversed(messages)
                 if isinstance(message, dict) and message.get("type") == "result"
             ),
             None,
         )
+        assistant_text = _assistant_text(messages)
     if not isinstance(payload, dict):
         raise RuntimeError("claude -p returned no result message")
+    payload["assistant_text"] = assistant_text
     if payload.get("is_error"):
         raise RuntimeError(
             f"claude -p failed: {payload.get('subtype')} {str(payload.get('result'))[:300]}"
@@ -326,6 +333,23 @@ def _run_cli(
     if not isinstance(payload.get("structured_output"), dict):
         raise RuntimeError("claude -p returned no structured_output")
     return payload
+
+
+def _assistant_text(messages: list[Any]) -> str:
+    """Join the plain text blocks the model wrote outside the structured output."""
+    parts = []
+    for message in messages:
+        if not isinstance(message, dict) or message.get("type") != "assistant":
+            continue
+        content = (message.get("message") or {}).get("content")
+        if not isinstance(content, list):
+            continue
+        parts.extend(
+            str(block.get("text") or "")
+            for block in content
+            if isinstance(block, dict) and block.get("type") == "text"
+        )
+    return "\n\n".join(part for part in parts if part.strip())
 
 
 def _usage(payload: dict[str, Any]) -> dict[str, Any]:
@@ -435,6 +459,11 @@ def _decide(
                 continue
             # Avoid displaying raw structured JSON as the assistant answer.
             content = str(output.get("content") or "")
+            # The model sometimes writes the answer as plain text and leaves only a
+            # pointer such as "see above" in content, which would drop the answer.
+            text = str(payload.get("assistant_text") or "")
+            if len(text.strip()) > len(content.strip()):
+                content = text
             if content.strip():
                 decision.content = content
                 return decision
