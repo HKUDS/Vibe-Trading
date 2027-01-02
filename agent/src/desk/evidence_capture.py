@@ -8,6 +8,7 @@ from collections.abc import Callable, Mapping, Sequence
 from copy import copy, deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
+from itertools import islice
 from pathlib import Path
 from threading import Lock
 from types import MappingProxyType
@@ -35,6 +36,7 @@ _LEAD = "lead"
 _LOCAL_FROZEN_TOOLS = frozenset({"read_file", "load_skill", "quantlib_call", "backtest", "write_file"})
 _FROZEN_WORKSPACE_ARGS = frozenset({"run_dir", "export_csv"})
 _SUMMARY_CHARS = 160
+_PATH_HINTS = 12
 _EVIDENCE_ID = re.compile(r"E[1-9]\d*")
 _ABSENT = object()
 
@@ -57,11 +59,10 @@ def _field_examples(value: object, path: tuple = ()):
         yield _show_path(path)
 
 
-def _available_paths(root: object, limit: int = 12) -> str:
+def _available_paths(root: object) -> str:
     """Name the paths a reader can select, so a missed path can be corrected in one retry."""
-    paths = list(dict.fromkeys(_field_examples(root)))
-    shown = ", ".join(paths[:limit])
-    return shown + (", ..." if len(paths) > limit else "")
+    paths = list(islice(_field_examples(root), _PATH_HINTS + 1))
+    return ", ".join(paths[:_PATH_HINTS]) + (", ..." if len(paths) > _PATH_HINTS else "")
 
 
 def evidence_catalog(
@@ -467,6 +468,8 @@ class _ReadEvidenceTool(BaseTool):
             return _error("The offset must address a single text record")
         entries = {}
         presented = {}
+        missing = {}
+        hints = {}
         for key in dict.fromkeys(ids):
             record = records[key]
             if not paths:
@@ -484,15 +487,21 @@ class _ReadEvidenceTool(BaseTool):
                 if found is not _ABSENT:
                     selected[name] = found
                     selected_paths.add(path)
-            if not selected:
-                # An empty ok result reads as "no data" and the agent guesses again.
-                return _error(
-                    f"Evidence {key} has none of the requested fields; "
-                    f"available paths include: {_available_paths(root)}"
-                )
+            if len(selected) < len(paths):
+                missing[key] = [name for name in paths if name not in selected]
+                hints[key] = _available_paths(root)
             entries[key] = selected
             presented[key] = selected_paths
-        result = _encode_read(entries)
+        # An empty ok result reads as "no data" and the agent guesses again.
+        if paths and not any(entries.values()):
+            if len(hints) == 1:
+                key, shown = next(iter(hints.items()))
+                return _error(f"Evidence {key} has none of the requested fields; available paths include: {shown}")
+            return _error(
+                "Evidence reads matched none of the requested fields; available paths include: "
+                + "; ".join(f"{key}: {shown}" for key, shown in hints.items())
+            )
+        result = _encode_read(entries, **({"missing": missing, "available_paths": hints} if missing else {}))
         if offset or len(result) > TOOL_RESULT_LIMIT:
             key = ids[0]
             if not paths and len(entries) == 1 and isinstance(entries[key], str):
@@ -502,13 +511,12 @@ class _ReadEvidenceTool(BaseTool):
                 result, offsets = page
                 for item in offsets:
                     presented[item] = {("value", 0)}
-            elif len(entries) == 1:
-                return _error(
-                    "Evidence read is too large; request narrower field paths. "
-                    f"Available paths include: {_available_paths(_record_value(records[key]))}"
-                )
             else:
-                return _error("Evidence read is too large; request fewer IDs or narrower field paths")
+                single = len(entries) == 1
+                advice = "narrower field paths" if single else "fewer IDs or narrower field paths"
+                if single:
+                    advice += f". Available paths include: {_available_paths(_record_value(records[key]))}"
+                return _error(f"Evidence read is too large; request {advice}")
         with self._capture.lock:
             self._capture._deliver(self._owner, result, presented)
         return result

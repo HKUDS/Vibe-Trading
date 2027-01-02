@@ -1002,13 +1002,39 @@ def test_read_evidence_missing_field_lists_available_paths(tmp_path):
     assert not capture.presentations
 
 
-def test_read_evidence_partial_hit_still_returns_found_fields(tmp_path):
+def test_read_evidence_partial_hit_names_the_missing_fields(tmp_path):
     key, _, read = _evidence_reader(tmp_path, {"close": 1.5, "volume": 10})
 
     result = json.loads(read.execute(ids=[key], fields=["close", "missing"]))
 
     assert result["status"] == "ok"
     assert result["evidence"] == {key: {"close": 1.5}}
+    assert result["missing"] == {key: ["missing"]}
+    assert "volume" in result["available_paths"][key]
+
+
+def test_read_evidence_one_id_missing_keeps_the_others(tmp_path):
+    first, capture, read = _evidence_reader(tmp_path, {"close": 1.5})
+    second = capture.capture("lead", "get_market_data", {"codes": ["0005.HK"]}, json.dumps({"price": 60}),
+                             observation=True, available_at=None)
+
+    result = json.loads(read.execute(ids=[first, second], fields=["close"]))
+
+    assert result["status"] == "ok"
+    assert result["evidence"] == {first: {"close": 1.5}, second: {}}
+    assert result["missing"] == {second: ["close"]}
+    assert result["available_paths"] == {second: "price"}
+
+
+def test_read_evidence_all_ids_missing_is_an_error_with_paths(tmp_path):
+    first, capture, read = _evidence_reader(tmp_path, {"close": 1.5})
+    second = capture.capture("lead", "get_market_data", {"codes": ["0005.HK"]}, json.dumps({"price": 60}),
+                             observation=True, available_at=None)
+
+    result = json.loads(read.execute(ids=[first, second], fields=["volume"]))
+
+    assert result["status"] == "error"
+    assert f"{first}: close" in result["error"] and f"{second}: price" in result["error"]
 
 
 def test_read_evidence_too_large_single_record_lists_available_paths(tmp_path):
