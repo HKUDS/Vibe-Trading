@@ -21,7 +21,7 @@ from src.providers import claude_cli
 from src.providers.registry import get_provider_capabilities
 from src.providers.chat import ChatLLM
 from src.run_store.models import public_provider_metadata
-from tests.claude_cli_helpers import install_fake_cli, payload, tool, use_provider
+from tests.claude_cli_helpers import install_fake_cli, payload, tool, use_provider, verbose_payload
 
 _PROVIDERS_JSON = (
     Path(__file__).resolve().parents[1] / "src" / "providers" / "llm_providers.json"
@@ -125,73 +125,50 @@ def test_final_answer_maps_to_content(fake_cli, monkeypatch) -> None:
 
 def test_verbose_message_array_uses_the_result_message(fake_cli) -> None:
     set_replies, _ = fake_cli
-    result = payload({"action": "final", "content": "close 6.125"})
-    set_replies(
-        {
-            "raw": json.dumps(
-                [
-                    {"type": "system", "subtype": "init"},
-                    {"type": "assistant", "message": {"content": "intermediate"}},
-                    result,
-                ]
-            )
-        }
-    )
+    set_replies(verbose_payload("ok", {"action": "final", "content": "close 6.125"}))
 
     message = claude_cli.ClaudeCliLLM(policy=ToolPolicy.from_config(get_env_config())).invoke([{"role": "user", "content": "hi"}])
 
     assert message.content == "close 6.125"
 
 
-def _verbose(text: str, structured: dict) -> dict:
-    return {
-        "raw": json.dumps(
-            [
-                {"type": "system", "subtype": "init"},
-                {"type": "assistant", "message": {"content": [
-                    {"type": "thinking", "thinking": ""},
-                    {"type": "text", "text": text},
-                ]}},
-                payload(structured),
-            ]
-        )
-    }
+_REPORT = "## Decision\n\nHold the position; the rebound has no volume confirmation."
 
 
-def test_cli_is_asked_for_the_full_message_array(fake_cli) -> None:
-    set_replies, calls = fake_cli
-    set_replies({"payload": payload({"action": "final", "content": "ok"})})
-
-    claude_cli.ClaudeCliLLM(policy=ToolPolicy.from_config(get_env_config())).invoke([{"role": "user", "content": "hi"}])
-
-    args = calls()[0]["args"]
-    assert args[args.index("--output-format") + 1] == "json"
-    assert "--verbose" in args
-
-
-def test_final_answer_written_as_text_is_not_dropped(fake_cli) -> None:
+@pytest.mark.parametrize(
+    ("text", "content"),
+    [
+        (_REPORT, "See the report above."),
+        ("Here is my answer.", _REPORT),
+    ],
+    ids=["answer-written-as-text", "answer-in-content"],
+)
+def test_final_answer_uses_the_longer_of_text_and_content(fake_cli, text, content) -> None:
     set_replies, _ = fake_cli
-    report = "## Decision\n\nHold the position; the rebound has no volume confirmation."
-    set_replies(_verbose(report, {"action": "final", "content": "See the report above."}))
+    set_replies(verbose_payload(text, {"action": "final", "content": content}))
 
     message = claude_cli.ClaudeCliLLM(policy=ToolPolicy.from_config(get_env_config())).invoke([{"role": "user", "content": "hi"}])
 
-    assert message.content == report
+    assert message.content == _REPORT
 
 
-def test_full_content_wins_over_shorter_preamble_text(fake_cli) -> None:
+def test_earlier_narration_is_not_taken_as_the_answer(fake_cli) -> None:
     set_replies, _ = fake_cli
-    answer = "## Decision\n\nHold the position; the rebound has no volume confirmation."
-    set_replies(_verbose("Here is my answer.", {"action": "final", "content": answer}))
+    narration = "Let me first review every piece of evidence in detail before I decide. " * 3
+    set_replies(verbose_payload(
+        "Here is my answer.",
+        {"action": "final", "content": _REPORT},
+        narration=narration,
+    ))
 
     message = claude_cli.ClaudeCliLLM(policy=ToolPolicy.from_config(get_env_config())).invoke([{"role": "user", "content": "hi"}])
 
-    assert message.content == answer
+    assert message.content == _REPORT
 
 
 def test_tool_call_turn_ignores_assistant_text(fake_cli, monkeypatch) -> None:
     set_replies, _ = fake_cli
-    set_replies(_verbose(
+    set_replies(verbose_payload(
         "I will fetch the latest price before answering in full detail.",
         {"action": "tool_calls", "content": "", "tool_calls": [
             {"name": "get_market_data", "arguments": {"codes": ["03988.HK"]}},
@@ -391,8 +368,10 @@ def test_turn_without_tools_only_allows_final(fake_cli) -> None:
     args = calls()[0]["args"]
     schema = json.loads(args[args.index("--json-schema") + 1])
     assert schema["properties"]["action"]["enum"] == ["final"]
+    assert "see above" in schema["properties"]["content"]["description"]
     assert args[args.index("--tools") + 1] == ""
     assert "--strict-mcp-config" in args and "--restricted" in args
+    assert args[args.index("--output-format") + 1] == "json" and "--verbose" in args
 
 
 def test_history_renders_tool_calls_and_results(fake_cli) -> None:

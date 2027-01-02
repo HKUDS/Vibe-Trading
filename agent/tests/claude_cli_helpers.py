@@ -169,6 +169,38 @@ def payload(
     return body
 
 
+def verbose_payload(
+    text: str, structured: dict[str, Any], *, narration: str | None = None
+) -> dict[str, Any]:
+    """Build a ``--verbose`` message array in the shape a real CLI run prints.
+
+    The model writes ``text`` in one message, the CLI nudges it for the schema,
+    and the StructuredOutput call arrives in a second message with another id.
+
+    Args:
+        text: Plain text the model wrote before the StructuredOutput call.
+        structured: The ``structured_output`` object.
+        narration: Text of an earlier assistant message, if any.
+
+    Returns:
+        A fake-CLI reply whose ``raw`` is the JSON message array.
+    """
+
+    def assistant(message_id: str, *blocks: dict[str, Any]) -> dict[str, Any]:
+        return {"type": "assistant", "message": {"id": message_id, "content": list(blocks)}}
+
+    events: list[dict[str, Any]] = [{"type": "system", "subtype": "init"}]
+    if narration is not None:
+        events.append(assistant("msg_narration", {"type": "text", "text": narration}))
+    events += [
+        assistant("msg_text", {"type": "thinking", "thinking": ""}),
+        assistant("msg_text", {"type": "text", "text": text}),
+        {"type": "user", "message": {"content": [{"type": "text", "text": "Use StructuredOutput."}]}},
+        assistant("msg_schema", {"type": "tool_use", "name": "StructuredOutput", "input": structured}),
+        payload(structured),
+    ]
+    return {"raw": json.dumps(events)}
+
 def tool(name: str) -> dict[str, Any]:
     """Build an OpenAI-format function tool with no parameters.
 

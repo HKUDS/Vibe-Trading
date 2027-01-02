@@ -19,7 +19,7 @@ from typing import Any, Iterable, Optional
 from langchain_core.messages import AIMessage, AIMessageChunk
 
 from src.providers.messages import message_value
-from src.providers.response import tool_call_chunks, usage_metadata
+from src.providers.response import _text_content, tool_call_chunks, usage_metadata
 from src.providers.stream_guard import threaded_stream
 
 from src.config.accessor import get_env_config
@@ -70,15 +70,13 @@ _PROTOCOL = (
     "them, and never interpret their refusal as host tools being unavailable. "
     "Respond with action=tool_calls and the calls you "
     "want (name + arguments that match the tool's JSON schema), or action=final "
-    "with your complete answer in content once you have what you need. "
-    "Put the whole answer in content; do not reply with a pointer such as \"see above\".\n"
+    "with your complete answer in content once you have what you need.\n"
     "Available tools (OpenAI function format):\n"
 )
 _FINAL_ONLY = (
     "\n\n## Output protocol\n"
     "No tools are available in this turn. Respond with action=final and your "
-    "complete answer in content. Put the whole answer in content; do not reply "
-    "with a pointer such as \"see above\"."
+    "complete answer in content."
 )
 
 # Where the native Claude Code installer puts the executable; checked last.
@@ -210,7 +208,10 @@ def _schema(allow_tools: bool) -> dict[str, Any]:
                 "type": "string",
                 "enum": ["tool_calls", "final"] if allow_tools else ["final"],
             },
-            "content": {"type": "string"},
+            "content": {
+                "type": "string",
+                "description": "The complete answer. Never a reference to earlier text such as 'see above'.",
+            },
             "tool_calls": {
                 "type": "array",
                 "items": {
@@ -311,18 +312,16 @@ def _run_cli(
         raise RuntimeError(
             f"claude -p produced no JSON (exit {proc.returncode}): {(result.get('err') or '')[:300]}"
         ) from None
-    assistant_text = ""
+    assistant_text = _assistant_text(payload) if isinstance(payload, list) else ""
     if isinstance(payload, list):
-        messages = payload
         payload = next(
             (
                 message
-                for message in reversed(messages)
+                for message in reversed(payload)
                 if isinstance(message, dict) and message.get("type") == "result"
             ),
             None,
         )
-        assistant_text = _assistant_text(messages)
     if not isinstance(payload, dict):
         raise RuntimeError("claude -p returned no result message")
     payload["assistant_text"] = assistant_text
@@ -335,21 +334,29 @@ def _run_cli(
     return payload
 
 
-def _assistant_text(messages: list[Any]) -> str:
-    """Join the plain text blocks the model wrote outside the structured output."""
-    parts = []
+def _assistant_text(events: list[Any]) -> str:
+    """Return the plain text of the last assistant message that wrote any."""
+    # The CLI emits one event per content block, all sharing the message id. The
+    # answer can sit in an earlier message than the StructuredOutput call, because
+    # the CLI nudges the model for the call after a text-only turn.
+    messages = [
+        event["message"]
+        for event in events
+        if isinstance(event, dict)
+        and event.get("type") == "assistant"
+        and isinstance(event.get("message"), dict)
+    ]
+    last_id, parts = None, []
     for message in messages:
-        if not isinstance(message, dict) or message.get("type") != "assistant":
+        text = _text_content(message.get("content"))
+        if not text.strip():
             continue
-        content = (message.get("message") or {}).get("content")
-        if not isinstance(content, list):
-            continue
-        parts.extend(
-            str(block.get("text") or "")
-            for block in content
-            if isinstance(block, dict) and block.get("type") == "text"
-        )
-    return "\n\n".join(part for part in parts if part.strip())
+        message_id = message.get("id")
+        if message_id is None or message_id != last_id:
+            parts = []
+        last_id = message_id
+        parts.append(text)
+    return "".join(parts)
 
 
 def _usage(payload: dict[str, Any]) -> dict[str, Any]:
@@ -458,12 +465,13 @@ def _decide(
                 failure = f"native tool calls kept bypassing the host protocol ({native_reason})"
                 continue
             # Avoid displaying raw structured JSON as the assistant answer.
-            content = str(output.get("content") or "")
             # The model sometimes writes the answer as plain text and leaves only a
             # pointer such as "see above" in content, which would drop the answer.
-            text = str(payload.get("assistant_text") or "")
-            if len(text.strip()) > len(content.strip()):
-                content = text
+            content = max(
+                str(output.get("content") or ""),
+                payload["assistant_text"],
+                key=lambda text: len(text.strip()),
+            )
             if content.strip():
                 decision.content = content
                 return decision
