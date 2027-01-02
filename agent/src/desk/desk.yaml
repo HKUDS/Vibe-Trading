@@ -34,6 +34,13 @@ model_budgets:
       # FIX-R6 L08 (8ec09799): the report call stopped at 16,000 output tokens,
       # 15,536 of them reasoning. Doubled; the endpoint's own output limit is unverified.
       report: {output_tokens: 32768}
+  claude-cli:
+    claude-haiku-5-5:
+      # 2027-01-02, measured at --effort low: a chair seat peaked at 9K output
+      # tokens for ~2.5K characters of visible answer, and hidden reasoning filled
+      # the 8000 role cap on 4 of 8 daily runs. Same cause as the deepseek entry.
+      # Keys match the exact model ID; an alias such as "haiku" does not apply.
+      role: {output_tokens: 12000}
 
 # Independent authoring call, before any research starts.
 composition:
