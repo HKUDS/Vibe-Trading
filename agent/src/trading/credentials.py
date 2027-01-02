@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import os
+import threading
+import time
 from collections.abc import Iterable, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Protocol
 from uuid import uuid4
@@ -12,7 +17,9 @@ from uuid import uuid4
 SERVICE_NAME = "Vibe-Trading"
 VAULT_FILENAME = "credential_vault.bin"
 VAULT_KEY_FILENAME = "credential_vault.key"
+VAULT_LOCK_FILENAME = "credential_vault.lock"
 VAULT_KEY_ENV = "VIBE_TRADING_VAULT_KEY"
+FILE_VAULT_ENV = "VIBE_TRADING_FILE_VAULT"
 _INSTALL_HINT = (
     "OS credential vault support is not installed. Install the optional extra: "
     'pip install "vibe-trading-ai[keyring]" (or pip install keyring).'
@@ -21,6 +28,85 @@ _INSTALL_HINT = (
 
 class KeyringNotInstalled(RuntimeError):
     """The optional keyring module is absent, distinct from a failed vault read."""
+
+
+class VaultKeyMissing(RuntimeError):
+    """An existing vault cannot be opened because its encryption key is missing."""
+
+
+def _file_vault_enabled() -> bool:
+    value = os.environ.get(FILE_VAULT_ENV, "").strip().lower()
+    return value not in {"", "0", "false", "no", "off"}
+
+
+def _ensure_owner_only_dir(directory: Path) -> None:
+    """Create missing directories with owner-only permissions; never chmod existing ones."""
+    missing: list[Path] = []
+    current = directory
+    while not current.exists():
+        missing.append(current)
+        if current.parent == current:
+            break
+        current = current.parent
+    for path in reversed(missing):
+        try:
+            path.mkdir()
+        except FileExistsError:
+            continue
+        try:
+            os.chmod(path, 0o700)
+        except OSError:
+            pass
+
+
+_PROCESS_LOCK = threading.RLock()
+
+
+@contextmanager
+def _interprocess_lock(path: Path):
+    _ensure_owner_only_dir(path.parent)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    locked = False
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            os.lseek(fd, 0, os.SEEK_SET)
+            while True:
+                try:
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                    locked = True
+                    break
+                except OSError:
+                    time.sleep(0.01)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            locked = True
+        yield
+    finally:
+        if locked:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+        os.close(fd)
+
+
+@contextmanager
+def _vault_lock(path: Path):
+    with _PROCESS_LOCK:
+        with _interprocess_lock(path):
+            yield
 
 
 class CredentialBackend(Protocol):
@@ -33,11 +119,7 @@ class CredentialBackend(Protocol):
 
 def _write_owner_only(path: Path, data: bytes) -> None:
     """Atomically replace ``path`` with an owner-readable file."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        os.chmod(path.parent, 0o700)
-    except OSError:
-        pass
+    _ensure_owner_only_dir(path.parent)
     temp = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
     fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
@@ -61,11 +143,11 @@ def _write_owner_only(path: Path, data: bytes) -> None:
 class FileCredentialBackend:
     """Encrypted file vault for hosts without a working OS keyring backend.
 
-    Used in headless containers where ``keyring`` resolves to its fail backend.
-    Secrets are stored in an authenticated Fernet token under the runtime root
-    (persisted by the container's data volume). The encryption key comes from
-    ``VIBE_TRADING_VAULT_KEY`` when set, otherwise from an owner-only key file
-    created once beside the vault.
+    Opt-in (``VIBE_TRADING_FILE_VAULT=1``) for hosts without a working OS
+    keyring backend. Secrets are stored in an authenticated Fernet token under
+    the runtime root. The encryption key comes from ``VIBE_TRADING_VAULT_KEY``
+    when set, otherwise from an owner-only key file kept outside that directory,
+    so a copy of the data volume alone cannot decrypt the vault.
     """
 
     def __init__(self, directory: Path) -> None:
@@ -77,7 +159,13 @@ class FileCredentialBackend:
 
     @property
     def key_path(self) -> Path:
-        return self.directory / VAULT_KEY_FILENAME
+        config = os.environ.get("XDG_CONFIG_HOME", "").strip()
+        base = Path(config) if config else Path.home() / ".config"
+        root = hashlib.sha256(str(self.directory.resolve()).encode("utf-8")).hexdigest()[:16]
+        return base / "vibe-trading" / root / VAULT_KEY_FILENAME
+
+    def _locked(self):
+        return _vault_lock(self.directory / VAULT_LOCK_FILENAME)
 
     def _fernet(self):
         try:
@@ -87,18 +175,19 @@ class FileCredentialBackend:
 
         configured = os.environ.get(VAULT_KEY_ENV, "").strip()
         if configured:
-            import base64
-            import hashlib
-
             key = base64.urlsafe_b64encode(hashlib.sha256(configured.encode("utf-8")).digest())
             return Fernet(key)
 
         if self.key_path.exists():
             key = self.key_path.read_bytes().strip()
+        elif self.vault_path.exists():
+            raise VaultKeyMissing(
+                f"Credential vault key is missing. Restore {self.key_path} or set {VAULT_KEY_ENV} "
+                f"to the original value. To start over, move {self.vault_path} aside and "
+                "re-enter the credentials. Nothing was changed."
+            )
         else:
-            import base64
-
-            self.directory.mkdir(parents=True, exist_ok=True)
+            _ensure_owner_only_dir(self.key_path.parent)
             key = base64.urlsafe_b64encode(os.urandom(32))
             try:
                 fd = os.open(self.key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -118,8 +207,9 @@ class FileCredentialBackend:
     def _read(self) -> dict[str, dict[str, str]]:
         if not self.vault_path.exists():
             return {}
+        fernet = self._fernet()
         try:
-            raw = self._fernet().decrypt(self.vault_path.read_bytes())
+            raw = fernet.decrypt(self.vault_path.read_bytes())
             payload: Any = json.loads(raw.decode("utf-8"))
         except Exception as exc:
             raise RuntimeError("Credential vault is unreadable.") from exc
@@ -141,22 +231,31 @@ class FileCredentialBackend:
         _write_owner_only(self.vault_path, token)
 
     def get_password(self, service_name: str, username: str) -> str | None:
-        return self._read().get(service_name, {}).get(username)
+        with self._locked():
+            return self._read().get(service_name, {}).get(username)
 
     def set_password(self, service_name: str, username: str, password: str) -> None:
-        payload = self._read()
-        payload.setdefault(service_name, {})[username] = password
-        self._write(payload)
+        with self._locked():
+            payload = self._read()
+            payload.setdefault(service_name, {})[username] = password
+            self._write(payload)
 
     def delete_password(self, service_name: str, username: str) -> None:
-        payload = self._read()
-        entries = payload.get(service_name, {})
-        if username not in entries:
-            raise KeyError("not found")
-        del entries[username]
-        if not entries:
-            payload.pop(service_name, None)
-        self._write(payload)
+        with self._locked():
+            payload = self._read()
+            entries = payload.get(service_name, {})
+            if username not in entries:
+                raise KeyError("not found")
+            del entries[username]
+            if not entries:
+                payload.pop(service_name, None)
+            self._write(payload)
+
+
+def _opt_in_hint(backend: object) -> str:
+    if not keyring_backend_unavailable(backend):
+        return ""
+    return f" No OS keyring backend is available; set {FILE_VAULT_ENV}=1 to use the encrypted file vault."
 
 
 def keyring_backend_unavailable(keyring_module: object) -> bool:
@@ -200,7 +299,8 @@ class CredentialStore:
 
     When ``keyring`` is installed but its active backend is the non-functional
     fail backend (typical of headless Docker containers), an encrypted
-    file-backed vault under the runtime root is used instead.
+    file-backed vault under the runtime root is used only if
+    ``VIBE_TRADING_FILE_VAULT`` is set.
 
     Args:
         backend: Optional backend implementing the ``keyring`` password API.
@@ -217,7 +317,7 @@ class CredentialStore:
 
         Returns:
             The injected backend, otherwise the imported ``keyring`` module, or
-            an encrypted file backend when keyring has no usable backend.
+            the encrypted file backend when opted in and keyring has no backend.
 
         Raises:
             RuntimeError: If ``keyring`` is not installed. The message names
@@ -233,7 +333,7 @@ class CredentialStore:
                     "Repair the credential vault installation with the vibe-trading-ai[keyring] extra."
                 ) from None
 
-            if keyring_backend_unavailable(keyring):
+            if _file_vault_enabled() and keyring_backend_unavailable(keyring):
                 from src.config.paths import get_runtime_root
 
                 self._backend = FileCredentialBackend(get_runtime_root())
@@ -276,9 +376,12 @@ class CredentialStore:
                 backend = self.backend
                 try:
                     backend.set_password(SERVICE_NAME, self._username(connection_id, field), value)
+                except VaultKeyMissing:
+                    raise
                 except Exception:
                     raise RuntimeError(
                         "Credential save interrupted. Unlock the vault and re-enter all required fields."
+                        + _opt_in_hint(backend)
                     ) from None
 
     def load(self, connection_id: str, fields: Iterable[str]) -> dict[str, str]:
@@ -361,4 +464,4 @@ class CredentialStore:
                 )
             except Exception as exc:  # keyring backends differ on missing entries
                 if "not found" not in str(exc).lower():
-                    raise RuntimeError(str(exc)) from exc
+                    raise RuntimeError(str(exc) + _opt_in_hint(backend)) from exc
