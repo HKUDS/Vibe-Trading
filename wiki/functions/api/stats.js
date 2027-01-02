@@ -10,12 +10,43 @@
 // client-side (main.js `initStars`), so adding them would only duplicate work
 // and introduce a rate-limited call. Never throws to the client.
 
+const PYPI_CACHE_TTL_MS = 60 * 60 * 1000;
+
+async function readPypiCache(env) {
+  try {
+    if (!env.DB) return null;
+    const row = await env.DB.prepare(
+      "SELECT value, updated FROM cache WHERE key = 'pypi'",
+    ).first();
+    if (!row || !row.value) return null;
+    return { value: JSON.parse(row.value), updated: row.updated };
+  } catch {
+    return null;
+  }
+}
+
 async function getPypi(env) {
-  // 1) live pypistats; on success refresh the D1 last-good cache.
+  // 1) a D1 cache entry younger than the TTL is served as-is, so the
+  //    upstream call happens at most once an hour however often the
+  //    footer polls this endpoint.
+  const cached = await readPypiCache(env);
+  const updatedAt = cached ? Date.parse(cached.updated || "") : NaN;
+  if (
+    cached &&
+    !Number.isNaN(updatedAt) &&
+    Date.now() - updatedAt < PYPI_CACHE_TTL_MS
+  ) {
+    return cached.value;
+  }
+
+  // 2) live pypistats; on success refresh the D1 last-good cache.
   try {
     const resp = await fetch(
       "https://pypistats.org/api/packages/vibe-trading-ai/recent",
-      { headers: { "User-Agent": "vibetrading-wiki" } },
+      {
+        headers: { "User-Agent": "vibetrading-wiki" },
+        signal: AbortSignal.timeout(3000),
+      },
     );
     if (resp.ok) {
       const data = await resp.json();
@@ -36,23 +67,16 @@ async function getPypi(env) {
       return value;
     }
   } catch {
-    // fall through to cache
+    // fall through to the last-good cache
   }
-  // 2) upstream failed — serve the last-good value if we have one.
-  try {
-    if (env.DB) {
-      const row = await env.DB.prepare(
-        "SELECT value FROM cache WHERE key = 'pypi'",
-      ).first();
-      if (row && row.value) return JSON.parse(row.value);
-    }
-  } catch {
-    // no cache yet
-  }
-  return null;
+
+  // 3) upstream failed — serve the last-good value if we have one.
+  return cached ? cached.value : null;
 }
 
-export async function onRequest(context) {
+// GET only: exporting onRequestGet (rather than onRequest) makes Pages
+// answer other methods with 405 instead of running this handler for them.
+export async function onRequestGet(context) {
   const { env } = context;
   const headers = {
     "Access-Control-Allow-Origin": "*",

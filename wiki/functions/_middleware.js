@@ -7,8 +7,8 @@
 //
 // Trust posture: first-party, aggregate-only. No per-visitor identifier, no
 // cookie, no IP retention — three integers per day in D1. Bulletproof by
-// construction: every path is wrapped so a counting failure can never break
-// page serving (always returns next()).
+// construction: the page is served first and every counting path is wrapped
+// so a counting failure can never break page serving.
 
 const AI_AGENT = new RegExp(
   [
@@ -45,12 +45,17 @@ function classify(ua) {
 
 export async function onRequest(context) {
   const { request, env, next } = context;
+  const response = await next();
   try {
     const url = new URL(request.url);
-    const accept = request.headers.get("accept") || "";
+    const contentType = response.headers.get("content-type") || "";
+    // Count only page views that were actually served: a 404 for a guessed
+    // or stale URL is a failed crawl, not a visit, and saying so here keeps
+    // the daily totals honest.
     const isPageView =
       request.method === "GET" &&
-      accept.includes("text/html") &&
+      response.status === 200 &&
+      contentType.includes("text/html") &&
       !url.pathname.startsWith("/api/");
 
     if (isPageView && env.DB) {
@@ -67,7 +72,7 @@ export async function onRequest(context) {
       );
     }
   } catch {
-    // Analytics must never break the page. Fall through to serving the asset.
+    // Analytics must never break the page. The response above is served either way.
   }
-  return next();
+  return response;
 }
