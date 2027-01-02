@@ -9,32 +9,44 @@ on:
       - "agent/src/factors/**"
       - ".github/workflows/wiki-deploy.yml"
 
+permissions:
+  contents: read
+
 concurrency:
   group: wiki-deploy
   cancel-in-progress: true
 
 jobs:
-  deploy:
-    name: Deploy to Cloudflare Pages
-    environment: wiki-production
+  build:
+    name: Build Wiki
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
-      deployments: write
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      # The Alpha Library pages are generated, not committed: export the
-      # registry's manifest and render one page per alpha before uploading.
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
 
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      # The Alpha Library pages are generated, not committed: export the
+      # registry's manifest and render one page per alpha before uploading.
+      # Dependencies come from the hash-verified lock; --no-deps -e . only
+      # exposes the local CLI without resolving anything from PyPI.
       - name: Build the Alpha Library
         run: |
-          python -m pip install --quiet -e .
+          python -m pip install --quiet --require-hashes -r requirements-lock.txt
+          python -m pip install --quiet --no-deps -e .
           vibe-trading alpha export-manifest --out wiki/alpha-library/manifest.json --force
           python wiki/scripts/build_alpha_library.py --clean
           test -f wiki/alpha-library/content/index.json
@@ -52,6 +64,47 @@ jobs:
           test -f docs/zh/tools/alpha-zoo.html
           test "$(grep -c '<loc>' sitemap.xml)" -ge 42
 
+      - name: Upload built wiki
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: wiki-site
+          path: wiki
+
+  deploy:
+    name: Deploy to Cloudflare Pages
+    needs: build
+    environment: wiki-production
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      deployments: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
+      - name: Download built wiki
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: wiki-site
+          path: wiki
+
+      - name: Install lockfile-verified Wrangler
+        # cloudflare/wrangler-action resolves wrangler with `npx --no-install` from
+        # workingDirectory: wiki; omitting wranglerVersion uses this binary
+        # instead of downloading an unverified release at deploy time.
+        run: |
+          npm ci --prefix tools/wiki --ignore-scripts --no-audit --no-fund
+          mkdir -p wiki/node_modules
+          ln -s ../../tools/wiki/node_modules/.bin wiki/node_modules/.bin
+
       - name: Deploy wiki
         uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
         with:
@@ -62,6 +115,5 @@ jobs:
           # Deploying the dir positionally (`pages deploy wiki`) uploads the
           # functions as static files and never compiles them.
           workingDirectory: wiki
-          wranglerVersion: "4.98.0"
           command: pages deploy --project-name=vibetrading-wiki --branch=main
           gitHubToken: ${{ secrets.GITHUB_TOKEN }}
